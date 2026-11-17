@@ -17,6 +17,10 @@ Para que el resultado coincida con el backend NumPy salvo redondeo: sin
 (``[1, n-3]`` hacia delante, ``[2, n-2]`` hacia atrás, cero fuera) y el orden
 de las operaciones en float32 es el de ``ElasticSolver3D._step_numpy``.
 
+Cada derivada recibe una tupla de CPML (``CPML3D.pack`` o ``MPML3D.pack``, del
+mismo tipo): con ``p[8]`` falso es la CPML clásica de siempre; con ``p[8]``
+verdadero, la M-PML (``_mpml_row``).
+
 ``slip_velocity`` y ``slip_stress`` aplican la corrección de interfaz
 fluido-sólido (``elastic3d._slip_terms``) después de cada barrido: las
 actualizaciones son lineales en cada derivada y los campos que se derivan no
@@ -42,6 +46,34 @@ def _cpml_row(out, psi_row, a, b):
 
 
 @njit(cache=True)
+def _mpml_row(out, k, j, lo, hi, p):
+    """M-PML (``elastic3d.MPML3D``) de la fila ``(k, j)`` de una derivada, en ``out[lo:hi]``.
+
+    Las filas que cortan una capa de z o de y tienen coeficientes y ``psi``
+    propios en toda su longitud (``p[10..12]``); las demás sólo los tramos de
+    las capas de x, con coeficientes 1D (``p[2..7]``).
+    """
+    r = p[9][k, j]
+    if r >= 0:
+        a, b, ps = p[10][r], p[11][r], p[12][r]
+        for i in range(lo, hi):
+            psi = b[i] * ps[i] + a[i] * out[i]
+            ps[i] = psi
+            out[i] += psi
+        return
+    q = -r - 1
+    for i in range(lo, min(p[0], hi)):
+        psi = p[3][i] * p[6][q, 0, i] + p[2][i] * out[i]
+        p[6][q, 0, i] = psi
+        out[i] += psi
+    for i in range(max(p[1], lo), hi):
+        m = i - p[1]
+        psi = p[5][m] * p[7][q, 0, m] + p[4][m] * out[i]
+        p[7][q, 0, m] = psi
+        out[i] += psi
+
+
+@njit(cache=True)
 def _dx(f, out, k, j, forward, c1, c2, p):
     """Derivada en x de la fila ``(k, j)`` de ``f`` en ``out`` con CPML (0 donde NumPy no escribe)."""
     nx = out.shape[0]
@@ -54,6 +86,9 @@ def _dx(f, out, k, j, forward, c1, c2, p):
         lo, hi = 2, nx - 1
         for i in range(lo, hi):
             out[i] = (f[k, j, i] - f[k, j, i - 1]) * c1 + (f[k, j, i + 1] - f[k, j, i - 2]) * c2
+    if p[8]:
+        _mpml_row(out, k, j, lo, hi, p)
+        return
     for i in range(lo, min(p[0], hi)):
         psi = p[3][i] * p[6][k, j, i] + p[2][i] * out[i]
         p[6][k, j, i] = psi
@@ -80,7 +115,9 @@ def _dy(f, out, k, j, forward, c1, c2, p):
             return
         for i in range(nx):
             out[i] = (f[k, j, i] - f[k, j - 1, i]) * c1 + (f[k, j + 1, i] - f[k, j - 2, i]) * c2
-    if j < p[0]:
+    if p[8]:
+        _mpml_row(out, k, j, 0, nx, p)
+    elif j < p[0]:
         _cpml_row(out, p[6][k, j], p[2][j], p[3][j])
     elif j >= p[1]:
         q = j - p[1]
@@ -102,7 +139,9 @@ def _dz(f, out, k, j, forward, c1, c2, p):
             return
         for i in range(nx):
             out[i] = (f[k, j, i] - f[k - 1, j, i]) * c1 + (f[k + 1, j, i] - f[k - 2, j, i]) * c2
-    if k < p[0]:
+    if p[8]:
+        _mpml_row(out, k, j, 0, nx, p)
+    elif k < p[0]:
         _cpml_row(out, p[6][k, j], p[2][k], p[3][k])
     elif k >= p[1]:
         q = k - p[1]

@@ -183,19 +183,21 @@ def test_fuente_puntual_decae_como_1_r_y_sigue_la_funcion_de_green():
 # ----------------------------------------------------------------------------
 # Equivalencia con el solver 2D
 # ----------------------------------------------------------------------------
-def test_medio_extruido_con_fuente_uniforme_en_y_reproduce_el_2d():
+@pytest.mark.parametrize("ratio", [0.0, None])
+def test_medio_extruido_con_fuente_uniforme_en_y_reproduce_el_2d(ratio):
     """Tibia con fractura extruida en y: con una fuente uniforme en y el 3D es el 2D salvo redondeo.
 
     Mismo dt (el 2D con cfl = 0.6 cabe en el límite 3D), sin speckle en 2D y la
     corrección de interfaz igual que la del solver 2D (si el 2D la tiene, el 3D
-    también; si no, se desactiva).
+    también; si no, se desactiva). Con la CPML clásica en los dos (``ratio=0``)
+    y con la elección automática (la cortical cruza la capa en x: M-PML 0.5 en
+    los dos, con los mismos coeficientes sin capa en y).
     """
     f0 = 2e6
     ph = longitudinal_limb("tibia", Fracture(displacement=1e-3), width=8e-3, depth=14e-3, dx=1450 / f0 / 8)
     g = ph.grid
     nt = 500
-    # el 3D sólo tiene la CPML clásica: se compara con la misma capa (sin M-PML) en 2D
-    s2 = ElasticSolver(ph, f0, npml=10, cfl=0.6, n_mechanisms=2, scattering=0.0, pml_ratio=0.0)
+    s2 = ElasticSolver(ph, f0, npml=10, cfl=0.6, n_mechanisms=2, scattering=0.0, pml_ratio=ratio)
     i = np.arange(g.nx // 3, g.nx // 3 + 3)
     j = np.full(i.size, 14)
     sig = gaussian_pulse(s2.time_axis(nt), f0)[None, :]
@@ -207,7 +209,8 @@ def test_medio_extruido_con_fuente_uniforme_en_y_reproduce_el_2d():
     r2 = s2.run(nt, track_peak=False)
     p3 = extrude(ph, ny=6)
     s3 = ElasticSolver3D(p3, f0, npml=(10, 0, 10), n_mechanisms=2, dt=s2.dt,
-                         interface_correction=hasattr(s2, "_slip"))
+                         interface_correction=hasattr(s2, "_slip"), pml_ratio=ratio)
+    assert s3.pml_ratio == s2.pml_ratio == (0.0 if ratio == 0.0 else 0.5)
     ny = p3.grid.ny
     s3.add_source(Source3D(np.repeat(j, ny), np.tile(np.arange(ny), i.size), np.repeat(i, ny),
                            np.zeros(i.size * ny, int), sig, "pressure"))
