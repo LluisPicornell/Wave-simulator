@@ -82,6 +82,7 @@ def simulate_scan(
     beamformer: str = "das",
     layers: TwoLayerSpeed | None = None,
     medium: ElasticMedium | None = None,
+    cfl: float = 0.9,
     **bf_kwargs,
 ) -> UltrasoundScan:
     """Simula una ecografía con la secuencia de emisión ``mode`` y reconstruye el modo B.
@@ -104,7 +105,8 @@ def simulate_scan(
     se multiplica por la ventana de ``tx_window``). ``rx_window``, ``beamformer``
     (``beamforming.BEAMFORMERS``), ``layers`` y ``f_number`` configuran la reconstrucción.
     ``medium``: medio elástico a usar en lugar de construirlo del fantoma (p. ej. con un
-    dispersor puntual); el fantoma aporta entonces sólo la malla.
+    dispersor puntual); el fantoma aporta entonces sólo la malla. ``cfl``: el de ``ElasticSolver``
+    (p. ej. 0.6 para usar un paso que también sea estable en 3D y comparar con ``scan3d``).
     Con ``mode="plane"`` y los valores por defecto es exactamente :func:`simulate_bmode`.
     Los argumentos adicionales (``cf_power``, ``max_lag``, ``kernel_px``) van al formador de haz.
     """
@@ -159,7 +161,7 @@ def simulate_scan(
     t_sim = 0.0
     for k, (tx, delays, apod, blank_delay) in enumerate(plan):
         solver = ElasticSolver(phantom, f0, npml=npml, n_mechanisms=n_mechanisms, scattering=scattering,
-                               anisotropic_bone=anisotropic_bone, medium=medium)
+                               anisotropic_bone=anisotropic_bone, medium=medium, cfl=cfl)
         nt = int(np.ceil(t_end / solver.dt))
         t = solver.time_axis(nt)
         solver.add_source(array.transmit_source(g, t, delays, apod))

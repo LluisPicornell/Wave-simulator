@@ -270,3 +270,27 @@ def gcnr(envelope: np.ndarray, inside: np.ndarray, background: np.ndarray, bins:
     pa, _ = np.histogram(a, edges)
     pb, _ = np.histogram(b, edges)
     return float(1.0 - np.minimum(pa / pa.sum(), pb / pb.sum()).sum())
+
+
+# --------------------------------------------------------------------------
+# Medios de prueba 3D
+# --------------------------------------------------------------------------
+def water_medium_3d(grid, f0: float):
+    """``ElasticMedium3D`` de agua sin atenuación en toda la malla 3D (``(nz, ny, nx)``)."""
+    from ..phantoms.limb3d import homogeneous_phantom
+    from .elastic3d import elastic_medium_3d
+
+    return elastic_medium_3d(homogeneous_phantom(grid), f0, n_mechanisms=0, attenuation=False)
+
+
+def point_scatterer_medium_3d(grid, f0: float, points: list[tuple[float, float, float]], contrast: float = 3.0):
+    """Agua 3D con dispersores puntuales ``(x, y, z)``: una celda con la densidad × ``1 + contrast`` cada uno.
+
+    Es el ``point_scatterer_medium`` del 2D, pero en 3D la celda es un punto de
+    verdad (en 2D es un hilo infinito en y).
+    """
+    m = water_medium_3d(grid, f0)
+    for x, y, z in points:
+        k, j, i = grid.index_of(x, y, z)
+        m.rho[k, j, i] *= 1.0 + contrast
+    return m
