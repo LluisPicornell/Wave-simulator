@@ -146,6 +146,9 @@ class RoughSurface:
             fb = np.clip(fb, 0.0, self.nb - 1.000001)
         ia = fa.astype(np.intp)
         ib = fb.astype(np.intp)
+        if self.periodic_b:
+            # mod(-1e-17, nb) redondea a nb exacto: sin esto, un punto justo en el corte del arco se sale
+            ib %= self.nb
         wa = (fa - ia).astype(np.float32)
         wb = (fb - ib).astype(np.float32)
         ib1 = (ib + 1) % self.nb if self.periodic_b else ib + 1

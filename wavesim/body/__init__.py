@@ -28,13 +28,21 @@ def load_body(kind: str = "auto", **kwargs) -> tuple[BodyModel, str | None]:
     if kind in ("auto", "atlas"):
         reason = None
         try:
-            from . import atlas  # noqa: PLC0415 - opcional: lo añade otro módulo
+            from . import atlas  # opcional: lo añade el módulo del atlas
 
             available = getattr(atlas, "is_available", None)
+            if available is None:
+                try:
+                    from .download import is_available as available
+                except ImportError:
+                    available = None
+            loader = next((getattr(atlas, n) for n in ("load_atlas", "load", "AtlasBody", "BodyAtlas")
+                           if hasattr(atlas, n)), None)
             if available is not None and not available():
-                reason = "el atlas BodyParts3D no está descargado en la caché"
+                reason = "el atlas BodyParts3D no está descargado en la caché (python -m wavesim.body.download)"
+            elif loader is None:
+                reason = "wavesim.body.atlas no expone un cargador conocido"
             else:
-                loader = getattr(atlas, "load_atlas", None) or getattr(atlas, "AtlasBody")
                 return loader(**kwargs), None
         except ImportError:
             reason = "el módulo wavesim.body.atlas no está instalado"
