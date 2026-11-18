@@ -70,12 +70,52 @@ DENSITY_G_CM3: dict[str, float] = {
     "cortical_bone": 1.92, "marrow": 0.98, "aluminum": 2.699, "fascia": 1.12,
 }
 
+# Tejidos del cuerpo entero. Composición (% de masa) y densidad de ICRU 44 (1989) / ICRP 89 (2002) / Woodard &
+# White (1986) tal como las recordaba el autor; las tablas NO eran accesibles al escribir esto (sólo había red
+# hacia PyPI), así que NINGUNA está verificada contra la fuente (±0.5 % en cada fracción de H y C, ±2 % en la
+# densidad; el pulmón varía ±30 % con la insuflación). Marcados "est.": composiciones derivadas, no tabuladas.
+COMPOSITION.update({
+    "lung": {"H": 10.3, "C": 10.5, "N": 3.1, "O": 74.9, "Na": 0.2, "P": 0.2, "S": 0.3, "Cl": 0.3, "K": 0.2},
+    "brain_grey": {"H": 10.7, "C": 9.5, "N": 1.8, "O": 77.1, "Na": 0.2, "P": 0.3, "S": 0.2, "Cl": 0.3, "K": 0.3},
+    "brain_white": {"H": 10.6, "C": 19.4, "N": 2.5, "O": 66.1, "Na": 0.2, "P": 0.4, "S": 0.2, "Cl": 0.3, "K": 0.3},
+    # est.: agua con ~0.9 % de sal; ICRU 44 no lista el LCR
+    "csf": {"H": 11.1, "O": 88.4, "Na": 0.2, "Cl": 0.3},
+    "liver": {"H": 10.2, "C": 13.9, "N": 3.0, "O": 71.6, "Na": 0.2, "P": 0.3, "S": 0.3, "Cl": 0.2, "K": 0.3},
+    "kidney": {"H": 10.3, "C": 13.2, "N": 3.0, "O": 72.4, "Na": 0.2, "P": 0.2, "S": 0.2, "Cl": 0.2, "K": 0.2, "Ca": 0.1},
+    "spleen": {"H": 10.3, "C": 11.3, "N": 3.2, "O": 74.1, "Na": 0.1, "P": 0.3, "S": 0.2, "Cl": 0.2, "K": 0.3},
+    "heart": {"H": 10.4, "C": 13.9, "N": 2.9, "O": 71.8, "Na": 0.1, "P": 0.2, "S": 0.2, "Cl": 0.2, "K": 0.3},
+    # "tracto gastrointestinal" de ICRU 44 para el estómago y el intestino
+    "stomach": {"H": 10.6, "C": 11.5, "N": 2.2, "O": 75.1, "Na": 0.1, "P": 0.1, "S": 0.1, "Cl": 0.2, "K": 0.1},
+    "intestine": {"H": 10.6, "C": 11.5, "N": 2.2, "O": 75.1, "Na": 0.1, "P": 0.1, "S": 0.1, "Cl": 0.2, "K": 0.1},
+    "bladder": {"H": 10.8, "C": 3.5, "N": 1.5, "O": 83.0, "Na": 0.2, "P": 0.1, "S": 0.2, "Cl": 0.3, "K": 0.2},
+    "cartilage": {"H": 9.6, "C": 9.9, "N": 2.2, "O": 74.4, "Na": 0.5, "P": 2.2, "S": 0.9, "Cl": 0.3},
+    # "cristalino" de ICRU 44; est.: agua salina para el vítreo
+    "vitreous": {"H": 11.1, "O": 88.4, "Na": 0.2, "Cl": 0.3},
+    "lens": {"H": 9.6, "C": 19.5, "N": 5.7, "O": 64.6, "Na": 0.1, "P": 0.1, "S": 0.3, "Cl": 0.1},
+    # est.: dentina como 70 % hidroxiapatita, 20 % colágeno y 10 % agua en masa (derivada, no tabulada);
+    # el esmalte (~97 % de mineral, 2.9 g/cm³) está dentro del margen de ±15 % de la densidad media
+    "tooth": {"H": 2.5, "C": 10.0, "N": 3.6, "O": 43.0, "P": 12.9, "Ca": 27.9},
+    # est.: como la sustancia blanca (mielina y agua)
+    "nerve": {"H": 10.6, "C": 19.4, "N": 2.5, "O": 66.1, "Na": 0.2, "P": 0.4, "S": 0.2, "Cl": 0.3, "K": 0.3},
+    # médula roja de ICRP 89 / Woodard & White 1986 (la composición de la sangre y la grasa en proporción ~1:1)
+    "red_marrow": {"H": 10.5, "C": 41.4, "N": 3.4, "O": 43.9, "Na": 0.1, "P": 0.1, "S": 0.2, "Cl": 0.2, "K": 0.2},
+})
+DENSITY_G_CM3.update({
+    "lung": 0.26, "brain_grey": 1.04, "brain_white": 1.04, "csf": 1.007, "liver": 1.06, "kidney": 1.05,
+    "spleen": 1.06, "heart": 1.05, "stomach": 1.04, "intestine": 1.03, "bladder": 1.04, "cartilage": 1.10,
+    "vitreous": 1.005, "lens": 1.07, "tooth": 2.2, "nerve": 1.07, "red_marrow": 1.03,
+})
+
 # Tejidos definidos como mezcla por volumen de otros (fracciones de volumen).
 VOLUME_MIXTURES: dict[str, tuple[tuple[str, float], ...]] = {
     "trabecular_bone": (("cortical_bone", 0.2), ("marrow", 0.8)),  # BV/TV ≈ 20 %
     "hematoma": (("blood", 1.0),),
     "edema": (("marrow", 0.6), ("blood", 0.4)),
     "periosteum": (("fascia", 1.0),),
+    # mismos materiales con otro nombre (misma composición y densidad en ICRU 44)
+    "tendon": (("fascia", 1.0),),
+    "disc": (("cartilage", 1.0),),
+    "fat_visceral": (("fat", 1.0),),
 }
 
 _PE_EXPONENT = 4.0

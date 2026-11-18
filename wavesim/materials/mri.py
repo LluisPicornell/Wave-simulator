@@ -63,6 +63,36 @@ MRI: dict[str, MRIProps] = {
     "periosteum": MRIProps(0.6, (800.0, 900.0), (15.0, 12.0), t2_prime_15=10.0),
 }
 
+# Tejidos del cuerpo entero (T1, T2 en ms a 1.5 T y 3 T; PD relativa al agua). Fuentes en las que se basan, tal
+# como las recordaba el autor sin poder consultarlas en la sesión (sin red salvo PyPI): Stanisz et al. 2005
+# (cerebro, corazón, cartílago a 3 T), de Bazelaire et al. 2004 (hígado, bazo, riñón a 1.5 y 3 T), Gold et
+# al. 2004 (cartílago, tendón), Wansapura et al. 1999 (cerebro a 1.5 T). NINGUNA cifra está verificada; la
+# dispersión entre estudios y personas es de ±10-20 % en T1 y T2. Marcados "est.": por analogía o rango
+# típico de los libros, ±30 % o peor. T2' de los tejidos con grandes diferencias de susceptibilidad (pulmón,
+# diente) es corto (T2* de ~1-2 ms en el pulmón a 1.5 T).
+MRI.update({
+    "lung": MRIProps(0.25, (1100.0, 1200.0), (40.0, 35.0), t2_prime_15=2.0),  # est.; pd depende de la insuflación
+    "brain_grey": MRIProps(0.80, (1100.0, 1820.0), (95.0, 99.0)),
+    "brain_white": MRIProps(0.70, (780.0, 1084.0), (72.0, 69.0)),
+    "csf": MRIProps(1.0, (4000.0, 4300.0), (2000.0, 1900.0)),
+    "liver": MRIProps(0.80, (586.0, 809.0), (46.0, 34.0)),
+    "kidney": MRIProps(0.85, (1190.0, 1350.0), (87.0, 76.0)),  # media de corteza y médula; est. el T2
+    "spleen": MRIProps(0.85, (1057.0, 1328.0), (79.0, 61.0)),
+    "heart": MRIProps(0.80, (1030.0, 1470.0), (45.0, 46.0)),
+    "stomach": MRIProps(0.80, (1100.0, 1400.0), (45.0, 40.0)),  # est.: pared muscular
+    "intestine": MRIProps(0.80, (900.0, 1250.0), (60.0, 50.0)),  # est.
+    "bladder": MRIProps(0.85, (1000.0, 1300.0), (80.0, 60.0)),  # est.: pared, sin orina
+    "cartilage": MRIProps(0.75, (1060.0, 1240.0), (42.0, 27.0)),
+    "tendon": MRIProps(0.60, (600.0, 690.0), (7.0, 5.0), t2_prime_15=5.0),  # est.; T2 corto como la fascia
+    "disc": MRIProps(0.85, (1000.0, 1250.0), (85.0, 75.0)),  # est.: núcleo pulposo hidratado
+    "vitreous": MRIProps(0.98, (3900.0, 4000.0), (1000.0, 900.0)),  # est.: casi agua
+    "lens": MRIProps(0.70, (800.0, 1000.0), (35.0, 30.0)),  # est.
+    "tooth": MRIProps(0.10, (200.0, 250.0), (0.4, 0.3), t2_prime_15=0.5),  # est.: sólo se ve con UTE o ZTE
+    "nerve": MRIProps(0.70, (800.0, 1000.0), (70.0, 60.0)),  # est.
+    "red_marrow": MRIProps(0.70, (550.0, 600.0), (50.0, 45.0), t2_prime_15=10.0),  # est.
+    "fat_visceral": MRIProps(0.90, (343.0, 382.0), (58.0, 68.0)),
+})
+
 
 # --------------------------------------------------------------------------
 # Datos para el simulador de Bloch espacial (``wavesim.mri.spatial``)
@@ -76,6 +106,8 @@ GAMMA_BAR = 42.577478518e6
 FAT_FRACTION: dict[str, float] = {
     "fat": 0.95, "marrow": 0.85, "trabecular_bone": 0.6, "edema": 0.4, "skin": 0.1, "muscle": 0.03,
     "fascia": 0.05, "periosteum": 0.02,
+    # cuerpo entero (est.): la médula roja tiene ~40 % de grasa y el resto de órganos casi nada
+    "fat_visceral": 0.95, "red_marrow": 0.4,
 }
 
 #: Espectro de la grasa: (desplazamiento respecto al agua en ppm, amplitud relativa).
@@ -143,3 +175,15 @@ SUSCEPTIBILITY_PPM: dict[str, float] = {
     "fascia": _soft_chi("fascia"),
     "periosteum": _soft_chi("periosteum"),
 }
+# Cuerpo entero. Pulmón inflado: mezcla ~25 % de tejido (agua) y ~75 % de aire (est.; Schenck 1996 da ~-2 ppm
+# para el pulmón inflado). Diente: como la cortical (esmalte y dentina son hueso-like; est.). El resto de
+# tejidos blandos son agua con una pizca de lípido: las diferencias son < 0.1 ppm (ver ``_soft_chi``).
+SUSCEPTIBILITY_PPM.update({
+    "lung": 0.25 * CHI_WATER + 0.75 * CHI_AIR,
+    "tooth": CHI_CORTICAL,
+    "red_marrow": _soft_chi("red_marrow"),
+    "fat_visceral": _soft_chi("fat_visceral"),
+    **{k: _soft_chi(k) for k in (
+        "brain_grey", "brain_white", "csf", "liver", "kidney", "spleen", "heart", "stomach", "intestine",
+        "bladder", "cartilage", "tendon", "disc", "vitreous", "lens", "nerve")},
+})

@@ -30,6 +30,12 @@ SCATTER_STRENGTH: dict[str, float] = {
     # colágeno denso en láminas: lo más ecogénico de las partes blandas (estimación)
     "fascia": 0.04,
     "periosteum": 0.03,
+    # cuerpo entero (orden de magnitud, estimados): hígado y bazo, parénquima fino y homogéneo; riñón y
+    # cerebro, poco ecogénicos; tendón y nervio, fibrosos; vejiga, cristalino, vítreo y LCR, anecoicos
+    "lung": 0.02, "brain_grey": 0.01, "brain_white": 0.012, "csf": 0.0, "liver": 0.03, "kidney": 0.02,
+    "spleen": 0.03, "heart": 0.025, "stomach": 0.02, "intestine": 0.02, "bladder": 0.003, "cartilage": 0.005,
+    "tendon": 0.04, "disc": 0.01, "vitreous": 0.0, "lens": 0.002, "tooth": 0.02, "nerve": 0.03,
+    "red_marrow": 0.02, "fat_visceral": 0.02,
 }
 
 #: Tamaño de celda de referencia (m) de ``SCATTER_STRENGTH``: la ``dx`` de los
