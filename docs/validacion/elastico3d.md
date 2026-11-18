@@ -146,9 +146,10 @@ idéntico en los tres planos (el 2D corregido da 3.6 → 0.8 %).
 Como el 2D, una cortical sólida que atraviesa la CPML crece sin atenuación;
 anisótropa, de forma exponencial (duplica cada ~1500 pasos; la inestabilidad
 conocida de la PML en medios anisótropos). Con la atenuación por defecto no
-se observa en 3·10⁴ pasos. Recomendación: con cortical anisótropa o sin
-atenuación, usar `leg_segment(..., bone_length=...)` para que el hueso
-termine antes de la capa.
+se observa en 3·10⁴ pasos. **Resuelto después con la M-PML 3D**
+(`ElasticSolver3D(pml_ratio=None)`, automática como en 2D): con ella el tubo
+anisótropo sin atenuación decae durante 4·10⁴ pasos y ya no hace falta
+`bone_length` (`imagen_ultrasonido3d.md` §1).
 
 
 ## Memoria y tiempo
@@ -226,8 +227,8 @@ Lectura honesta:
 
 - Rendimiento CPU: ~27 Mceldas·paso/s por hilo; dominios de pocos cm a
   ≤ 1 MHz. A 3 MHz (B-mode) un volumen útil necesitaría GPU.
-- Cortical anisótropa dentro de la CPML: inestable sin atenuación (ver
-  arriba); usar `bone_length`.
+- Cortical anisótropa dentro de la CPML: inestable sin atenuación con la
+  CPML clásica; la M-PML automática (`imagen_ultrasonido3d.md`) lo resuelve.
 - Sin speckle, porosidad, rugosidad ni modo realista en 3D; capas
   concéntricas.
 - Caso de aplicación sólo a 0.5 MHz, isótropo y con un criterio de FAS
