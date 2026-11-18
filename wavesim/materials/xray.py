@@ -81,7 +81,8 @@ COMPOSITION.update({
     # est.: agua con ~0.9 % de sal; ICRU 44 no lista el LCR
     "csf": {"H": 11.1, "O": 88.4, "Na": 0.2, "Cl": 0.3},
     "liver": {"H": 10.2, "C": 13.9, "N": 3.0, "O": 71.6, "Na": 0.2, "P": 0.3, "S": 0.3, "Cl": 0.2, "K": 0.3},
-    "kidney": {"H": 10.3, "C": 13.2, "N": 3.0, "O": 72.4, "Na": 0.2, "P": 0.2, "S": 0.2, "Cl": 0.2, "K": 0.2, "Ca": 0.1},
+    "kidney": {"H": 10.3, "C": 13.2, "N": 3.0, "O": 72.4, "Na": 0.2, "P": 0.2, "S": 0.2, "Cl": 0.2, "K": 0.2,
+               "Ca": 0.1},
     "spleen": {"H": 10.3, "C": 11.3, "N": 3.2, "O": 74.1, "Na": 0.1, "P": 0.3, "S": 0.2, "Cl": 0.2, "K": 0.3},
     "heart": {"H": 10.4, "C": 13.9, "N": 2.9, "O": 71.8, "Na": 0.1, "P": 0.2, "S": 0.2, "Cl": 0.2, "K": 0.3},
     # "tracto gastrointestinal" de ICRU 44 para el estómago y el intestino

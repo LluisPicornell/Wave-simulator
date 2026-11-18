@@ -91,7 +91,18 @@ ACOUSTIC: dict[str, AcousticProps] = {
 # densidad y velocidad P, ±50 % en la atenuación. Los marcados "est." son estimaciones por analogía con otro
 # tejido (±10 % en velocidad, factor 2 en atenuación). Detalle en docs/validacion/tejidos_cuerpo.md.
 ACOUSTIC.update({
-    # Pulmón inflado: ver LUNG_NOTE en este módulo (tratamiento del aire).
+    # PULMÓN INFLADO, el caso extremo. El aire de los alvéolos (Z = 4e-4 MRayl) hace que el haz se refleje
+    # casi por completo en la pleura y que lo poco que entra se disperse y absorba en milímetros. Se trata
+    # como medio efectivo homogéneo con los valores del pulmón inflado de IT'IS/Duck (rho = 394 kg/m³,
+    # c = 599 m/s, Z = 0.24 MRayl, 41 dB/(cm·MHz)), no como aire (343 m/s, 1.2 kg/m³) ni con la c ~ 30-300
+    # m/s de la mezcla ideal de Wood. Consecuencias: R = -0.76 músculo→pulmón (una cota INFERIOR de la
+    # reflexión real, que con aire libre sería -0.9995) y 41 dB/cm/MHz de atenuación, que extingue el haz en
+    # ~1 mm a 3 MHz. No desestabiliza el FDTD: c_p = 599 m/s es menor que la del resto de tejidos, así que
+    # el paso de tiempo lo sigue fijando el más rápido (hueso o diente), y los mecanismos GSLS de pesos
+    # grandes son estables (comprobado en tests/test_materials_body.py: 60 µs a 1 MHz sin NaN, estable).
+    # Sí exige malla fina: a f0 con dx = lambda_agua/10 sólo hay 4 puntos por longitud de onda en el pulmón
+    # (el solver avisa); la onda transmitida está tan atenuada que no importa para imagen, pero la
+    # reflexión de la pleura es la que cuenta y esa se resuelve bien.
     "lung": AcousticProps(394.0, 599.0, 0.0, 41.0, 0.0, 1.0),
     # cerebro: Duck 1990 da 0.6-0.8 dB/(cm·MHz); el LCR se trata como agua con sales
     "brain_grey": AcousticProps(1045.0, 1560.0, 0.0, 0.6, 0.0, 1.0),
@@ -106,9 +117,10 @@ ACOUSTIC.update({
     "intestine": AcousticProps(1030.0, 1550.0, 0.0, 0.8, 0.0, 1.0),
     "bladder": AcousticProps(1040.0, 1570.0, 0.0, 0.8, 0.0, 1.0),
     # Sólidos blandos con onda S (est.). La velocidad de cizalla a MHz no está medida de forma fiable: se
-    # eligen valores que la malla resuelve (>= 6 puntos por longitud de onda a 1 MHz con dx = 50 µm... y
-    # con el mismo Q para P y S (alpha_s = alpha_p c_p / c_s, como el hueso), de modo que la onda S se
-    # extingue en décimas de milímetro y casi no transporta energía.
+    # eligen valores plausibles (cientos de m/s, órdenes de magnitud por debajo del hueso) con el mismo Q
+    # para P y S (alpha_s = alpha_p c_p / c_s, como el hueso), de modo que la onda S se extingue en décimas
+    # de milímetro y casi no transporta energía. Con dx = lambda_agua/10 la onda S no está resuelta (el
+    # solver avisa de los puntos por longitud de onda); para resolverla haría falta dx ~ 0.05 mm a 1 MHz.
     "cartilage": AcousticProps(1100.0, 1665.0, 400.0, 1.5, 1.5 * 1665.0 / 400.0, 1.0),
     # a lo largo de las fibras ~1750 m/s (Duck 1990, como se cita arriba para la fascia); atenuación est.
     "tendon": AcousticProps(1142.0, 1750.0, 500.0, 4.7, 4.7 * 1750.0 / 500.0, 1.0),
