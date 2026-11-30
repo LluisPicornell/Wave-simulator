@@ -95,26 +95,36 @@ def test_alias_de_tejidos_coinciden_con_su_original():
 
 
 # --- dieléctrica ---------------------------------------------------------------------------------
-# Referencias a 1 GHz (tabla de Gabriel 1996 / IT'IS / FCC) tal como se recordaban; NO verificadas (ver cabecera).
-# Salvo el tendón (45.6, 0.76 S/m: está citado en dielectric.py), la tolerancia es del 3 % en ε' y del 8 % en σ.
+# Referencias a 1 GHz: filas de Gabriel, Lau & Gabriel (1996) recalculadas desde la copia de IFAC-CNR (Appendix C,
+# servida por el repo openSAHE; ver docs/validacion/tejidos_cuerpo.md). Tejidos con fila propia: tolerancia 1 %
+# (redondeo). El tendón es la fila "Tendon" (45.6 / 0.76); fat_visceral = grasa (sustituto).
 @pytest.mark.parametrize(
     "tissue, eps_ref, sigma_ref",
     [
         ("brain_grey", 52.3, 0.985),
-        ("brain_white", 38.6, 0.62),
-        ("csf", 68.4, 2.45),
-        ("heart", 59.3, 1.28),
-        ("lung", 21.8, 0.47),
-        ("liver", 46.4, 0.90),
-        ("cartilage", 42.3, 0.85),
+        ("brain_white", 38.6, 0.622),
+        ("csf", 68.4, 2.455),
+        ("heart", 59.3, 1.284),
+        ("lung", 21.8, 0.474),
+        ("liver", 46.4, 0.897),
+        ("kidney", 57.9, 1.450),
+        ("spleen", 56.6, 1.323),
+        ("stomach", 64.8, 1.232),
+        ("intestine", 58.9, 2.218),
+        ("cartilage", 42.3, 0.829),
         ("tendon", 45.6, 0.76),
+        ("vitreous", 68.9, 1.667),
+        ("bladder", 18.9, 0.397),
+        ("lens", 46.4, 0.824),
+        ("nerve", 32.3, 0.600),
+        ("red_marrow", 11.2, 0.239),
         ("fat_visceral", 5.45, 0.0535),
     ],
 )
 def test_gabriel_a_1ghz(tissue, eps_ref, sigma_ref):
     eps, sigma = dielectric.permittivity_and_conductivity(tissue, 1e9)
-    assert eps == pytest.approx(eps_ref, rel=0.03)
-    assert sigma == pytest.approx(sigma_ref, rel=0.08)
+    assert eps == pytest.approx(eps_ref, rel=0.01)
+    assert sigma == pytest.approx(sigma_ref, rel=0.01)
 
 
 # A 100 MHz: valores de los propios parámetros (regresión, no referencia independiente) con una tolerancia que
