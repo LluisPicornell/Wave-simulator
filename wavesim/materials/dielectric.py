@@ -88,6 +88,70 @@ COLE_COLE: dict[str, ColeCole] = {
     "air": ColeCole(1.0, (), 0.0),
 }
 
+# Tejidos del cuerpo entero: parámetros de Cole-Cole de la tabla 1 de Gabriel, Lau & Gabriel (1996c), tal
+# como los recordaba el autor. La tabla original NO era accesible al escribir esto (sólo había red hacia
+# PyPI): se contrastaron con las ε' y σ a 100 MHz y 1 GHz que recordaba de IT'IS/FCC (ver
+# tests/test_materials_body.py), que coinciden en ~1-3 % salvo donde se indica. Las filas de abajo con la
+# marca "(no verificado)" pueden contener errores en algún dígito de los parámetros.
+COLE_COLE.update({
+    "brain_grey": ColeCole(  # "Brain (Grey Matter)"
+        4.0,
+        ((45.0, 7.958 * PS, 0.10), (400.0, 15.915 * NS, 0.15), (2e5, 106.157 * US, 0.22), (4.5e7, 5.305 * MS, 0.0)),
+        0.020,
+    ),
+    "brain_white": ColeCole(  # "Brain (White Matter)"
+        4.0,
+        ((32.0, 7.958 * PS, 0.10), (100.0, 7.958 * NS, 0.10), (4e4, 53.052 * US, 0.30), (3.5e7, 7.958 * MS, 0.02)),
+        0.020,
+    ),
+    "csf": ColeCole(4.0, ((65.0, 7.958 * PS, 0.10), (40.0, 1.592 * NS, 0.0)), 2.0),  # "Cerebro Spinal Fluid"
+    "liver": ColeCole(
+        4.0,
+        ((39.0, 8.842 * PS, 0.10), (6000.0, 530.516 * NS, 0.20), (5e4, 22.736 * US, 0.20), (3e7, 15.915 * MS, 0.05)),
+        0.020,
+    ),
+    "kidney": ColeCole(  # (no verificado)
+        4.0,
+        ((47.0, 7.958 * PS, 0.10), (3500.0, 198.944 * NS, 0.22), (2.5e5, 79.577 * US, 0.22), (3e7, 4.547 * MS, 0.0)),
+        0.050,
+    ),
+    "spleen": ColeCole(  # (no verificado)
+        4.0,
+        ((48.0, 7.958 * PS, 0.10), (2500.0, 63.662 * NS, 0.15), (2e5, 265.258 * US, 0.25), (5e7, 6.366 * MS, 0.0)),
+        0.030,
+    ),
+    "heart": ColeCole(  # "Heart"
+        4.0,
+        ((50.0, 7.958 * PS, 0.10), (1200.0, 159.155 * NS, 0.05), (4.5e5, 72.343 * US, 0.22), (2.5e7, 4.547 * MS, 0.0)),
+        0.050,
+    ),
+    "lung": ColeCole(  # "Lung (Inflated)"
+        2.5,
+        ((18.0, 7.958 * PS, 0.10), (500.0, 63.660 * NS, 0.10), (2.5e5, 159.155 * US, 0.20), (4e7, 7.958 * MS, 0.0)),
+        0.030,
+    ),
+    "stomach": ColeCole(  # (no verificado)
+        4.0,
+        ((60.0, 7.958 * PS, 0.10), (2000.0, 79.577 * NS, 0.10), (1e5, 159.155 * US, 0.20), (4e7, 15.915 * MS, 0.0)),
+        0.500,
+    ),
+    # "Small Intestine" (no verificado: a 1 GHz da sigma = 2.2 S/m, y las bases de datos que recordaba dan ~3)
+    "intestine": ColeCole(
+        4.0,
+        ((50.0, 7.958 * PS, 0.10), (1e4, 159.155 * NS, 0.10), (5e5, 159.155 * US, 0.20), (4e7, 15.915 * MS, 0.0)),
+        0.500,
+    ),
+    "cartilage": ColeCole(  # (no verificado)
+        4.0,
+        ((38.0, 13.263 * PS, 0.15), (2500.0, 144.686 * NS, 0.15), (1e5, 318.310 * US, 0.10), (1e7, 2.274 * MS, 0.0)),
+        0.150,
+    ),
+    # Humor vítreo: NO es la fila de Gabriel (que no recordaba). Debye simple de agua salina a 37 °C, con
+    # la conductividad del NaCl fisiológico (~1.5 S/m); ±10 % en ε' y ±15 % en σ.
+    "vitreous": ColeCole(4.0, ((65.0, 7.2 * PS, 0.0),), 1.5),
+})
+
+
 # Tejidos que se modelan como mezcla lineal (por volumen) de permitividades.
 # Es una aproximación simple; las reglas de mezcla rigurosas (Maxwell-Garnett,
 # Bruggeman) dan valores algo distintos.
@@ -96,6 +160,29 @@ MIXTURES: dict[str, tuple[tuple[str, float], ...]] = {
     "edema": (("marrow", 0.6), ("blood", 0.4)),
     "periosteum": (("fascia", 1.0),),
 }
+
+# Tejidos sin fila propia en Gabriel 1996 o cuya fila no se recordó: mezcla (por volumen) de tejidos que sí
+# la tienen. Son sustitutos, no medidas.
+#  - tendon: la fila "Tendon" de Gabriel es la que ya usa la fascia (ε' = 45.6, σ = 0.76 S/m a 1 GHz).
+#  - disc: ~80 % agua en el núcleo y colágeno en el anillo: como el cartílago.
+#  - lens: el cristalino (~65 % agua, proteínas) como el tendón (~60-70 % agua con colágeno).
+#  - tooth: esmalte y dentina como la cortical (matriz mineral con poca agua).
+#  - nerve: tejido mielínico, como la sustancia blanca.
+#  - red_marrow: ~40 % agua y ~40 % grasa; la tabla "infiltrada" de Gabriel no se recordó. 65 % de
+#    médula amarilla y 35 % de músculo dan ~36 % de agua.
+#  - bladder: vejiga vacía de pared fina y poca agua; mezcla empírica 25 % músculo y 75 % grasa, elegida
+#    para que a 1 GHz dé ε' ≈ 18, σ ≈ 0.3 S/m (valor recordado de IT'IS, no verificado).
+#  - fat_visceral: la misma grasa.
+MIXTURES.update({
+    "tendon": (("fascia", 1.0),),
+    "disc": (("cartilage", 1.0),),
+    "lens": (("fascia", 1.0),),
+    "tooth": (("cortical_bone", 1.0),),
+    "nerve": (("brain_white", 1.0),),
+    "red_marrow": (("marrow", 0.65), ("muscle", 0.35)),
+    "bladder": (("muscle", 0.25), ("fat", 0.75)),
+    "fat_visceral": (("fat", 1.0),),
+})
 
 GABRIEL_MAX_FREQ = 100e9
 

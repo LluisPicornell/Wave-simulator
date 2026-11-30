@@ -42,6 +42,28 @@ TISSUES: dict[str, TissueInfo] = {
         TissueInfo("fascia", "fascia / septo conectivo", "#b0bec5"),
         # Capa fibrosa que envuelve la cortical (0.1-0.3 mm en el adulto).
         TissueInfo("periosteum", "periostio", "#a1887f"),
+        # Tejidos del cuerpo entero (atlas anatómico). Todas las tablas de propiedades los cubren; las
+        # fuentes y la fiabilidad de cada valor están en cada módulo y en docs/validacion/tejidos_cuerpo.md.
+        TissueInfo("lung", "pulmón inflado", "#f4b6c2"),
+        TissueInfo("brain_grey", "sustancia gris", "#b8a39b"),
+        TissueInfo("brain_white", "sustancia blanca", "#e6ddd3"),
+        TissueInfo("csf", "líquido cefalorraquídeo", "#bde0fe"),
+        TissueInfo("liver", "hígado", "#8c3b2e"),
+        TissueInfo("kidney", "riñón", "#a14a5a"),
+        TissueInfo("spleen", "bazo", "#6d2c4a"),
+        TissueInfo("heart", "miocardio", "#b03a48"),
+        TissueInfo("stomach", "estómago", "#d9886b"),
+        TissueInfo("intestine", "intestino", "#d8a47f"),
+        TissueInfo("bladder", "vejiga", "#e3c16f"),
+        TissueInfo("cartilage", "cartílago", "#9fd3c7"),
+        TissueInfo("tendon", "tendón / ligamento", "#d7ccc8"),
+        TissueInfo("disc", "disco intervertebral", "#80cbc4"),
+        TissueInfo("vitreous", "humor vítreo", "#d0f0fd"),
+        TissueInfo("lens", "cristalino", "#e8f5c8"),
+        TissueInfo("tooth", "diente (esmalte y dentina)", "#fffde7"),
+        TissueInfo("nerve", "nervio", "#ffe082"),
+        TissueInfo("red_marrow", "médula ósea roja", "#c2185b"),
+        TissueInfo("fat_visceral", "grasa visceral", "#ffe9a0"),
     ]
 }
 

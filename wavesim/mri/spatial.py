@@ -798,7 +798,9 @@ class BlochPhysics:
 
 
 #: Tejidos cuya frecuencia ajusta el equipo (agua libre o de tejido blando, sin grasa ni hueso).
-_WATER_TISSUES = ("muscle", "skin", "blood", "edema", "hematoma", "water", "fascia", "periosteum")
+_WATER_TISSUES = ("muscle", "skin", "blood", "edema", "hematoma", "water", "fascia", "periosteum",
+                  "brain_grey", "brain_white", "csf", "liver", "kidney", "spleen", "heart", "stomach", "intestine",
+                  "bladder", "vitreous", "nerve")
 
 
 def field_map_hz(phantom: Phantom, b0: float, physics: BlochPhysics) -> np.ndarray:

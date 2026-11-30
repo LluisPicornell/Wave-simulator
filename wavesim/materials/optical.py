@@ -124,6 +124,40 @@ OPTICAL: dict[str, OpticalComposition] = {
     "periosteum": OpticalComposition(blood=0.03, so2=0.7, water=0.65, fat=0.02, scat_a=46.0, scat_b=1.421),
 }
 
+# Tejidos del cuerpo entero. TODOS son de ORDEN DE MAGNITUD (factor ~2 en mu_s' y en mu_a): composiciones
+# (sangre, agua, grasa) y parámetros de scattering representativos del tipo de revisión de Jacques (2013) y de
+# medidas ex vivo en el rojo-NIR, recordados por el autor sin poder consultarlos en la sesión (sin red salvo
+# PyPI), por tanto NO verificados. g es el factor de anisotropía; el índice de refracción n no forma parte
+# del modelo de este módulo (n ≈ 1.36-1.40 para los tejidos blandos se fija en el Monte Carlo).
+OPTICAL.update({
+    # inflado: mu_s' alto por las interfaces aire-tejido, poca masa de tejido por volumen
+    "lung": OpticalComposition(blood=0.05, so2=0.9, water=0.3, scat_a=40.0, scat_b=0.5, anisotropy=0.9),
+    "brain_grey": OpticalComposition(blood=0.03, so2=0.7, water=0.8, fat=0.05, scat_a=25.0, scat_b=1.0,
+                                     anisotropy=0.9),
+    "brain_white": OpticalComposition(blood=0.02, so2=0.7, water=0.7, fat=0.15, scat_a=60.0, scat_b=1.0,
+                                      anisotropy=0.85),
+    "csf": OpticalComposition(water=1.0, baseline=False),
+    "liver": OpticalComposition(blood=0.10, so2=0.7, water=0.7, fat=0.05, scat_a=17.0, scat_b=1.0, anisotropy=0.9),
+    "kidney": OpticalComposition(blood=0.15, so2=0.7, water=0.78, scat_a=18.0, scat_b=1.0, anisotropy=0.9),
+    "spleen": OpticalComposition(blood=0.20, so2=0.7, water=0.75, scat_a=20.0, scat_b=1.0, anisotropy=0.9),
+    "heart": OpticalComposition(blood=0.10, so2=0.7, water=0.75, fat=0.03, scat_a=15.0, scat_b=1.0, anisotropy=0.9),
+    "stomach": OpticalComposition(blood=0.05, so2=0.7, water=0.75, scat_a=15.0, scat_b=1.0, anisotropy=0.9),
+    "intestine": OpticalComposition(blood=0.05, so2=0.7, water=0.75, scat_a=15.0, scat_b=1.0, anisotropy=0.9),
+    "bladder": OpticalComposition(blood=0.04, so2=0.7, water=0.8, scat_a=16.0, scat_b=1.0, anisotropy=0.9),
+    "cartilage": OpticalComposition(blood=0.0, so2=0.7, water=0.7, scat_a=20.0, scat_b=1.0, anisotropy=0.9),
+    # colágeno denso: como la fascia
+    "tendon": OpticalComposition(blood=0.01, so2=0.7, water=0.65, fat=0.02, scat_a=46.0, scat_b=1.421),
+    "disc": OpticalComposition(blood=0.0, so2=0.7, water=0.75, scat_a=20.0, scat_b=1.0, anisotropy=0.9),
+    "vitreous": OpticalComposition(water=1.0, baseline=False),
+    # el cristalino sano es casi transparente: mu_s' << 1/cm y sin la absorción de fondo de las proteínas
+    "lens": OpticalComposition(water=0.65, scat_a=0.5, scat_b=1.0, baseline=False, anisotropy=0.95),
+    # dentina: scattering muy fuerte, poca agua; el esmalte es más translúcido (se promedian)
+    "tooth": OpticalComposition(water=0.1, scat_a=60.0, scat_b=1.0, anisotropy=0.8),
+    "nerve": OpticalComposition(blood=0.01, so2=0.7, water=0.65, fat=0.2, scat_a=55.0, scat_b=1.0, anisotropy=0.85),
+    "red_marrow": OpticalComposition(blood=0.15, so2=0.7, water=0.4, fat=0.4, scat_a=22.0, scat_b=0.8),
+    "fat_visceral": OpticalComposition(blood=0.01, so2=0.8, water=0.15, fat=0.8, scat_a=18.4, scat_b=0.672),
+})
+
 
 def mu_a(key: str, lam_nm):
     """Coeficiente de absorción en 1/m."""

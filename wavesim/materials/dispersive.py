@@ -292,13 +292,28 @@ def porous_permittivity(tissue: str, phi, f: np.ndarray, fill: str = porous.CORT
     return out
 
 
+#: Tejidos con los que se optimizan los polos comunes cuando se ajusta el registro entero: los 13 originales
+#: (extremidad). Los tejidos del cuerpo entero se ajustan después con esos mismos polos (sólo cambian las
+#: amplitudes, por NNLS), de modo que el ajuste de los 13 originales es idéntico al de antes de ampliar el
+#: registro. Sólo si algún tejido nuevo no cumple la tolerancia con esos polos se añade un polo más.
+LEGACY_TISSUES: tuple[str, ...] = (
+    "water", "air", "skin", "fat", "muscle", "blood", "cortical_bone", "trabecular_bone", "marrow", "hematoma",
+    "edema", "fascia", "periosteum",
+)
+
+
 @lru_cache(maxsize=32)
 def _tissue_model(band: tuple[float, float], tissues: tuple[str, ...], n_poles: int,
-                  porous_levels: tuple[tuple[str, str, float], ...]) -> TissueDebyeModel:
+                  porous_levels: tuple[tuple[str, str, float], ...],
+                  pole_tissues: tuple[str, ...] | None = None) -> TissueDebyeModel:
     f = fit_frequencies(band)
     targets = {k: dielectric.complex_permittivity(k, f) for k in tissues}
     extra = [porous_permittivity(t, phi, f, fill)[0] for t, fill, phi in porous_levels]
-    tau = optimize_poles(list(targets.values()) + extra, f, n_poles)
+    if pole_tissues is None:
+        pole_targets = list(targets.values())
+    else:
+        pole_targets = [dielectric.complex_permittivity(k, f) for k in pole_tissues]
+    tau = optimize_poles(pole_targets + extra, f, n_poles)
     fits = {k: fit_amplitudes(t, f, tau) for k, t in targets.items()}
     f_check = np.geomspace(band[0], band[1], 400)
     errors = {k: fit_errors(m, dielectric.complex_permittivity(k, f_check), f_check) for k, m in fits.items()}
@@ -313,6 +328,9 @@ def tissue_debye_model(band: tuple[float, float], n_poles: int | None = None, ti
     Por defecto ajusta **todos** los tejidos del registro con los mismos polos
     (el modelo no depende del fantoma y se calcula una vez por banda) y tiene
     en cuenta las mezclas porosas de ``POROUS_FIT_LEVELS`` al elegir los polos.
+    Los polos se optimizan con los ``LEGACY_TISSUES`` (así su ajuste no cambia
+    al ampliar el registro) y el error de los demás tejidos entra en la
+    tolerancia con la que se elige el número de polos.
     Con ``n_poles=None`` usa el menor número de polos (de 2 a ``max_poles``)
     cuyo error relativo máximo en ``eps'`` y ``sigma`` no supera ``tolerance``.
     """
@@ -322,12 +340,14 @@ def tissue_debye_model(band: tuple[float, float], n_poles: int | None = None, ti
     if f_max > dielectric.GABRIEL_MAX_FREQ:
         raise ValueError("el modelo de Debye se ajusta al Cole-Cole de Gabriel, válido hasta 100 GHz")
     keys = tuple(tissues) if tissues is not None else tuple(tissue_keys())
+    # con el registro entero, los polos salen de los tejidos originales (ver LEGACY_TISSUES)
+    pole_keys = tuple(k for k in LEGACY_TISSUES if k in keys) if tissues is None else None
     levels = POROUS_FIT_LEVELS if include_porous else ()
     if n_poles is not None:
-        return _tissue_model((f_min, f_max), keys, int(n_poles), levels)
+        return _tissue_model((f_min, f_max), keys, int(n_poles), levels, pole_keys)
     model = None
     for k in range(2, max_poles + 1):
-        model = _tissue_model((f_min, f_max), keys, k, levels)
+        model = _tissue_model((f_min, f_max), keys, k, levels, pole_keys)
         if model.max_error <= tolerance:
             break
     return model
