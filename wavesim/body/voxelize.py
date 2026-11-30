@@ -251,10 +251,40 @@ def cluster_decimate(vertices: np.ndarray, faces: np.ndarray, cell: float) -> tu
     return nv[used].astype(np.float32), remap[f].astype(np.int32)
 
 
+def connected_components(n_vertices: int, faces: np.ndarray) -> np.ndarray:
+    """Componente conexa (etiqueta = menor índice de vértice) de cada vértice, propagando mínimos por las caras."""
+    faces = np.asarray(faces)
+    lab = np.arange(n_vertices)
+    while True:
+        m = np.minimum(np.minimum(lab[faces[:, 0]], lab[faces[:, 1]]), lab[faces[:, 2]])
+        new = lab.copy()
+        for k in range(3):
+            np.minimum.at(new, faces[:, k], m)
+        new = new[new]
+        if np.array_equal(new, lab):
+            return lab
+        lab = new
+
+
+def largest_component(vertices: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """La componente conexa de mayor volumen (con signo) de la malla, con sus vértices renumerados."""
+    lab = connected_components(len(vertices), faces)
+    flab = lab[np.asarray(faces)[:, 0]]
+    best, best_vol = None, -np.inf
+    for c in np.unique(flab):
+        vol = mesh_volume(vertices, faces[flab == c])
+        if vol > best_vol:
+            best, best_vol = c, vol
+    f = np.asarray(faces)[flab == best]
+    used, inv = np.unique(f, return_inverse=True)
+    return np.asarray(vertices)[used], inv.reshape(f.shape).astype(np.int32)
+
+
 def mesh_volume(vertices: np.ndarray, faces: np.ndarray) -> float:
     """Volumen con signo de una malla cerrada (teorema de la divergencia)."""
     t = np.asarray(vertices, np.float64)[np.asarray(faces)]
     return float(np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])).sum() / 6.0)
 
 
-__all__ = ["resolve_backend", "ray_counts", "inside_mask", "distance_inside", "cluster_decimate", "mesh_volume"]
+__all__ = ["resolve_backend", "ray_counts", "inside_mask", "distance_inside", "cluster_decimate", "mesh_volume",
+           "connected_components", "largest_component"]

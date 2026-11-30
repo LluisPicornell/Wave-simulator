@@ -25,8 +25,8 @@ Construcción de ``sample`` (marco local: x, y, z = columnas de ``axes``; con
    (transformada de distancia exacta dentro de su máscara), con ``t`` de
    ``mapping.BONE_CORTEX`` (diáfisis/epífisis por la coordenada axial en los
    huesos largos; diáfisis con médula amarilla, extremos con trabecular).
-3. Superficie del cuerpo: la cáscara de la piel de BodyParts3D (dos
-   superficies) delimita el interior (cruces módulo 4). Desde esa superficie se
+3. Superficie del cuerpo: la superficie exterior de la cáscara de la piel de
+   BodyParts3D (su mayor componente conexa) delimita el interior. Desde esa superficie se
    generan la piel (``SKIN_THICKNESS``) y la grasa subcutánea (grosor por región,
    ``FAT_BY_REGION``, escalado por el tipo de cuerpo) sobre el músculo y el
    relleno; BodyParts3D no trae la grasa como malla.
@@ -54,7 +54,7 @@ from ..phantoms.phantom import TISSUE_INDEX
 from . import mapping
 from .mapping import DIAPHYSIS, BoneSpec, Shell, resolve
 from .model import Bone, BodyMesh
-from .voxelize import cluster_decimate, distance_inside, inside_mask, resolve_backend
+from .voxelize import cluster_decimate, distance_inside, inside_mask, largest_component, resolve_backend
 
 _T = TISSUE_INDEX
 _UNSET = -1
@@ -736,8 +736,8 @@ _LIMB_GENDER = {"brazo": "o", "antebrazo": "o", "mano": "a", "muslo": "o", "pier
 _NEUROCRANIUM = r"frontal bone|parietal bone|occipital bone|temporal bone|sphenoid|ethmoid"
 
 #: Versión de la caché de campos derivados (pulmón, LCR, profundidad) y de las mallas de presentación.
-FIELDS_VERSION = 1
-DISPLAY_VERSION = 2
+FIELDS_VERSION = 2
+DISPLAY_VERSION = 3
 
 
 def _slug(s: str) -> str:
@@ -837,7 +837,11 @@ class BodyParts3DAtlas(MeshAtlas):
                               rp.name_en, rp.fma, rp.file_id, rp.volume_cm3))
         if skin is None:
             raise RuntimeError("BodyParts3D sin la malla 'Skin'")
-        atlas = cls(parts, surface=(skin.vertices, skin.faces, 4, (1, 2, 3)), body=body, name="bodyparts3d")
+        # La piel de BodyParts3D es una cáscara de dos superficies cerradas (exterior e interior, ~3.4 L entre
+        # ambas). La superficie del cuerpo es la exterior: la paridad con ella sola es robusta, mientras que el
+        # cruce módulo 4 con las dos falla en los rayos rasantes que entran y salen por la exterior.
+        sv, sf = largest_component(skin.vertices, skin.faces)
+        atlas = cls(parts, surface=(sv, sf, 2, (1,)), body=body, name="bodyparts3d")
         atlas.segments = atlas._build_segments()
         atlas._fat = atlas._fat_by_region
         atlas._load_fields(backend)
