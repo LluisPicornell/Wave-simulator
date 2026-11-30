@@ -27,7 +27,7 @@ gprMax, MCML, MCX, ASTRA, SpekPy, XCIST y pyEIT (resumen en §10.0); la RM
 | Ondas S, conversión de modo y ondas guiadas (U3-U5) | **Verificadas** frente a analítico, con excepciones | R(θ) ≤ 0.7 % hasta 22°, crítico P ±0.15°; Lamb S0/A0 ≤ 2 %. Fuera de tolerancia: \|R\| 4-5 % en bordes de zona y 9-17 % cerca de los críticos. [elastico](validacion/elastico.md) |
 | Cortical anisótropa (US) | **Cerrada, opcional** (`anisotropic_bone`, desactivada); c13 no verificado | qP/qSV vs Christoffel ≤ 0.1 %. [anisotropia](validacion/anisotropia.md) |
 | Inestabilidad de la CPML con ondas guiadas (US) | **Corregida** con M-PML automática | Sin crecimiento en 40 000 pasos; reflexión −28 dB (amplitud) en hueso, −53 dB en agua. [estabilidad](validacion/estabilidad.md) |
-| Sólo 2D (US) | **Parcialmente cerrada**: solver 3D de dominio pequeño | Velocidades ≤ 0.4 %; 2D extruido = 3D a ~1e-6; ~27 Mceldas·paso/s por hilo; sin M-PML, sin speckle ni porosidad. [elastico3d](validacion/elastico3d.md) |
+| Sólo 2D (US) | **Parcialmente cerrada**: solver 3D de dominio pequeño, con M-PML, sondas lineal y matricial, DAS 3D y FMC (§8.1) | Velocidades ≤ 0.4 %; 2D extruido = 3D a ~1e-6; ~27 Mceldas·paso/s por hilo; sin M-PML, sin speckle ni porosidad. [elastico3d](validacion/elastico3d.md) |
 | Sonda realista, STA, formadores de haz (US) | **Cerrada** en la cadena; sin sondas reales ni no linealidad | Lateral ≤ 12 % de la teoría; **axial +9 a +17 % (no cumple 10 %)**; SNR de speckle 1.85 vs 1.91. [imagen_ultrasonido](validacion/imagen_ultrasonido.md) |
 | Maxwell de banda estrecha (EM) | **Cerrada**: Debye multipolo (ADE), banda ancha, Numba | Debye ≤ 0.7 %; β ≤ 0.23 %, α ≤ 1.6 %; losa ≤ 0.31 dB; Mie 1.7-3.3 %. Sigue 2D TM, sin antenas. [maxwell](validacion/maxwell.md) |
 | Monte Carlo óptico (óptica) | **Cerrada** (índice único por tejido) | van de Hulst ≤ 1.6 σ; Fresnel 1e-7; balístico ≤ 1.2 σ; la difusión da ×1.27 menos fluencia cerca de la piel. [optica](validacion/optica.md) |
@@ -35,7 +35,8 @@ gprMax, MCML, MCX, ASTRA, SpekPy, XCIST y pyEIT (resumen en §10.0); la RM
 | RM: Bloch espacial y artefactos | **Cerrada** en 2D cartesiano | Señal vs analítico 1e-11 o mejor; desplazamiento químico exacto; cilindro de susceptibilidad ≤ 0.7 % (B0 alineado). Sin comparar con KomaMRI/JEMRIS. [rm](validacion/rm.md) |
 | EIT: CEM, Gauss-Newton, solver rápido | **Cerrada** en 2D; sin FEM, 3D ni GREIT | CEM vs Fourier ≤ 1.5 %; GN-TV 0.08 mm en el disco; multigrid 922 → 13-16 iteraciones. [eit](validacion/eit.md), [rendimiento_em](validacion/rendimiento_em.md) |
 | GPU y escala | **Abierta** | Sólo CPU (Numba). |
-| 3D de cuerpo entero, fantomas segmentados | **Abierta** | Anatomía paramétrica 2D (+ tibia tubular 3D). |
+| 3D de cuerpo entero, fantomas segmentados | **Parcialmente cerrada** (§8.1): atlas BodyParts3D 4.0 (un varón) y app de navegador; sin comparar con XCAT ni Virtual Population | Volumen del cuerpo 69.71 L frente a 69.72 L de la malla exterior; esfera de 10 mm a 4.1845 cm³ frente a 4.1888. [atlas](validacion/atlas.md) |
+| Las demás modalidades en 3D (EM, óptica, rayos X/TAC cónico, RM, EIT) | **Parcialmente cerrada**: hay solver 3D de cada una, validado frente a analítico y al 2D extruido; **ninguno frente a un simulador externo** | §8.1 y `validacion/*3d.md`. |
 | No linealidad acústica, terapia | **Abierta** | Acústica lineal. |
 | Física completa de partículas (GATE, MC-GPU) | **Abierta** | Scatter MC sin electrones ni fluorescencia. |
 | Comparación cruzada directa | **Hecha en 5 modalidades** (k-Wave, Devito, gprMax, MCML, MCX, ASTRA, SpekPy, XCIST, pyEIT); abierta en RM, CEM de EIT, FBP de abanico y Field II/SimSonic | §10.0 y `validacion/cruzada_*.md`. |
@@ -430,6 +431,31 @@ Fracturas con verdad de terreno píxel a píxel, que no traen ni XCAT ni VP
 
 **Cuándo recomendar otro:** cualquier estudio que necesite anatomía 3D real
 o variabilidad entre sujetos (VP, XCAT).
+
+### 8.1 Lo 3D frente a los simuladores de referencia
+
+Todo lo de esta sección sale de los documentos `validacion/*3d.md` y `atlas.md`;
+**ningún solver 3D de wavesim se ha ejecutado junto a un simulador externo**
+(k-Wave 3D, MCX, openEMS, Meep, ASTRA, EIDORS, MRiLab...). Las comparaciones
+son frente a soluciones analíticas y frente al propio 2D en un caso extruido.
+Lo que no se midió se marca **[no medido]**.
+
+| Modalidad | Referencia | Qué dicen los documentos de wavesim | Frente a la referencia |
+|---|---|---|---|
+| Ultrasonido elástico 3D, imagen | k-Wave 3D (acústico/elástico en GPU o CPU), SimSonic | 3D extruido = 2D: \|Δrf\|/rf 4.2e-7; PSF lateral −7 a −9 % de la teoría (el 2D, −6 a −10 %); axial +12 % (**no cumple 10 %**); matricial 16 × 16 y FMC 3D validadas en casos pequeños; 60 s de FDTD por emisión con 5.5 Mceldas, ~100 Mceldas·paso/s en agua y ~32 en tibia anisótropa con M-PML. Una STA completa de la matricial (256 emisiones) tardaría ~1.7 h y no se corrió. [imagen_ultrasonido3d](validacion/imagen_ultrasonido3d.md), [elastico3d](validacion/elastico3d.md) | **[no medido]**: velocidad y precisión frente a k-Wave 3D o SimSonic; k-Wave usa GPU, wavesim sólo CPU. |
+| Maxwell 3D | openEMS, Meep (FDTD 3D) | β +0.4 % y α +1.2 % a 20 ppw (dispersión de Yee); dipolo de Hertz 1 % desde 8 celdas; esfera frente a Mie 3-5 % de error de campo a 20-30 ppw (la de músculo supera el 3-5 % a 20 ppw); ~100 Mceldas·paso/s con un hilo (varía ±40 %). [maxwell3d](validacion/maxwell3d.md) | **[no medido]** frente a openEMS o Meep. Sólo incidencia normal, sin antenas, sin mallas no uniformes: ellos sí las tienen (§3). |
+| Óptica 3D | MCML, MCX (Monte Carlo 3D voxelizado, GPU) | Losas periódicas frente a MCML a < 4e-4 de la potencia incidente (la transmitancia de 1 cm queda 0.9 % por debajo, −5.7 σ, causa no aislada); haz fino y difusión frente a la fuente puntual analítica en medio infinito; 7 700-18 800 fotones/s con Numba y un hilo. [optica3d](validacion/optica3d.md) | MCML se usó sólo en losas (comparación hecha con sus números). **[no medido]** frente a MCX 3D con la misma geometría ni su rendimiento (MCX va en GPU). Sin fluorescencia ni resolución temporal. |
+| Rayos X, TAC cónico | ASTRA, TIGRE, XCIST | Proyector trilineal frente al 2D a 0.1 %, Siddon exacto en la caja homogénea; FDK: error ~7 % en el plano central, independiente del cono (0-23.6°); FDK extruido frente a FBP 2D 1.4 % rms; scatter 3D validado entre 10 y 200 keV. [rayos_x3d](validacion/rayos_x3d.md) | **[no medido]** frente a ASTRA/TIGRE en 3D (la comparación con ASTRA del §10.0 es 2D). Sin truncamiento, Parker ni corrección de scatter en el TAC. |
+| RM 3D | MRiLab, KomaMRI, JEMRIS | Campo de susceptibilidad frente a las soluciones analíticas de esfera y cilindro; desplazamiento químico −1.89 px frente a −1.92 px del Bloch 2D de wavesim (correlación 0.9978); 0.5 µs/vóxel con la física completa. [rm3d](validacion/rm3d.md) | **[no medido]** frente a ninguno. Sin Bloch espacial 3D (MRiLab sí lo tiene en GPU); sólo cartesiano. |
+| EIT 3D | EIDORS (FEM 3D), pyEIT | Caja homogénea frente al potencial analítico (método de imágenes): error máx. 0.56 % a 4 mm y 0.15 % a 2 mm; 3D extruido frente a la EIT 2D; el 2D sobrestima 3.3-4.5 veces un hematoma finito; el hematoma realista de una fractura se localiza con 12.9 mm de error. [eit3d](validacion/eit3d.md) | **[no medido]** frente a EIDORS 3D. Diferencias finitas en malla cúbica (sin FEM), un paso linealizado, sin Gauss-Newton 3D. |
+| Fantoma y cuerpo entero | XCAT, Virtual Population, MIDA (§8) | `limb_3d` (tibia y peroné, todas las fracturas, tipos de cuerpo) con máscaras de verdad de terreno, 0.6 M celdas en 0.23-0.31 s; atlas BodyParts3D 4.0 (un varón de 1.73 m): volumen 69.71 L frente a 69.72 L, bloque de 6 cm con fractura en 1.0-6.3 s. [fantoma3d](validacion/fantoma3d.md), [atlas](validacion/atlas.md) | **[no medido]** frente a XCAT o Virtual Population. Un solo sujeto, mallas de 2013 con reducción de polígonos, sin nervios periféricos. |
+
+Lo que sigue siendo cierto frente a ellos: escala y velocidad (GPU, mallas no
+uniformes, FEM), validación externa y sujetos múltiples. Lo que aporta
+wavesim en 3D es lo de §9: una misma anatomía 3D con máscaras de verdad de
+terreno vista por las siete físicas, con la app de navegador sobre el cuerpo
+entero (`docs/app.md`) y un ejemplo que las recorre todas en ~70 s
+(`examples/16_multimodal_3d.py`, medido).
 
 ## 9. Multimodalidad y datasets: qué aporta wavesim que no tienen los demás
 
