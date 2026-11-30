@@ -467,3 +467,10 @@ dos backends, por eso la ganancia es de 1.2-1.8×. Los 56 tests de
   confirmadas por búsqueda).
 - CODATA 2018 (tabla de NIST): γ/2π del protón = 42.577 478 518 MHz/T
   (confirmada por búsqueda).
+
+## 3D
+
+La versión 3D (campo de susceptibilidad por FFT 3D, desplazamiento químico y distorsión, adquisición 3D cartesiana y
+cortes de grosor y orientación arbitrarios sobre `Phantom3D`, con el perfil de corte calculado con este motor de
+Bloch) está en `wavesim/mri/mri3d.py` y se valida en `docs/validacion/rm3d.md`. Un volumen extruido cortado
+perpendicularmente a la extrusión reproduce `mri_scan` a 1e-15.

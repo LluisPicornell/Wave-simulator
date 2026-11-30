@@ -144,3 +144,9 @@ medidas se hicieron con otros agentes usando la CPU: son cotas inferiores aproxi
 ## Tiempos
 
 Benchmark completo: 611 s (Numba, 1 hilo); `--quick`: 99 s. Tests: ver informe.
+
+## 3D
+
+Monte Carlo de fotones en vóxeles (estilo MCX) y difusión 3D de 7 puntos sobre `Phantom3D`: `wavesim/em/optics3d.py`,
+validados en `docs/validacion/optica3d.md` (losas periódicas y haz fino frente a MCML, extruido frente al Monte Carlo 2D
+de este documento, difusión frente a la fuente puntual analítica y aplicación al antebrazo a 800 nm).
