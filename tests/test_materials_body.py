@@ -303,3 +303,28 @@ def test_maxwell_2d_sin_nan(tissue):
     assert 0.0 < amp.max() < 10.0  # la fuente es de amplitud unidad (como en el resto de tests)
     # el campo se atenúa dentro del tejido: hay pérdidas (σ > 0)
     assert amp[g.nz - 12, g.nx // 2] < amp[g.nz // 2 - 6, g.nx // 2] * 1.5
+
+
+# --- verificación frente a fuentes publicadas (docs/validacion/tejidos_cuerpo.md) ------------------------------
+@pytest.mark.parametrize(
+    "tissue, t1_15, t1_3, t2_3",
+    [("brain_white", 884, 1084, 69), ("brain_grey", 1100, 1820, 99), ("heart", 1030, 1471, 47),
+     ("cartilage", 1024, 1168, 27), ("liver", 586, 809, 34), ("spleen", 1057, 1328, 61), ("nerve", 800, 1000, 78)],
+)
+def test_mri_stanisz_bazelaire(tissue, t1_15, t1_3, t2_3):
+    # Stanisz 2005 (cerebro, corazón, cartílago, nervio) y de Bazelaire 2004 (hígado, bazo); tolerancia 3 %.
+    assert mri.MRI[tissue].at_field(1.5)[1] == pytest.approx(t1_15, rel=0.03)
+    assert mri.MRI[tissue].at_field(3.0)[1] == pytest.approx(t1_3, rel=0.03)
+    assert mri.MRI[tissue].at_field(3.0)[2] == pytest.approx(t2_3, rel=0.03)
+
+
+@pytest.mark.parametrize(
+    "tissue, h, c, o",
+    [("liver", 10.2, 13.2, 72.3), ("spleen", 10.3, 11.2, 74.3), ("heart", 10.4, 13.5, 72.2),
+     ("kidney", 10.3, 12.6, 72.9), ("stomach", 10.5, 11.4, 75.0), ("bladder", 10.5, 9.6, 76.1),
+     ("tooth", 2.3, 9.5, 42.6), ("cartilage", 9.6, 9.9, 74.4), ("lens", 9.6, 19.5, 64.6)],
+)
+def test_composicion_icrp110(tissue, h, c, o):
+    comp = xray.COMPOSITION[tissue]
+    assert (comp["H"], comp["C"], comp["O"]) == (h, c, o)
+    assert sum(comp.values()) == pytest.approx(100.0, abs=0.6)
