@@ -546,7 +546,7 @@ def part_aplicacion(f0=APP_F0, ppw=10.0):
            "bajo la fractura − sana (dB)"), rows)
     print("ROI: fractura + hematoma del corte y = 0 en profundidad aparente, dilatada 4 px. Sombra: media en dB "
           "(imagen normalizada a su máximo) en |x| ≤ 5 mm desde 4.5 mm bajo la superficie del hueso, menos la media "
-          "en la banda de ±0.5 mm de la superficie. «Bajo la fractura»: media en dB en |x| ≤ 1 mm desde 5 mm bajo "
+          "en la banda de ±0.5 mm de la superficie. «Bajo la fractura»: media en dB en |x| ≤ 1 mm desde 4.5 mm bajo "
           "la superficie, imagen fracturada menos sana (las dos con la normalización de la sana).\n")
     table(("caso", "sonda", "elementos", "pasos", "memoria del solver (MiB)", "pico del proceso (MiB)", "M-PML",
            "FDTD (s)", "total (s)"), cost)
