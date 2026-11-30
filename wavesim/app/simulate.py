@@ -599,7 +599,7 @@ def _plan_eit(body, pose: Pose, p: dict, key: str) -> Plan:
     F = 0.2
     n = int(round(F / dx)) ** 2
     ne = int(p["electrodos"])
-    sec = _sample_cost(n) + 2 * ne * n * COST["quasistatic"] * 40
+    sec = _sample_cost(n) + 2 * ne * n * COST["quasistatic"] * 12
     ov = [{"type": "plane", "corners": _plane_corners(center, axes, -F / 2, F / 2, -F / 2, F / 2),
            "color": "#14b8a6", "opacity": 0.12, "label": "Corte de EIT"}]
     return Plan(key, p, center, axes, (F, dx, F), dx, n, n * 16.0 * ne * 3, sec, [], [], ov, {})
