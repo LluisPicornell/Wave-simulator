@@ -165,14 +165,14 @@ def figure(atlas, ms, samples) -> None:
         ax = fig.add_subplot(gs[row, 2])
         ax.imshow(ph.labels[:, j, :], cmap=cmap, vmin=0, vmax=len(keys) - 1, interpolation="nearest",
                   extent=[g.x[0] * 1e3, g.x[-1] * 1e3, g.z[-1] * 1e3, g.z[0] * 1e3])
-        ax.set_title(f"sample(): {bone}, corte longitudinal (0.25 mm)")
+        ax.set_title(f"{bone}: longitudinal, 0.25 mm", fontsize=10)
         ax.set_xlabel("x local, a lo largo del hueso (mm)")
         ax.set_ylabel("profundidad z (mm)")
         ax = fig.add_subplot(gs[row, 3])
         i = g.index_of(-10e-3, 0, 0)[2]
         ax.imshow(ph.labels[:, :, i], cmap=cmap, vmin=0, vmax=len(keys) - 1, interpolation="nearest",
                   extent=[g.y[0] * 1e3, g.y[-1] * 1e3, g.z[-1] * 1e3, g.z[0] * 1e3])
-        ax.set_title(f"{bone}, corte transversal a x = -10 mm")
+        ax.set_title(f"{bone}: transversal, x = -10 mm", fontsize=10)
         ax.set_xlabel("y local (mm)")
     present = sorted({k for ph in samples.values() for k in ph.present_tissues()}, key=keys.index)
     handles = [plt.Rectangle((0, 0), 1, 1, color=TISSUES[k].color) for k in present]
