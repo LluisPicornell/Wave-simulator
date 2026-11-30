@@ -12,3 +12,14 @@ __all__ = [
     "UltrasoundScan", "default_array", "simulate_bmode", "simulate_scan", "Transmit", "TwoLayerSpeed",
     "bmode_channels", "ElementResponse", "apodization",
 ]
+
+# 3D (``ElasticSolver3D``): sondas lineal con lente y matricial, DAS 3D, ecografía y FMC 3D
+from .transducer3d import LinearArray3D, MatrixArray  # noqa: E402
+from .beamforming3d import BModeVolume, Transmit3D, das_3d  # noqa: E402
+from .scan3d import UltrasoundScan3D, default_probe_3d, simulate_bmode_3d, simulate_scan_3d  # noqa: E402
+from .fmc3d import FMCData3D, acquire_fmc_3d, sta_image_3d  # noqa: E402
+
+__all__ += [
+    "LinearArray3D", "MatrixArray", "BModeVolume", "Transmit3D", "das_3d", "UltrasoundScan3D", "default_probe_3d",
+    "simulate_bmode_3d", "simulate_scan_3d", "FMCData3D", "acquire_fmc_3d", "sta_image_3d",
+]
