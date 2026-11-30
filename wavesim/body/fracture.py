@@ -95,9 +95,6 @@ class FractureGeometry:
     def displaced(self) -> bool:
         return bool(np.any(self.shift_body != 0))
 
-    def to_bone(self, pts: np.ndarray) -> np.ndarray:
-        return (np.asarray(pts, np.float64) - self.origin) @ self.R
-
     def crack_distance(self, X, Y, Z, x_offset: float = 0.0, angle_deg: float | None = None):
         """Distancia con signo a la superficie de fractura (> 0: fragmento distal), como en ``limb_3d``."""
         th = np.radians(self.fr.angle_deg if angle_deg is None else angle_deg)
@@ -105,10 +102,6 @@ class FractureGeometry:
         along = (X - xc) * np.sin(th) + (Z - self.zc) * np.cos(th)
         across = (X - xc) * np.cos(th) - (Z - self.zc) * np.sin(th)
         return across - self.crack(along, Y - self.yc)
-
-    def distal_side(self, pts_body: np.ndarray) -> np.ndarray:
-        B = self.to_bone(pts_body)
-        return self.crack_distance(B[:, 0], B[:, 1], B[:, 2]) > 0
 
     def box_body(self) -> np.ndarray:
         """Vértices (cuerpo) de la caja del hueso que puede tocar la fractura."""
@@ -131,25 +124,26 @@ def _soft_idx() -> np.ndarray:
     return np.array(sorted(_T[k] for k in keys), np.int16)
 
 
-def apply_fractures(geoms, labels, part_map, masks, to_body, to_local, origin, dx, seed: int = 0) -> None:
-    """Graba cada fractura en ``labels`` y en las máscaras del lienzo (orden de ``limb3d_full._apply_fracture``)."""
+def apply_fractures(geoms, labels, part_map, masks, frame, origin, seed: int = 0) -> None:
+    """Graba cada fractura en ``labels`` y en las máscaras del lienzo (orden de ``limb3d_full._apply_fracture``).
+
+    ``frame``: ``atlas.ProbeFrame`` del lienzo, cuyo centro de la celda [0, 0, 0] está en ``origin`` (local).
+    """
     soft = _soft_idx()
     med = np.array(sorted({_T[resolve(k)] for k in (*MEDULLARY_TISSUES, "red_marrow")}), np.int16)
     med_edema = np.append(med, _T["edema"])
     shape = labels.shape
+    dx = frame.dx
     for g in geoms:
-        corners = to_local(g.box_body())
+        corners = frame.to_local(g.box_body())
         i0 = np.clip(np.floor((corners.min(0) - origin) / dx).astype(int), 0, None)
         i1 = np.minimum(np.ceil((corners.max(0) - origin) / dx).astype(int) + 1, np.array(shape[::-1]))
         if np.any(i1 <= i0):
             continue
         sl = (slice(i0[2], i1[2]), slice(i0[1], i1[1]), slice(i0[0], i1[0]))
         sub_shape = (i1[2] - i0[2], i1[1] - i0[1], i1[0] - i0[0])
-        sub_origin = origin + i0 * dx
-        kk, jj, ii = np.indices(sub_shape).reshape(3, -1)
-        loc = np.stack([ii, jj, kk], 1) * dx + sub_origin
-        B = g.to_bone(to_body(loc))
-        X, Y, Z = (B[:, a].reshape(sub_shape) for a in range(3))
+        X, Y, Z = (np.broadcast_to(c, sub_shape) for c in frame.affine(*frame.body_affine(g.R, g.origin),
+                                                                      origin + i0 * dx, sub_shape))
         out = labels[sl].copy()
         bone = part_map[sl] == g.part_index
         bm = {k: masks[k][sl].copy() for k in ("fracture", "hematoma", "edema")}

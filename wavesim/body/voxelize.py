@@ -57,7 +57,7 @@ def _crossings_numpy(tri: np.ndarray, na: int, nb: int, nr: int) -> np.ndarray:
     ``tri``: (m, 3, 3) vértices en unidades de celda, columnas (a, b, rayo), con
     el centro de la celda 0 en 0.
     """
-    counts = np.zeros(na * nb * (nr + 1), dtype=np.int32)
+    counts = np.zeros(na * nb * (nr + 1), dtype=np.uint8)  # módulo 256: basta para paridad y módulo 4
     pa, pb, pr = tri[:, :, 0], tri[:, :, 1], tri[:, :, 2]
     a0 = np.clip(np.ceil(pa.min(1) - _JITTER[0]), 0, na).astype(np.int64)
     a1 = np.clip(np.floor(pa.max(1) - _JITTER[0]) + 1, 0, na).astype(np.int64)
@@ -94,7 +94,7 @@ def _crossings_numpy(tri: np.ndarray, na: int, nb: int, nr: int) -> np.ndarray:
         r = Ar[hit] + u[hit] * e1r[hit] + v[hit] * e2r[hit]
         idx = np.clip(np.ceil(r), 0, nr).astype(np.int64)
         flat = (ia[hit] * nb + ib[hit]) * (nr + 1) + idx
-        counts += np.bincount(flat, minlength=counts.size).astype(np.int32)
+        counts += np.bincount(flat, minlength=counts.size).astype(np.uint8)
         start = stop
     return counts.reshape(na, nb, nr + 1)
 
@@ -106,7 +106,7 @@ def ray_counts(vertices: np.ndarray, faces: np.ndarray, shape: tuple[int, int, i
     ``vertices`` (n, 3) en las coordenadas (x, y, z) de una malla ``shape =
     (nz, ny, nx)`` con el centro de la celda ``[0, 0, 0]`` en ``origin`` y paso
     ``dx``; ``axis``: 2 = rayos en x, 1 = en y, 0 = en z. Devuelve
-    ``(cuenta acumulada int32 con forma shape, total de cruces por columna)``;
+    ``(cuenta acumulada uint8 (módulo 256) con forma shape, total de cruces por columna)``;
     el total tiene la forma de ``shape`` sin el eje del rayo.
     """
     v = (np.asarray(vertices, np.float64) - np.asarray(origin, np.float64)) / dx  # (x, y, z) en celdas
@@ -122,7 +122,7 @@ def ray_counts(vertices: np.ndarray, faces: np.ndarray, shape: tuple[int, int, i
     else:
         counts = _crossings_numpy(tri, na, nb, nr)
     total = counts.sum(axis=2, dtype=np.int32)
-    acc = np.cumsum(counts[:, :, :nr], axis=2, dtype=np.int32)
+    acc = np.cumsum(counts[:, :, :nr], axis=2, dtype=np.uint8)
     if axis == 1:
         acc = acc.transpose(0, 2, 1)
     elif axis == 0:
@@ -139,9 +139,10 @@ def inside_mask(vertices, faces, shape, origin, dx, backend: str = "auto", modul
     superficies anidadas (la piel de BodyParts3D: exterior e interior), el
     interior del cuerpo entero es ``modulo=4, inner=(1, 2, 3)``.
     """
-    inner = np.asarray(inner)
+    lut = np.zeros(256, bool)
+    lut[[k for k in range(256) if k % modulo in inner]] = True
     acc, total = ray_counts(vertices, faces, shape, origin, dx, 2, backend)
-    res = np.isin(acc % modulo, inner)
+    res = lut[acc]
     bad = (total % modulo) != 0
     if not bad.any():
         return res
@@ -153,7 +154,7 @@ def inside_mask(vertices, faces, shape, origin, dx, backend: str = "auto", modul
     for axis, expand in ((1, lambda b: b[:, None, :]), (0, lambda b: b[None, :, :])):
         acc_a, tot_a = ray_counts(vertices, faces, shape, origin, dx, axis, backend)
         ok_a = expand((tot_a % modulo) == 0)
-        votes += np.isin(acc_a % modulo, inner) & ok_a
+        votes += lut[acc_a] & ok_a
         valid += ok_a
     out = 2 * votes >= np.maximum(valid, 1)
     out &= valid > 0
@@ -203,24 +204,24 @@ def _edt_lines_numpy(f: np.ndarray) -> np.ndarray:
     return d
 
 
-def distance_inside(mask: np.ndarray, dx: float = 1.0, backend: str = "auto") -> np.ndarray:
+def distance_inside(mask: np.ndarray, dx: float = 1.0, backend: str = "auto", offset: float = 0.0) -> np.ndarray:
     """Distancia euclídea exacta (metros, float32) de cada celda ``True`` al centro de la celda ``False`` más cercana.
 
-    Las celdas ``False`` valen 0. Si no hay ninguna ``False``, el resultado es
-    enorme (~1e10·dx). La distancia a la superficie (a medio camino entre
-    centros) es aproximadamente ``d - dx/2``.
+    Menos ``offset·dx`` (para estimar la distancia a la superficie, que está
+    entre centros). Las celdas ``False`` valen ``-offset·dx``. Si no hay
+    ninguna ``False``, el resultado es enorme (~1e10·dx).
     """
+    mask = np.ascontiguousarray(mask, dtype=bool)
+    if resolve_backend(backend) == "numba" and mask.ndim == 3:
+        from ._numba_voxel import mask_to_distance
+        return mask_to_distance(mask, float(dx), float(offset))
     f = np.where(mask, _BIG, 0.0)
-    use_numba = resolve_backend(backend) == "numba"
-    if use_numba:
-        from ._numba_voxel import edt_lines
     for ax in range(f.ndim):
         moved = np.moveaxis(f, ax, -1)
         shp = moved.shape
-        lines = np.ascontiguousarray(moved.reshape(-1, shp[-1]))
-        out = edt_lines(lines) if use_numba else _edt_lines_numpy(lines)
+        out = _edt_lines_numpy(np.ascontiguousarray(moved.reshape(-1, shp[-1])))
         f = np.moveaxis(out.reshape(shp), -1, ax)
-    return (np.sqrt(np.minimum(f, _BIG)) * dx).astype(np.float32)
+    return (np.sqrt(np.minimum(f, _BIG)) * dx - offset * dx).astype(np.float32)
 
 
 # --------------------------------------------------------------------------

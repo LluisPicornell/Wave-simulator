@@ -58,10 +58,13 @@ from .voxelize import cluster_decimate, distance_inside, inside_mask, resolve_ba
 
 _T = TISSUE_INDEX
 _UNSET = -1
-#: Distancia de un centro de celda interior a la superficie ≈ (distancia al centro exterior más cercano) - _EDT_OFFSET·dx.
+#: Distancia de un centro de celda interior a la superficie ≈ (distancia al centro exterior más cercano)
+#: - _EDT_OFFSET·dx.
 #: En una cara plana el desfase medio es dx/2; en superficies curvas el centro exterior más cercano suele estar en
 #: diagonal y algo más cerca: 0.25 da el mejor acuerdo celda a celda con limb_3d (99.7 %, test sintético).
 _EDT_OFFSET = 0.25
+#: Celdas por bloque cuando hay que formar listas de puntos (memoria).
+_CHUNK = 1_000_000
 
 
 # --------------------------------------------------------------------------
@@ -216,6 +219,53 @@ class Field3D:
         return out
 
 
+class ProbeFrame:
+    """Marco local de ``sample``: ``body = center + A @ local``, celdas de lado ``dx``.
+
+    Las coordenadas de un bloque de celdas en cualquier marco afín (cuerpo,
+    hueso) se calculan por ejes con difusión (*broadcasting*), sin formar
+    listas de puntos: es lo que más cuesta en un bloque de 10⁷ celdas.
+    """
+
+    def __init__(self, center, A, dx):
+        self.center = np.asarray(center, np.float64)
+        self.A = np.asarray(A, np.float64)
+        self.dx = float(dx)
+
+    def to_local(self, p):
+        return (np.asarray(p, np.float64) - self.center) @ self.A
+
+    def to_body(self, loc):
+        loc = np.asarray(loc, np.float64)
+        return self.center + loc[:, 0:1] * self.A[:, 0] + loc[:, 1:2] * self.A[:, 1] + loc[:, 2:3] * self.A[:, 2]
+
+    def index_points(self, idx, shape, sub_origin) -> np.ndarray:
+        """Puntos del cuerpo (N, 3) de las celdas de índice plano ``idx`` de un bloque ``shape``."""
+        kk, jj, ii = np.unravel_index(idx, shape)
+        loc = np.empty((len(idx), 3))
+        loc[:, 0] = sub_origin[0] + ii * self.dx
+        loc[:, 1] = sub_origin[1] + jj * self.dx
+        loc[:, 2] = sub_origin[2] + kk * self.dx
+        return self.to_body(loc)
+
+    def affine(self, M, b, sub_origin, shape, step: int = 1) -> list[np.ndarray]:
+        """Coordenadas ``M @ body + b`` de las celdas del bloque (una matriz por fila de ``M``)."""
+        Mb = np.atleast_2d(np.asarray(M, np.float64))
+        M = Mb @ self.A
+        b = np.atleast_1d(np.asarray(b, np.float64)) + Mb @ self.center
+        nz, ny, nx = shape
+        d = self.dx * step
+        i = sub_origin[0] + np.arange(0, nx) * d
+        j = sub_origin[1] + np.arange(0, ny) * d
+        k = sub_origin[2] + np.arange(0, nz) * d
+        return [(bc + m[0] * i)[None, None, :] + (m[1] * j)[None, :, None] + (m[2] * k)[:, None, None]
+                for m, bc in zip(M, b)]
+
+    def body_affine(self, R, origin) -> tuple[np.ndarray, np.ndarray]:
+        """``(M, b)`` de la transformación cuerpo -> marco ``R`` (columnas) con origen ``origin``, para ``affine``."""
+        return R.T, -R.T @ np.asarray(origin, np.float64)
+
+
 @dataclass
 class Segment:
     """Segmento de una región (para asignar el grosor de grasa): eje ``p0 → p1`` y radio típico."""
@@ -320,11 +370,56 @@ class MeshAtlas:
             [p.vertices for p in self.parts]).astype(np.float64)
         lab = self.region_of(pts)
         out = {}
-        for i, s in enumerate(self.segments):
-            sel = pts[lab == i]
+        reg = np.array([s.region for s in self.segments])
+        for name in dict.fromkeys(reg):
+            sel = pts[np.isin(lab, np.flatnonzero(reg == name))]
             if len(sel):
-                out[s.region] = (sel.min(0), sel.max(0))
+                out[str(name)] = (sel.min(0), sel.max(0))
         return out
+
+    # ---- colocación de la sonda --------------------------------------------
+    def surface_hit(self, origin, direction) -> np.ndarray | None:
+        """Primer punto de la superficie del cuerpo (exterior de la piel) en la semirrecta ``origin + t·direction``."""
+        if self.surface is None:
+            return None
+        o = np.asarray(origin, np.float64)
+        d = np.asarray(direction, np.float64)
+        d = d / np.linalg.norm(d)
+        t = np.asarray(self.surface[0], np.float64)[np.asarray(self.surface[1])]
+        e1, e2 = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
+        p = np.cross(d, e2)
+        det = np.einsum("ij,ij->i", e1, p)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            inv = 1.0 / det
+            s = o - t[:, 0]
+            u = np.einsum("ij,ij->i", s, p) * inv
+            q = np.cross(s, e1)
+            v = (q @ d) * inv
+            tt = np.einsum("ij,ij->i", e2, q) * inv
+        ok = (np.abs(det) > 1e-15) & (u >= 0) & (v >= 0) & (u + v <= 1) & (tt > 0)
+        if not ok.any():
+            return None
+        return o + tt[ok].min() * d
+
+    def probe_pose(self, bone: str, position: float = 0.0, side=(0.0, 1.0, 0.0), standoff: float = 0.0):
+        """``(center, axes)`` de una sonda sobre la piel encima del hueso ``bone``, para ``sample``.
+
+        x local a lo largo del eje del hueso, z local (haz) hacia el eje desde el
+        lado ``side`` (dirección del cuerpo, p. ej. (0, 1, 0) = por delante), y
+        ``center`` en la piel (más ``standoff`` hacia fuera) en el punto del eje
+        ``position`` (m desde su punto medio).
+        """
+        f = self.part(bone).frame
+        P = f["mid"] + position * f["ex"]
+        d = np.asarray(side, np.float64)
+        d = d - (d @ f["ex"]) * f["ex"]
+        d /= np.linalg.norm(d)
+        z = -d
+        x = f["ex"]
+        y = np.cross(z, x)
+        hit = self.surface_hit(P + 0.5 * d, -d)
+        center = (P if hit is None else hit) + standoff * d
+        return center, np.stack([x, y, z], axis=1)
 
     # ---- regiones y grasa --------------------------------------------------
     def region_of(self, pts: np.ndarray) -> np.ndarray:
@@ -375,11 +470,8 @@ class MeshAtlas:
         origin = np.array([grid.x0, grid.y0, grid.z0]) - pad * dx  # local (x, y, z) del centro de la celda [0,0,0]
         inner = (slice(pad, pad + nz), slice(pad, pad + ny), slice(pad, pad + nx))
 
-        def to_local(p):
-            return (np.asarray(p, np.float64) - center) @ A
-
-        def to_body(loc):
-            return center + np.asarray(loc, np.float64) @ A.T
+        fr_ = ProbeFrame(center, A, dx)
+        to_local = fr_.to_local
 
         geoms = [FractureGeometry.build(self, name, fr, seed) for name, fr in fractures]
         labels = np.full(shape, _UNSET, np.int16)
@@ -398,7 +490,7 @@ class MeshAtlas:
             if box is None:
                 continue
             sl, sub_origin, sub_shape = box
-            mask, sdist, s_axial = self._part_mask(p, to_local, to_body, A, sub_origin, sub_shape, dx, be, geo)
+            mask, sdist, s_axial = self._part_mask(p, fr_, sub_origin, sub_shape, be, geo)
             if mask is None or not mask.any():
                 continue
             lab = labels[sl]
@@ -412,29 +504,29 @@ class MeshAtlas:
 
         # Superficie del cuerpo, piel y grasa generadas
         if self.surface is not None:
-            body_in = self._surface_mask(to_local, to_body, origin, shape, dx, be)
+            body_in = self._surface_mask(fr_, origin, shape, be)
         else:
             body_in = labels != _UNSET
-        depth = distance_inside(body_in, dx, be) - _EDT_OFFSET * dx if self.surface is not None else None
+        depth = distance_inside(body_in, dx, be, _EDT_OFFSET) if self.surface is not None else None
         if depth is not None:
-            self._skin_and_fat(labels, part_map, body_in, depth, to_body, origin, dx, bt, skin_t)
+            self._skin_and_fat(labels, part_map, body_in, depth, fr_, origin, bt, skin_t)
         # Relleno: pulmón, LCR... donde no hay malla; músculo en el resto
         empty = (labels == _UNSET) & body_in
         if empty.any():
             idx = np.flatnonzero(empty)
             fill = np.full(idx.size, _T["muscle"], np.int16)
-            if self.fields:
-                kk, jj, ii = np.unravel_index(idx, shape)
-                pts = to_body(np.stack([ii, jj, kk], 1) * dx + origin)
+            for c0 in range(0, idx.size, _CHUNK) if self.fields else ():
+                pts = fr_.index_points(idx[c0:c0 + _CHUNK], shape, origin)
+                part = fill[c0:c0 + _CHUNK]
                 for tissue, fld in self.fields.items():
-                    fill[fld(pts) > 0.5] = _T[resolve(tissue)]
+                    part[fld(pts) > 0.5] = _T[resolve(tissue)]
             labels.ravel()[idx] = fill
         labels[~body_in] = _T[resolve(background)]
         part_map[~body_in] = -1
 
         masks = {k: np.zeros(shape, bool) for k in ("fracture", "hematoma", "edema")}
         if geoms:
-            apply_fractures(geoms, labels, part_map, masks, to_body, to_local, origin, dx, seed)
+            apply_fractures(geoms, labels, part_map, masks, fr_, origin, seed)
 
         labels = np.ascontiguousarray(labels[inner])
         part_map = np.ascontiguousarray(part_map[inner])
@@ -462,108 +554,102 @@ class MeshAtlas:
         sl = (slice(i0[2], i1[2]), slice(i0[1], i1[1]), slice(i0[0], i1[0]))
         return sl, origin + i0 * dx, (i1[2] - i0[2], i1[1] - i0[1], i1[0] - i0[0])
 
-    def _part_mask(self, p: Part, to_local, to_body, A, sub_origin, sub_shape, dx, be, geo):
+    def _part_mask(self, p: Part, fr_: ProbeFrame, sub_origin, sub_shape, be, geo):
         """Máscara de la parte en la sub-caja; para huesos, también la distancia interior y la coordenada axial."""
-        v = to_local(p.vertices)
+        dx = fr_.dx
+        v = fr_.to_local(p.vertices)
         faces = p.faces
         if len(faces) > 20000:
             hi = sub_origin + (np.array(sub_shape[::-1]) - 1) * dx
-            sel = p.triangle_grid.select(to_local, sub_origin - dx, hi + dx, 0)
+            sel = p.triangle_grid.select(fr_.to_local, sub_origin - dx, hi + dx, 0)
             faces = faces[sel]
             if faces.size == 0:
                 return None, None, None
-        mod, inner = 2, (1,)
-        mask = inside_mask(v, faces, sub_shape, sub_origin, dx, be, mod, inner)
-        sdist = s_axial = None
+        mask = inside_mask(v, faces, sub_shape, sub_origin, dx, be)
+        if p.bone is None and p.shell is None:
+            return mask, None, None
+        s_axial = None
+        if p.bone is not None and p.bone.long:
+            f = p.frame
+            L = max(f["length"], 1e-9)
+            s_axial = fr_.affine(f["ex"] / L, -(f["ex"] @ f["start"]) / L, sub_origin, sub_shape)[0]
         if geo is not None and geo.displaced:
-            shifted = inside_mask(v + geo.shift_body @ A, faces, sub_shape, sub_origin, dx, be, mod, inner)
-            pts = self._points(sub_origin, sub_shape, dx, to_body)
-            distal = geo.distal_side(pts).reshape(sub_shape)
-            d0 = distance_inside(mask, dx, be)
-            d1 = distance_inside(shifted, dx, be)
+            shifted = inside_mask(v + geo.shift_body @ fr_.A, faces, sub_shape, sub_origin, dx, be)
+            X, Y, Z = fr_.affine(*fr_.body_affine(geo.R, geo.origin), sub_origin, sub_shape)
+            distal = np.broadcast_to(geo.crack_distance(X, Y, Z) > 0, sub_shape)
+            d0 = distance_inside(mask, dx, be, _EDT_OFFSET)
+            d1 = distance_inside(shifted, dx, be, _EDT_OFFSET)
             mask = np.where(distal, shifted, mask)
-            sdist = np.where(distal, d1, d0) - _EDT_OFFSET * dx
-            if p.bone is not None and p.bone.long:
-                f = p.frame
-                pts_d = pts - geo.shift_body
-                s0 = (pts - f["start"]) @ f["ex"] / max(f["length"], 1e-9)
-                s1 = (pts_d - f["start"]) @ f["ex"] / max(f["length"], 1e-9)
-                s_axial = np.where(distal.ravel(), s1, s0).reshape(sub_shape)
+            sdist = np.where(distal, d1, d0)
+            if s_axial is not None:
+                s_axial = np.where(distal, s_axial - (geo.shift_body @ p.frame["ex"]) / max(p.frame["length"], 1e-9),
+                                   s_axial)
             return mask, sdist, s_axial
-        if p.bone is not None or p.shell is not None:
-            sdist = distance_inside(mask, dx, be) - _EDT_OFFSET * dx
-            if p.bone is not None and p.bone.long:
-                f = p.frame
-                idx = np.flatnonzero(mask)
-                s_axial = np.zeros(sub_shape, np.float32)
-                if idx.size:
-                    kk, jj, ii = np.unravel_index(idx, sub_shape)
-                    pts = to_body(np.stack([ii, jj, kk], 1) * dx + sub_origin)
-                    s_axial.ravel()[idx] = (pts - f["start"]) @ f["ex"] / max(f["length"], 1e-9)
-        return mask, sdist, s_axial
-
-    @staticmethod
-    def _points(sub_origin, sub_shape, dx, to_body):
-        kk, jj, ii = np.indices(sub_shape).reshape(3, -1)
-        return to_body(np.stack([ii, jj, kk], 1) * dx + sub_origin)
+        return mask, distance_inside(mask, dx, be, _EDT_OFFSET), s_axial
 
     @staticmethod
     def _shell_labels(p: Part, mask, sdist, s_axial, bt: BodyType) -> np.ndarray:
+        """Tejido de cada celda de ``mask``: exterior (cortical) a menos de ``t`` de la superficie, interior dentro."""
         out = np.full(mask.shape, _UNSET, np.int16)
+        d = sdist[mask]
         if p.bone is not None:
             b = p.bone
             if b.long and s_axial is not None:
-                w = diaphysis_weight(s_axial)
+                w = diaphysis_weight(np.broadcast_to(s_axial, mask.shape)[mask])
                 t = (b.epiphysis + (b.diaphysis - b.epiphysis) * w) * bt.cortex
                 inner = np.where(w > 0.5, _T[resolve("marrow")], _T[resolve("trabecular_bone")]).astype(np.int16)
             else:
                 t = b.diaphysis * bt.cortex
-                inner = np.full(mask.shape, _T[resolve("trabecular_bone")], np.int16)
-            out[mask] = inner[mask] if np.ndim(inner) else inner
-            out[mask & (sdist < t)] = _T[resolve("cortical_bone")]
+                inner = np.int16(_T[resolve("trabecular_bone")])
+            out[mask] = np.where(d < t, np.int16(_T[resolve("cortical_bone")]), inner)
         else:
             s = p.shell
-            out[mask] = _T[resolve(s.inner)]
-            out[mask & (sdist < s.thickness)] = _T[resolve(s.outer)]
+            out[mask] = np.where(d < s.thickness, _T[resolve(s.outer)], _T[resolve(s.inner)]).astype(np.int16)
         return out
 
-    def _surface_mask(self, to_local, to_body, origin, shape, dx, be) -> np.ndarray:
+    def _surface_mask(self, fr_: ProbeFrame, origin, shape, be) -> np.ndarray:
         sv, sf, mod, inn = self.surface
-        v = to_local(sv)
+        dx = fr_.dx
+        v = fr_.to_local(sv)
         hi = origin + (np.array(shape[::-1]) - 1) * dx
-        sel = self._surface_grid.select(to_local, origin - dx, hi + dx, 0) if len(sf) > 20000 else slice(None)
+        sel = self._surface_grid.select(fr_.to_local, origin - dx, hi + dx, 0) if len(sf) > 20000 else slice(None)
         faces = np.asarray(sf)[sel]
         if len(faces) == 0:
-            return self._outside_or_deep(to_body, origin, shape, dx)
+            return self._outside_or_deep(fr_, origin, shape)
         return inside_mask(v, faces, shape, origin, dx, be, mod, inn)
 
-    def _outside_or_deep(self, to_body, origin, shape, dx) -> np.ndarray:
+    def _outside_or_deep(self, fr_: ProbeFrame, origin, shape) -> np.ndarray:
         """Sin triángulos de la superficie cerca: el bloque entero está dentro o fuera; lo decide la profundidad."""
         if self.depth_field is None:
             return np.zeros(shape, bool)
-        c = to_body((origin + 0.5 * (np.array(shape[::-1]) - 1) * dx)[None])
+        c = fr_.to_body((origin + 0.5 * (np.array(shape[::-1]) - 1) * fr_.dx)[None])
         return np.full(shape, bool(self.depth_field(c, fill=-1.0)[0] > 0), bool)
 
-    def _skin_and_fat(self, labels, part_map, body_in, depth, to_body, origin, dx, bt, skin_t) -> None:
+    def _skin_and_fat(self, labels, part_map, body_in, depth, fr_: ProbeFrame, origin, bt, skin_t) -> None:
         shape = labels.shape
+        dx = fr_.dx
         # Grosor de grasa en una malla gruesa del lienzo (varía en cm): paso ~2 mm
         st = max(1, int(round(2e-3 / dx)))
-        kk, jj, ii = np.meshgrid(np.arange(0, shape[0], st), np.arange(0, shape[1], st),
-                                 np.arange(0, shape[2], st), indexing="ij")
-        pts = to_body(np.stack([ii.ravel(), jj.ravel(), kk.ravel()], 1) * dx + origin)
-        coarse = self.fat_thickness(pts, bt).reshape(kk.shape).astype(np.float32)
+        cshape = tuple(-(-n // st) for n in shape)
+        pts = np.stack([np.broadcast_to(c, cshape).ravel() for c in fr_.affine(np.eye(3), np.zeros(3), origin,
+                                                                                  cshape, st)], 1)
+        coarse = self.fat_thickness(pts, bt).reshape(cshape).astype(np.float32)
         fat_t = np.repeat(np.repeat(np.repeat(coarse, st, 0), st, 1), st, 2)[:shape[0], :shape[1], :shape[2]]
-        soft = np.isin(labels, [_UNSET, _T["muscle"], _T[resolve("fat_visceral")]])
+        lut = np.zeros(len(_T) + 1, bool)  # el índice -1 (sin malla) cae en la última entrada
+        lut[[_T["muscle"], _T[resolve("fat_visceral")], -1]] = True
+        soft = lut[labels]
         d = depth
         if self.depth_field is not None:
             # La distancia fina sólo ve la superficie dentro del lienzo: lejos de ella se corrige con la gruesa
             deep = body_in & soft & (d > 8e-3) & (fat_t + skin_t > 8e-3)
             idx = np.flatnonzero(deep)
             if idx.size:
-                kk, jj, ii = np.unravel_index(idx, shape)
-                pts = to_body(np.stack([ii, jj, kk], 1) * dx + origin)
                 d = d.copy()
-                d.ravel()[idx] = np.minimum(d.ravel()[idx], np.maximum(self.depth_field(pts, fill=1e9), 8e-3))
+                flat = d.ravel()
+                for c0 in range(0, idx.size, _CHUNK):
+                    sel = idx[c0:c0 + _CHUNK]
+                    coarse_d = self.depth_field(fr_.index_points(sel, shape, origin), fill=1e9)
+                    flat[sel] = np.minimum(flat[sel], np.maximum(coarse_d, 8e-3))
         fat = body_in & soft & (d < skin_t + fat_t)
         labels[fat] = _T["fat"]
         part_map[fat] = -1
@@ -603,5 +689,309 @@ class MeshAtlas:
             "tissue_substitutes": {k: v for k, v in mapping.TISSUE_FALLBACK.items() if k not in TISSUE_INDEX},
         }
 
+# --------------------------------------------------------------------------
+# BodyParts3D
+# --------------------------------------------------------------------------
+#: Nombre en español (y género, para el lado) de las estructuras más usadas; el resto conserva el nombre FMA.
+SPANISH_NAMES: dict[str, tuple[str, str]] = {
+    "femur": ("femur", "o"), "tibia": ("tibia", "a"), "fibula": ("perone", "o"), "humerus": ("humero", "o"),
+    "radius": ("radio", "o"), "ulna": ("cubito", "o"), "clavicle": ("clavicula", "a"), "scapula": ("escapula", "a"),
+    "patella": ("rotula", "a"), "hip bone": ("coxal", "o"), "calcaneus": ("calcaneo", "o"),
+    "talus": ("astragalo", "o"), "kidney": ("rinon", "o"), "lens": ("cristalino", "o"),
+    "vitreous body": ("vitreo", "o"), "eyeball": ("ojo", "o"), "Stomach": ("estomago", ""),
+    "Spleen": ("bazo", ""), "Urinary bladder": ("vejiga", ""), "Diaphragm": ("diafragma", ""),
+    "Sacrum": ("sacro", ""), "Mandible": ("mandibula", ""), "Trachea": ("traquea", ""),
+}
 
-__all__ = ["MeshAtlas", "Part", "TriangleGrid", "Field3D", "Segment", "bone_frame", "diaphysis_weight"]
+#: Regiones: patrón de los huesos que las definen y radio típico (m) para asignar cada punto a la más cercana.
+REGION_BONES: dict[str, tuple[str, float]] = {
+    "cabeza": (r"frontal bone|parietal bone|occipital bone|temporal bone|sphenoid|ethmoid|mandible|maxilla"
+               r"|zygomatic|nasal bone|lacrimal bone|palatine|vomer|nasal concha", 0.05),
+    "cuello": (r"cervical vertebra|^atlas$|^axis$|hyoid", 0.05),
+    "brazo": (r"humerus", 0.045),
+    "antebrazo": (r"radius|\bulna\b", 0.035),
+    "mano": (r"scaphoid|lunate|triquetral|pisiform|trapezium|trapezoid|capitate|hamate|metacarpal"
+             r"|phalanx of .*(finger|thumb)", 0.02),
+    "muslo": (r"femur|patella", 0.08),
+    "pierna": (r"tibia|fibula", 0.05),
+    "pie": (r"calcaneus|talus|navicular|cuboid|cuneiform|metatarsal|phalanx of .*toe|sesamoid bone of .*foot", 0.03),
+}
+_LIMB_GENDER = {"brazo": "o", "antebrazo": "o", "mano": "a", "muslo": "o", "pierna": "a", "pie": "o"}
+_NEUROCRANIUM = r"frontal bone|parietal bone|occipital bone|temporal bone|sphenoid|ethmoid"
+
+#: Versión de la caché de campos derivados (pulmón, LCR, profundidad) y de las mallas de presentación.
+FIELDS_VERSION = 1
+
+
+def _slug(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", s.lower()).strip("_")
+
+
+def spanish_name(name_en: str) -> str:
+    """Nombre corto de la malla: en español para las estructuras de ``SPANISH_NAMES`` (con el lado), si no el FMA."""
+    m = re.match(r"^(left|right) (.+)$", name_en.strip(), re.I)
+    side, base = (m.group(1).lower(), m.group(2)) if m else (None, name_en.strip())
+    for key, (es, g) in SPANISH_NAMES.items():
+        if base.lower() == key.lower():
+            if side is None or not g:
+                return es
+            return f"{es}_{'izquierd' if side == 'left' else 'derech'}{g}"
+    return _slug(name_en) or "parte"
+
+
+def _pca_segment(v: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    c = v.mean(0)
+    _, vec = np.linalg.eigh(np.cov((v - c).T))
+    ax = vec[:, -1]
+    s = (v - c) @ ax
+    return c + s.min() * ax, c + s.max() * ax
+
+
+def _enclosed_2d(wall: np.ndarray) -> np.ndarray:
+    """Celdas libres de cada corte axial (índice 0 = z) no conectadas con el borde del corte (relleno de huecos 2D).
+
+    Propagación por tramos: dentro de cada tramo de celdas libres de una fila (o
+    columna), si una es alcanzable desde el borde, lo es el tramo entero; se
+    alterna entre filas y columnas hasta que no cambia.
+    """
+    free = ~wall
+    reach = np.zeros_like(free)
+    reach[:, 0, :] = free[:, 0, :]
+    reach[:, -1, :] = free[:, -1, :]
+    reach[:, :, 0] |= free[:, :, 0]
+    reach[:, :, -1] |= free[:, :, -1]
+    while True:
+        before = int(reach.sum())
+        for ax in (2, 1):
+            run = np.cumsum(wall, axis=ax, dtype=np.int32)
+            lines = np.moveaxis(run, ax, -1)
+            base = np.arange(lines[..., 0].size, dtype=np.int64).reshape(lines.shape[:-1])[..., None]
+            rid = (base * (lines.shape[-1] + 1) + lines).ravel()
+            r = np.moveaxis(reach, ax, -1).ravel()
+            hit = np.bincount(rid, weights=r, minlength=rid.max() + 1) > 0
+            reach = np.moveaxis(hit[rid].reshape(lines.shape), -1, ax) & free
+        if int(reach.sum()) == before:
+            return free & ~reach
+
+
+def _dilate2d(m: np.ndarray, r: int) -> np.ndarray:
+    out = m.copy()
+    for _ in range(r):
+        o = out.copy()
+        o[:, 1:, :] |= out[:, :-1, :]
+        o[:, :-1, :] |= out[:, 1:, :]
+        o[:, :, 1:] |= out[:, :, :-1]
+        o[:, :, :-1] |= out[:, :, 1:]
+        out = o
+    return out
+
+
+class BodyParts3DAtlas(MeshAtlas):
+    """El cuerpo entero de BodyParts3D 4.0 (varón adulto japonés, 1.73 m) como ``BodyModel``.
+
+    ``BodyParts3DAtlas.load(body="normal")`` lee la caché (la primera vez parsea
+    el zip, ~15 s, y calcula los campos derivados, ~1 min). Atribución:
+    ``wavesim.body.download.ATTRIBUTION``.
+    """
+
+    @classmethod
+    def load(cls, body: str | BodyType = "normal", backend: str = "auto") -> "BodyParts3DAtlas":
+        from . import bp3d
+
+        raw = bp3d.load_parts()
+        concepts = bp3d.element_concepts()
+        parts, skin = [], None
+        used: dict[str, int] = {}
+        for rp in raw:
+            if mapping.SKIN.match(rp.name_en.lower().strip()):
+                skin = rp
+                continue
+            rule = mapping.classify(rp.name_en, concepts.get(rp.file_id, set()))
+            if rule is None:
+                continue
+            name = spanish_name(rp.name_en)
+            if name in used:
+                used[name] += 1
+                name = f"{name}_{rp.file_id.lower()}"
+            else:
+                used[name] = 1
+            bone = mapping.bone_spec(rp.name_en) if rule.group == "hueso" else None
+            parts.append(Part(name, rule.tissue, rule.group, rule.priority, rp.vertices, rp.faces, rule.shell, bone,
+                              rp.name_en, rp.fma, rp.file_id, rp.volume_cm3))
+        if skin is None:
+            raise RuntimeError("BodyParts3D sin la malla 'Skin'")
+        atlas = cls(parts, surface=(skin.vertices, skin.faces, 4, (1, 2, 3)), body=body, name="bodyparts3d")
+        atlas.segments = atlas._build_segments()
+        atlas._fat = atlas._fat_by_region
+        atlas._load_fields(backend)
+        return atlas
+
+    # ---- regiones ----------------------------------------------------------
+    def _bones_matching(self, pattern: str) -> list[Part]:
+        return [p for p in self.parts if p.bone is not None and re.search(pattern, p.name_en.lower())]
+
+    def _build_segments(self) -> list[Segment]:
+        """Un segmento por hueso de las extremidades, la cabeza y el cuello (su eje PCA) y tres verticales en el tronco.
+
+        Un punto pertenece a la región cuyo segmento está más cerca en unidades del
+        radio típico de la región (``REGION_BONES``): con un segmento por hueso, el
+        pulgar o el talón quedan en la mano o el pie aunque estén lejos del eje
+        medio de la región.
+        """
+        segs = []
+        for region, (pat, rad) in REGION_BONES.items():
+            for b in self._bones_matching(pat):
+                name = region
+                if region in _LIMB_GENDER:
+                    side = "izquierd" if b.vertices[:, 0].mean() > 0 else "derech"
+                    name = f"{region}_{side}{_LIMB_GENDER[region]}"
+                p0, p1 = _pca_segment(b.vertices.astype(np.float64))
+                segs.append(Segment(name, p0, p1, rad))
+        # Tronco: tres segmentos verticales por el centro del tórax (pelvis, abdomen, tórax)
+        hip = np.vstack([b.vertices for b in self._bones_matching(r"hip bone")]).astype(np.float64)
+        ribs = np.vstack([b.vertices for b in self._bones_matching(r"\brib\b|sternum|manubrium")]).astype(np.float64)
+        xi = self._bones_matching(r"xiphoid")
+        z_xi = float(xi[0].vertices[:, 2].min()) if xi else float(ribs[:, 2].min())
+        cy = float(ribs[:, 1].mean())
+        zp0, zp1, zr1 = float(hip[:, 2].min()), float(hip[:, 2].max()), float(ribs[:, 2].max())
+        for name, a, b, rad in (("pelvis", zp0, zp1 - 0.04, 0.16), ("abdomen", zp1 - 0.04, z_xi, 0.15),
+                                ("torax", z_xi, zr1, 0.15)):
+            segs.append(Segment(name, np.array([0.0, cy, a]), np.array([0.0, cy, b]), rad))
+        return segs
+
+    def _fat_by_region(self, pts: np.ndarray) -> np.ndarray:
+        lab = self.region_of(pts)
+        table = np.array([mapping.FAT_BY_REGION[s.region.split("_")[0]] for s in self.segments])
+        return table[lab]
+
+    def regions(self) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+        out = super().regions()
+        vert = self._bones_matching(r"vertebra\b|^atlas$|^axis$|sacrum")
+        if vert:
+            v = np.vstack([b.vertices for b in vert]).astype(np.float64)
+            lo, hi = v.min(0), v.max(0)
+            skin = np.asarray(self.surface[0], np.float64)
+            back = skin[(np.abs(skin[:, 0]) < 0.05) & (skin[:, 2] > lo[2]) & (skin[:, 2] < hi[2])]
+            if len(back):
+                lo[1] = min(lo[1], back[:, 1].min())
+            out["columna"] = (lo, hi)
+        return out
+
+    # ---- campos derivados (caché) -----------------------------------------
+    def _load_fields(self, backend: str) -> None:
+        from .bp3d import derived_dir
+
+        path = derived_dir() / f"fields_v{FIELDS_VERSION}.npz"
+        if path.is_file():
+            z = np.load(path, allow_pickle=False)
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            data = self._compute_fields(backend)
+            np.savez_compressed(path, **data)
+            z = np.load(path, allow_pickle=False)
+        self.depth_field = Field3D(z["depth_origin"], float(z["depth_dx"]), z["depth"], 1e-4)
+        self.fields = {"lung": Field3D(z["lung_origin"], float(z["lung_dx"]), z["lung"].astype(np.float32)),
+                       "csf": Field3D(z["csf_origin"], float(z["csf_dx"]), z["csf"].astype(np.float32))}
+
+    def _voxel_union(self, parts: Sequence[Part], lo, hi, dx, backend) -> tuple[np.ndarray, np.ndarray]:
+        n = np.ceil((hi - lo) / dx).astype(int) + 1
+        shape = (n[2], n[1], n[0])
+        out = np.zeros(shape, bool)
+        for p in parts:
+            if np.any(p.hi < lo) or np.any(p.lo > lo + (n - 1) * dx):
+                continue
+            out |= inside_mask(p.vertices, p.faces, shape, lo, dx, backend)
+        return out, lo
+
+    def _compute_fields(self, backend: str) -> dict:
+        be = resolve_backend(backend)
+        out = {}
+        # Profundidad bajo la superficie de la piel, malla de 3 mm del cuerpo entero
+        sv, sf, mod, inn = self.surface
+        d3 = 3e-3
+        lo = self.bounds[0] - 6e-3
+        n = np.ceil((self.bounds[1] + 6e-3 - lo) / d3).astype(int) + 1
+        body_in = inside_mask(sv, sf, (n[2], n[1], n[0]), lo, d3, be, mod, inn)
+        dep = distance_inside(body_in, d3, be, _EDT_OFFSET)
+        out.update(depth=np.clip(np.round(dep * 1e4), 0, 65535).astype(np.uint16) * body_in, depth_origin=lo,
+                   depth_dx=d3)
+        dc = 2.5e-3
+        # Cavidad torácica -> pulmón
+        ribs = self._bones_matching(r"\brib\b|costal cartilage|sternum|manubrium")
+        rv = np.vstack([b.vertices for b in ribs] + [p.vertices for p in self.parts
+                                                     if "costal cartilage" in p.name_en.lower()]).astype(np.float64)
+        lo, hi = rv.min(0) - 0.01, rv.max(0) + 0.01
+        lo[2] -= 0.03
+        near = [p for p in self.parts if np.all(p.hi >= lo) and np.all(p.lo <= hi)]
+        occ, _ = self._voxel_union(near, lo, hi, dc, be)
+        wall, _ = self._voxel_union([p for p in near if p.group in ("hueso", "cartilago", "musculo")], lo, hi, dc, be)
+        cav = _enclosed_2d(_dilate2d(wall, 2))
+        cav = _dilate2d(cav, 2) & ~wall
+        dia = [p for p in near if p.name_en.lower() == "diaphragm"]
+        nz = occ.shape[0]
+        zz = lo[2] + np.arange(nz) * dc
+        if dia:
+            dm, _ = self._voxel_union(dia, lo, hi, dc, be)
+            top = np.where(dm.any(0), (nz - 1) - np.argmax(dm[::-1], axis=0), -1)
+            zd = np.where(top >= 0, zz[np.clip(top, 0, nz - 1)], zz[top.max()] if top.max() >= 0 else -np.inf)
+            cav &= zz[:, None, None] > zd[None]
+        out.update(lung=(cav & ~occ).astype(np.uint8), lung_origin=lo, lung_dx=dc)
+        # Cavidad craneal -> LCR alrededor del encéfalo
+        skull = self._bones_matching(_NEUROCRANIUM)
+        sv_ = np.vstack([b.vertices for b in skull]).astype(np.float64)
+        lo, hi = sv_.min(0) - 0.01, sv_.max(0) + 0.01
+        near = [p for p in self.parts if np.all(p.hi >= lo) and np.all(p.lo <= hi)]
+        occ, _ = self._voxel_union(near, lo, hi, dc, be)
+        wall, _ = self._voxel_union(skull, lo, hi, dc, be)
+        brain, _ = self._voxel_union([p for p in near if p.group == "cerebro"], lo, hi, dc, be)
+        cav = _enclosed_2d(_dilate2d(wall, 1))
+        cav = _dilate2d(cav, 1) & ~wall
+        close = distance_inside(~brain, dc, be) < 10e-3
+        out.update(csf=(cav & ~occ & close).astype(np.uint8), csf_origin=lo, csf_dx=dc)
+        return out
+
+    # ---- mallas de presentación (caché) -------------------------------------
+    def meshes(self, level: str = "display", cell: float | None = None) -> list[BodyMesh]:
+        if level != "display" or cell is not None:
+            return super().meshes(level, cell)
+        from .bp3d import derived_dir
+
+        path = derived_dir() / f"display_v{FIELDS_VERSION}.npz"
+        if not path.is_file():
+            ms = super().meshes("display")
+            nv = np.cumsum([0] + [len(m.vertices) for m in ms])
+            nf = np.cumsum([0] + [len(m.faces) for m in ms])
+            np.savez_compressed(path, v=np.vstack([m.vertices for m in ms]), f=np.vstack([m.faces for m in ms]),
+                                v_off=nv, f_off=nf, name=np.array([m.name for m in ms]),
+                                tissue=np.array([m.tissue for m in ms]), group=np.array([m.group for m in ms]))
+        z = np.load(path, allow_pickle=False)
+        vo, fo = z["v_off"], z["f_off"]
+        return [BodyMesh(str(z["name"][i]), resolve(str(z["tissue"][i])), str(z["group"][i]), z["v"][vo[i]:vo[i + 1]],
+                         z["f"][fo[i]:fo[i + 1]]) for i in range(len(vo) - 1)]
+
+
+def is_available() -> bool:
+    """``True`` si los datos de BodyParts3D están en la caché (para saltar los tests que los necesitan)."""
+    from . import download
+
+    return download.is_available()
+
+
+def write_display_json(path, meshes: Sequence[BodyMesh], decimals: int = 4) -> int:
+    """Escribe las mallas en JSON (vértices en metros redondeados a ``decimals``); devuelve el tamaño en bytes."""
+    import json
+
+    doc = {"attribution": "BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0 "
+                          "International", "units": "m",
+           "meshes": [{"name": m.name, "tissue": m.tissue, "group": m.group,
+                       "vertices": np.round(m.vertices.astype(np.float64), decimals).ravel().tolist(),
+                       "faces": m.faces.ravel().tolist()} for m in meshes]}
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, separators=(",", ":"))
+    import os
+
+    return os.path.getsize(path)
+
+
+__all__ = ["MeshAtlas", "BodyParts3DAtlas", "Part", "TriangleGrid", "Field3D", "Segment", "bone_frame",
+           "diaphysis_weight", "spanish_name", "is_available", "write_display_json", "SPANISH_NAMES", "REGION_BONES"]
