@@ -48,8 +48,10 @@ defecto (`pml_ratio=None`) `PML_RATIO = 0.5` sólo si en alguna franja CPML hay
 una capa sólida con fluido a ambos lados (`_layer_crosses_pml`: placas,
 cortical de los fantomas de extremidad); si no, la CPML de antes, idéntica bit
 a bit (tejido blando, sólido homogéneo, semiespacio: estables y sin coste).
-Maxwell y el solver 3D no cambian (el 3D conserva la CPML clásica: el test que
-compara 2D y 3D fija `pml_ratio=0`).
+Maxwell no cambia. El solver 3D tiene ahora la misma M-PML automática
+(`elastic3d.MPML3D`, `imagen_ultrasonido3d.md` §1); con un medio extruido sin
+capa en y sus coeficientes son los del 2D y el 3D reproduce al 2D también con
+M-PML.
 
 Elección de p (autovalores, placa en agua, máx Re λ en 1/s):
 
@@ -89,5 +91,4 @@ usar `pml_ratio=0`: la M-PML amortiguaría la propia onda plana.
   M-PML se activa porque la cortical cruza la CPML): diferencia L2 de la
   envolvente 1.3 %; píxeles por encima de −30 dB: p95 de |Δ| 0.69 dB, máx
   2.5 dB (bordes laterales). El test de absorción de la CPML (agua) no cambia.
-- El solver 3D (`elastic3d.py`) sigue con la CPML clásica y tendría la misma
-  inestabilidad con una placa que cruce su capa.
+- Hecho: M-PML en el solver 3D (`imagen_ultrasonido3d.md`).

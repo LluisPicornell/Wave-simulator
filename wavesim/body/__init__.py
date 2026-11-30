@@ -1,21 +1,62 @@
-"""Modelo de cuerpo entero: interfaz común (``model``) y atlas BodyParts3D (``atlas``).
+"""Modelos de cuerpo entero: la interfaz común (``model``) y sus implementaciones.
 
-Uso::
+- ``wavesim.body.atlas``: atlas anatómico real (BodyParts3D), con sus datos en
+  una caché local (no en el repositorio).
+- ``wavesim.body.parametric``: cuerpo simple de cilindros y elipsoides con los
+  huesos largos de ``phantoms.limb_3d``, para desarrollar y probar sin el atlas.
 
-    python -m wavesim.body.download          # una vez: BodyParts3D 4.0 a la caché (144 MB)
-
-    from wavesim.body import BodyParts3DAtlas
-    atlas = BodyParts3DAtlas.load()
-    center, axes = atlas.probe_pose("tibia_derecha", 0.0, side=(0, 1, 0))
-    ph = atlas.sample(center, axes, (60e-3, 60e-3, 60e-3), 0.25e-3,
-                      fractures=[("tibia_derecha", Fracture3D(position=5e-3))])
-
-Datos: "BodyParts3D, © The Database Center for Life Science licensed under CC
-Attribution 4.0 International".
+``load_body()`` elige el atlas si está disponible y, si no, el paramétrico.
 """
 
-from .atlas import BodyParts3DAtlas, MeshAtlas, Part, is_available, write_display_json
-from .model import Bone, BodyMesh, BodyModel
+from __future__ import annotations
 
-__all__ = ["Bone", "BodyMesh", "BodyModel", "BodyParts3DAtlas", "MeshAtlas", "Part", "is_available",
-           "write_display_json"]
+from .model import (
+    BodyMesh, BodyModel, Bone, aligned_bone_axis, body_to_local, frame_from_direction, local_grid_shape,
+    local_to_body, orthonormal_axes,
+)
+
+
+def load_body(kind: str = "auto", **kwargs) -> tuple[BodyModel, str | None]:
+    """Modelo de cuerpo y aviso (``None`` si no hay nada que avisar).
+
+    ``kind``: ``"auto"`` (atlas si ``wavesim.body.atlas`` se importa y tiene sus
+    datos en caché; si no, paramétrico con aviso), ``"atlas"`` (error si no
+    está) o ``"parametric"``. ``kwargs`` van al constructor del modelo.
+    """
+    if kind not in ("auto", "atlas", "parametric"):
+        raise ValueError(f"Modelo de cuerpo desconocido '{kind}' (auto, atlas o parametric)")
+    if kind in ("auto", "atlas"):
+        reason = None
+        try:
+            from . import atlas  # opcional: lo añade el módulo del atlas
+
+            available = getattr(atlas, "is_available", None)
+            if available is None:
+                try:
+                    from .download import is_available as available
+                except ImportError:
+                    available = None
+            loader = next((getattr(atlas, n) for n in ("load_atlas", "load", "AtlasBody", "BodyAtlas")
+                           if hasattr(atlas, n)), None)
+            if available is not None and not available():
+                reason = "el atlas BodyParts3D no está descargado en la caché (python -m wavesim.body.download)"
+            elif loader is None:
+                reason = "wavesim.body.atlas no expone un cargador conocido"
+            else:
+                return loader(**kwargs), None
+        except ImportError:
+            reason = "el módulo wavesim.body.atlas no está instalado"
+        except (FileNotFoundError, OSError) as exc:
+            reason = f"no se pudo leer el atlas ({exc})"
+        if kind == "atlas":
+            raise RuntimeError(f"No hay atlas: {reason}")
+        from .parametric import ParametricBody
+
+        return ParametricBody(**kwargs), f"Se usa el cuerpo paramétrico (simplificado): {reason}."
+    from .parametric import ParametricBody
+
+    return ParametricBody(**kwargs), None
+
+
+__all__ = ["BodyMesh", "BodyModel", "Bone", "aligned_bone_axis", "body_to_local", "frame_from_direction",
+           "local_grid_shape", "local_to_body", "orthonormal_axes", "load_body"]

@@ -1,7 +1,9 @@
 """Fracturas ``Fracture3D`` en cualquier hueso del atlas, en coordenadas del hueso.
 
 Marco del hueso (``atlas.bone_frame``): x a lo largo del eje desde
-``Bone.axis_start`` hacia ``axis_end`` con **x = 0 en el punto medio del eje**;
+``Bone.axis_start`` hacia ``axis_end`` con **x = 0 en ``axis_start``** (la
+``position`` de la fractura es la distancia desde el extremo proximal, como fija
+``wavesim.body.model``);
 -z = cara anterior (el lado 0 de ``arc_center_deg``; en el pie, el dorso) e y
 completa el triedro. Los parámetros tienen el significado de ``limb_3d``
 (``phantoms.limb3d_full``): la grieta es el mismo plano rugoso (mismo flujo
@@ -44,7 +46,7 @@ class FractureGeometry:
 
     part_index: int
     fr: Fracture3D
-    origin: np.ndarray       # punto medio del eje (cuerpo)
+    origin: np.ndarray       # extremo proximal del eje, Bone.axis_start (cuerpo)
     R: np.ndarray            # columnas: ejes x, y, z del hueso en coordenadas del cuerpo
     yc: float
     zc: float
@@ -65,7 +67,7 @@ class FractureGeometry:
             raise ValueError(f"'{bone_name}' no es un hueso")
         f = p.frame
         R = f["R"]
-        V = (p.vertices.astype(np.float64) - f["mid"]) @ R
+        V = (p.vertices.astype(np.float64) - f["start"]) @ R
         half = max(2e-3, 0.03 * f["length"])
         sel = np.abs(V[:, 0] - fr.position) < half
         while sel.sum() < 8 and half < f["length"]:
@@ -78,7 +80,7 @@ class FractureGeometry:
         from .atlas import diaphysis_weight
 
         b = p.bone
-        s = (fr.position + 0.5 * f["length"]) / max(f["length"], 1e-9)
+        s = fr.position / max(f["length"], 1e-9)
         w = float(diaphysis_weight(np.array([s]))[0]) if b.long else 1.0
         cortex = min((b.epiphysis + (b.diaphysis - b.epiphysis) * w) * atlas.body.cortex, 0.9 * Ro)
         crack_len = 4.0 * Ro + 10e-3
@@ -89,7 +91,7 @@ class FractureGeometry:
         crack = RoughSurface(crack_len, crack_len, fr.roughness, max(fr.gap, 0.3e-3), _stream(seed, 4),
                              a0=-0.5 * crack_len, b0=-0.5 * crack_len)
         shift = R @ np.array([0.0, fr.displacement_y, fr.displacement])
-        return cls(i, fr, f["mid"].copy(), R, yc, zc, Ro, cortex, crack, shift)
+        return cls(i, fr, f["start"].copy(), R, yc, zc, Ro, cortex, crack, shift)
 
     @property
     def displaced(self) -> bool:

@@ -14,8 +14,10 @@ BodyParts3D (``python -m wavesim.body.download``), las clasifica en tejidos de
   marco orientado de la sonda, rasterizado directamente a ``dx`` desde las
   mallas (sin voxelizar el cuerpo entero a la resolución fina).
 
-Construcción de ``sample`` (marco local: x, y, z = columnas de ``axes``; con
-``anchor="top"`` la sonda está en ``center`` y z va de 0 a Lz hacia dentro):
+Construcción de ``sample`` (marco local: x, y, z = columnas de ``axes``):
+
+Convenciones de ``wavesim.body.model``: ``center`` es el centro del bloque
+(``anchor="center"``) y ``Fracture3D.position`` se mide desde ``Bone.axis_start``.
 
 1. Cada malla cuya caja corta el bloque se voxeliza con rayos paralelos
    (``voxelize.inside_mask``) en el bloque más un margen (para las distancias),
@@ -53,7 +55,7 @@ from ..phantoms.limb3d import Phantom3D
 from ..phantoms.phantom import TISSUE_INDEX
 from . import mapping
 from .mapping import DIAPHYSIS, BoneSpec, Shell, resolve
-from .model import Bone, BodyMesh
+from .model import Bone, BodyMesh, orthonormal_axes
 from .voxelize import cluster_decimate, distance_inside, inside_mask, largest_component, resolve_backend
 
 _T = TISSUE_INDEX
@@ -411,16 +413,20 @@ class MeshAtlas:
             return None
         return o + tt[ok].min() * d
 
-    def probe_pose(self, bone: str, position: float = 0.0, side=(0.0, 1.0, 0.0), standoff: float = 0.0):
+    def probe_pose(self, bone: str, position: float | None = None, side=(0.0, 1.0, 0.0), standoff: float = 0.0,
+                   depth: float = 0.0):
         """``(center, axes)`` de una sonda sobre la piel encima del hueso ``bone``, para ``sample``.
 
         x local a lo largo del eje del hueso, z local (haz) hacia el eje desde el
         lado ``side`` (dirección del cuerpo, p. ej. (0, 1, 0) = por delante), y
-        ``center`` en la piel (más ``standoff`` hacia fuera) en el punto del eje
-        ``position`` (m desde su punto medio).
+        ``center`` en la piel (más ``standoff`` hacia fuera) en el punto del eje a
+        ``position`` m de ``Bone.axis_start`` (``None`` = punto medio). Con
+        ``depth`` > 0, ``center`` baja ``depth`` m a lo largo del haz (para
+        ``sample``, cuyo ``center`` es el centro del bloque: ``depth = Lz/2``
+        deja la piel en la cara superior).
         """
         f = self.part(bone).frame
-        P = f["mid"] + position * f["ex"]
+        P = f["start"] + (0.5 * f["length"] if position is None else position) * f["ex"]
         d = np.asarray(side, np.float64)
         d = d - (d @ f["ex"]) * f["ex"]
         d /= np.linalg.norm(d)
@@ -428,7 +434,7 @@ class MeshAtlas:
         x = f["ex"]
         y = np.cross(z, x)
         hit = self.surface_hit(P + 0.5 * d, -d)
-        center = (P if hit is None else hit) + standoff * d
+        center = (P if hit is None else hit) + standoff * d - depth * d
         return center, np.stack([x, y, z], axis=1)
 
     # ---- regiones y grasa --------------------------------------------------
@@ -448,19 +454,21 @@ class MeshAtlas:
 
     # ---- muestreo ----------------------------------------------------------
     def sample(self, center, axes, size, dx, fractures=(), background: str = "air", body=None,
-               anchor: str = "top", backend: str = "auto", seed: int = 0) -> Phantom3D:
+               anchor: str = "center", backend: str = "auto", seed: int = 0) -> Phantom3D:
         """Fantoma local en el marco de la sonda (ver ``BodyModel``).
 
-        - ``anchor``: "top" (por defecto): ``center`` es la posición de la
-          sonda, el centro de la cara superior del bloque, y la malla va de
-          z = 0 a Lz (como los fantomas de ``limb_3d``); "center": ``center`` es
-          el centro del bloque.
+        - ``anchor``: "center" (por defecto, la convención de
+          ``wavesim.body.model``): ``center`` es el centro del bloque y las
+          coordenadas locales están centradas en 0 en los tres ejes; "top":
+          ``center`` es la posición de la sonda, el centro de la cara superior,
+          y z va de 0 a Lz (como los fantomas de ``limb_3d``).
         - ``background``: tejido fuera del cuerpo ("air"; "gel" o "water" = agua).
         - ``body``: tipo de cuerpo (``BODY_TYPES``) para esta muestra.
-        - ``fractures``: ``[(nombre_de_hueso, Fracture3D), ...]``, con la x de
-          la fractura medida a lo largo del eje del hueso desde su punto medio.
+        - ``fractures``: ``[(nombre_de_hueso, Fracture3D), ...]``, con
+          ``position`` medida a lo largo del eje del hueso desde ``axis_start``.
 
-        Máscaras: "fracture", "hematoma", "edema" (como ``limb_3d``) y "body".
+        Máscaras: "fracture", "hematoma", "edema" (como ``limb_3d``), "body" y
+        "exterior" (fuera del cuerpo, su complemento).
         ``meta``: ``frame``, ``bone_axis``, ``bone``, ``part_names`` y
         ``part_map`` (índice de la malla de cada celda, -1 = ninguna).
         """
@@ -471,7 +479,7 @@ class MeshAtlas:
         center = np.asarray(center, np.float64)
         A = np.asarray(axes, np.float64)
         if A.shape != (3, 3) or not np.allclose(A.T @ A, np.eye(3), atol=1e-6):
-            raise ValueError("axes debe ser una matriz 3x3 de columnas ortonormales")
+            A = orthonormal_axes(A)
         L = np.broadcast_to(np.asarray(size, np.float64), (3,))
         n = [max(int(round(s / dx)), 1) for s in L]
         nx, ny, nz = n
@@ -548,6 +556,7 @@ class MeshAtlas:
         part_map = np.ascontiguousarray(part_map[inner])
         out_masks = {k: np.ascontiguousarray(m[inner]) for k, m in masks.items()}
         out_masks["body"] = np.ascontiguousarray(body_in[inner])
+        out_masks["exterior"] = ~out_masks["body"]
         meta = self._meta(grid, labels, part_map, center, A, bt, background, fractures, anchor)
         return Phantom3D(grid, labels, out_masks, meta)
 
@@ -695,6 +704,7 @@ class MeshAtlas:
         cort = np.flatnonzero(col == _T["cortical_bone"])
         return {
             "generator": self.name, "frame": (center.copy(), A.copy()), "anchor": anchor,
+            "label": int(len(fractures) > 0),
             "bone_axis": bone_axis, "bone": bone_name,
             "bone_axis_local": None if bone_vec is None else tuple(float(x) for x in bone_vec),
             "body_type": bt.name, "background": background,
@@ -990,6 +1000,11 @@ class BodyParts3DAtlas(MeshAtlas):
                          F[fo[i]:fo[i + 1]].copy()) for i in range(len(vo) - 1)]
 
 
+def load_atlas(**kwargs) -> BodyParts3DAtlas:
+    """Cargador que usa ``wavesim.body.load_body`` (``BodyParts3DAtlas.load``)."""
+    return BodyParts3DAtlas.load(**kwargs)
+
+
 def is_available() -> bool:
     """``True`` si los datos de BodyParts3D están en la caché (para saltar los tests que los necesitan)."""
     from . import download
@@ -1014,4 +1029,5 @@ def write_display_json(path, meshes: Sequence[BodyMesh], decimals: int = 4) -> i
 
 
 __all__ = ["MeshAtlas", "BodyParts3DAtlas", "Part", "TriangleGrid", "Field3D", "Segment", "bone_frame",
-           "diaphysis_weight", "spanish_name", "is_available", "write_display_json", "SPANISH_NAMES", "REGION_BONES"]
+           "diaphysis_weight", "spanish_name", "is_available", "load_atlas", "write_display_json", "SPANISH_NAMES",
+           "REGION_BONES"]

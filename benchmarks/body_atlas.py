@@ -78,14 +78,15 @@ def main(argv=None) -> int:
     print(f"Carga desde la caché: {time.time() - t:.1f} s, {len(atlas.parts)} mallas, "
           f"{sum(len(p.faces) for p in atlas.parts) / 1e6:.2f} M triángulos, RSS {rss_mb():.0f} MB")
 
-    c, A = atlas.probe_pose("radio_derecho", 0.0, (0, 1, 0))
+    c, A = atlas.probe_pose("radio_derecho", None, (0, 1, 0), depth=5e-3)
     atlas.sample(c, A, (10e-3, 10e-3, 10e-3), 0.5e-3)  # compilación de Numba fuera de la medida
     print("\n| bloque | dx (mm) | celdas | tiempo (s) | ns/celda | pico RSS (MB) |")
     print("|---|---|---|---|---|---|")
     samples = {}
     for bone in ("radio_derecho", "tibia_derecha"):
-        c, A = atlas.probe_pose(bone, 0.0, (0, 1, 0))
-        fr = [(bone, Fracture3D(kind="transversal", position=5e-3, gap=0.6e-3))]
+        c, A = atlas.probe_pose(bone, None, (0, 1, 0), depth=30e-3)  # piel en la cara superior del bloque
+        mid = 0.5 * atlas.part(bone).frame["length"]
+        fr = [(bone, Fracture3D(kind="transversal", position=mid + 5e-3, gap=0.6e-3))]
         for dx in (0.5e-3, 0.25e-3):
             t = time.time()
             ph = atlas.sample(c, A, (60e-3, 60e-3, 60e-3), dx, fractures=fr)
@@ -164,14 +165,14 @@ def figure(atlas, ms, samples) -> None:
         j = g.ny // 2
         ax = fig.add_subplot(gs[row, 2])
         ax.imshow(ph.labels[:, j, :], cmap=cmap, vmin=0, vmax=len(keys) - 1, interpolation="nearest",
-                  extent=[g.x[0] * 1e3, g.x[-1] * 1e3, g.z[-1] * 1e3, g.z[0] * 1e3])
+                  extent=[g.x[0] * 1e3, g.x[-1] * 1e3, (g.z[-1] - g.z[0]) * 1e3, 0])
         ax.set_title(f"{bone}: longitudinal, 0.25 mm", fontsize=10)
         ax.set_xlabel("x local, a lo largo del hueso (mm)")
         ax.set_ylabel("profundidad z (mm)")
         ax = fig.add_subplot(gs[row, 3])
         i = g.index_of(-10e-3, 0, 0)[2]
         ax.imshow(ph.labels[:, :, i], cmap=cmap, vmin=0, vmax=len(keys) - 1, interpolation="nearest",
-                  extent=[g.y[0] * 1e3, g.y[-1] * 1e3, g.z[-1] * 1e3, g.z[0] * 1e3])
+                  extent=[g.y[0] * 1e3, g.y[-1] * 1e3, (g.z[-1] - g.z[0]) * 1e3, 0])
         ax.set_title(f"{bone}: transversal, x = -10 mm", fontsize=10)
         ax.set_xlabel("y local (mm)")
     present = sorted({k for ph in samples.values() for k in ph.present_tissues()}, key=keys.index)

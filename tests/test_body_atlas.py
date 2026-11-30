@@ -41,7 +41,7 @@ def test_cilindro_oblicuo_en_el_marco_de_la_sonda():
     v, f = cylinder_mesh(r, -0.5 * L * d, 0.5 * L * d, n_seg=128)
     atlas = MeshAtlas([Part("tubo", "tendon", "tendon", 50, v, f)])
     q, _ = np.linalg.qr(np.random.default_rng(1).standard_normal((3, 3)))
-    ph = atlas.sample(np.zeros(3), q, (0.06, 0.06, 0.06), 0.4e-3, anchor="center")
+    ph = atlas.sample(np.zeros(3), q, (0.06, 0.06, 0.06), 0.4e-3)
     vol = np.count_nonzero(ph.labels == TISSUE_INDEX[resolve("tendon")]) * 0.4e-3**3
     assert vol == pytest.approx(np.pi * r**2 * L, rel=0.02)
 
@@ -86,7 +86,7 @@ def _synthetic_leg(ref):
 def _sample_like(atlas, ref, **kw):
     g = ref.grid
     return atlas.sample((0.0, 0.5 * (g.y[0] + g.y[-1]), 0.0), np.eye(3), (g.nx * g.dx, g.ny * g.dx, g.nz * g.dx),
-                        g.dx, background="water", **kw)
+                        g.dx, background="water", anchor="top", **kw)
 
 
 def test_pierna_sintetica_coincide_con_limb_3d():
@@ -103,7 +103,9 @@ def test_pierna_sintetica_coincide_con_limb_3d():
 def test_fractura_en_coordenadas_del_hueso_coincide_con_limb_3d():
     fr = Fracture3D(kind="transversal", position=0.0, gap=1e-3)
     ref = limb_3d("pierna", fracture=fr, roughness=False, length=30e-3, dx=0.5e-3)
-    ph = _sample_like(_synthetic_leg(ref), ref, fractures=[("tibia", fr)])
+    # en el atlas la posición se mide desde Bone.axis_start: el centro de un tubo de 0.2 m está a 0.1 m
+    fr_atlas = Fracture3D(kind="transversal", position=0.1, gap=1e-3)
+    ph = _sample_like(_synthetic_leg(ref), ref, fractures=[("tibia", fr_atlas)])
     for k in ("fracture", "hematoma", "edema"):
         assert ph.masks[k].sum() == pytest.approx(ref.masks[k].sum(), rel=0.1), k
 
@@ -111,7 +113,7 @@ def test_fractura_en_coordenadas_del_hueso_coincide_con_limb_3d():
 def test_fractura_desplazada_mueve_el_fragmento_distal():
     ref = limb_3d("pierna", roughness=False, length=30e-3, dx=0.5e-3)
     atlas = _synthetic_leg(ref)
-    fr = Fracture3D(kind="desplazada", position=0.0, gap=0.5e-3, displacement=2e-3)
+    fr = Fracture3D(kind="desplazada", position=0.1, gap=0.5e-3, displacement=2e-3)
     ph = _sample_like(atlas, ref, fractures=[("tibia", fr)])
     pm = ph.meta["part_map"]
     tib = pm == ph.meta["part_names"].index("tibia")
@@ -179,8 +181,9 @@ def test_atlas_regiones(atlas):
 
 @needs_atlas
 def test_atlas_muestra_antebrazo(atlas):
-    c, A = atlas.probe_pose("radio_derecho", 0.0, (0, 1, 0))
+    c, A = atlas.probe_pose("radio_derecho", None, (0, 1, 0), depth=20e-3)
     ph = atlas.sample(c, A, (20e-3, 20e-3, 40e-3), 0.5e-3)
+    assert ph.masks["exterior"].any() or ph.masks["body"].all()
     col = ph.labels[:, ph.grid.ny // 2, ph.grid.nx // 2]
     assert col[0] == TISSUE_INDEX["skin"] or col[1] == TISSUE_INDEX["skin"]
     assert TISSUE_INDEX["cortical_bone"] in col
@@ -194,3 +197,11 @@ def test_atlas_mallas_de_presentacion(atlas, tmp_path):
     ms = atlas.meshes("display")
     assert any(m.name == "piel" for m in ms)
     assert write_display_json(tmp_path / "cuerpo.json", ms) < 15e6
+
+
+@needs_atlas
+def test_load_body_elige_el_atlas():
+    from wavesim.body import load_body
+    from wavesim.body.atlas import BodyParts3DAtlas
+    body, warning = load_body("auto")
+    assert isinstance(body, BodyParts3DAtlas) and warning is None

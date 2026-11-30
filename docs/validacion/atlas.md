@@ -5,7 +5,7 @@ Código: `wavesim/body/` — `model.py` (interfaz común `BodyMesh`, `Bone`,
 `mapping.py` (FMA → tejidos), `voxelize.py` y `_numba_voxel.py` (voxelización,
 distancia, decimado), `atlas.py` (`MeshAtlas`, `BodyParts3DAtlas`),
 `fracture.py` (fracturas en coordenadas del hueso), `synthetic.py` (mallas de
-prueba). Tests: `tests/test_body_atlas.py` (14 tests, ~7 s; los 4 que usan
+prueba). Tests: `tests/test_body_atlas.py` (15 tests, ~10 s; los 5 que usan
 BodyParts3D se saltan si no está descargado). Banco y figura:
 `benchmarks/body_atlas.py --figure` → `docs/img/atlas.png`.
 
@@ -79,16 +79,15 @@ solapamientos (gana la mayor).
 | `muscle` (10-15) | "muscle organ" FMA5022 y el resto (glándulas, lengua, genitales, faringe) | 464 | 19.4 L |
 | excluidas | pelo, cejas, vello; la piel se usa como superficie | 4 | — |
 
-**Tejidos nuevos.** En esta rama `wavesim.materials` aún no tiene `lung`,
-`brain_grey`, `brain_white`, `csf`, `liver`, `kidney`, `spleen`, `heart`,
-`stomach`, `intestine`, `bladder`, `cartilage`, `tendon`, `disc`, `vitreous`,
-`lens`, `tooth`, `nerve`, `red_marrow`, `fat_visceral`: el mapeo usa esas
-claves y `mapping.resolve` las sustituye en tiempo de ejecución por el tejido
-existente de la tabla única `TISSUE_FALLBACK` (pulmón → aire, LCR/vejiga/vítreo
-→ agua, cartílago/tendón/disco/nervio → fascia, diente → cortical, médula roja →
-médula, grasa visceral → grasa, órganos y encéfalo → músculo). En cuanto el
-otro módulo añada las claves, se usan sin cambiar nada (`meta["tissue_substitutes"]`
-dice qué sustituciones se aplicaron).
+**Tejidos nuevos.** El mapeo usa las claves `lung`, `brain_grey`,
+`brain_white`, `csf`, `liver`, `kidney`, `spleen`, `heart`, `stomach`,
+`intestine`, `bladder`, `cartilage`, `tendon`, `disc`, `vitreous`, `lens`,
+`tooth`, `nerve`, `red_marrow`, `fat_visceral`, ya presentes en
+`wavesim.materials` tras la fusión. Si alguna faltara (rama sin esos tejidos),
+`mapping.resolve` la sustituye en tiempo de ejecución por el tejido existente
+de la tabla única `TISSUE_FALLBACK` (pulmón → aire, LCR/vejiga/vítreo → agua,
+cartílago/tendón/disco/nervio → fascia, diente → cortical, órganos → músculo…)
+y `meta["tissue_substitutes"]` lo dice.
 
 **Huesos.** BodyParts3D da la superficie exterior. La cortical son las celdas a
 menos de `t` de esa superficie (transformada de distancia euclídea exacta dentro
@@ -128,9 +127,13 @@ trilinealmente (> 0.5).
 ## Voxelización en el marco de la sonda
 
 `sample(center, axes, size, dx, fractures)` rasteriza directamente en el marco
-orientado (`anchor="top"`: `center` es la sonda, en el centro de la cara
-superior, z de 0 a Lz hacia dentro, como `limb_3d`; `anchor="center"`: centro
-del bloque). Fuera del cuerpo, aire (o `background="gel"`, agua).
+orientado, con la convención de `wavesim.body.model`: `center` es el centro del
+bloque y las coordenadas locales están centradas en 0 (`anchor="top"` la
+cambia: `center` en la cara superior y z de 0 a Lz, como `limb_3d`). Fuera del
+cuerpo, aire (o `background="gel"`, agua); máscaras "body" y "exterior".
+`probe_pose(hueso, position, side, depth)` da `(center, axes)` sobre la piel
+encima de un hueso. `wavesim.body.load_body("auto")` elige este atlas
+(`atlas.load_atlas`) cuando está en la caché.
 
 - **Paridad de rayos paralelos** a lo largo de x local: para cada columna se
   cuentan los cruces de la recta con los triángulos (rasterización 2D del
@@ -157,7 +160,9 @@ del bloque). Fuera del cuerpo, aire (o `background="gel"`, agua).
 `tibia_derecha`, `radio_izquierdo`, `femur_derecho`, `fifth_metatarsal_bone`…).
 Marco del hueso: x a lo largo del eje PCA desde `Bone.axis_start` (proximal:
 el extremo alto; en el pie el del talón, en las costillas el vertebral, en la
-clavícula el medial) hacia `axis_end`, **con x = 0 en el punto medio del eje**;
+clavícula el medial) hacia `axis_end`, **con x = 0 en `axis_start`**
+(`Fracture3D.position` = distancia desde el extremo proximal, como fija
+`wavesim.body.model`);
 −z = cara anterior (dorso en el pie), que es el ángulo 0 de
 `arc_center_deg`. Todos los parámetros de `Fracture3D` (planar, oblicua,
 incompleta por `depth_fraction` o `span`, en arco, espiroidea, desplazada en z
@@ -231,3 +236,12 @@ vértices, 540 k triángulos, **12.1 MB en JSON** (9.6 MB en binario).
   (vértebras, coxal); el plano de la grieta es infinito dentro del hueso.
 - Mallas de 2013 con reducción de polígonos (la tibia tiene 1692 triángulos):
   la superficie ósea es facetada a escala de ~3-5 mm.
+
+## Integración con la app
+
+Con el atlas en la caché, `load_body("auto")` devuelve `BodyParts3DAtlas` sin
+aviso (`tests/test_app.py`, `tests/test_body_atlas.py`). Las ocho modalidades
+de `wavesim.app.simulate.run_study` con los parámetros mínimos de
+`tests/test_app.py`, sonda sobre la tibia derecha y fractura transversal en su
+punto medio, corren con el atlas: ecografía 1.8 s, transmisión 1.0 s,
+radiografía 1.1 s, TAC 0.2 s, microondas 5.6 s, luz 1.0 s, RM 0.2 s, EIT 8.9 s.
