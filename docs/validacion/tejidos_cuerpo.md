@@ -6,10 +6,10 @@ Ampliación de `wavesim/materials/` con 20 tejidos para el atlas anatómico: `lu
 
 La sesión que añadió estos tejidos **no tenía acceso de red** salvo a PyPI: ni la tabla de Gabriel (1996), ni IT'IS, ni NIST/ICRU, ni PubMed eran accesibles (los hosts no resolvían). Los valores se escribieron **de memoria** a partir de las fuentes que se citan. Por eso:
 
-- **Ninguna cifra de este documento está verificada contra la fuente primaria.** Se indican las fuentes en las que se basa cada bloque, no que se hayan comprobado.
-- Los tests comparan los parámetros de Gabriel con los ε' y σ a 1 GHz que se recordaban de IT'IS/FCC: es una comprobación de **coherencia interna** (detecta un dígito mal copiado en un parámetro), no una validación independiente. No se pudo comprobar μ/ρ de NIST de ningún tejido nuevo.
+- **Las tablas de las secciones siguientes son los valores de la primera sesión (de memoria).** La sección «Verificación frente a fuentes» (al final) los contrasta con fuentes publicadas y lista lo corregido; donde difiere, esa sección manda y el código ya tiene el valor corregido. Lo marcado N allí sigue sin verificar.
+- Los tests de 1 GHz comparan ahora con las filas de Gabriel (copia de IFAC, ver abajo) al 1 %; los de RM e ICRP 110 con Stanisz/de Bazelaire e ICRP al 3 %.
 - Columnas de fiabilidad: **R** = fila recordada de la tabla/base (±3-5 % en lo físico, ±50 % la atenuación acústica), **E** = estimación por analogía con otro tejido (factor ~2), **S** = sustituto (otro tejido o mezcla, ver abajo).
-- Sigue pendiente contrastar todo con las fuentes (Gabriel 1996 AL/OE-TR-1996-0004, IT'IS v4.1 Hasgall et al. 2022, Duck 1990, ICRU 44/46/61, ICRP 89, Stanisz 2005, de Bazelaire 2004, Gold 2004, Jacques 2013).
+- Pendiente: acústica (IT'IS/Duck), μ/ρ contra NIST y la mayor parte de la RM estimada; los hosts de IT'IS, NIST, PubMed y IFAC no resolvían en la segunda sesión (detalle abajo).
 - No se cambió ningún valor de los 13 tejidos existentes (los tests de cobertura y el de no regresión del ajuste de Debye lo comprueban).
 
 ## Acústica / elástica (`materials/acoustic.py`)
@@ -175,3 +175,111 @@ El formato actual de `wavesim/materials/` no tiene propiedades térmicas, así q
 
 `tests/test_materials_body.py` (240 casos, ~8 s): cobertura de todas las tablas, rangos físicos, Cole-Cole a 1 GHz y regresión a 100 MHz, error de Debye < 1 %, no regresión del ajuste de los 13 tejidos originales, rayos X, óptica, RM, y solver elástico 2D (con atenuación) y Maxwell 2D con cada tejido nuevo (incluido el pulmón) sin NaN y sin crecimiento.
 
+
+## Verificación frente a fuentes
+
+Segunda sesión, con red limitada. **Hosts bloqueados** (no resolvían, probados): `itis.swiss`, `niremf.ifac.cnr.it`, `physics.nist.gov`, `pmc.ncbi.nlm.nih.gov`/PubMed, `apps.dtic.mil`, `www.fcc.gov`, `omlc.org`, `mri-q.com`, `mriquestions.com`, `arxiv.org`, `dash.harvard.edu`, `journals.plos.org`. Accesibles: `raw.githubusercontent.com` / API de GitHub y la herramienta de búsqueda web (sólo fragmentos). Por tanto **ninguna fuente primaria se leyó directamente**; se usaron copias fieles en GitHub y fragmentos de búsqueda. Cada fila indica la fuente real consultada. Estados: **C** = confirmado (diferencia < ~5 % o redondeo), **X** = corregido, **N** = no confirmado (se deja marcado), **S** = sustituto/estimación sin fila publicada.
+
+Fuentes usadas:
+
+- **[G]** Gabriel, Lau & Gabriel 1996: parámetros de 4 Cole-Cole del apéndice C de IFAC-CNR (`niremf.ifac.cnr.it/docs/DIELECTRIC/AppendixC.html`), leídos en la copia `fsmMLK/openSAHE`, `forwardProblem/electricalProperties_tissues.csv` (cabecera: «source: niremf.ifac.cnr.it/…/AppendixC.html#C14»). Se recalcularon ε' y σ a 100 MHz y 1 GHz con la misma fórmula y se compararon con el código (script puntual, no versionado).
+- **[P]** ICRP 89 (2002) / ICRP 110 (2009), composición y densidad de los fantomas adultos, en la copia `PenRed/PenRed`, `src/kernel/dataBases/compositions/{source/ICRP_AM.cpp, includes/ICRP_AM.hh}`.
+- **[D]** `dcmri/dcmri`, `src/dcmri/lib.py` (`T1()`, tabla de T1 de Stanisz 2005 y otros).
+- **[W]** fragmentos de búsqueda web: Stanisz 2005 (MRM 54:507, doi:10.1002/mrm.20605) y de Bazelaire 2004 (Radiology 230:652, doi:10.1148/radiol.2303021331) vía PubMed/arXiv 2306.02011 y la tabla de revisión PMC3958261; acústica: tablas secundarias (PMC4521448 tabla 3, PMC3233242 tabla 3).
+- **[J]** Jacques 2013 (PMB 58:R37), tabla 2 (medias por grupo; a', f_Ray, b_Mie) vía `Nard248/spectral-select`, `tissue_optics.py` (copia de `table2_JacquesPMB2013.csv`).
+
+### Dieléctrica ([G], 1 GHz; ε' / σ en S/m; diferencia = código antes → fuente)
+
+Todas las filas de Gabriel con parámetros propios coinciden con la fuente a 100 MHz y 1 GHz (< 0.05 %, redondeo) salvo las indicadas. Un test (`test_gabriel_a_1ghz`) fija ahora ε' y σ de 18 tejidos al 1 % frente a estos valores.
+
+| Tejido | Valor antes (ε' / σ) | Fuente [G] | Dif. | Estado |
+|---|---|---|---|---|
+| brain_grey | 52.3 / 0.985 | 52.3 / 0.985 | 0 | C |
+| brain_white | 38.6 / 0.622 | 38.6 / 0.622 | 0 | C |
+| csf | 68.4 / 2.455 | 68.4 / 2.455 | 0 | C |
+| liver | 46.4 / 0.897 | 46.4 / 0.897 | 0 | C |
+| kidney | 57.9 / 1.450 | 57.9 / 1.450 | 0 | C (quita «no verificado») |
+| spleen | 56.6 / 1.323 | 56.6 / 1.323 | 0 | C (quita «no verificado») |
+| heart | 59.3 / 1.284 | 59.3 / 1.284 | 0 | C |
+| lung | 21.8 / 0.474 | 21.8 / 0.474 | 0 | C |
+| stomach | 64.8 / 1.232 | 64.8 / 1.232 | 0 | C (quita «no verificado») |
+| intestine | 58.9 / 2.218 | 58.9 / 2.218 | 0 | C: σ = 2.2 S/m es correcto, lo «recordado ~3» era falso |
+| cartilage | 42.3 / 0.846 | 42.3 / 0.829 | σ +2 % (+3.5 % a 100 MHz) | **X**: polo 4 pasa de (1e7, 2.274 ms) a (4e7, 15.915 ms) |
+| vitreous | 68.9 / 1.663 (Debye propio) | 68.9 / 1.667 | −0.2 % | **X**: usa la fila de Gabriel (con 2.º polo); era «E» |
+| tendon | 45.6 / 0.760 | 45.6 / 0.760 (fila Tendon) | 0 | C (=fascia) |
+| disc | = cartílago | — | — | S (hereda la corrección del cartílago) |
+| bladder | 17.8 / 0.285 (mezcla 25 % músculo + 75 % grasa) | 18.9 / 0.397 | −6 % / −28 % | **X**: fila «Bladder» |
+| lens | 45.6 / 0.760 (=tendón) | 46.4 / 0.824 (Lens Cortex) | −2 % / −8 % | **X**: fila «Lens Cortex» (el núcleo no se usa) |
+| nerve | 38.6 / 0.622 (=sust. blanca) | 32.3 / 0.600 | **+20 %** / +4 % | **X**: fila «Nerve» |
+| red_marrow | 22.7 / 0.367 (65 % méd. amarilla + 35 % músculo) | 11.2 / 0.239 («Bone Marrow (Infiltrated)») | **+103 %** / +54 % | **X**: fila infiltrada. Dudosa como «roja»: Gabriel no tiene fila de médula roja; la infiltrada es la única publicada |
+| tooth | = cortical | — | — | S (Gabriel no tiene diente) |
+| fat_visceral | = grasa | — | — | S |
+
+Tras el cambio, ajuste de Debye 0.1-10 GHz: error máximo de todos los tejidos 0.85 % (< 1 %); vítreo 0.62/0.85 %, vejiga 0.03/0.06 %, cristalino 0.15/0.10 %, nervio 0.12/0.11 %, médula roja 0.17/0.14 %. Valores nuevos a 100 MHz y 1 GHz: vejiga 22.7 / 0.294 y 18.9 / 0.397, cristalino 55.1 / 0.600 y 46.4 / 0.824, nervio 47.3 / 0.338 y 32.3 / 0.600, médula roja 14.3 / 0.159 y 11.2 / 0.239, cartílago σ 0.475 y 0.829. **Límite**: [G] es una copia de la tabla de IFAC, no la tabla impresa; la coincidencia exacta con los valores recordados antes (a 3-4 cifras en 14 tejidos) hace improbable un error de transcripción en la copia.
+
+### Rayos X ([P]; % de masa; ρ en g/cm³)
+
+[P] da ICRP 89/110, no ICRU 44; las dos fuentes difieren hasta ±0.7 puntos en C y O. Se adoptó [P] allí donde existe fila (fuente leída, no recordada).
+
+| Tejido | Antes | [P] | Dif. | Estado |
+|---|---|---|---|---|
+| liver | C 13.9, O 71.6, N 3.0, P 0.3 | C 13.2, O 72.3, N 3.1, P 0.2; ρ 1.06 | C −5 % | **X** (ρ C) |
+| kidney | C 13.2, O 72.4; ρ 1.05 | C 12.6, O 72.9; ρ 1.053 | C −5 % | **X** |
+| spleen | C 11.3, O 74.1, P 0.3 | C 11.2, O 74.3, P 0.2; ρ 1.06 | < 1 % | **X** (afinado) |
+| heart | C 13.9, O 71.8 | C 13.5, O 72.2; ρ 1.051 | C −3 % | **X** (afinado) |
+| stomach, intestine | C 11.5, N 2.2, O 75.1 | C 11.4, N 2.5, O 75.0 (pared; idénticas) | N +14 % | **X** (afinado); ρ no hallada: 1.04/1.03 N |
+| bladder | H 10.8, C 3.5, N 1.5, O 83.0 | H 10.5, C 9.6, N 2.6, O 76.1; ρ 1.04 | **C ×2.7** | **X**: C estaba mal |
+| cartilage | H 9.6, C 9.9, N 2.2, O 74.4, P 2.2, S 0.9; ρ 1.10 | idénticos; ρ 1.099 | 0 | C |
+| disc | = cartílago | = «Cartilage_discs» (idéntico) | 0 | C |
+| lens | H 9.6, C 19.5, N 5.7, O 64.6; ρ 1.07 | idénticos; ρ 1.06 | ρ −1 % | C |
+| tooth | derivada: H 2.5, C 10, N 3.6, O 43, P 12.9, Ca 27.9; ρ 2.2 | H 2.3, C 9.5, N 2.9, O 42.6, Mg 0.7, P 13.5, Ca 28.5; ρ 2.688 | ρ **+22 %** | **X** (era «E») |
+| nerve | = sust. blanca (C 19.4, O 66.1); ρ 1.07 | médula espinal: C 25.1, O 60.7, N 2.7; ρ 1.031 | C +29 % | **X** composición; se mantiene ρ 1.07 (nervio periférico, mielina) |
+| brain_grey / brain_white | ICRU 44 recordado | [P] sólo da «Brain» medio: C 14.3, O 71.3, ρ 1.041 | media de gris (C 9.5) y blanca (C 19.4) = 14.5 ✓, ρ 1.04 ✓ | C (consistencia con la media; filas por separado N) |
+| lung | ICRU 44 inflado ρ 0.26 | [P] pulmón con aire ρ 0.415 (ICRP 89, otra definición, incluye sangre) | — | N (0.26 sin fuente; ρ varía ±30 % con insuflación) |
+| csf, vitreous | agua + 0.9 % de sal (est.) | no hay fila | — | S |
+| red_marrow | ICRU 44 recordado (C 41.4, O 43.9) | no hay fila equivalente en [P] | — | N |
+| fat_visceral | = grasa | — | — | S |
+
+μ/ρ (cm²/g) tras el cambio a 60 / 100 keV: liver 0.2046 / 0.1693, kidney 0.2047 / 0.1694, spleen 0.2048 / 0.1694, heart 0.2046 / 0.1695, stomach e intestine 0.2040 / 0.1695, bladder 0.2057 / 0.1698, tooth 0.3474 / 0.1913, nerve 0.2024 / 0.1691 (cambios < 1 %, salvo el diente +1.2 % a 60 keV con ρ +22 %). **μ/ρ no se verificó contra NIST** (host bloqueado; la tabla de abajo de la sección anterior sigue sin comparar). Test: `test_composicion_icrp110`.
+
+### Resonancia magnética (T1, T2 en ms; [D], [W])
+
+| Tejido | Antes (T1 1.5 / 3 T; T2 1.5 / 3 T) | Fuente | Dif. | Estado |
+|---|---|---|---|---|
+| brain_white | 780 / 1084; 72 / 69 | Stanisz: T1 884 / 1084 [D]; T2 3 T 69 [W] | T1 1.5 T **−12 %** | **X** 884; resto C |
+| brain_grey | 1100 / 1820; 95 / 99 | T1 1124 / 1820 [D]; T2 3 T 99 [W] | −2 % | C |
+| csf | 4000 / 4300; 2000 / 1900 | Gach 2008: T1 4200, T2 1990 [D] | −5 % T1 | N (borderline, igual T1 a ambos campos en la fuente; se deja) |
+| liver | 586 / 809; 46 / 34 | de Bazelaire 586±39, 809±71; 46±6, 34±4 [W] | 0 | C |
+| spleen | 1057 / 1328; 79 / 61 | 1057±42, 1328±31; 79±15, 61±9 [W] | 0 | C |
+| kidney | 1190 / 1350; 87 / 76 | 3 T: corteza 1142, médula 1545 (media 1344), T2 corteza 76 [W]; 1.5 T no hallado | 3 T < 1 % | C a 3 T; 1.5 T y T2 1.5 T N (marca «est.» queda) |
+| heart | 1030 / 1470; 45 / 46 | Stanisz: 1030 / 1471 [D]; T2 40 / 47 [W] | T2 1.5 T +12 % | **X** T2 = 40 / 47; T1 C |
+| cartilage | 1060 / 1240; 42 / 27 | Stanisz: T1 1024 / 1168 [D]; T2 1.5 T 42, 3 T: fuentes en conflicto (27 vs 43 [W]) | T1 3 T **+6 %** | **X** T1 = 1024 / 1168; T2 N |
+| nerve | 800 / 1000; 70 / 60 | Stanisz n. óptico 815 / 1083, médula espinal 745 / 993 [D]; T2 3 T 78 [W] | T2 3 T **−23 %** | T1 C; **X** T2 3 T = 78; T2 1.5 T N |
+| lung, stomach, intestine, bladder, tendon, disc, vitreous, lens, tooth, red_marrow | estimados | sin fuente accesible | — | N («est.» queda) |
+| fat_visceral | 343 / 382; 58 / 68 | sin fuente accesible | — | N |
+
+Cambios aplicados en `materials/mri.py`; test `test_mri_stanisz_bazelaire` (3 %).
+
+### Óptica ([J], a 800 nm; μs' en cm⁻¹)
+
+[J] sólo da medias por grupo (μs' = a'[f_Ray(λ/500)⁻⁴ + (1−f_Ray)(λ/500)^−b_Mie]), no por órgano; μs'(800 nm) de cada media: cerebro 12.6, otros tejidos blandos 10.1, fibrosos 13.2, grasos 13.4, hueso 12.9.
+
+| Tejido | Código | [J] | Dif. | Estado |
+|---|---|---|---|---|
+| liver, kidney, spleen, heart, stomach, intestine, bladder (blandos) | 10.6, 11.2, 12.5, 9.4, 9.4, 9.4, 10.0 | 10.1 (media de 18 estudios) | −7 %…+24 % | C como orden de magnitud (media de grupo, no por órgano) |
+| brain_grey / brain_white | 15.6 / 37.5 | cerebro 12.6 (media, 8 estudios) | media código 26.6: **×2.1** | N (sin separar gris/blanca; blanca > gris es cualitativamente correcto) |
+| tendon | 23.6 (a = 46, b = 1.421, de la piel) | fibrosos 13.2 | **+79 %** | **X**: a = 29.2, b = 1.69 (ajuste a la media, 13.2 a 800 nm) |
+| fat_visceral | 13.4 | grasos 13.4 | 0 | C |
+| tooth | 37.5 | hueso 12.9 | ×2.9 | N (dentina no está en [J]; la media de hueso no aplica) |
+| lung, cartilage, disc, nerve, red_marrow, lens, csf, vitreous | — | sin fila | — | N |
+| μ_a (todos), g | composición (B, S, W, F) | sin acceso a [J] tabla 1 | — | N |
+
+### Acústica (ρ, c, α; Duck 1990 / IT'IS v4.1)
+
+`itis.swiss` está bloqueado: **ningún valor se pudo contrastar con IT'IS ni con Duck 1990**. Sólo fragmentos de tablas secundarias (PMC4521448/PMC3233242, apuntes de Stanford rad225): cerebro 1560 m/s, 1040 kg/m³, Z 1.62 MRayl (código gris: 1560, 1045, 1.63 → ✓); riñón 1560, 1040 (código 1558, 1050 ✓); bazo 1566 (código 1567 ✓); hígado 1570, Z 1.62 (código 1595, 1.72: +1.6 % en c, +6 % en Z, dentro del rango publicado 1555-1635 m/s); corazón sólo rango 1526-1623 m/s (código 1576 dentro); atenuación hígado 0.45 dB/(cm·MHz) (código 0.5, +11 %, mismo orden). Estado de todo el bloque: **N** (coherente con fuentes secundarias a ±5 %, no verificado contra la primaria; se mantienen las marcas R/E/S). No se cambió ningún valor acústico.
+
+### Resumen de la verificación
+
+- Confirmados: dieléctrica 14 tejidos con fila de Gabriel + 4 sustitutos coherentes; rayos X 11; RM 8 (cerebro, hígado, bazo, corazón T1, riñón 3 T, nervio T1, cartílago); óptica 8 (como orden de magnitud).
+- Corregidos: dieléctrica 6 (cartílago, vítreo, vejiga, cristalino, nervio, médula roja); rayos X 9 composiciones (vejiga, diente, nervio los mayores); RM 4 (T1 sust. blanca, T1 cartílago, T2 corazón, T2 nervio); óptica 1 (tendón).
+- Sin confirmar: toda la acústica, μ/ρ vs NIST, RM estimada («est.»), óptica por órgano, pulmón y médula roja en rayos X.
