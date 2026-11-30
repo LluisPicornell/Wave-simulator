@@ -58,9 +58,15 @@ def test_cuerpo_parametrico_cumple_la_interfaz(body):
     assert hi[2] > 1.7 and lo[2] < 0.01  # de los pies a la cabeza
 
 
-def test_load_body_sin_atlas_avisa():
+def test_load_body_elige_atlas_o_avisa():
+    """Con el atlas en la caché, ``auto`` lo elige sin aviso; sin él, el paramétrico con aviso."""
+    from wavesim.body.download import is_available
     b, warn = load_body("auto")
-    assert isinstance(b, ParametricBody) and "paramétrico" in warn
+    if is_available():
+        from wavesim.body.atlas import BodyParts3DAtlas
+        assert isinstance(b, BodyParts3DAtlas) and warn is None
+    else:
+        assert isinstance(b, ParametricBody) and "paramétrico" in warn
 
 
 def test_sample_espinilla_tiene_tibia_bajo_la_piel(body):
