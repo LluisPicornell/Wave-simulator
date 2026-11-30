@@ -9,8 +9,8 @@ generate labelled synthetic images to train a neural network that detects
 fractures.
 
 Almost everything is 2D (a slice of the limb), written in Python + NumPy, and
-runs on the CPU (Numba optional). There is also a 3D elastic solver for small
-domains.
+runs on the CPU (Numba optional). Every modality also has a 3D version for small
+domains, and there is a whole-body browser app (see "3D and whole-body app").
 
 The code, comments and detailed documents under `docs/` are in Spanish; this
 README summarises them in English.
@@ -113,6 +113,8 @@ Each script saves its figures to `outputs/`:
 | `examples/12_realismo.py` | Basic vs realistic phantom (porous bone, trabeculae, fasciae) in ultrasound, CT and MRI, in a healthy adult and an osteoporotic elderly person |
 | `examples/13_luz_montecarlo.py` | Light in the forearm at 800 nm: photon Monte Carlo vs diffusion (diffusion fails near the illuminated skin and at boundaries) |
 | `examples/14_rm_artefactos.py` | MRI of the leg with the spatial Bloch simulator: fat chemical shift and susceptibility B0 field, without and with artefacts |
+| `examples/15_fantoma_3d.py` | 3D leg phantom (tibia and fibula, displaced oblique fracture): orthogonal slices, projection and 3D view |
+| `examples/16_multimodal_3d.py` | The same 3D patient with every 3D modality: ultrasound, radiograph, cone-beam CT, Maxwell SAR, light, MRI and EIT (~70 s, 430 MiB) |
 
 ### Main result: what gets through a ~47 mm forearm?
 
@@ -258,19 +260,78 @@ crack. The complete electrode model (`contact_impedance`) includes the contact
 impedance, but with the phantom's skin the contact barely changes the image;
 its typical value is unverified. See `docs/validacion/eit.md`.
 
+## 3D and whole-body app
+
+Every modality now has a 3D version that reads the same `Phantom3D`
+(arrays `(nz, ny, nx)`, x = bone axis, y = lateral, z = depth, probe or source
+on top). The 2D code is unchanged.
+
+| Modality | Module | Measured (see the document) |
+|---|---|---|
+| Phantom (tibia and fibula, every fracture, body types) | `phantoms/limb3d_full.py` (`limb_3d`, `Fracture3D`) | 0.6 M cells in 0.23-0.31 s and ~77 MB at dx = 1 mm; 38 M cells in 2.3-4.1 s and 157-535 MB at 0.25 mm ([fantoma3d](docs/validacion/fantoma3d.md)) |
+| Elastic ultrasound, B-mode, matrix probe, FMC | `ultrasound/{elastic3d,transducer3d,beamforming3d,scan3d,fmc3d}.py` | extruded 3D equals 2D to 4e-7 (rf); lateral PSF −7 to −9 % against theory; axial **+12 %** (misses the 10 % target); 60 s of FDTD per emission at 5.5 Mcells ([imagen_ultrasonido3d](docs/validacion/imagen_ultrasonido3d.md)) |
+| Maxwell FDTD (TF/SF plane wave, SAR) | `em/fdtd3d.py` | β within +0.4 % and α within +1.2 % at 20 points per wavelength; field of a dielectric sphere against Mie within 3-5 % at 20-30 points per wavelength ([maxwell3d](docs/validacion/maxwell3d.md)) |
+| X-rays, cone-beam CT (FDK, OS-SART), 3D scatter | `em/xray3d.py` | trilinear projector against the 2D to 0.1 %; FDK central-plane error ~7 % independent of the cone angle (0-23.6°); extruded FDK against 2D FBP 1.4 % rms ([rayos_x3d](docs/validacion/rayos_x3d.md)) |
+| Light (Monte Carlo and diffusion) | `em/optics3d.py` | slabs against MCML within 4e-4 of the incident power (slab transmittance 0.9 % lower) ([optica3d](docs/validacion/optica3d.md)) |
+| MRI (susceptibility, arbitrary slices, chemical shift) | `mri/mri3d.py` | chemical shift −1.89 px against −1.92 px of the 2D Bloch engine (correlation 0.9978) ([rm3d](docs/validacion/rm3d.md)) |
+| EIT (CEM, Jacobian, difference reconstruction) | `em/eit3d.py` | homogeneous box against the analytic potential, max error 0.15-0.56 %; the 2D overestimates a finite haematoma 3.3-4.5 times ([eit3d](docs/validacion/eit3d.md)) |
+
+`examples/16_multimodal_3d.py` studies one 3D leg with a displaced oblique
+fracture with all of them at small sizes (about 70 s and 430 MiB in total):
+
+![Same 3D patient, every modality](docs/img/multimodal_3d.png)
+
+### Whole body and browser app
+
+`wavesim/body/` provides the whole body behind the `BodyModel` interface: the
+**BodyParts3D** atlas (release 4.0, one adult male of 1.73 m, 2234 meshes
+voxelised into the probe frame) or, as a fallback, a parametric body.
+`load_body("auto")` uses the atlas if it is in the cache
+(`python -m wavesim.body.download`, to `~/.cache/wavesim`, never to the
+repository). `load_body()[0].sample(...)` returns a local `Phantom3D` that any
+solver above accepts.
+
+```bash
+python -m wavesim.app        # local server (127.0.0.1 only), opens the browser
+```
+
+You pick a body region, place the probe or source with the mouse, choose the
+study (ultrasound, ultrasound transmission, radiograph, CT, microwaves, light,
+MRI, EIT), add fractures to the long bones and see the result in its plane
+inside the 3D scene. It works offline. See [`docs/app.md`](docs/app.md).
+
+![Whole-body app](docs/img/app_cuerpo.png)
+
+Measured ([atlas](docs/validacion/atlas.md), [tejidos_cuerpo](docs/validacion/tejidos_cuerpo.md)):
+a sphere of r = 10 mm voxelised at 0.25 mm gives 4.1845 cm³ against 4.1888
+analytic; the body volume is 69.71 L against 69.72 L of the outer mesh; a 6 cm
+block with a transverse fracture is voxelised in 1.0-6.3 s (0.5-1.3 GB peak)
+for dx between 0.5 and 0.25 mm; the eight app modalities run in 0.2-8.9 s with
+minimal parameters (right tibia).
+
+**Attribution and licence** (the data are not in the repository):
+*BodyParts3D, © The Database Center for Life Science licensed under CC
+Attribution 4.0 International* (release 4.0, 2013; Mitsuhashi N. et al.,
+Nucleic Acids Res. 37:D782-5, 2009). Only code is in the repository; the
+derived caches are generated on the user's machine.
+
 ## Layout
 
 ```
 wavesim/
   core/         2D/3D grids, CPML/M-PML absorbing boundaries, signals
   materials/    properties per tissue and per physics (with their sources)
-  phantoms/     limb generators, roughness, fractures, 3D tibia
+  phantoms/     2D limb generators, roughness, fractures; 3D limb (tibia and
+                fibula, every fracture, body types)
   ultrasound/   2D/3D elastic solvers, GSLS attenuation, probe, STA, FMC,
                 beamformers, image quality metrics
   em/           Maxwell FDTD (narrow- and broadband), EIT (CEM, Gauss-Newton,
                 multigrid), optics (diffusion and Monte Carlo), X-rays
-                (spectrum, fan beam, SART, scatter, detector), spectrum map
-  mri/          analytic sequences, spatial Bloch, susceptibility
+                (spectrum, fan beam, SART, scatter, detector), spectrum map;
+                3D: Maxwell, EIT, optics, X-rays and cone-beam CT
+  mri/          analytic sequences, spatial Bloch, susceptibility, 3D MRI
+  body/         whole body (BodyParts3D atlas, parametric fallback) -> Phantom3D
+  app/          browser app (python -m wavesim.app)
   viz/          figures and animations
   datasets/     labelled data generation
   analysis.py   fracture visibility metrics
@@ -282,7 +343,7 @@ docs/           comparison with other simulators and validation results
 
 ## Validation
 
-`pytest` (467 tests, about 4 min with 4 Numba threads) compares each solver
+`pytest` (872 tests, about 6.5 min with 4 Numba threads) compares each solver
 with analytic solutions and checks the phantoms and datasets. The scripts in
 `benchmarks/` repeat the comparisons at higher resolution and write their
 tables to [`docs/validacion/`](docs/validacion/) (one document per topic, with
@@ -329,12 +390,19 @@ risks). Summary of what was measured:
   within ≤ 1.5 %; Gauss-Newton locates an inclusion in a disc within
   0.08-0.33 mm (Laplacian, TV, Tikhonov); multigrid takes the solver from 922
   to 13-16 iterations ([rendimiento_em](docs/validacion/rendimiento_em.md)).
+- **3D** (one document per modality, linked in the table of "3D and whole-body
+  app"): each solver is checked against analytic solutions and, on an
+  extruded case, against the 2D; the atlas against the volumes of known
+  solids.
 - **Materials**: the dielectric model reproduces the Gabriel/IT'IS reference
   values at 1 GHz (< 1 %); the X-ray decomposition reproduces the NIST muscle
   table (< 1.5 %).
 
-Besides the analytic solutions, every modality except MRI has been compared
-with at least one reference simulator (see the next section).
+Besides the analytic solutions, every 2D modality except MRI has been compared
+with at least one reference simulator (see the next section). The 3D solvers
+have **not** been compared with any external simulator (k-Wave 3D, MCX,
+openEMS/Meep, ASTRA, EIDORS, MRiLab...): only with analytic solutions and with
+the 2D.
 
 ## Comparison with other simulators
 
@@ -409,6 +477,39 @@ those tools, without needing to install them.
 - **EIT**: 2D with finite differences (no FEM or 3D); trained GREIT not
   implemented; the Gauss-Newton results come from a single noise realisation
   (70 dB) and one inclusion size.
+- **3D** (details in `docs/validacion/*3d.md` and `atlas.md`):
+  - Phantom: circular tubular bones (the real tibia is triangular), uniform
+    soft-tissue thickness, no fasciae or periosteum, no realistic mode
+    (porosity, trabeculae); the crack cuts a single bone.
+  - Ultrasound: the M-PML reflects −34 dB in water and −28 dB in cortical bone;
+    the lens is a thin-lens delay (no refraction or attenuation); axial PSF
+    +12 % over theory; no speckle in the 3D phantom; full matrix STA
+    (256 emissions, ~1.7 h) not run.
+  - Maxwell: normal-incidence plane wave only, with its box faces in a
+    homogeneous background (`limb_3d` brings only 5 mm of water: enlarge the
+    grid); the leg is staircased; a muscle sphere is above the 3-5 % goal
+    at 20 points per wavelength (+6 % / +9 % absorption); the averaged SAR is
+    simplified (not for certification); multi-thread performance not measured.
+  - X-rays: FDK needs a full 360° orbit without truncation, no scatter
+    correction in CT; the detector is a simple panel and the CsI absorption is
+    reconstructed (±20 % expected, unverified); `shepp_logan_3d` is not the
+    canonical phantom.
+  - Light: the NumPy backend is ~100× slower (toy cases only); the diffusion
+    has no 3D multigrid and fails near sources and surfaces; slab
+    transmittance 0.9 % below MCML; convergence in dx not studied for curved
+    heterogeneous phantoms.
+  - MRI: no 3D spatial Bloch (event sequences, spectral saturation, T2' and the
+    surface coil stay 2D); no intravoxel T2* loss in `mri_scan3d`; the tissue χ
+    values are not validated.
+  - EIT: one linearised step (no 3D Gauss-Newton or TV), CEM electrodes and the
+    adjacent pattern only, no 3D multigrid; a realistic transverse-fracture
+    haematoma is located with an error of 12.9 mm (best synthetic case 4.6 mm,
+    optimistic).
+  - Atlas: a single subject (adult male); no lung, meninges or peripheral
+    nerve meshes; 2013 meshes with polygon reduction (the tibia has 1692
+    triangles: faceted bone surface at the ~3-5 mm scale); cortical thickness
+    is fixed per bone, not measured. The ICRP 89 organ masses quoted in
+    `atlas.md` are from memory and unverified.
 - **Performance**: a 3 MHz, 24×22 mm ultrasound image with 3 angles takes
   ~20 s with Numba and 4 threads (2 mechanisms); ~1 min with NumPy. At
   7-10 MHz the grid grows a lot (several minutes or more). No GPU.
@@ -423,13 +524,17 @@ those tools, without needing to install them.
 ## Possible next steps
 
 - Complete the cross-validation: KomaMRI or JEMRIS for MRI, GATE or MC-GPU for
-  scatter, SimSonic or elastic k-Wave for bone.
+  scatter, SimSonic or elastic k-Wave for bone, and the same 3D solvers against
+  k-Wave 3D, MCX, openEMS/Meep, ASTRA, EIDORS and MRiLab.
 - Reduce the ultrasound temporal dispersion (lower default CFL or dispersion
   correction) and recalibrate the X-ray spectrum at high kVp.
 - GPU (CuPy, JAX or Numba-CUDA) for 3D and for high-frequency B-mode images.
-- M-PML in the 3D solver and a material-dependent p in 2D.
-- Scatter correction in the reconstruction, short scan and cone beam.
-- Radial/spiral trajectories and flow in MRI; GREIT and FEM in EIT; antennas
-  and 3D in Maxwell.
+- A material-dependent p in the 2D M-PML.
+- Scatter correction in the reconstruction and short scan (cone-beam FDK exists).
+- Spatial 3D Bloch, radial/spiral trajectories and flow in MRI; GREIT and FEM,
+  and 3D Gauss-Newton with multigrid, in EIT; antennas and oblique plane waves
+  in Maxwell.
+- Realistic mode (porosity, trabeculae) and other subjects in the 3D phantom
+  and the atlas.
 - Healing callus and other anatomies; training the neural network (PyTorch)
   on the generated datasets.
