@@ -171,12 +171,26 @@ def _relax(stress, r_arr, m, i, j, forcing, a, b):
     return stress
 
 
+@njit(cache=True, inline="always")
+def _nonlinear_strain(exx, ezz, sx, sz, q, dtk):
+    """Deformaciones normales escaladas por ``1 + q p(t + dt/2)``; con ``q = 0`` (sólidos) no cambian.
+
+    Mismo orden de operaciones float32 que ``ElasticSolver._nonlinear_strain``.
+    """
+    if q == F32(0.0):
+        return exx, ezz
+    pm = F32(-0.5) * (sx + sz) - (dtk * (exx + ezz)) * F32(0.5)
+    fac = F32(1.0) + q * pm
+    return exx * fac, ezz * fac
+
+
 @njit(parallel=True, cache=True)
 def stress_kernel(
     vx, vz, sxx, szz, sxz, rxx, rzz, rxz,
     dt_pi, dt_mu2, dt_mu_xz, dt_pi_t, dt_mu2_t, dt_mu_t_xz, mem_a, mem_b,
     has_shear, c1, c2, p_exx, p_ezz, p_exz_a, p_exz_b,
     aniso, dt_c11, dt_c33, dt_c13, dt_c11_t, dt_c33_t, dt_c13_t,
+    nonlinear, nl_coef, dt_k,
 ):  # fmt: skip
     """Deformaciones, tensiones y memorias viscoelásticas (Crank-Nicolson).
 
@@ -187,6 +201,11 @@ def stress_kernel(
     Con ``aniso`` las tensiones normales usan ``dt_c11``, ``dt_c33`` y
     ``dt_c13`` (y sus memorias ``*_t``) en lugar de ``dt_pi`` y ``dt_mu2``. La
     rama se elige por fila: el camino isótropo no paga nada por ella.
+
+    Con ``nonlinear`` las deformaciones normales de las celdas con
+    ``nl_coef != 0`` se multiplican por ``1 + nl_coef * p`` (ecuación de estado
+    cuadrática, ver ``ElasticSolver``), con ``p`` estimada en t + dt/2 a partir
+    del incremento lineal ``dt_k * div``; sin ella ``nl_coef`` y ``dt_k`` no se leen.
     """
     nz, nx = vx.shape
     n_mech = mem_a.shape[0]
@@ -202,6 +221,8 @@ def stress_kernel(
         if aniso:
             for j in range(nx):
                 exx, ezz, exz = row_exx[j], row_ezz[j], row_a[j] + row_b[j]
+                if nonlinear:
+                    exx, ezz = _nonlinear_strain(exx, ezz, sxx[i, j], szz[i, j], nl_coef[i, j], dt_k[i, j])
                 sx = (sxx[i, j] + dt_c11[i, j] * exx) + dt_c13[i, j] * ezz
                 sz = (szz[i, j] + dt_c13[i, j] * exx) + dt_c33[i, j] * ezz
                 sxz_v = sxz[i, j]
@@ -222,6 +243,8 @@ def stress_kernel(
         else:
             for j in range(nx):
                 exx, ezz, exz = row_exx[j], row_ezz[j], row_a[j] + row_b[j]
+                if nonlinear:
+                    exx, ezz = _nonlinear_strain(exx, ezz, sxx[i, j], szz[i, j], nl_coef[i, j], dt_k[i, j])
 
                 div = exx + ezz
                 a1 = dt_pi[i, j] * div

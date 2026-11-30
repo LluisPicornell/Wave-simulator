@@ -137,6 +137,54 @@ ACOUSTIC.update({
 })
 
 
+# ---------------------------------------------------------------------------
+# No linealidad acústica: parámetro B/A
+# ---------------------------------------------------------------------------
+# B/A es el cociente de los coeficientes de 2.º y 1.er orden del desarrollo de Taylor de la ecuación de estado
+# p(rho) a entropía constante; el coeficiente de no linealidad de una onda plana es beta = 1 + B/(2A) (el 1 es
+# la convección). Sólo se usa con ``ElasticSolver(nonlinear=True)`` y sólo en los fluidos (c_s = 0): en el
+# hueso y demás sólidos la propagación sigue siendo lineal (su no linealidad elástica tiene otras constantes,
+# de tercer orden, que no se modelan).
+# Fuentes, comprobadas en búsquedas web (nov. 2026) sólo a través de revisiones que citan las tablas de
+# F. A. Duck, "Nonlinear acoustics in diagnostic ultrasound", Ultrasound Med. Biol. 28:1 (2002), no en el
+# original:
+#   - agua: 4.96 a 20 °C y 5.38 a 40 °C (se toma 5.0, el agua del acoplamiento está a ~20-22 °C);
+#   - sangre entera: 6.1 a 26 °C;
+#   - tejido blando graso: 9.6-11.3 (se toma 10.0 para la grasa y la médula amarilla);
+#   - hígado humano: 7.6 ± 0.8;
+#   - tejidos blandos no grasos: 6.3-8.0 (Frizzell 1984: "la mayoría entre 7 y 8, salvo la grasa, ~11").
+# Los demás son (no verificado): músculo 7.4 (valor citado a menudo, no encontrado en las revisiones
+# consultadas) y, por analogía, 7.0 (centro del intervalo no graso) para los tejidos sin dato propio.
+# Incertidumbre típica ±10 % y dependencia de la temperatura (~+0.02 /°C en el agua).
+B_OVER_A: dict[str, float] = {
+    "water": 5.0,
+    "air": 0.4,  # gas ideal: B/A = gamma - 1 (teoría, Hamilton & Blackstock cap. 2)
+    "csf": 5.0,  # como el agua (no verificado)
+    "vitreous": 5.0,  # como el agua (no verificado)
+    "blood": 6.1,
+    "hematoma": 6.1,  # como la sangre (no verificado)
+    "fat": 10.0,
+    "fat_visceral": 10.0,
+    "marrow": 10.0,  # médula amarilla, casi toda grasa (no verificado)
+    "liver": 7.6,
+    "muscle": 7.4,  # (no verificado)
+    "edema": 6.0,  # médula con más agua: entre agua y tejido blando (no verificado)
+    "red_marrow": 8.0,  # ~40 % grasa y ~40 % agua (no verificado)
+}
+
+#: Valor por defecto de los tejidos blandos sin dato propio (no verificado, centro del intervalo 6.3-8.0).
+B_OVER_A_SOFT_DEFAULT = 7.0
+
+
+def b_over_a(key: str) -> float:
+    """Parámetro de no linealidad B/A del tejido ``key`` (por defecto el de los tejidos blandos no grasos)."""
+    return B_OVER_A.get(key, B_OVER_A_SOFT_DEFAULT)
+
+
+def nonlinearity_coefficient(key: str) -> float:
+    """Coeficiente de no linealidad de onda plana ``beta = 1 + B/(2A)``."""
+    return 1.0 + 0.5 * b_over_a(key)
+
 @dataclass(frozen=True)
 class TransverseIsotropy:
     """Rigideces (Pa) de un sólido transversalmente isótropo con el eje de simetría a lo largo del hueso.
