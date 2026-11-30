@@ -343,7 +343,7 @@ docs/           comparison with other simulators and validation results
 
 ## Validation
 
-`pytest` (467 tests, about 4 min with 4 Numba threads) compares each solver
+`pytest` (872 tests, about 6.5 min with 4 Numba threads) compares each solver
 with analytic solutions and checks the phantoms and datasets. The scripts in
 `benchmarks/` repeat the comparisons at higher resolution and write their
 tables to [`docs/validacion/`](docs/validacion/) (one document per topic, with
