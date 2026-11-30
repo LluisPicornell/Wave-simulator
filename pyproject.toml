@@ -17,5 +17,9 @@ fast = ["numba>=0.59"]
 [tool.setuptools.packages.find]
 include = ["wavesim*"]
 
+[tool.setuptools.package-data]
+# Frontend de la aplicación de navegador (python -m wavesim.app), con three.js r160 (MIT) vendorizado
+"wavesim.app" = ["static/*.html", "static/*.js", "static/*.css", "static/vendor/three/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

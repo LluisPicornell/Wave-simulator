@@ -31,6 +31,7 @@ class Param:
     def to_json(self) -> dict:
         d = asdict(self)
         d["options"] = [{"value": v, "label": lab} for v, lab in self.options]
+        d["integer"] = isinstance(self.default, int) and not isinstance(self.default, bool)
         return d
 
 

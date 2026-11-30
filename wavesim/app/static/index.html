@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wavesim · cuerpo entero</title>
+<link rel="stylesheet" href="/static/style.css">
+<script type="importmap">
+{"imports": {"three": "/static/vendor/three/three.module.js",
+             "three/addons/": "/static/vendor/three/"}}
+</script>
+</head>
+<body>
+<header>
+  <strong>wavesim</strong> <span class="muted">simulación de estudios sobre el cuerpo entero</span>
+  <span id="body-warning" class="warning" hidden></span>
+</header>
+<main>
+  <section id="view">
+    <div id="hint">Clic en la piel para colocar la sonda · arrastrar para girar · rueda para zoom</div>
+    <div id="mode-bar">
+      <button id="mode-probe" class="mode active" title="Clic en la piel para colocar la sonda">Colocar sonda</button>
+      <button id="mode-fracture" class="mode" title="Clic en un hueso para añadir una fractura">Fractura</button>
+      <button id="mode-rotate" class="mode" title="Manipulador de giro de la sonda">Girar sonda</button>
+    </div>
+  </section>
+  <aside id="panel">
+    <details open>
+      <summary>Cuerpo</summary>
+      <label>Región <select id="region"></select></label>
+      <div id="layers"></div>
+    </details>
+    <details open>
+      <summary>Sonda / fuente</summary>
+      <div id="probe-info" class="muted">Sin colocar: haz clic en la piel.</div>
+      <label>Ángulo de ataque <input id="tilt-a" type="range" min="-60" max="60" step="1" value="0"><output></output>°</label>
+      <label>Inclinación lateral <input id="tilt-b" type="range" min="-60" max="60" step="1" value="0"><output></output>°</label>
+      <label>Rotación de la sonda <input id="roll" type="range" min="-180" max="180" step="1" value="0"><output></output>°</label>
+      <label id="distance-label"><span id="distance-name">Distancia a la piel</span>
+        <input id="distance" type="range" min="0" max="30" step="1" value="0"><output></output> mm</label>
+    </details>
+    <details open>
+      <summary>Estudio</summary>
+      <label>Modalidad <select id="modality"></select></label>
+      <p id="modality-desc" class="muted small"></p>
+      <form id="params" onsubmit="return false"></form>
+      <div id="estimate" class="small"></div>
+      <div class="buttons">
+        <button id="simulate" class="primary" disabled>Simular</button>
+        <button id="cancel" hidden>Cancelar</button>
+      </div>
+      <div id="progress" hidden><div class="bar"><div></div></div><span class="small"></span></div>
+    </details>
+    <details open>
+      <summary>Fracturas</summary>
+      <p class="muted small">Modo «Fractura» y clic en un hueso.</p>
+      <div id="fracture-form" hidden>
+        <div id="fracture-bone"></div>
+        <label>Tipo <select id="fracture-kind"></select></label>
+        <label>Posición a lo largo del hueso <input id="fracture-pos" type="range" min="0" max="1" step="0.001" value="0.5"><output></output> mm</label>
+        <button id="fracture-add">Añadir fractura</button>
+      </div>
+      <ul id="fracture-list"></ul>
+    </details>
+    <details open id="result-box">
+      <summary>Resultado</summary>
+      <button id="frame-result" class="small">Encuadrar el resultado en 3D</button>
+      <div id="result" class="muted">Todavía no hay resultados.</div>
+    </details>
+    <p class="small muted">three.js r160 (MIT) incluido en el paquete.</p>
+  </aside>
+</main>
+<div id="lightbox" hidden><img alt=""></div>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>
