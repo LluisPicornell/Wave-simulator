@@ -32,7 +32,7 @@ import numpy as np
 from ..core.grid3d import Grid3D
 from ..phantoms.limb3d import Phantom3D
 from ..phantoms.phantom import TISSUE_INDEX
-from .quasistatic import NON_TISSUE, adjacent_protocol, admittivity, norm2, reconstruct_difference
+from .quasistatic import NON_TISSUE, adjacent_protocol, admittivity, norm2
 
 __all__ = [
     "QuasiStatic3DSolver", "Electrodes3D", "ContactModel3D", "EIT3DResult", "Sensitivity3D", "ring_electrodes_3d",
@@ -181,7 +181,7 @@ class QuasiStatic3DSolver:
             p = z.copy()
             rz = np.sum(r * z)  # producto bilineal: el sistema es simétrico, no hermítico
             res = 1.0
-            for it in range(1, max_iter + 1):
+            for it in range(1, max_iter + 1):  # noqa: B007 (it se usa tras el bucle)
                 ap = self.apply(p)
                 alpha = rz / np.sum(p * ap)
                 x += alpha * p
@@ -423,12 +423,30 @@ def sensitivity_matrix_3d(eit: EIT3DResult, factor: int | tuple[int, int, int] =
     return Sensitivity3D(mat, coarse, fac, active)
 
 
-def reconstruct_difference_3d(sens: Sensitivity3D, delta_v: np.ndarray, reg: float = 1e-2) -> np.ndarray:
-    """Un paso Tikhonov/NOSER sobre las diferencias ``delta_v``; es ``quasistatic.reconstruct_difference``.
+def reconstruct_difference_3d(sens: Sensitivity3D, delta_v: np.ndarray, reg: float = 0.1,
+                              kind: str = "tikhonov") -> np.ndarray:
+    """Reconstrucción de diferencias de un paso: ``min |J d - dV|² + reg * s * d' W d``.
 
-    Devuelve el cambio relativo de admitividad por bloque activo (``Sensitivity3D.to_volume`` lo coloca).
+    ``kind="tikhonov"``: ``W = I``; ``kind="noser"``: ``W = diag(J'J)`` (como ``quasistatic.reconstruct_difference``).
+    ``s = tr(J'J) / tr(W)`` normaliza ``reg`` para que sea adimensional (``reg = 1`` pesa igual el ajuste y la
+    norma). En 3D NOSER es mala elección: con miles de bloques mal iluminados (lejos del anillo de electrodos) la
+    diagonal es casi nula, penalizar con ella apenas los regulariza y el máximo de la imagen cae en un
+    extremo de la malla (medido en ``docs/validacion/eit3d.md``); la identidad penaliza todos por igual. Los datos
+    complejos se apilan en parte real e imaginaria (el cambio de admitividad se toma real). Devuelve el cambio
+    relativo de admitividad por bloque activo (``Sensitivity3D.to_volume`` lo coloca en la malla gruesa).
     """
-    return reconstruct_difference(sens, delta_v, reg)
+    if kind not in ("tikhonov", "noser"):
+        raise ValueError(f"kind desconocido '{kind}' (use 'tikhonov' o 'noser')")
+    jac = np.vstack([sens.matrix.real, sens.matrix.imag])
+    data = np.concatenate([np.real(delta_v), np.imag(delta_v)])
+    hess = jac.T @ jac
+    diag = np.diag(hess)
+    if kind == "noser":
+        w = np.maximum(diag, 1e-12 * diag.max())  # suelo: un bloque sin sensibilidad no debe hacer singular el sistema
+    else:
+        w = np.ones_like(diag)
+    scale = diag.sum() / w.sum()
+    return np.linalg.solve(hess + reg * scale * np.diag(w), jac.T @ data)
 
 
 # --------------------------------------------------------------------------
@@ -437,7 +455,7 @@ def reconstruct_difference_3d(sens: Sensitivity3D, delta_v: np.ndarray, reg: flo
 def box_dipole_potential(points: np.ndarray, src: np.ndarray, snk: np.ndarray, size: tuple[float, float, float],
                          corner: tuple[float, float, float], sigma: complex, current: float = 1.0,
                          n_images: int = 8) -> np.ndarray:
-    """Potencial (V) de una fuente puntual ``+I`` en ``src`` y un sumidero ``-I`` en ``snk`` dentro de una caja homogénea
+    """Potencial (V) de una fuente ``+I`` en ``src`` y un sumidero ``-I`` en ``snk`` dentro de una caja homogénea
     de paredes aislantes (Neumann), por el método de las imágenes.
 
     Para una carga puntual en medio conductor infinito ``phi = I / (4 pi sigma r)``. Una pared plana aislante
