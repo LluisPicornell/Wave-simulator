@@ -235,8 +235,12 @@ class AppState:
         return self._body_json
 
     def regions(self) -> list[dict]:
+        regs = dict(self.body.regions())
+        # La interfaz arranca con «cuerpo_entero» seleccionado; no todos los modelos lo declaran (el atlas no)
+        regs.pop("cuerpo", None)
+        regs.setdefault("cuerpo_entero", self.body.bounds)
         return [{"id": k, "label": _label(k), "min": np.asarray(lo).tolist(), "max": np.asarray(hi).tolist()}
-                for k, (lo, hi) in self.body.regions().items()]
+                for k, (lo, hi) in regs.items()]
 
     def bones(self) -> list[dict]:
         return [{"name": b.name, "label": _label(b.name), "start": np.asarray(b.axis_start).tolist(),

@@ -232,3 +232,19 @@ def test_api_estimacion_simulacion_y_resultado(server):
     again = json.loads(_req(server, "POST", "/api/simulate", req)[1])
     assert again["job_id"] == job and again["cached"]
     assert _req(server, "POST", "/api/estimate", {"modality": "nada", "pose": POSE})[0] == 400
+
+
+def test_regiones_incluyen_cuerpo_entero_aunque_el_modelo_no_lo_declare(body):
+    """La interfaz arranca con «cuerpo_entero»; el atlas no lo declara y el selector salía vacío."""
+    from wavesim.app.server import AppState
+
+    class SinCuerpoEntero:
+        bounds = body.bounds
+
+        def regions(self):
+            return {k: v for k, v in body.regions().items() if k != "cuerpo_entero"}
+
+    st = AppState.__new__(AppState)
+    st.body = SinCuerpoEntero()
+    ids = [r["id"] for r in st.regions()]
+    assert "cuerpo_entero" in ids and len(ids) == len(body.regions())
