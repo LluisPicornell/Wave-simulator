@@ -16,8 +16,8 @@ Equivalente 3D de ``quasistatic`` (potencial, electrodos, CEM, sensibilidad) con
   hueso es x) y modelo completo de electrodo (CEM) con impedancia de contacto ``z_c`` (ohm·m²) por el complemento
   de Schur de ``quasistatic._simulate_cem``: un campo por electrodo y cualquier protocolo por superposición.
 * Jacobiano por reciprocidad (los campos de inyección sirven de adjuntos, igual que en 2D) agrupado en bloques
-  gruesos 3D, y reconstrucción de diferencias de un paso Tikhonov/NOSER (la misma de 2D,
-  ``quasistatic.reconstruct_difference``). Gauss-Newton iterativo 3D no está implementado.
+  gruesos 3D, y reconstrucción de diferencias de un paso Tikhonov o NOSER (``reconstruct_difference_3d``).
+  Gauss-Newton iterativo 3D no está implementado.
 
 Memoria: 16 B por celda y vector complejo; el solver guarda 3 conductancias de cara, la diagonal, el mapa ``y`` y
 la derivación (~7 vectores) y el CEM un campo por electrodo: ``(7 + n) * 16 B`` por celda.
