@@ -100,11 +100,11 @@ def load_parts(cache: bool = True) -> list[RawPart]:
     d = derived_dir()
     npz = d / f"parts_v{CACHE_VERSION}.npz"
     if cache and npz.is_file():
-        z = np.load(npz, allow_pickle=False)
-        vo, fo = z["v_off"], z["f_off"]
-        V, F = z["vertices"], z["faces"]
-        return [RawPart(str(z["file_id"][i]), str(z["fma"][i]), str(z["name"][i]), V[vo[i]:vo[i + 1]],
-                        F[fo[i]:fo[i + 1]], float(z["volume"][i])) for i in range(len(vo) - 1)]
+        with np.load(npz, allow_pickle=False) as z:  # cada z[...] relee el array: se lee una sola vez
+            vo, fo, V, F = z["v_off"], z["f_off"], z["vertices"], z["faces"]
+            fid, fma, name, vol = z["file_id"], z["fma"], z["name"], z["volume"]
+        return [RawPart(str(fid[i]), str(fma[i]), str(name[i]), V[vo[i]:vo[i + 1]], F[fo[i]:fo[i + 1]], float(vol[i]))
+                for i in range(len(vo) - 1)]
     zp = download.data_dir() / download.FILES[0].name
     if not zp.is_file():
         raise FileNotFoundError(f"Falta {zp}: ejecuta `python -m wavesim.body.download`")

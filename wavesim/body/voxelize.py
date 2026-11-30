@@ -14,7 +14,7 @@ columna lo es, se repite la voxelización con rayos a lo largo de los otros dos
 ejes y cada celda decide por mayoría entre las direcciones cuya columna es válida
 (empate → dentro; ninguna válida → la del primer eje). Los casos degenerados
 (rayo que pasa por una arista o un vértice) se evitan desplazando los centros de
-las columnas una fracción irracional diminuta de celda.
+las columnas una fracción irracional pequeña de celda (~1e-3).
 
 ``distance_inside`` es la transformada de distancia euclídea exacta
 (Felzenszwalb y Huttenlocher, Theory Comput. 8:415, 2012: envolvente inferior de
@@ -30,7 +30,9 @@ from __future__ import annotations
 
 import numpy as np
 
-_JITTER = (0.6180339887e-6, 0.4142135624e-6)  # desplazamiento de las columnas (fracción de celda)
+#: Desplazamiento de los centros de las columnas (fracción de celda) para que ningún rayo pase exactamente por una
+#: arista o un vértice: mayor que el redondeo de vértices float32 en metros (~1e-7 m) incluso a dx = 0.1 mm.
+_JITTER = (1.6180339887e-3, 1.4142135624e-3)
 _CHUNK = 4_000_000  # pares (triángulo, columna) candidatos por bloque en NumPy
 
 

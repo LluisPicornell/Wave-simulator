@@ -298,6 +298,11 @@ def _body(body: str | BodyType | None) -> BodyType:
     return BODY_TYPES[body] if isinstance(body, str) else body
 
 
+#: Celda (m) del decimado de presentación por grupo: más fino en los huesos (donde se colocan fracturas) y más
+#: grueso en los músculos, que son la mayoría de los triángulos. Con estos valores el cuerpo entero de
+#: BodyParts3D cabe en ~12 MB de JSON (``write_display_json``).
+DISPLAY_CELL: dict[str, float] = {"hueso": 4e-3, "musculo": 8e-3, "piel": 6e-3, "otro": 6e-3}
+
 # --------------------------------------------------------------------------
 # Modelo genérico de mallas
 # --------------------------------------------------------------------------
@@ -345,7 +350,12 @@ class MeshAtlas:
         return out
 
     def meshes(self, level: str = "display", cell: float | None = None) -> list[BodyMesh]:
-        """Mallas del atlas. ``"full"``: sin decimar. ``"display"``: decimadas con celdas de ``cell`` m (4 mm)."""
+        """Mallas del atlas. ``"full"``: sin decimar. ``"display"``: decimadas por agrupación de vértices.
+
+        La celda de agrupación es ``cell`` o la del grupo en ``DISPLAY_CELL``, y
+        como mucho 1/4 del tamaño de la malla (para que los vasos y nervios
+        pequeños no desaparezcan).
+        """
         if level not in ("display", "full"):
             raise ValueError("level debe ser 'display' o 'full'")
         out = []
@@ -355,7 +365,7 @@ class MeshAtlas:
         for name, tissue, group, v, f in items:
             if level == "display":
                 ext = float(np.max(v.max(0) - v.min(0)))
-                c = min(cell or 4e-3, max(ext / 6.0, 0.5e-3))
+                c = min(cell or DISPLAY_CELL.get(group, DISPLAY_CELL["otro"]), max(ext / 4.0, 0.5e-3))
                 v, f = cluster_decimate(v, f, c)
                 if len(f) == 0:
                     continue
@@ -424,8 +434,14 @@ class MeshAtlas:
     # ---- regiones y grasa --------------------------------------------------
     def region_of(self, pts: np.ndarray) -> np.ndarray:
         """Índice del segmento de región más cercano (distancia relativa a su radio típico)."""
-        d = np.stack([s.distance(pts) / s.radius for s in self.segments], axis=1)
-        return np.argmin(d, axis=1)
+        best = np.full(len(pts), np.inf)
+        lab = np.zeros(len(pts), np.int32)
+        for i, s in enumerate(self.segments):  # sin la matriz (N, segmentos): N puede ser 10⁷
+            d = s.distance(pts) / s.radius
+            closer = d < best
+            best[closer] = d[closer]
+            lab[closer] = i
+        return lab
 
     def fat_thickness(self, pts: np.ndarray, body: BodyType) -> np.ndarray:
         return self._fat(np.asarray(pts, np.float64)) * body.fat
@@ -721,6 +737,7 @@ _NEUROCRANIUM = r"frontal bone|parietal bone|occipital bone|temporal bone|spheno
 
 #: Versión de la caché de campos derivados (pulmón, LCR, profundidad) y de las mallas de presentación.
 FIELDS_VERSION = 1
+DISPLAY_VERSION = 2
 
 
 def _slug(s: str) -> str:
@@ -882,13 +899,11 @@ class BodyParts3DAtlas(MeshAtlas):
         from .bp3d import derived_dir
 
         path = derived_dir() / f"fields_v{FIELDS_VERSION}.npz"
-        if path.is_file():
-            z = np.load(path, allow_pickle=False)
-        else:
+        if not path.is_file():
             path.parent.mkdir(parents=True, exist_ok=True)
-            data = self._compute_fields(backend)
-            np.savez_compressed(path, **data)
-            z = np.load(path, allow_pickle=False)
+            np.savez_compressed(path, **self._compute_fields(backend))
+        with np.load(path, allow_pickle=False) as npz:
+            z = {k: npz[k] for k in npz.files}
         self.depth_field = Field3D(z["depth_origin"], float(z["depth_dx"]), z["depth"], 1e-4)
         self.fields = {"lung": Field3D(z["lung_origin"], float(z["lung_dx"]), z["lung"].astype(np.float32)),
                        "csf": Field3D(z["csf_origin"], float(z["csf_dx"]), z["csf"].astype(np.float32))}
@@ -956,7 +971,7 @@ class BodyParts3DAtlas(MeshAtlas):
             return super().meshes(level, cell)
         from .bp3d import derived_dir
 
-        path = derived_dir() / f"display_v{FIELDS_VERSION}.npz"
+        path = derived_dir() / f"display_v{DISPLAY_VERSION}.npz"
         if not path.is_file():
             ms = super().meshes("display")
             nv = np.cumsum([0] + [len(m.vertices) for m in ms])
@@ -964,10 +979,11 @@ class BodyParts3DAtlas(MeshAtlas):
             np.savez_compressed(path, v=np.vstack([m.vertices for m in ms]), f=np.vstack([m.faces for m in ms]),
                                 v_off=nv, f_off=nf, name=np.array([m.name for m in ms]),
                                 tissue=np.array([m.tissue for m in ms]), group=np.array([m.group for m in ms]))
-        z = np.load(path, allow_pickle=False)
-        vo, fo = z["v_off"], z["f_off"]
-        return [BodyMesh(str(z["name"][i]), resolve(str(z["tissue"][i])), str(z["group"][i]), z["v"][vo[i]:vo[i + 1]],
-                         z["f"][fo[i]:fo[i + 1]]) for i in range(len(vo) - 1)]
+        with np.load(path, allow_pickle=False) as z:  # cada z[...] relee el array: se lee una sola vez
+            V, F, vo, fo = z["v"], z["f"], z["v_off"], z["f_off"]
+            name, tissue, group = z["name"], z["tissue"], z["group"]
+        return [BodyMesh(str(name[i]), resolve(str(tissue[i])), str(group[i]), V[vo[i]:vo[i + 1]].copy(),
+                         F[fo[i]:fo[i + 1]].copy()) for i in range(len(vo) - 1)]
 
 
 def is_available() -> bool:
