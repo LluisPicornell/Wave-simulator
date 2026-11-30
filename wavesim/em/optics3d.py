@@ -217,7 +217,8 @@ def simulate_mc3d(medium: MCMedium3D, n_photons: int = 100_000, source: str = "t
     s2 = np.zeros((nz, ny, nx))
     ex_z, ex_y, ex_x = np.zeros((2, ny, nx)), np.zeros((2, nz, nx)), np.zeros((2, nz, ny))
     acc = np.zeros(2)
-    bvals = {k: np.zeros(n_batches) for k in ("reflectance", "transmittance", "lateral", "specular", "missed")}
+    names = ("reflectance", "transmittance", "lateral", "specular", "missed", "absorbed_total")
+    bvals = {k: np.zeros(n_batches) for k in names}
     t0 = time.perf_counter()
     for b in range(n_batches):
         flu = np.zeros((nz, ny, nx))
@@ -237,6 +238,7 @@ def simulate_mc3d(medium: MCMedium3D, n_photons: int = 100_000, source: str = "t
         bvals["lateral"][b] = (by.sum() + bx.sum()) / nb
         bvals["specular"][b] = bacc[0] / nb
         bvals["missed"][b] = bacc[1] / nb
+        bvals["absorbed_total"][b] = float((mua * flu).sum()) / nb
     seconds = time.perf_counter() - t0
 
     # La media de las tandas (de tamaños casi iguales) equivale a la de todos los fotones
