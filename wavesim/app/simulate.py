@@ -55,7 +55,8 @@ FLUENCE_PER_MAS_1M = 3.0e4
 #: Coste por celda y paso (s) medido en este equipo con Numba y 1-2 hilos (con otros procesos):
 #: sirve sólo para la estimación previa; se recalibra con cada trabajo terminado.
 COST = {
-    "elastic2d": 40e-9, "elastic2d_step": 2e-3, "maxwell3d": 40e-9, "sample": 1.0e-6, "siddon": 15e-9,
+    "elastic2d": 40e-9, "elastic2d_step": 2e-3, "elastic3d": 80e-9, "maxwell3d": 40e-9, "sample": 1.0e-6,
+    "siddon": 15e-9,
     "fdk": 4e-9, "mc_photon": 30e-6, "quasistatic": 3e-6, "mri": 2e-7, "bloch": 2e-4,
 }
 
@@ -296,9 +297,12 @@ def _plan_ecografia(body, pose: Pose, p: dict, key: str) -> Plan:
     pad = (npml + 3) * dx
     A, D = p["apertura_mm"] * 1e-3, p["profundidad_mm"] * 1e-3
     warn, sugg = [], []
-    if p["sonda"] == "matricial":
-        warn.append("La sonda matricial (ecografía 3D) no está disponible en esta versión: se simula el corte "
-                    "2D del plano de la sonda.")
+    use3d = p["sonda"] == "matricial" and ultrasound_3d_available()
+    if p["sonda"] == "matricial" and not use3d:
+        warn.append("La sonda matricial (ecografía 3D, wavesim.ultrasound.scan3d) no está disponible en esta "
+                    "versión: se simula el corte 2D del plano de la sonda.")
+    if use3d:
+        return _plan_ecografia_3d(pose, p, key, f, dx, warn, sugg)
     if p["sonda"] == "convexa":
         angles = tuple(np.linspace(-20, 20, max(p["angulos"], 3)))
     else:
@@ -331,6 +335,68 @@ def _plan_ecografia(body, pose: Pose, p: dict, key: str) -> Plan:
     return Plan(key, p, center, pose.axes, (Lx, dx, Lz), dx, cells, mem, sec, warn, sugg, ov,
                 {"f0": f, "npml": npml, "angles": angles, "nt": nt, "n_tx": n_tx, "line_step": step,
                  "max_depth_local": -0.5 * Lz + pad + depth})
+
+
+def ultrasound_3d_available() -> bool:
+    """¿Está la ecografía 3D (``wavesim.ultrasound.scan3d``, sondas de ``transducer3d``)?"""
+    import importlib.util
+
+    return importlib.util.find_spec("wavesim.ultrasound.scan3d") is not None
+
+
+def _plan_ecografia_3d(pose: Pose, p: dict, key: str, f: float, dx: float, warn, sugg) -> Plan:
+    """Caja 3D de la sonda matricial: cuadrada en x-y, una onda plana (el coste es el de ``elastic3d``)."""
+    npml = 10
+    pad = (npml + 3) * dx
+    A, D = p["apertura_mm"] * 1e-3, p["profundidad_mm"] * 1e-3
+    depth = D + pose.distance
+    L, Lz = A + 2 * pad + 2e-3, depth + 2 * pad + 1e-3
+    n = [int(round(s / dx)) for s in (L, L, Lz)]
+    cells = n[0] * n[1] * n[2]
+    dt = 0.9 * dx / (C_MAX * np.sqrt(3.0) * _FD4)
+    nt = int(np.ceil((3.0 / f + 2.2 * depth / 1400) / dt))
+    sec = _sample_cost(cells) + nt * cells * COST["elastic3d"]
+    mem = cells * 260.0
+    if mem > MEMORY_LIMIT or sec > 1800:
+        sugg.append("La ecografía 3D cuesta ~1000 veces más que el corte 2D: baja la frecuencia, reduce la "
+                    "anchura y la profundidad, o usa la sonda lineal (2D).")
+    center = pose.position + pose.axes[:, 2] * (0.5 * Lz - pad)
+    z0, z1 = -0.5 * Lz + pad + pose.distance, -0.5 * Lz + pad + depth
+    ov = [{"type": "box", "corners": _box_corners(center, pose.axes, (L, L, Lz)), "color": "#38bdf8",
+           "label": "Volumen 3D"},
+          {"type": "plane", "corners": _plane_corners(center, pose.axes, -A / 2, A / 2, z0, z1), "color": "#38bdf8",
+           "opacity": 0.25, "label": "Plano de imagen"}]
+    return Plan(key, p, center, pose.axes, (L, L, Lz), dx, cells, mem, sec, warn, sugg, ov,
+                {"f0": f, "npml": npml, "nt": nt, "n_tx": 1, "3d": True, "max_depth_local": z1})
+
+
+def _run_ecografia_3d(body, plan: Plan, fractures, prog: _Progress) -> Result:
+    """Ecografía 3D con la sonda matricial (``scan3d.simulate_scan_3d``): imagen del plano central x-z.
+
+    Conecta con el módulo de ecografía 3D cuando está instalado; no se ejercita en las pruebas de esta rama
+    (el módulo no está en ella).
+    """
+    from ..ultrasound import scan3d
+
+    ex = plan.extra
+    prog.stage("Muestreando el cuerpo", 0.0, 0.05)
+    ph = _replace_exterior(body.sample(plan.center, plan.axes, plan.size, plan.dx, fractures), "water")
+    probe = scan3d.default_probe_3d(ph, ex["f0"], "matrix", npml=ex["npml"])
+    prog.total = ex["nt"]
+    prog.stage("Propagación elástica (FDTD 3D)", 0.05, 0.9)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        scan = scan3d.simulate_scan_3d(ph, ex["f0"], "plane", probe, ((0.0, 0.0),), image="bplane",
+                                       max_depth=ex["max_depth_local"], npml=ex["npml"])
+    img = scan.image
+    xs, zs = img.x, img.z
+    corners = _plane_corners(plan.center, plan.axes, xs[0], xs[-1], zs[0], zs[-1])
+    images = [_image("bmode", f"Ecografía 3D (matricial) {ex['f0'] / 1e6:.1f} MHz, plano central", img.db, "gray",
+                     -img.dynamic_range_db, 0, colorbar="dB")]
+    meta = {"f0_mhz": ex["f0"] / 1e6, "dx_mm": plan.dx * 1e3, "malla": list(ph.grid.shape),
+            "fdtd_s": round(scan.elapsed_s, 1)}
+    return Result(images, [{"type": "plane", "corners": corners, "image": 0, "opacity": 0.95, "label": "Imagen"}],
+                  meta, f"Ecografía 3D, malla {ph.grid.nz}×{ph.grid.ny}×{ph.grid.nx}, FDTD {scan.elapsed_s:.0f} s.")
 
 
 def _plan_transmision(body, pose: Pose, p: dict, key: str) -> Plan:
@@ -567,6 +633,8 @@ def _run_ecografia(body, plan: Plan, fractures, prog: _Progress) -> Result:
     from ..ultrasound.scan import simulate_scan
 
     p, ex = plan.params, plan.extra
+    if ex.get("3d"):
+        return _run_ecografia_3d(body, plan, fractures, prog)
     prog.stage("Muestreando el cuerpo", 0.0, 0.05)
     ph = _replace_exterior(body.sample(plan.center, plan.axes, plan.size, plan.dx, fractures), "water")
     p2 = _slice2d(ph)
