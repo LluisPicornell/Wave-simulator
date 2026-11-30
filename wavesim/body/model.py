@@ -49,6 +49,12 @@ class BodyModel(Protocol):
     pida gel. ``fractures``: lista de (nombre_de_hueso, ``Fracture3D`` en
     coordenadas del hueso: x a lo largo de su eje). ``meta["bone_axis"]`` lo
     más alineado posible y ``meta["frame"] = (center, axes)``.
+
+    Convenciones de ``BodyParts3DAtlas`` (no fijadas por el protocolo): por
+    defecto ``center`` es la posición de la sonda, el centro de la cara superior
+    del bloque (z local de 0 a Lz, como ``limb_3d``; ``anchor="center"`` lo
+    cambia al centro del bloque), y la x de la fractura se mide a lo largo del
+    eje del hueso desde su punto medio.
     """
 
     bounds: tuple[np.ndarray, np.ndarray]
