@@ -9,15 +9,16 @@ Equivalente 3D de ``quasistatic`` (potencial, electrodos, CEM, sensibilidad) con
   fondo) el flujo es nulo (Neumann). Al ser 3D las corrientes son corrientes totales (A) y la conductancia de
   cada cara es directamente la media armónica de ``sigma*`` por ``dx`` (``sigma* dx`` en S): el factor
   ``dx²/dx`` de una malla cúbica.
-* COCG (gradiente conjugado con producto bilineal) sin formar la matriz. Precondicionador por defecto: SSOR
-  simétrico en Numba (con la piel 100 veces menos conductora que el músculo Jacobi necesita del orden de
-  miles de iteraciones); sin Numba, Jacobi.
+* COCG (gradiente conjugado con producto bilineal) sin formar la matriz. Precondicionador por defecto:
+  multigrid 3D de agregación (``multigrid3d``, iteraciones ~ independientes de ``dx``); alternativas SSOR (Numba)
+  y Jacobi (con la piel 100 veces menos conductora que el músculo necesita del orden de miles de iteraciones;
+  es el de sin Numba).
 * Electrodos de contacto en anillos de ``n`` electrodos en un plano ``x = cte`` alrededor del miembro (el eje del
   hueso es x) y modelo completo de electrodo (CEM) con impedancia de contacto ``z_c`` (ohm·m²) por el complemento
   de Schur de ``quasistatic._simulate_cem``: un campo por electrodo y cualquier protocolo por superposición.
 * Jacobiano por reciprocidad (los campos de inyección sirven de adjuntos, igual que en 2D) agrupado en bloques
   gruesos 3D, y reconstrucción de diferencias de un paso Tikhonov o NOSER (``reconstruct_difference_3d``).
-  Gauss-Newton iterativo 3D no está implementado.
+  Gauss-Newton iterativo 3D: ``EIT3DModel`` + ``gauss_newton_3d`` (reutiliza ``eit.gauss_newton``).
 
 Memoria: 16 B por celda y vector complejo; el solver guarda 3 conductancias de cara, la diagonal, el mapa ``y`` y
 la derivación (~7 vectores) y el CEM un campo por electrodo: ``(7 + n) * 16 B`` por celda.
@@ -37,7 +38,7 @@ from .quasistatic import NON_TISSUE, adjacent_protocol, admittivity, norm2
 __all__ = [
     "QuasiStatic3DSolver", "Electrodes3D", "ContactModel3D", "EIT3DResult", "Sensitivity3D", "ring_electrodes_3d",
     "build_contact_3d", "simulate_eit_3d", "sensitivity_matrix_3d", "reconstruct_difference_3d",
-    "tissue_mask_3d", "extrude_x", "box_dipole_potential",
+    "tissue_mask_3d", "extrude_x", "box_dipole_potential", "EIT3DModel", "gauss_newton_3d",
 ]
 
 
@@ -86,19 +87,20 @@ class QuasiStatic3DSolver:
 
     ``admittivity_map`` sustituye al mapa complejo por tejido (p. ej. para perturbarlo). ``shunt`` (S, forma
     ``(nz, ny, nx)``) es una conductancia extra a tierra por celda: la usa el CEM para el contacto.
-    ``backend``: ``"auto"|"numpy"|"numba"``. ``preconditioner``: ``"auto"`` (SSOR con Numba, si no Jacobi),
-    ``"ssor"`` (sólo Numba) o ``"jacobi"``. Cambian las iteraciones, no la solución.
+    ``backend``: ``"auto"|"numpy"|"numba"``. ``preconditioner``: ``"auto"`` (multigrid con Numba, si no Jacobi),
+    ``"mg"`` (multigrid 3D de agregación, ``em.multigrid3d``),
+    ``"ssor"`` (ambos sólo Numba) o ``"jacobi"``. Cambian las iteraciones, no la solución.
     """
 
     def __init__(self, phantom: Phantom3D, f: float, admittivity_map: np.ndarray | None = None,
                  shunt: np.ndarray | None = None, backend: str = "auto", preconditioner: str = "auto"):
         self.backend = _resolve_backend(backend)
-        if preconditioner not in ("auto", "ssor", "jacobi"):
-            raise ValueError(f"precondicionador desconocido '{preconditioner}' (use 'auto', 'ssor' o 'jacobi')")
-        if preconditioner == "ssor" and self.backend != "numba":
-            raise ValueError("el precondicionador 'ssor' requiere el backend numba")
+        if preconditioner not in ("auto", "ssor", "jacobi", "mg"):
+            raise ValueError(f"precondicionador desconocido '{preconditioner}' (use 'auto', 'ssor', 'jacobi' o 'mg')")
+        if preconditioner in ("ssor", "mg") and self.backend != "numba":
+            raise ValueError(f"el precondicionador '{preconditioner}' requiere el backend numba")
         if preconditioner == "auto":
-            preconditioner = "ssor" if self.backend == "numba" else "jacobi"
+            preconditioner = "mg" if self.backend == "numba" else "jacobi"
         self.preconditioner = preconditioner
         self.phantom = phantom
         self.grid = phantom.grid
@@ -121,6 +123,8 @@ class QuasiStatic3DSolver:
         diag[:-1] += self.face_z
         diag[1:] += self.face_z
         self._diag = np.where(diag != 0, diag, 1.0)  # celdas aisladas: diagonal 1, no aportan ecuación
+        self._diag_raw = diag
+        self._mg = None
         if self.backend == "numba":
             # Caras en forma completa (último índice nulo) para los kernels
             self._fx = np.ascontiguousarray(np.pad(self.face_x, ((0, 0), (0, 0), (0, 1))))
@@ -152,6 +156,12 @@ class QuasiStatic3DSolver:
         return out
 
     def _precondition(self, r: np.ndarray) -> np.ndarray:
+        if self.preconditioner == "mg":
+            if self._mg is None:  # perezoso: sólo se construye si se resuelve (coste ~ una aplicación del operador)
+                from .multigrid3d import Multigrid3D
+
+                self._mg = Multigrid3D(self._fx, self._fy, self._fz, self._diag_raw)
+            return self._mg.apply(r)
         if self.preconditioner == "ssor":
             from . import _numba_eit3d as nk
 
@@ -447,6 +457,81 @@ def reconstruct_difference_3d(sens: Sensitivity3D, delta_v: np.ndarray, reg: flo
         w = np.ones_like(diag)
     scale = diag.sum() / w.sum()
     return np.linalg.solve(hess + reg * scale * np.diag(w), jac.T @ data)
+
+
+# --------------------------------------------------------------------------
+# Gauss-Newton 3D (absoluto y de diferencias)
+# --------------------------------------------------------------------------
+@dataclass
+class EIT3DModel:
+    """Modelo directo 3D para ``eit.gauss_newton``: misma interfaz que ``eit.EITModel`` (``n_params``, ``active``,
+    ``forward``, ``relative_change_image``), con bloques de ``factor``³ celdas.
+
+    Los parámetros ``p`` (uno por bloque con tejido) son el logaritmo del factor de la admitividad de fondo:
+    ``y = y0 exp(p)``. ``noser_floor``: suelo de la diagonal de NOSER como fracción de su media (ver
+    ``eit._Regularizer``); 3D lo necesita porque los bloques lejos de los electrodos casi no tienen sensibilidad.
+    """
+
+    phantom: Phantom3D
+    f: float
+    electrodes: Electrodes3D
+    factor: int = 3
+    current: float = 1e-3
+    contact_impedance: float | complex | np.ndarray = 0.02
+    y0: np.ndarray | None = None
+    tol: float = 1e-9
+    noser_floor: float = 0.05
+    backend: str = "auto"
+
+    def __post_init__(self):
+        base = QuasiStatic3DSolver(self.phantom, self.f, admittivity_map=self.y0, backend=self.backend)
+        self.y0 = base.y.copy()
+        self.tissue = base.tissue
+        shape = self.phantom.grid.shape
+        self._coarse_shape = tuple(-(-n // self.factor) for n in shape)
+        self.active = _block_sum(self.tissue.astype(float), (self.factor,) * 3, self._coarse_shape) > 0
+
+    @property
+    def n_params(self) -> int:
+        return int(self.active.sum())
+
+    def to_fine(self, values: np.ndarray, fill: float = 0.0) -> np.ndarray:
+        """Vector de parámetros -> volumen en la malla fina (bloques constantes)."""
+        vol = np.full(self._coarse_shape, fill, dtype=values.dtype)
+        vol[self.active] = values
+        big = np.kron(vol, np.ones((self.factor,) * 3))
+        return big[tuple(slice(0, n) for n in self.phantom.grid.shape)]
+
+    def block_centers(self) -> np.ndarray:
+        """Centro ``(x, y, z)`` (m) de cada bloque activo, en el orden de ``p``."""
+        g, fac = self.phantom.grid, self.factor
+        k, j, i = np.nonzero(self.active)
+        return np.stack([g.x0 + ((i + 0.5) * fac - 0.5) * g.dx, g.y0 + ((j + 0.5) * fac - 0.5) * g.dx,
+                         g.z0 + ((k + 0.5) * fac - 0.5) * g.dx], axis=1)
+
+    def forward(self, p: np.ndarray, jacobian: bool = False) -> tuple[np.ndarray, np.ndarray | None]:
+        """Tensiones (y jacobiano ``dV/dp`` complejo si se pide) con la admitividad ``y0 exp(p)``."""
+        y = self.y0 * np.exp(self.to_fine(np.asarray(p, dtype=float)))
+        solver = QuasiStatic3DSolver(self.phantom, self.f, admittivity_map=y, backend=self.backend)
+        eit = simulate_eit_3d(solver, self.electrodes, self.current, self.contact_impedance, self.tol)
+        jac = sensitivity_matrix_3d(eit, self.factor).matrix if jacobian else None
+        return eit.voltages, jac
+
+    def relative_change_image(self, p: np.ndarray) -> np.ndarray:
+        """Volumen ``exp(p) - 1`` (cambio relativo de admitividad) en la malla fina."""
+        return np.where(self.tissue, self.to_fine(np.exp(np.asarray(p, dtype=float)) - 1.0), 0.0)
+
+
+def gauss_newton_3d(model: EIT3DModel, data: np.ndarray, **kwargs):
+    """Gauss-Newton 3D: ``eit.gauss_newton`` con un ``EIT3DModel`` (jacobiano recalculado en cada iteración).
+
+    Imagen absoluta (``data`` = tensiones medidas) o de diferencias (``data_ref`` = medida de referencia); los
+    regularizadores (``tikhonov``, ``laplaciano``, ``noser``, ``tv``) y la elección de ``lam`` (número, ``"lcurve"``
+    o ``"discrepancy"``) son los del 2D; el Laplaciano y TV usan el grafo de vecinos 3D de 6 conexiones.
+    """
+    from .eit import gauss_newton
+
+    return gauss_newton(model, data, **kwargs)
 
 
 # --------------------------------------------------------------------------

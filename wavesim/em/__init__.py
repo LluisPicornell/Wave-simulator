@@ -15,14 +15,14 @@ from .quasistatic import (
     build_contact, ring_electrodes, sensitivity_matrix, simulate_eit, surface_electrodes,
 )
 from .eit3d import (
-    ContactModel3D, EIT3DResult, Electrodes3D, QuasiStatic3DSolver, Sensitivity3D, build_contact_3d,
-    reconstruct_difference_3d, ring_electrodes_3d, sensitivity_matrix_3d, simulate_eit_3d,
+    ContactModel3D, EIT3DModel, EIT3DResult, Electrodes3D, QuasiStatic3DSolver, Sensitivity3D, build_contact_3d,
+    gauss_newton_3d, reconstruct_difference_3d, ring_electrodes_3d, sensitivity_matrix_3d, simulate_eit_3d,
 )
 
 __all__ = [
     "eit3d", "ContactModel3D", "EIT3DResult", "Electrodes3D", "QuasiStatic3DSolver", "Sensitivity3D",
     "build_contact_3d", "reconstruct_difference_3d", "ring_electrodes_3d", "sensitivity_matrix_3d",
-    "simulate_eit_3d",
+    "simulate_eit_3d", "EIT3DModel", "gauss_newton_3d",
     "spectrum", "xray", "optics", "montecarlo", "projection", "quasistatic", "analytic", "bessel", "subpixel", "eit",
     "fanbeam", "xray_phantoms", "xray_scatter", "xray_detector", "xray3d", "xray3d_scatter", "optics3d",
     "EMResult", "MaxwellTMSolver", "recommended_dx", "BroadbandEMResult", "BroadbandMaxwellTMSolver",

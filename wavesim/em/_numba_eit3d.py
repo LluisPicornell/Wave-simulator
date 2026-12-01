@@ -64,3 +64,84 @@ def ssor(r, fx, fy, fz, diag, out):
                 if k < nz - 1:
                     s += fz[k, j, i] * out[k + 1, j, i]
                 out[k, j, i] += s / diag[k, j, i]
+
+
+# --------------------------------------------------------------------------
+# Multigrid de agregación 2x2x2 (``em.multigrid3d``): mismos operadores de 7 puntos que arriba
+# --------------------------------------------------------------------------
+@njit(cache=True)
+def gs_color(x, b, fx, fy, fz, invd, color):
+    """Una pasada de Gauss-Seidel sobre las celdas de un color del tablero ``(k + j + i) % 2 == color``."""
+    nz, ny, nx = x.shape
+    for k in range(nz):
+        for j in range(ny):
+            for i in range((k + j + color) % 2, nx, 2):
+                s = b[k, j, i]
+                if i > 0:
+                    s += fx[k, j, i - 1] * x[k, j, i - 1]
+                if i < nx - 1:
+                    s += fx[k, j, i] * x[k, j, i + 1]
+                if j > 0:
+                    s += fy[k, j - 1, i] * x[k, j - 1, i]
+                if j < ny - 1:
+                    s += fy[k, j, i] * x[k, j + 1, i]
+                if k > 0:
+                    s += fz[k - 1, j, i] * x[k - 1, j, i]
+                if k < nz - 1:
+                    s += fz[k, j, i] * x[k + 1, j, i]
+                x[k, j, i] = s * invd[k, j, i]
+
+
+@njit(cache=True)
+def residual(r, b, x, fx, fy, fz, d):
+    """``r = b - A x`` con ``A = D - F`` (sin derivación aparte: ya va en ``d``)."""
+    nz, ny, nx = x.shape
+    for k in range(nz):
+        for j in range(ny):
+            for i in range(nx):
+                s = d[k, j, i] * x[k, j, i]
+                if i > 0:
+                    s -= fx[k, j, i - 1] * x[k, j, i - 1]
+                if i < nx - 1:
+                    s -= fx[k, j, i] * x[k, j, i + 1]
+                if j > 0:
+                    s -= fy[k, j - 1, i] * x[k, j - 1, i]
+                if j < ny - 1:
+                    s -= fy[k, j, i] * x[k, j + 1, i]
+                if k > 0:
+                    s -= fz[k - 1, j, i] * x[k - 1, j, i]
+                if k < nz - 1:
+                    s -= fz[k, j, i] * x[k + 1, j, i]
+                r[k, j, i] = b[k, j, i] - s
+
+
+@njit(cache=True)
+def restrict_sum(rc, r):
+    """Restricción por suma sobre agregados 2x2x2 (la traspuesta de la prolongación constante)."""
+    nz, ny, nx = r.shape
+    rc[:, :, :] = 0
+    for k in range(nz):
+        for j in range(ny):
+            for i in range(nx):
+                rc[k // 2, j // 2, i // 2] += r[k, j, i]
+
+
+@njit(cache=True)
+def prolong_add(x, xc, w):
+    """``x += w * P xc`` con ``P`` constante a trozos sobre los agregados 2x2x2."""
+    nz, ny, nx = x.shape
+    for k in range(nz):
+        for j in range(ny):
+            for i in range(nx):
+                x[k, j, i] += w * xc[k // 2, j // 2, i // 2]
+
+
+@njit(cache=True)
+def dense_apply(out, m, v):
+    """``out = m @ v`` sin BLAS: en el nivel más grueso las llamadas multihilo cuestan más que el producto."""
+    n = v.size
+    for a in range(n):
+        s = m[a, 0] * v[0]
+        for c in range(1, n):
+            s += m[a, c] * v[c]
+        out[a] = s

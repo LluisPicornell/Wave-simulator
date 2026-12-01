@@ -7,8 +7,10 @@ Tablas generadas por `benchmarks/eit3d_validation.py` (cifras medidas, 50 kHz, 4
 ## Método
 
 - **Solver**: volúmenes finitos de 7 puntos, conductancia de cara = media armónica de las admitividades por `dx`
-  (S); flujo nulo hacia agua/aire. COCG con producto bilineal. Precondicionador: SSOR simétrico en Numba (por defecto) o
-  Jacobi (backend `numpy`); mismas soluciones a la tolerancia pedida (test).
+  (S); flujo nulo hacia agua/aire. COCG con producto bilineal. Precondicionador: multigrid 3D de agregación
+  (`wavesim/em/multigrid3d.py`, por defecto con Numba), SSOR simétrico en Numba o Jacobi (backend `numpy`); mismas soluciones
+  a la tolerancia pedida (test). Las tablas A y D de abajo se midieron con SSOR (anteriores al multigrid); el resultado
+  no depende del precondicionador, sólo las iteraciones (tabla E).
 - **Electrodos**: `ring_electrodes_3d(phantom, n, width, height, x_center)`: anillo de `n` electrodos en el plano
   `x = x_center` (eje del hueso = x), repartidos por ángulo desde el centroide, celdas de piel de altura `height`.
   Se pueden apilar anillos (el protocolo adyacente recorre los electrodos en el orden dado).
@@ -17,7 +19,17 @@ Tablas generadas por `benchmarks/eit3d_validation.py` (cifras medidas, 50 kHz, 4
 - **Jacobiano** (`sensitivity_matrix_3d`): por reciprocidad, producto de los gradientes de dos campos de inyección
   (más el término de contacto), agrupado en bloques gruesos 3D. Comprobado frente a diferencias finitas.
 - **Reconstrucción** (`reconstruct_difference_3d`): un paso Tikhonov (`W = I`) o NOSER (`W = diag J'J`), con `reg`
-  adimensional. Gauss-Newton 3D **no** está implementado.
+  adimensional.
+- **Multigrid** (`Multigrid3D`): V-ciclo con agregados 2x2x2, interpolación constante a trozos, operador de Galerkin de 7
+  puntos (cara gruesa = suma de 4 caras finas, diagonal = suma menos el doble de las interiores), Gauss-Seidel rojo-negro
+  simétrico (1 pre + 1 post), sobrecorrección `over = 1.8` y pseudoinversa densa en el nivel de <= 512 celdas. Coeficientes
+  complejos, celdas sin tejido (`diag = 0`, fuera del operador) y derivación del contacto CEM entran sin cambios. Barrido de
+  `over` a dx = 1 mm: 1.6 -> 20 iteraciones, 1.8 -> 18, 2.0 -> 20.
+- **Gauss-Newton** (`EIT3DModel` + `gauss_newton_3d`, que llama a `eit.gauss_newton`): parámetros `p` = log del factor de
+  admitividad por bloque de `factor`³ celdas; jacobiano recalculado en cada iteración por reciprocidad; Tikhonov,
+  Laplaciano (grafo de 6 vecinos; `eit._edge_operator` ahora vale en n-D con el 2D idéntico), NOSER, TV; `lam` numérico,
+  curva L o discrepancia; imagen absoluta o de diferencias (`data_ref`). NOSER lleva un suelo `noser_floor = 0.05` (fracción
+  de la media de `diag J'J`, sólo 3D; en 2D es 0 como antes).
 
 ## A. Caja homogénea frente a solución analítica
 
@@ -91,23 +103,103 @@ verdadero (la resolución de bloque es 9 mm, así que ~4.5 mm es el piso).
 El mejor caso (2 anillos, reg 0.01) localiza a 4.6 mm de media; la elección de `reg` cambia mucho el resultado y aquí
 se barrió sobre las mismas posiciones, así que 4.6 mm es optimista. Con NOSER, en una prueba preliminar (no incluida en el
 benchmark) el máximo caía en el borde de la malla a 40-50 mm: la diagonal de `J'J` casi nula lejos del anillo apenas
-regulariza, por eso el valor por defecto es Tikhonov.
+regulariza, por eso el valor por defecto es Tikhonov. Con `noser_floor` (GN 3D) el borde queda arreglado (tabla F).
 
 Hematoma realista de una fractura transversal (`Fracture3D`, 12 mm de largo, 3 mm de espesor, centroide verdadero
 (0.1, 0.0, 21.2) mm): el máximo reconstruido cae en (-9.0, 0.0, 12.0) mm, **error 12.9 mm** (9.1 mm en x), igual con 1 o 2 anillos
 y con reg 0.01 o 0.1. El hematoma es una capa fina de 3 mm alrededor del hueso profundo y el cambio es no lineal (hasta
 100 % en medidas sueltas), así que un paso linealizado con bloques de 9 mm no la localiza bien.
 
+## E. Precondicionador: multigrid frente a SSOR
+
+Pierna de 40 mm, anillo de 16 electrodos de 10 x 10 mm, inyección entre dos electrodos (Neumann), tolerancia 1e-8, 1 hilo
+(`benchmarks/eit3d_validation.py precond`):
+
+| dx (mm) | malla | celdas | niveles | it SSOR | t SSOR (s) | it MG | t MG (s) | setup MG (s) | t SSOR / t MG |
+|---|---|---|---|---|---|---|---|---|---|
+| 4 | 25x25x10 | 6250 | 3 | 48 | 0.01 | 15 | 0.01 | 0.01 | 1.9 |
+| 2 | 50x50x20 | 50000 | 4 | 97 | 0.21 | 17 | 0.05 | 0.01 | 3.9 |
+| 1 | 100x100x40 | 400000 | 5 | 203 | 4.46 | 18 | 0.52 | 0.04 | 8.5 |
+
+SSOR duplica las iteraciones al bajar `dx` a la mitad (48, 97, 203); el multigrid las deja casi constantes (15, 17, 18) y a 1
+mm es 8.5 veces más rápido. Tiempos con 1 hilo de BLAS y de Numba (`OPENBLAS_NUM_THREADS=1`): con la máquina cargada, el
+BLAS multihilo de `np.linalg` en el jacobiano/Gauss-Newton multiplicó los tiempos por ~30.
+
+## F. Gauss-Newton 3D frente a un paso (esferas)
+
+Pierna sana (dx = 3 mm, 80 mm, bloques de 9 mm = 836 parámetros), esferas de hematoma de 8 mm, 2 anillos de 16 electrodos
+(x ± 8 mm del centroide), ruido gaussiano de 60 dB (SNR sobre las tensiones) en sano y enfermo, datos y modelo en la misma
+malla (crimen inverso: la diferencia cancela parte, pero no se ha probado con otra malla). Error = distancia del máximo
+de `|p|` al centroide verdadero. **Validación cruzada**: `lam` se elige en 3 posiciones de entrenamiento y se evalúa en 4
+posiciones distintas; "1 paso" es una iteración de GN, "GN" hasta 4 con jacobiano recalculado
+(`benchmarks/eit3d_validation.py gn`, ~45 min).
+
+| reg | lam elegido en entreno (1 paso / GN) | error prueba 1 paso (mm) | error prueba GN (mm) | errores por posición con GN (mm) |
+|---|---|---|---|---|
+| tikhonov | 1e-3 / 1e-3 | 4.8 | 4.8 | 3.0, 7.6, 2.5, 6.1 |
+| laplaciano | 1e-3 / 1e-2 | 9.9 | 9.3 | 3.0, 7.6, 2.5, 24.1 |
+| noser (suelo 0.05) | 0.1 / 0.1 | 6.5 | 6.5 | 9.5, 8.1, 2.5, 6.1 |
+
+Elección automática (sin entrenar), GN de 4 iteraciones, posiciones de prueba:
+
+| reg | criterio | error medio (mm) | errores por posición (mm) | lam medio |
+|---|---|---|---|---|
+| tikhonov | curva L | 4.6 | 3.0, 6.9, 2.5, 6.1 | 0.028 |
+| tikhonov | discrepancia | 19.5 | 3.0, 6.9, 7.1, 61.2 | 100 |
+| laplaciano | curva L | 13.1 | 10.8, 7.6, 9.9, 24.1 | 4.5 |
+| laplaciano | discrepancia | 32.1 | 9.5, 6.9, 50.9, 61.2 | 100 |
+| noser | curva L | 9.6 | 21.6, 8.1, 2.5, 6.1 | 0.048 |
+| noser | discrepancia | 27.9 | 21.6, 7.4, 21.3, 61.2 | 51 |
+
+Conclusiones medidas (no maquilladas):
+- **GN no mejora la posición del máximo respecto a un paso** en estas esferas (4.8 frente a 4.8 mm en Tikhonov): el
+  linealizado ya acierta el bloque y GN rebaja el coste (p. ej. 0.18 a 0.002 en la prueba preliminar) y la amplitud, no el
+  argmax. El piso es medio bloque (4.5 mm); Tikhonov con la curva L (sin ajustar nada) llega a 4.6 mm.
+- **Laplaciano** peor que Tikhonov para localizar el pico (9-13 mm), pese a un residuo menor: alisa y desplaza el máximo.
+- **Discrepancia** falla aquí: elige `lam` enorme (50-100) y la imagen sale casi nula (61 mm = máximo aleatorio) porque el
+  nivel de ruido supuesto (60 dB sobre la señal) deja el residuo del modelo nulo ya bajo el umbral en hematomas
+  débiles/profundos. Úsese la curva L.
+- **NOSER en el borde**: sin suelo el máximo cae a 42 mm en x de la verdad (error medio 51 mm); con `noser_floor = 0.05`
+  el error medio baja a 6.5 mm (3.0 mm en x), `lam = 1e-2`, un paso. Arreglado con el suelo; la identidad (Tikhonov) sigue
+  siendo mejor o igual.
+- La mejor `lam` del entreno no coincide con la de la prueba (p. ej. Tikhonov: 1e-2 es mejor en prueba, 1e-3 en entreno) y
+  los errores por posición varían 2.5-24 mm: con 3-4 casos las diferencias de ~1 mm no son significativas.
+
+## G. Hematoma realista de fractura y bloque de 6 mm
+
+Fractura transversal (hematoma de 12 mm x 3 mm, centroide verdadero (0.1, 0.0, 21.2) mm), dx = 3 mm, 2 anillos, 60 dB,
+`lam` por regularizador el elegido con las esferas (Tikhonov 1e-3, Laplaciano 1e-2), sin reajustar
+(`benchmarks/eit3d_validation.py gnfrac`, 4 iteraciones; 1 hilo):
+
+| bloque (celdas / mm) | parámetros | reg | error 1 paso (mm) | error GN (mm) | t GN (s) |
+|---|---|---|---|---|---|
+| 3 / 9 | 836 | tikhonov | 9.0 | 0.2 | 20 |
+| 3 / 9 | 836 | laplaciano | 40.4 | 9.1 | 20 |
+| 2 / 6 | 2658 | tikhonov | 9.0 | 9.1 | 23 |
+| 2 / 6 | 2658 | laplaciano | 40.0 | 2.8 | 24 |
+
+Antes (un paso, bloque de 9 mm, `reg` 0.01/0.1): 12.9 mm. Aquí GN mejora claramente el caso realista (de 9-40 mm a 0.2-9 mm),
+pero el resultado es **errático**: Tikhonov acierta a 0.2 mm con 9 mm y falla a 9.1 mm con 6 mm; el máximo salta de bloque
+(el hematoma es una capa fina de 3 mm y un bloque abarca 6-9 mm). Un solo fantoma y semilla: es un orden de magnitud, no
+una estadística. Bloque de 6 mm viable: 2658 parámetros, 24 s por reconstrucción de 4 iteraciones (el jacobiano denso
+`J'J` de 2658² y las 32 resoluciones CEM por iteración).
+
 ## Coste
 
 Pierna de 60 mm, 33x33x20 celdas (21.8k celdas, dx = 3 mm), 16 electrodos, `z_c = 0.02`: CEM completo (16 campos) 1.7 s con 94
 iteraciones SSOR; jacobiano (208 datos x 275 bloques) 0.35 s. Memoria `(7 + n) · 16 B` por celda (n = electrodos): 8 MB
 aquí. SSOR frente a Jacobi: 66 frente a 173 iteraciones en el antebrazo extruido. En la caja homogénea: 82 iteraciones SSOR a 4 mm y 159 a 2 mm.
+Con el multigrid (tabla E): 15-18 iteraciones desde 4 hasta 1 mm; memoria extra del multigrid ~ 5.7 vectores complejos
+por celda fina (5 por nivel, niveles 1/8 de las celdas), es decir ~ 90 B/celda. Un GN de 4 iteraciones con 32 electrodos: 20-25 s.
 
 ## Limitaciones
 
-- Sin Gauss-Newton 3D ni regularización TV; un solo paso linealizado.
+- Gauss-Newton 3D disponible pero sin mejora medida del argmax frente a un paso en esferas (tabla F); el caso realista es
+  errático (tabla G). Sin validar con datos en otra malla (crimen inverso) ni con ruido de posición de electrodos. TV 3D
+  implementada por reutilización del 2D pero no medida aquí.
+- La curva L funciona (4.6 mm, Tikhonov); la discrepancia no, con el ruido supuesto. La resolución es de 1 bloque (6-9 mm).
 - Sólo electrodos CEM (sin modo de electrodo ideal); sólo patrón adyacente.
-- Sin multigrid 3D: las iteraciones crecen ~ 1/dx (82 a 159 al pasar de 4 a 2 mm).
+- Con SSOR las iteraciones crecen ~ 1/dx (48, 97, 203 de 4 a 1 mm); el multigrid por defecto las mantiene en 15-18. El
+  multigrid necesita Numba (sin él, Jacobi) y el precondicionador usa interpolación constante a trozos (`over` empírico).
 - La malla de la pierna a 3 mm es gruesa para la piel (<= 2 mm): los electrodos caen en celdas de grasa y piel.
 - Cifras de conductividad de tejido: las de `materials.dielectric` (no se han vuelto a verificar aquí).

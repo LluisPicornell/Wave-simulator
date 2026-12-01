@@ -6,6 +6,7 @@ import pytest
 from wavesim.core.grid3d import Grid3D
 from wavesim.em import QuasiStaticSolver, ring_electrodes, simulate_eit
 from wavesim.em.eit3d import (
+    EIT3DModel, gauss_newton_3d,
     QuasiStatic3DSolver, box_dipole_potential, extrude_x, reconstruct_difference_3d, ring_electrodes_3d,
     sensitivity_matrix_3d, simulate_eit_3d,
 )
@@ -27,11 +28,34 @@ def _dipolo(n=16, nz=10):
 def test_backends_y_precondicionadores_coinciden():
     ph, b = _dipolo()
     ref = QuasiStatic3DSolver(ph, F, backend="numpy", preconditioner="jacobi").solve(b, tol=1e-12)
-    for be, pc in (("numba", "jacobi"), ("numba", "ssor")):
+    for be, pc in (("numba", "jacobi"), ("numba", "ssor"), ("numba", "mg")):
         r = QuasiStatic3DSolver(ph, F, backend=be, preconditioner=pc).solve(b, tol=1e-12)
         assert np.abs(r.phi - ref.phi).max() < 1e-8 * np.abs(ref.phi).max()
     ssor = QuasiStatic3DSolver(ph, F, backend="numba", preconditioner="ssor").solve(b, tol=1e-12)
     assert ssor.iterations < ref.iterations
+
+
+def test_multigrid_iteraciones_casi_constantes_con_dx():
+    """El V-ciclo no debe empeorar al afinar la malla (SSOR crece ~ 1/dx) y debe ganar a SSOR en iteraciones."""
+    its = {}
+    for dx in (4e-3, 2e-3):
+        ph = limb_3d("pierna", None, length=24e-3, dx=dx)
+        el = ring_electrodes_3d(ph, 8, 10e-3, 10e-3)
+        b = np.zeros(ph.grid.shape, complex)
+        b.flat[el.cells[0]], b.flat[el.cells[3]] = 1.0 / len(el.cells[0]), -1.0 / len(el.cells[3])
+        for pc in ("ssor", "mg"):
+            its[pc, dx] = QuasiStatic3DSolver(ph, F, preconditioner=pc).solve(b, tol=1e-8).iterations
+    assert its["mg", 4e-3] * 3 < its["ssor", 4e-3]
+    assert its["mg", 2e-3] <= its["mg", 4e-3] + 6
+    assert its["ssor", 2e-3] > 1.5 * its["ssor", 4e-3]
+
+
+def test_multigrid_con_contacto_cem_coincide():
+    ph = limb_3d("pierna", None, length=24e-3, dx=4e-3)
+    el = ring_electrodes_3d(ph, 8, 10e-3, 10e-3)
+    v = {pc: simulate_eit_3d(QuasiStatic3DSolver(ph, F, preconditioner=pc), el, tol=1e-11).voltages
+         for pc in ("ssor", "mg")}
+    assert np.abs(v["mg"] - v["ssor"]).max() < 1e-7 * np.abs(v["ssor"]).max()
 
 
 def test_argumentos_invalidos():
@@ -124,3 +148,56 @@ def test_reconstruccion_localiza_inclusion(pierna):
     assert np.linalg.norm(pk - truth) < 1.5 * sens.factor[0] * g.dx * 2  # a menos de ~2 bloques
     with pytest.raises(ValueError):
         reconstruct_difference_3d(sens, r1.voltages - r0.voltages, kind="otro")
+
+
+def _caso_gn(dx=5e-3):
+    """Pierna pequeña con una esfera de hematoma: (modelo, v sano, v enfermo, centroide verdadero)."""
+    ph = limb_3d("pierna", None, length=30e-3, dx=dx)
+    g = ph.grid
+    z, y, x = np.meshgrid(g.z, g.y, g.x, indexing="ij")
+    c = (-0.002, 0.010, 0.040)
+    m = (np.sqrt((x - c[0]) ** 2 + (y - c[1]) ** 2 + (z - c[2]) ** 2) <= 8e-3) & (ph.labels == TISSUE_INDEX["muscle"])
+    bad = type(ph)(g, np.where(m, TISSUE_INDEX["hematoma"], ph.labels), {}, ph.meta)
+    k, j, i = np.nonzero(m)
+    truth = np.array([g.x0 + i.mean() * dx, g.y0 + j.mean() * dx, g.z0 + k.mean() * dx])
+    el = ring_electrodes_3d(ph, 12, 10e-3, 10e-3, x_center=truth[0])
+    model = EIT3DModel(ph, F, el, factor=2)
+    v0 = simulate_eit_3d(QuasiStatic3DSolver(ph, F), el, 1e-3, 0.02).voltages
+    v1 = simulate_eit_3d(QuasiStatic3DSolver(bad, F), el, 1e-3, 0.02).voltages
+    return model, v0, v1, truth
+
+
+def test_operador_de_aristas_3d():
+    from wavesim.em.eit import _edge_operator
+
+    d = _edge_operator(np.ones((2, 2, 2), bool))
+    assert d.shape == (12, 8) and np.all(d.sum(axis=1) == 0) and np.all(np.abs(d).sum(axis=1) == 2)
+    assert _edge_operator(np.ones((3, 4), bool)).shape == (17, 12)  # 2D: 3*3 + 2*4 aristas, sin cambios
+
+
+def test_gauss_newton_3d_diferencias_localiza_y_baja_el_coste():
+    model, v0, v1, truth = _caso_gn()
+    r = gauss_newton_3d(model, v1, data_ref=v0, reg="laplaciano", lam=1e-2, n_iter=2)
+    assert r.cost[-1] < 0.1 * r.cost[0]
+    pk = model.block_centers()[np.argmax(np.abs(r.p))]
+    assert np.linalg.norm(pk - truth) < 15e-3
+    img = r.image()
+    assert img.shape == model.phantom.grid.shape and np.all(img[~model.tissue] == 0)
+
+
+def test_gauss_newton_3d_absoluto_y_curva_l():
+    model, v0, v1, _ = _caso_gn()
+    r = gauss_newton_3d(model, v1, reg="tikhonov", lam="lcurve", n_iter=1)
+    assert r.lcurve is not None and r.residual[-1] < r.residual[0]
+    # Con el modelo ya igual a los datos (p = 0 y datos sanos) no hay nada que corregir
+    r0 = gauss_newton_3d(model, v0, reg="tikhonov", lam=1e-2, n_iter=1)
+    assert np.abs(r0.p).max() < 1e-6
+
+
+def test_noser_con_suelo_penaliza_los_bloques_oscuros():
+    from wavesim.em.eit import _Regularizer
+
+    act = np.ones((2, 2, 2), bool)
+    hess = np.diag([1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0])
+    assert _Regularizer("noser", act, hess).matrix(np.zeros(8))[7, 7] == 0.0
+    assert _Regularizer("noser", act, hess, noser_floor=0.1).matrix(np.zeros(8))[7, 7] > 0.0
