@@ -1,8 +1,10 @@
 """Datasets etiquetados para entrenar detectores de fracturas."""
 
-from .generate import (MODALITIES, fracture_visible, generate_dataset, generate_sample, make_phantom, patient_split,
-                       rebuild_index)
+from .generate import (MODALITIES, draw_mimic, fracture_visible, generate_dataset, generate_sample, make_phantom,
+                       make_transverse_phantom, patient_split, rebuild_index)
 from .scanner import ScannerParams, sample_scanner
+from .transverse import VIEWS, cross_spec_from_limb, transverse_phantom
 
-__all__ = ["MODALITIES", "ScannerParams", "fracture_visible", "generate_dataset", "generate_sample", "make_phantom",
-           "patient_split", "rebuild_index", "sample_scanner"]
+__all__ = ["MODALITIES", "VIEWS", "ScannerParams", "cross_spec_from_limb", "draw_mimic", "fracture_visible",
+           "generate_dataset", "generate_sample", "make_phantom", "make_transverse_phantom", "patient_split",
+           "rebuild_index", "sample_scanner", "transverse_phantom"]

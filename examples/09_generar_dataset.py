@@ -6,6 +6,7 @@ Ejemplos:
     python examples/09_generar_dataset.py --modalidad ultrasound --n 200 --workers 4 --randomize
     python examples/09_generar_dataset.py --modalidad ultrasound --n 200 --workers 4 --randomize --guardar-raw \\
         --imagenes-por-paciente 4 --particiones 0.8 0.1 0.1
+    python examples/09_generar_dataset.py --modalidad ultrasound --n 200 --workers 4 --imitadores 0.3 --transversal 0.3
 
 Se puede interrumpir y repetir el mismo comando: salta las muestras ya escritas (``--no-reanudar`` las rehace).
 Formato de las muestras y carga en PyTorch: docs/dataset.md.
@@ -16,6 +17,7 @@ from pathlib import Path
 
 from wavesim.datasets import MODALITIES, generate_dataset
 from wavesim.datasets.generate import LABEL_MODES
+from wavesim.phantoms import MIMIC_KINDS
 
 
 def main():
@@ -45,6 +47,13 @@ def main():
                         help="fracción de pacientes niños (1 = todos; con un preset pediátrico, todos)")
     parser.add_argument("--edades", type=float, nargs=2, default=(0.5, 16.0), metavar=("MIN", "MAX"),
                         help="edades de los niños (años)")
+    parser.add_argument("--imitadores", type=float, default=0.0, metavar="FRACCION",
+                        help="fracción de muestras longitudinales con un imitador de fractura (negativo difícil), "
+                             "con o sin fractura")
+    parser.add_argument("--tipos-imitador", nargs="+", choices=MIMIC_KINDS, default=None,
+                        help="imitadores entre los que sortear (todos por defecto)")
+    parser.add_argument("--transversal", type=float, default=0.0, metavar="FRACCION",
+                        help="fracción de muestras en vista transversal (eje corto; 1 = todas)")
     parser.add_argument("--salida", default=None)
     args = parser.parse_args()
 
@@ -56,7 +65,8 @@ def main():
                      only_visible=args.solo_visibles, save_raw=args.guardar_raw,
                      images_per_patient=args.imagenes_por_paciente, splits=tuple(args.particiones),
                      resume=not args.no_reanudar, f_range=(args.rango_f0[0] * 1e6, args.rango_f0[1] * 1e6),
-                     child_fraction=args.ninos, age_range=tuple(args.edades), **extra)
+                     child_fraction=args.ninos, age_range=tuple(args.edades), mimic_fraction=args.imitadores,
+                     mimic_kinds=args.tipos_imitador, transverse_fraction=args.transversal, **extra)
     print("Dataset en", out)
 
 

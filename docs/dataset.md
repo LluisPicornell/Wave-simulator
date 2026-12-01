@@ -21,6 +21,9 @@ Por muestra `<modalidad>_<k:05d>.npz` y un `<...>.json` de una línea (su regist
 | `gap_mm`, `displacement_mm`, `angle_deg`, `length_mm` | severidad (NaN sin fractura) |
 | `bbox_px` = (col0, row0, col1, row1), `bbox_mm` = (x0, z0, x1, z1) | caja de `mask_present` (-1/NaN sin fractura) |
 | `meta_json` | anatomía, fractura y parámetros del ecógrafo sorteados |
+| `view` | `"longitudinal"` o `"transverse"` (ver [Vista transversal](#vista-transversal-eje-corto)) |
+| `mask_mimic`, `mimic_kind`, `mimic_in_view`, `healing`, `hard_negative` | imitador de fractura (ver [Negativos difíciles](#negativos-difíciles-imitadores-de-fractura)) |
+| `age`, `physis_in_view` | niños (ver [Niños](#niños)) |
 | `iq`, `rf`, `rf_dt`, `element_x_mm`, `angles_deg` | con `save_raw` (ecografía): IQ complejo sin TGC y RF de canal (n_ondas, n_elementos, nt) con el mismo ruido que la imagen |
 
 `label_mode="visible"` (por defecto): `label = visible`; las fracturas que la ecografía no ve quedan con `label=0`,
@@ -131,6 +134,72 @@ deformaciones globales (arcos) dan Δ negativo por lo mismo: todo el hueso se mu
 queda nada local que ver y se etiquetan invisibles. **La fisis normal cambia la imagen más (9-10 dB) que casi
 cualquier fractura**: es el imitador que el dataset pone en los negativos. Muestra pequeña (2 por tipo), 3 MHz, sin
 ruido: el criterio es una guía, como el del adulto.
+
+## Negativos difíciles (imitadores de fractura)
+
+Un detector entrenado sólo con huesos lisos aprende que cualquier interrupción o bulto de la cortical es una
+fractura. `mimic_fraction=p` pone, con probabilidad `p`, un imitador en la muestra (vista longitudinal), **haya o no
+fractura**, para que su presencia no sea un atajo hacia la etiqueta (`mimic_kinds` elige los tipos;
+`wavesim.phantoms.MIMIC_KINDS` por defecto). Geometría en `wavesim/phantoms/mimics.py`:
+
+| Tipo | Qué es | Modelo | Etiqueta |
+|---|---|---|---|
+| `foramen_nutricio` | canal de la arteria nutricia | canal oblicuo liso de 0.4-1.2 mm, a 45-70° de la perpendicular, lleno de sangre, sin escalón ni hematoma | 0 |
+| `callo_remodelado` | fractura antigua consolidada | engrosamiento fusiforme de la cortical de 0.5-2 mm en 10-25 mm (más 0-1 mm endóstico) | 0 |
+| `callo_en_consolidacion` | fractura de semanas en reparación | collar irregular de hueso inmaduro (trabecular) de 1-4 mm; la mitad, con la línea de fractura residual (0.1-0.4 mm, fibrocartílago) | 0, `healing=1` |
+| `insercion` | entesis / cresta | 4-12 mm de cortical con espículas y muescas de 0.3-1 mm y un tendón oblicuo | 0 |
+| fisis normal (niños) | cartílago de crecimiento | ya en los fantomas pediátricos (`physis_in_view`) | 0 |
+
+Rangos de diámetro, inclinación y alturas **sin verificar** (orden de magnitud; ver el docstring del módulo).
+`label` sigue siendo «fractura aguda»: un callo en consolidación no lo es, y quien quiera tratarlo como positivo
+puede usar `label | healing`. La máscara del imitador nunca entra en `mask` ni en `mask_present`.
+
+- Colocación (`draw_mimic`): al menos 2 mm del imitador dentro de la imagen y a ≥ 2 mm de la fractura. En las
+  muestras sin fractura se sortea una posición de fractura «virtual» con la misma distribución que la real y se
+  aplica la misma regla, de modo que la posición del imitador no delata la etiqueta. En un niño, siempre del lado de
+  la diáfisis y lejos de la fisis.
+- Campos: `mask_mimic` (uint8, en la malla de la imagen; en ecografía, en profundidad aparente), `mimic_kind` (`""`
+  sin imitador), `mimic_in_view`, `healing` (callo en consolidación en la imagen) y `hard_negative`
+  (`label = 0` con un imitador o la fisis normal en la imagen; la fisis cuenta como negativo difícil).
+- Reproducibilidad: el imitador se sortea con su propia semilla `(4, k)`; anatomía, fractura y microestructura de
+  cada muestra son las mismas que sin imitadores. Con `mimic_fraction=0` el dataset es idéntico bit a bit al de
+  antes (comprobado frente al commit anterior: imagen, máscaras y registro; sólo se añaden los campos nuevos) y el
+  hash de configuración no cambia (test).
+
+Medido frente al gemelo sano (mismo método que arriba, `benchmarks/hard_negatives.py`, n = 2 por caso, 3 MHz,
+sin ruido; tablas y figuras en [validacion/negativos_dificiles.md](validacion/negativos_dificiles.md)): los
+imitadores cambian la imagen tanto como las fracturas reales (adulto: imitadores 2.9-7.0 dB, media 4.8, frente a
+fisuras y fracturas transversales 3.8-7.1 dB, media 5.0; niño: imitadores −0.1-8.0 dB, fisis normal 8.7-10.3 dB).
+El callo en consolidación sin línea residual es el más discreto (0.9-3.2 dB); con línea, 3.7-6.2 dB.
+
+## Vista transversal (eje corto)
+
+`transverse_fraction=p`: cada muestra está en vista transversal con probabilidad `p` (semilla propia `(5, k)`;
+`view` en el registro). `generate_sample(..., view="transverse")` para una sola. La sonda se apoya sobre la piel
+perpendicular al hueso (`wavesim/datasets/transverse.py`): se toma la sección axial del preset
+(`cross_section_limb`: tibia → pierna, antebrazo → antebrazo, muslo → muslo), con el hueso explorado escalado a la
+cortical y el diámetro medular del paciente y colocado bajo su piel, grasa y músculo (`cross_spec_from_limb`: el
+mismo `LimbSpec` que la vista longitudinal, así que las imágenes de un paciente son coherentes), girada para dejar
+ese hueso bajo la sonda, y se recorta una ventana de la anchura y profundidad de la imagen con el gel delante de la
+piel. Peroné o cúbito aparecen si caben en la ventana.
+
+- Fracturas: `RingFracture` (grieta radial a ±45° de la vertical, intracortical, contusión ósea, estrés; la
+  cortical lejana sólo si la profundidad llega). Si `fracture_kinds` pide fracturas corticales del corte
+  longitudinal, se usa la grieta radial. Máscara, caja y visibilidad como en el longitudinal (`angle_deg` es la
+  dirección de la grieta desde el centro del hueso; `displacement_mm` = NaN).
+- Visibilidad (`fracture_visible` con una `RingFracture`): grieta que atraviesa la cortical, o estrés perióstico
+  con reacción ≥ 0.5 mm, que sale por la cara que mira a la sonda (|ángulo| ≤ 50°). Internas y cortical lejana:
+  invisibles.
+- Niños: anatomía, mineralización, porosidad y periostio del niño, corte de la diáfisis o metáfisis **sin fisis**;
+  sólo las fracturas de `RING_FRACTURE_KINDS` (las pediátricas dependen de la fisis o del arqueamiento a lo largo
+  del eje y no tienen versión transversal). Sin imitadores en esta vista.
+- Coste: la sección se genera entera a la `dx` de la ecografía y se recorta (pierna ~7 s, antebrazo ~2.5 s, muslo
+  ~18 s con el modo realista); la simulación es la misma que en el longitudinal.
+
+Medido frente al gemelo sano (tibia, n = 2 por caso): grieta radial a 0-30° → 4.3-8.8 dB; 45° → 3.8 / 4.8 dB;
+60° → 2.4 / 3.2 dB; 75° → 0.9 / 1.1 dB; intracortical 2.3-2.9, contusión 0.4-0.5, estrés endóstico 0.5 y estrés
+perióstico 4.9 dB. El criterio coincide en 15/16 con Δ ≥ 4 dB. Detalle y figuras en
+[validacion/negativos_dificiles.md](validacion/negativos_dificiles.md).
 
 ## Coste medido (4 núcleos, 1 imagen = 1 muestra)
 
