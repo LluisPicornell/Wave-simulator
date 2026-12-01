@@ -8,8 +8,9 @@ import numpy as np
 
 from ..phantoms.phantom import Phantom
 from .beamforming import BModeImage, Transmit, TwoLayerSpeed, bmode, bmode_channels
-from .elastic_fdtd import ElasticSolver, SimulationResult
+from .elastic_fdtd import ElasticSolver, SimulationResult, Source
 from .medium import ElasticMedium, elastic_medium
+from .nonlinear import harmonic_bandpass, pulse_inversion
 from .transducer import LinearArray, line_receiver
 
 
@@ -50,6 +51,8 @@ def default_array(phantom: Phantom, f0: float, npml: int = 20, c0: float = 1540.
 
 
 SCAN_MODES = ("plane", "focused", "sta")
+#: Imagen armónica de tejido: ``None`` (fundamental), ``"filter"`` (filtro a 2 f0) o ``"pulse_inversion"``.
+HARMONIC_MODES = (None, "filter", "pulse_inversion")
 
 
 def simulate_scan(
@@ -83,6 +86,9 @@ def simulate_scan(
     layers: TwoLayerSpeed | None = None,
     medium: ElasticMedium | None = None,
     cfl: float = 0.9,
+    nonlinear: bool = False,
+    harmonic: str | None = None,
+    harmonic_bandwidth: float = 0.6,
     **bf_kwargs,
 ) -> UltrasoundScan:
     """Simula una ecografía con la secuencia de emisión ``mode`` y reconstruye el modo B.
@@ -108,10 +114,22 @@ def simulate_scan(
     dispersor puntual); el fantoma aporta entonces sólo la malla. ``cfl``: el de ``ElasticSolver``
     (p. ej. 0.6 para usar un paso que también sea estable en 3D y comparar con ``scan3d``).
     Con ``mode="plane"`` y los valores por defecto es exactamente :func:`simulate_bmode`.
+
+    Imagen armónica de tejido (THI): ``nonlinear=True`` activa la propagación no
+    lineal (``ElasticSolver``; la amplitud emitida es ``array.amplitude``, que
+    por defecto, 0.1 MPa, apenas genera armónicos: usar ~0.5-2 MPa).
+    ``harmonic="filter"`` filtra cada RF con un paso banda gaussiano centrado en
+    2 f0 (ancho relativo ``harmonic_bandwidth``); ``"pulse_inversion"`` simula cada
+    emisión dos veces con polaridad opuesta, suma los ecos (se cancela la parte
+    lineal y los armónicos impares) y aplica el mismo filtro (quita la componente
+    de baja frecuencia que también sobrevive a la suma). La respuesta del elemento
+    (``array.response``), si se da, se aplica antes y debe dejar pasar 2 f0.
     Los argumentos adicionales (``cf_power``, ``max_lag``, ``kernel_px``) van al formador de haz.
     """
     if mode not in SCAN_MODES:
         raise ValueError(f"Modo desconocido: {mode!r} (opciones: {', '.join(SCAN_MODES)})")
+    if harmonic not in HARMONIC_MODES:
+        raise ValueError(f"Modo armónico desconocido: {harmonic!r} (opciones: {HARMONIC_MODES})")
     g = phantom.grid
     array = array or default_array(phantom, f0, npml, c0)
     bottom = g.z0 + g.depth - (npml + 3) * g.dx
@@ -161,10 +179,11 @@ def simulate_scan(
     t_sim = 0.0
     for k, (tx, delays, apod, blank_delay) in enumerate(plan):
         solver = ElasticSolver(phantom, f0, npml=npml, n_mechanisms=n_mechanisms, scattering=scattering,
-                               anisotropic_bone=anisotropic_bone, medium=medium, cfl=cfl)
+                               anisotropic_bone=anisotropic_bone, medium=medium, cfl=cfl, nonlinear=nonlinear)
         nt = int(np.ceil(t_end / solver.dt))
         t = solver.time_axis(nt)
-        solver.add_source(array.transmit_source(g, t, delays, apod))
+        source = array.transmit_source(g, t, delays, apod)
+        solver.add_source(source)
         solver.add_receiver("rf", array.receiver(g))
         if record_transmission and k == 0:
             solver.add_receiver("tx", line_receiver(g, bottom))
@@ -179,8 +198,19 @@ def simulate_scan(
             progress=progress,
         )
         t_sim += res.elapsed_s
+        rf = res.traces["rf"]
+        if harmonic == "pulse_inversion":
+            inv = ElasticSolver(phantom, f0, npml=npml, n_mechanisms=n_mechanisms, scattering=scattering,
+                                anisotropic_bone=anisotropic_bone, medium=medium, cfl=cfl, nonlinear=nonlinear)
+            inv.add_source(Source(source.j, source.i, source.channel, -source.signals, source.kind))
+            inv.add_receiver("rf", array.receiver(g))
+            res_inv = inv.run(nt, track_peak=False)
+            t_sim += res_inv.elapsed_s
+            rf = pulse_inversion(rf, res_inv.traces["rf"])
         # Se borra el pulso emitido que cada elemento registra al disparar
-        rf = array.receive_filter(res.traces["rf"], solver.dt)
+        rf = array.receive_filter(rf, solver.dt)
+        if harmonic is not None:
+            rf = harmonic_bandpass(rf, solver.dt, 2.0 * f0, harmonic_bandwidth)
         rf[t[None, :] < (blank_delay[:, None] + blank)] = 0.0
         rf_list.append(rf)
         transmits.append(tx)

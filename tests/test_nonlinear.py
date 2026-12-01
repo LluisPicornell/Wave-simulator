@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from wavesim.core.grid import Grid2D
 from wavesim.core.grid3d import Grid3D
 from wavesim.core.signals import gaussian_pulse
 from wavesim.materials.acoustic import ACOUSTIC, b_over_a, nonlinearity_coefficient
@@ -169,3 +170,24 @@ def test_3d_numba_igual_a_numpy_no_lineal():
         fields.append((s.sxx.copy(), s.szz.copy(), s.vz.copy()))
     for x, y in zip(*fields):
         np.testing.assert_allclose(y, x, rtol=0, atol=1e-4 * np.abs(x).max())
+
+
+def test_simulate_scan_armonico():
+    """THI en la exploración: en lineal la inversión de pulso da una imagen nula; con no linealidad, no."""
+    from dataclasses import replace
+
+    from wavesim.ultrasound import simulate_scan
+    from wavesim.ultrasound.quality import point_scatterer_medium, water_phantom
+    from wavesim.ultrasound.scan import default_array
+
+    f0 = 2e6
+    ph = water_phantom(Grid2D.from_size(6e-3, 6e-3, 1500 / (2 * f0) / 6))
+    med = point_scatterer_medium(ph.grid, f0, [(4e-3, 5e-3)])
+    arr = replace(default_array(ph, f0, npml=10), amplitude=1e6)
+    kw = dict(array=arr, npml=10, medium=med)
+    lin = simulate_scan(ph, f0, harmonic="pulse_inversion", **kw)
+    assert np.all(lin.image.envelope == 0)
+    nl = simulate_scan(ph, f0, harmonic="pulse_inversion", nonlinear=True, **kw)
+    assert np.isfinite(nl.image.envelope).all() and nl.image.envelope.max() > 0
+    with pytest.raises(ValueError):
+        simulate_scan(ph, f0, harmonic="tercero", **kw)
