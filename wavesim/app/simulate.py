@@ -48,9 +48,36 @@ MEMORY_LIMIT = 3.0e9
 C_SOFT_MIN = 1450.0  # m/s: el tejido blando más lento (grasa, médula); fija dx de la ecografía
 C_MAX = 4100.0  # m/s: cota de la onda P no relajada de la cortical (paso temporal)
 _FD4 = 9.0 / 8.0 + 1.0 / 24.0  # suma de los coeficientes del estencil de 4.º orden
-#: Fluencia del tubo por mAs a 1 m tras ~2.5 mm Al (fotones/mm²/mAs), orden de magnitud para
-#: 60-80 kVp. NO verificada con una referencia: sólo fija el nivel de ruido de Poisson.
-FLUENCE_PER_MAS_1M = 3.0e4
+#: Kerma en aire por mAs a 1 m de un tubo de W con 2.5 mm Al de filtración total a 80 kVp (µGy/mAs). Valor de
+#: orden de magnitud recordado de la literatura de física médica (salidas típicas de 40-100 µGy/mAs a 80 kVp,
+#: p. ej. Bushberg, *The Essential Physics of Medical Imaging*; IPEM Report 91): NO se ha podido consultar la
+#: fuente en esta sesión. Se escala con kVp² (exponente típico 2-2.5) y con la filtración mediante el espectro.
+KERMA_1M_80KVP_UGY_MAS = 50.0
+KERMA_REF_FILTER_MM = 2.5
+
+
+def fluence_per_mas_1m(kvp: float, filtro_al_mm: float) -> float:
+    """Fluencia de fotones primarios por mAs a 1 m de la fuente (fotones/mm²/mAs).
+
+    Kerma en aire por mAs (``KERMA_1M_80KVP_UGY_MAS`` escalado con (kVp/80)² y con la transmisión del filtro
+    respecto a 2.5 mm Al) dividido por el kerma por fotón/mm² del espectro de ``tube_spectrum``
+    (``sum w E mu_en/rho``). A 80 kVp sale ~8·10⁵ fotones/mm²/mAs (~1.6·10⁴ fotones/mm² por µGy: el espectro de
+    Kramers es más blando que uno real, que da ~2.5-3·10⁴ por µGy a 80 kVp).
+    """
+    from ..em.xray import air_kerma_weights, tube_spectrum
+    from ..materials import xray as xd
+
+    unf = tube_spectrum(kvp, 0.0)
+    kw = air_kerma_weights(unf)
+    mu = xd.linear_attenuation("aluminum", unf.energies_kev) * 1e-3  # 1/mm
+    t_ref = float((kw * np.exp(-mu * KERMA_REF_FILTER_MM)).sum())
+    t_sel = float((kw * np.exp(-mu * filtro_al_mm)).sum())
+    kerma_ugy = KERMA_1M_80KVP_UGY_MAS * (kvp / 80.0) ** 2 * t_sel / t_ref
+    sel = tube_spectrum(kvp, filtro_al_mm)
+    # Gy por (fotón/mm²) = 1e6 fotones/m² · E[keV]·1.602e-16 J/keV · mu_en/rho[cm²/g]·0.1 m²/kg/(cm²/g)
+    gy_per_phi = 1e6 * air_kerma_weights(sel).sum() * 1.602e-16 * 0.1
+    return kerma_ugy * 1e-6 / gy_per_phi
+
 
 #: Coste por celda y paso (s) medido en este equipo con Numba y 1-2 hilos (con otros procesos):
 #: sirve sólo para la estimación previa; se recalibra con cada trabajo terminado.
@@ -373,8 +400,8 @@ def _plan_ecografia_3d(pose: Pose, p: dict, key: str, f: float, dx: float, warn,
 def _run_ecografia_3d(body, plan: Plan, fractures, prog: _Progress) -> Result:
     """Ecografía 3D con la sonda matricial (``scan3d.simulate_scan_3d``): imagen del plano central x-z.
 
-    Conecta con el módulo de ecografía 3D cuando está instalado; no se ejercita en las pruebas de esta rama
-    (el módulo no está en ella).
+    Probada de extremo a extremo con el atlas (benchmarks/app_e2e.js --body atlas --todas): 10 mm, 1 MHz y
+    20 mm de profundidad, 200×84×84 celdas, ~400 s.
     """
     from ..ultrasound import scan3d
 
@@ -723,7 +750,7 @@ def _run_radiografia(body, plan: Plan, fractures, prog: _Progress) -> Result:
     ph = body.sample(plan.center, plan.axes, plan.size, plan.dx, fractures)
     geo = ex["geometry"]
     du_mm = geo.du * 1e3
-    photons = p["mas"] * FLUENCE_PER_MAS_1M * (1.0 / ex["sdd"]) ** 2 * du_mm * geo.dv * 1e3
+    photons = p["mas"] * fluence_per_mas_1m(p["kvp"], p["filtro_al_mm"]) * (1.0 / ex["sdd"]) ** 2 * du_mm * geo.dv * 1e3
     prog.stage("Proyección de haz cónico", 0.4, 0.55)
     spec = tube_spectrum(p["kvp"], p["filtro_al_mm"])
     proj = acquire3d(ph, [0.0], geo, spec, photons=photons, rng=np.random.default_rng(0))

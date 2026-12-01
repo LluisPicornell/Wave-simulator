@@ -248,3 +248,13 @@ def test_regiones_incluyen_cuerpo_entero_aunque_el_modelo_no_lo_declare(body):
     st.body = SinCuerpoEntero()
     ids = [r["id"] for r in st.regions()]
     assert "cuerpo_entero" in ids and len(ids) == len(body.regions())
+
+
+def test_fluencia_radiografia_coherente_con_el_kerma_de_literatura():
+    """~50 µGy/mAs a 1 m y 80 kVp equivalen a ~10⁶ fotones/mm²/mAs con el kerma por fotón del espectro; crece con
+    kVp y baja con la filtración."""
+    from wavesim.app.simulate import fluence_per_mas_1m as f
+
+    assert 4e5 < f(80.0, 2.5) < 2e6
+    assert f(60.0, 2.5) < f(80.0, 2.5) < f(120.0, 2.5)
+    assert f(80.0, 0.5) > f(80.0, 2.5) > f(80.0, 6.0)

@@ -54,13 +54,51 @@ y sumas SHA-256 en `README.txt`) va dentro del paquete.
 
 ![Radiografía: cono y detector en la escena](img/app_radiografia.png)
 
+## Con el atlas real (`--body atlas`)
+
+Probado en Chromium con `node benchmarks/app_e2e.js --body atlas --todas`: sonda sobre la espinilla derecha,
+fractura desplazada de tibia puesta desde el panel y las ocho modalidades, todas terminan sin error.
+
+| Estudio (tibia derecha, fractura a 210 mm) | Tiempo medido |
+|---|---|
+| Ecografía 2 MHz, 3 ángulos (307 × 345) | 97 s |
+| Ecografía matricial 3D 1 MHz, 10 mm, 20 mm de profundidad (200 × 84 × 84) | 404 s (estimado 5.4 min) |
+| Transmisión 0.5 MHz | 16 s |
+| Radiografía 60 kVp, 4 mAs, vóxel 0.75 mm (155 × 267 × 267) | 32 s |
+| TAC 90 proyecciones, vóxel 1.5 mm (80 × 80 × 27) | 26 s |
+| Microondas 1 GHz, caja 60 mm | 30 s |
+| Luz 800 nm, 10⁵ fotones | 24 s |
+| RM T2, 160 mm | 8 s |
+| EIT 16 electrodos, celda 2 mm | 36 s |
+
+![Cuerpo del atlas](img/app_atlas_cuerpo.png)
+
+| Ecografía 2D | Ecografía matricial 3D |
+|---|---|
+| ![](img/app_atlas_ecografia.png) | ![](img/app_atlas_matricial.png) |
+
+| Radiografía con fractura de tibia | RM |
+|---|---|
+| ![](img/app_atlas_radiografia.png) | ![](img/app_atlas_rm.png) |
+
+![EIT: cambio de admitividad por la fractura](img/app_atlas_eit.png)
+
+**Lateralidad.** El marco del cuerpo (x = izquierda del sujeto, y = anterior, z = arriba) es levógiro: no hay
+rotación propia que lo lleve al de three.js, así que el visor dibuja todo bajo un grupo con `x` invertida
+(si no, el cuerpo saldría en espejo: visto de frente, la izquierda del sujeto a la izquierda de la pantalla). El
+manipulador de giro de la sonda trabaja sobre un apoderado en coordenadas de pantalla. Comprobado con el atlas
+(`tests/test_body_atlas.py`): corazón, estómago, bazo, colon descendente y riñón izquierdo en x > 0; hígado,
+vesícula, apéndice y riñón derecho en x < 0; todos los huesos y regiones «derecho/izquierdo» en su lado; las
+mallas tienen volumen firmado positivo. Una pega del propio BodyParts3D: los músculos «Left/Right flexor pollicis
+brevis» llevan el lado cambiado (no afecta a ninguna modalidad). El cuerpo paramétrico sigue el mismo convenio.
+
 ## Qué simula cada modalidad
 
 | Modalidad | Solver | Geometría | Aproximaciones |
 |---|---|---|---|
-| Ecografía (0.5-15 MHz; lineal, convexa, matricial; onda plana compuesta o focalizada) | `ultrasound.simulate_scan` (elastodinámica FDTD 4.º orden, GSLS, CPML) | Corte 2D en el plano de la sonda, `dx = 1450 m/s / (f · ppw)` (ppw = 7 por defecto) | Haz invariante en elevación; la convexa es una lineal con ondas planas a ±20°; el hueco sonda-piel es gel o agua (el aire exterior se sustituye); la matricial usa `scan3d` si está instalado (no lo está en esta rama: se avisa y se hace el corte 2D) |
+| Ecografía (0.5-15 MHz; lineal, convexa, matricial; onda plana compuesta o focalizada) | `ultrasound.simulate_scan` (elastodinámica FDTD 4.º orden, GSLS, CPML) | Corte 2D en el plano de la sonda, `dx = 1450 m/s / (f · ppw)` (ppw = 7 por defecto) | Haz invariante en elevación; la convexa es una lineal con ondas planas a ±20°; el hueco sonda-piel es gel o agua (el aire exterior se sustituye); la matricial usa `scan3d.simulate_scan_3d` (FDTD 3D, plano central x-z; si el módulo faltara se avisa y se hace el corte 2D) |
 | Transmisión de baja frecuencia (0.1-1.5 MHz) | `ultrasound.ElasticSolver` | Corte 2D que atraviesa el miembro: emisor en la sonda, fila de receptores al otro lado | Presión máxima en el plano, trazas y tiempo de vuelo en el receptor central |
-| Radiografía (40-150 kVp, mAs, filtro Al) | `em.xray3d.acquire3d` (Siddon, policromático, panel plano, Poisson) | Fuente en la posición elegida, detector perpendicular al rayo central detrás del cuerpo; volumen del grosor del cuerpo a lo largo del rayo | Sólo radiación primaria (sin scatter ni rejilla); fotones por píxel = mAs × 3·10⁴ fotones/(mm²·mAs) a 1 m, **orden de magnitud no verificado** (sólo fija el ruido) |
+| Radiografía (40-150 kVp, mAs, filtro Al) | `em.xray3d.acquire3d` (Siddon, policromático, panel plano, Poisson) | Fuente en la posición elegida, detector perpendicular al rayo central detrás del cuerpo; volumen del grosor del cuerpo a lo largo del rayo | Sólo radiación primaria (sin scatter ni rejilla); fotones por píxel = mAs × fluencia a 1 m (`simulate.fluence_per_mas_1m`: kerma de tubo 50 µGy/mAs a 80 kVp y 2.5 mm Al, ∝ kVp², dividido por el kerma por fotón del espectro de Kramers; ~8·10⁵ fotones/mm²/mAs a 80 kVp) — **los 50 µGy/mAs son de memoria (40-100 típico), no verificados** (sólo fijan el ruido) |
 | TAC de haz cónico | `em.xray3d.ct_scan3d` (FDK) | Volumen alrededor del hueso más cercano, órbita de 360° alrededor de su eje | Sin scatter ni movimiento; se muestran el corte transversal y el longitudinal en UH |
 | Microondas (0.1-10 GHz, polarización) | `em.fdtd3d.Maxwell3DSolver` (Yee 3D, CPML, TF/SF) | Caja 3D desde la antena hasta atravesar el cuerpo; `dx = λ_tejido / ppw` (10) | Onda plana de incidencia normal (la antena no se modela); el cuerpo se recorta en las caras z de la caja de campo total; SAR relativo y \|E\| en el plano de la sonda |
 | Luz (400-1400 nm) | `em.montecarlo` (o `em.optics` difusión) | Corte 2D en el plano de la sonda, haz fino que entra por la piel | 2D (el haz fino es una línea en elevación); n = 1.4 en todo el tejido |
@@ -141,18 +179,16 @@ comprueban cada 50 pasos; rayos X, Monte Carlo y EIT sólo entre etapas.
   marcos orientados (girar la sonda 90° gira el fantoma), fractura en
   coordenadas del hueso, cada modalidad con parámetros mínimos produce
   imagen, aviso de memoria, cancelación, API completa y seguridad básica.
-- `node benchmarks/app_e2e.js` (~1-2 min): Playwright abre la app en Chromium,
+- `node benchmarks/app_e2e.js [--body atlas --todas]` (~1-2 min; con atlas y todas las modalidades ~15 min): Playwright abre la app en Chromium,
   encuadra la pierna derecha, coloca la sonda con un clic, lanza una
   ecografía y, tras poner una fractura de tibia desde el panel, una
   radiografía, y guarda `docs/img/app_*.png`.
 
 ## Pendiente
 
-- Ecografía 3D con la sonda matricial: conectada a `scan3d.simulate_scan_3d`
-  (`simulate._run_ecografia_3d`), sin probar en esta rama porque el módulo no
-  está en ella.
-- Atlas real: `load_body` lo elige si `wavesim.body.atlas` expone
-  `load_atlas`/`AtlasBody` y los datos están descargados.
-- Fracturas en huesos del tronco y la cabeza (el paramétrico sólo las admite
-  en las extremidades). Dosis de rayos X, scatter en la radiografía y antena
-  real en microondas no se modelan.
+- Ecografía 3D con la sonda matricial: funciona con el atlas (404 s para 10 mm × 20 mm a 1 MHz), pero la imagen
+  del plano central es gruesa (dx 0.2 mm) y el coste crece con n³.
+- Encuadre del resultado: para cortes pequeños dentro del miembro (EIT, TAC) la cámara queda dentro de la pierna
+  y se ve a través de las capas.
+- Fracturas en huesos del tronco y la cabeza (el paramétrico sólo las admite en las extremidades). Scatter en la
+  radiografía y antena real en microondas no se modelan; la dosis sólo se usa para fijar la fluencia.

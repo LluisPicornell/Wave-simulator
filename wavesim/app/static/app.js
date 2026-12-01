@@ -5,7 +5,9 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import { TransformControls } from 'three/addons/TransformControls.js';
 
 const $ = (sel) => document.querySelector(sel);
-const GROUP_LABELS = { piel: 'Piel', musculo: 'Músculo', hueso: 'Hueso', organo: 'Órganos' };
+const GROUP_LABELS = { piel: 'Piel', musculo: 'Músculo', hueso: 'Hueso', organo: 'Órganos', diente: 'Dientes', ojo: 'Ojos',
+  nervio: 'Nervios', tendon: 'Tendones', vaso: 'Vasos', cerebro: 'Cerebro', corazon: 'Corazón', cartilago: 'Cartílago',
+  pulmon: 'Pulmones', via_aerea: 'Vía aérea' };
 const GROUP_DEFAULT = { piel: [true, 0.45], musculo: [false, 0.6], hueso: [true, 1.0], organo: [true, 0.85] };
 
 const state = {
@@ -33,12 +35,25 @@ scene.add(sun);
 const grid = new THREE.GridHelper(2, 20, 0x334155, 0x1f2937);
 grid.rotation.x = Math.PI / 2;
 scene.add(grid);
+// El marco del cuerpo (x = izquierda del sujeto, y = anterior, z = arriba) es levógiro y three.js es dextrógiro:
+// dibujado tal cual, el cuerpo saldría en espejo (la izquierda del sujeto a la izquierda de la pantalla visto de
+// frente). Todo lo que está en coordenadas del cuerpo cuelga de `world`, que invierte x al dibujar; la cámara y los
+// controles trabajan en coordenadas de pantalla (`W` pasa de unas a otras, es su propia inversa).
+const world = new THREE.Group();
+world.scale.x = -1;
+scene.add(world);
+const W = (v) => new THREE.Vector3(-v.x, v.y, v.z);
+const WQ = (q) => new THREE.Quaternion(q.x, -q.y, -q.z, q.w); // M R M con M = diag(-1, 1, 1)
 const bodyGroup = new THREE.Group();
 const previewGroup = new THREE.Group();
 const resultGroup = new THREE.Group();
 const fractureGroup = new THREE.Group();
-scene.add(bodyGroup, previewGroup, resultGroup, fractureGroup);
+world.add(bodyGroup, previewGroup, resultGroup, fractureGroup);
 
+// El manipulador de giro trabaja sobre un apoderado en coordenadas de pantalla (con un padre en espejo se
+// descompondría mal); se sincroniza con la sonda, que está en coordenadas del cuerpo.
+const probeProxy = new THREE.Object3D();
+scene.add(probeProxy);
 const transform = new TransformControls(camera, renderer.domElement);
 transform.setMode('rotate');
 transform.setSpace('local');
@@ -129,12 +144,12 @@ function setOpacity(group, op) {
   }
 }
 function frameBox(lo, hi, dir = [0, 1, 0.25]) {
-  const c = v3(lo).add(v3(hi)).multiplyScalar(0.5);
+  const c = W(v3(lo).add(v3(hi)).multiplyScalar(0.5));
   const size = v3(hi).sub(v3(lo));
   const r = Math.max(size.x, size.y, size.z) * 0.5;
   const dist = r / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.15 + r;
   controls.target.copy(c);
-  camera.position.copy(c).add(new THREE.Vector3(...dir).normalize().multiplyScalar(dist));
+  camera.position.copy(c).add(W(new THREE.Vector3(...dir)).normalize().multiplyScalar(dist));
   camera.near = dist / 100; camera.far = dist * 20;
   camera.updateProjectionMatrix();
 }
@@ -160,7 +175,7 @@ const probe = new THREE.Group();
   const arrow = new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), new THREE.Vector3(), 0.03, 0xfacc15, 0.008, 0.005);
   probe.add(body, face, arrow);
   probe.visible = false;
-  scene.add(probe);
+  world.add(probe);
 }
 const raycaster = new THREE.Raycaster();
 function pick(event, meshes) {
@@ -205,12 +220,15 @@ function updateProbe(fromTransform = false) {
   const beam = new THREE.Vector3(0, 0, 1).applyQuaternion(probe.quaternion);
   const d = +$('#distance').value / 1000;
   probe.position.copy(st.point).addScaledVector(beam, -d);
+  probeProxy.position.copy(W(probe.position));
+  probeProxy.quaternion.copy(WQ(probe.quaternion));
   const p = st.point;
   $('#probe-info').textContent = `Piel en (${p.x.toFixed(3)}, ${p.y.toFixed(3)}, ${p.z.toFixed(3)}) m · haz (${beam.x.toFixed(2)}, ${beam.y.toFixed(2)}, ${beam.z.toFixed(2)})`;
   $('#simulate').disabled = false;
   scheduleEstimate();
 }
 transform.addEventListener('objectChange', () => {
+  probe.quaternion.copy(WQ(probeProxy.quaternion));
   // Giro con el manipulador: se expresa en el marco de la superficie y se llevan los ángulos a los deslizadores
   const rel = state.probe.base.clone().invert().multiply(probe.quaternion);
   const e = new THREE.Euler().setFromQuaternion(rel, 'ZXY');
@@ -236,7 +254,7 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4 || transform.dragging) return;
   if (state.mode === 'fracture') {
     const hit = pick(e, state.boneMeshes);
-    if (hit) selectBone(state.bones.find((b) => b.mesh === hit.object.name), hit.point);
+    if (hit) selectBone(state.bones.find((b) => b.mesh === hit.object.name), W(hit.point));
     return;
   }
   if (state.mode !== 'probe') return;
@@ -245,13 +263,13 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   if (!hit) return;
   const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
   if (n.dot(raycaster.ray.direction) > 0) n.negate(); // la normal hacia la cámara = hacia fuera
-  placeProbe(hit.point, n);
+  placeProbe(W(hit.point), W(n)); // de pantalla a coordenadas del cuerpo
 });
 function setMode(m) {
   state.mode = m;
   for (const [id, k] of [['#mode-probe', 'probe'], ['#mode-fracture', 'fracture'], ['#mode-rotate', 'rotate']])
     $(id).classList.toggle('active', k === m);
-  if (m === 'rotate' && state.probe) transform.attach(probe); else transform.detach();
+  if (m === 'rotate' && state.probe) transform.attach(probeProxy); else transform.detach();
   $('#hint').textContent = { probe: 'Clic en la piel para colocar la sonda · arrastrar para girar · rueda para zoom',
     fracture: 'Clic en un hueso para colocar una fractura', rotate: 'Arrastra los anillos para girar la sonda' }[m];
 }
@@ -460,8 +478,10 @@ function frameResult() {
   const ov = (state.lastResult?.overlays || []).find((o) => o.type === 'plane' && o.image != null);
   if (!ov) return;
   const c = ov.corners.map(v3);
-  const n = c[1].clone().sub(c[0]).cross(c[3].clone().sub(c[0])).normalize();
-  if (n.dot(camera.position.clone().sub(c[0])) < 0) n.negate();
+  // Desde el lado en que la imagen se lee sin invertir: con TL, TR, BL en pantalla (dextrógira), el vector hacia
+  // el observador es (BL - TL) x (TR - TL)
+  const cw = c.map(W);
+  const n = W(cw[3].clone().sub(cw[0]).cross(cw[1].clone().sub(cw[0])).normalize());
   const lo = c.reduce((a, p) => a.min(p), c[0].clone()), hi = c.reduce((a, p) => a.max(p), c[0].clone());
   const size = Math.max(c[0].distanceTo(c[1]), c[0].distanceTo(c[3]));
   const mid = lo.add(hi).multiplyScalar(0.5);
@@ -553,7 +573,12 @@ window.wavesimApp = { state, placeProbe: (p, n) => placeProbe(v3(p), v3(n)), sel
     const r = state.regions.find((x) => x.id === id);
     if (r) frameBox(r.min, r.max, dir);
   },
-  setLayer, setOpacity };
+  setLayer, setOpacity,
+  // Posición en píxeles del lienzo de un punto en coordenadas del cuerpo (para las pruebas de lateralidad)
+  project: (p) => {
+    const v = W(v3(p)).project(camera), r = renderer.domElement.getBoundingClientRect();
+    return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height];
+  } };
 
 init().catch((err) => {
   document.body.dataset.error = err.message;
