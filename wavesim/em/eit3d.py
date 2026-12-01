@@ -9,9 +9,10 @@ Equivalente 3D de ``quasistatic`` (potencial, electrodos, CEM, sensibilidad) con
   fondo) el flujo es nulo (Neumann). Al ser 3D las corrientes son corrientes totales (A) y la conductancia de
   cada cara es directamente la media armónica de ``sigma*`` por ``dx`` (``sigma* dx`` en S): el factor
   ``dx²/dx`` de una malla cúbica.
-* COCG (gradiente conjugado con producto bilineal) sin formar la matriz. Precondicionador por defecto: SSOR
-  simétrico en Numba (con la piel 100 veces menos conductora que el músculo Jacobi necesita del orden de
-  miles de iteraciones); sin Numba, Jacobi.
+* COCG (gradiente conjugado con producto bilineal) sin formar la matriz. Precondicionador por defecto:
+  multigrid 3D de agregación (``multigrid3d``, iteraciones ~ independientes de ``dx``); alternativas SSOR (Numba)
+  y Jacobi (con la piel 100 veces menos conductora que el músculo necesita del orden de miles de iteraciones;
+  es el de sin Numba).
 * Electrodos de contacto en anillos de ``n`` electrodos en un plano ``x = cte`` alrededor del miembro (el eje del
   hueso es x) y modelo completo de electrodo (CEM) con impedancia de contacto ``z_c`` (ohm·m²) por el complemento
   de Schur de ``quasistatic._simulate_cem``: un campo por electrodo y cualquier protocolo por superposición.
@@ -86,19 +87,20 @@ class QuasiStatic3DSolver:
 
     ``admittivity_map`` sustituye al mapa complejo por tejido (p. ej. para perturbarlo). ``shunt`` (S, forma
     ``(nz, ny, nx)``) es una conductancia extra a tierra por celda: la usa el CEM para el contacto.
-    ``backend``: ``"auto"|"numpy"|"numba"``. ``preconditioner``: ``"auto"`` (SSOR con Numba, si no Jacobi),
-    ``"ssor"`` (sólo Numba) o ``"jacobi"``. Cambian las iteraciones, no la solución.
+    ``backend``: ``"auto"|"numpy"|"numba"``. ``preconditioner``: ``"auto"`` (multigrid con Numba, si no Jacobi),
+    ``"mg"`` (multigrid 3D de agregación, ``em.multigrid3d``),
+    ``"ssor"`` (ambos sólo Numba) o ``"jacobi"``. Cambian las iteraciones, no la solución.
     """
 
     def __init__(self, phantom: Phantom3D, f: float, admittivity_map: np.ndarray | None = None,
                  shunt: np.ndarray | None = None, backend: str = "auto", preconditioner: str = "auto"):
         self.backend = _resolve_backend(backend)
-        if preconditioner not in ("auto", "ssor", "jacobi"):
-            raise ValueError(f"precondicionador desconocido '{preconditioner}' (use 'auto', 'ssor' o 'jacobi')")
-        if preconditioner == "ssor" and self.backend != "numba":
-            raise ValueError("el precondicionador 'ssor' requiere el backend numba")
+        if preconditioner not in ("auto", "ssor", "jacobi", "mg"):
+            raise ValueError(f"precondicionador desconocido '{preconditioner}' (use 'auto', 'ssor', 'jacobi' o 'mg')")
+        if preconditioner in ("ssor", "mg") and self.backend != "numba":
+            raise ValueError(f"el precondicionador '{preconditioner}' requiere el backend numba")
         if preconditioner == "auto":
-            preconditioner = "ssor" if self.backend == "numba" else "jacobi"
+            preconditioner = "mg" if self.backend == "numba" else "jacobi"
         self.preconditioner = preconditioner
         self.phantom = phantom
         self.grid = phantom.grid
@@ -121,6 +123,8 @@ class QuasiStatic3DSolver:
         diag[:-1] += self.face_z
         diag[1:] += self.face_z
         self._diag = np.where(diag != 0, diag, 1.0)  # celdas aisladas: diagonal 1, no aportan ecuación
+        self._diag_raw = diag
+        self._mg = None
         if self.backend == "numba":
             # Caras en forma completa (último índice nulo) para los kernels
             self._fx = np.ascontiguousarray(np.pad(self.face_x, ((0, 0), (0, 0), (0, 1))))
@@ -152,6 +156,12 @@ class QuasiStatic3DSolver:
         return out
 
     def _precondition(self, r: np.ndarray) -> np.ndarray:
+        if self.preconditioner == "mg":
+            if self._mg is None:  # perezoso: sólo se construye si se resuelve (coste ~ una aplicación del operador)
+                from .multigrid3d import Multigrid3D
+
+                self._mg = Multigrid3D(self._fx, self._fy, self._fz, self._diag_raw)
+            return self._mg.apply(r)
         if self.preconditioner == "ssor":
             from . import _numba_eit3d as nk
 

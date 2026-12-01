@@ -27,11 +27,34 @@ def _dipolo(n=16, nz=10):
 def test_backends_y_precondicionadores_coinciden():
     ph, b = _dipolo()
     ref = QuasiStatic3DSolver(ph, F, backend="numpy", preconditioner="jacobi").solve(b, tol=1e-12)
-    for be, pc in (("numba", "jacobi"), ("numba", "ssor")):
+    for be, pc in (("numba", "jacobi"), ("numba", "ssor"), ("numba", "mg")):
         r = QuasiStatic3DSolver(ph, F, backend=be, preconditioner=pc).solve(b, tol=1e-12)
         assert np.abs(r.phi - ref.phi).max() < 1e-8 * np.abs(ref.phi).max()
     ssor = QuasiStatic3DSolver(ph, F, backend="numba", preconditioner="ssor").solve(b, tol=1e-12)
     assert ssor.iterations < ref.iterations
+
+
+def test_multigrid_iteraciones_casi_constantes_con_dx():
+    """El V-ciclo no debe empeorar al afinar la malla (SSOR crece ~ 1/dx) y debe ganar a SSOR en iteraciones."""
+    its = {}
+    for dx in (4e-3, 2e-3):
+        ph = limb_3d("pierna", None, length=24e-3, dx=dx)
+        el = ring_electrodes_3d(ph, 8, 10e-3, 10e-3)
+        b = np.zeros(ph.grid.shape, complex)
+        b.flat[el.cells[0]], b.flat[el.cells[3]] = 1.0 / len(el.cells[0]), -1.0 / len(el.cells[3])
+        for pc in ("ssor", "mg"):
+            its[pc, dx] = QuasiStatic3DSolver(ph, F, preconditioner=pc).solve(b, tol=1e-8).iterations
+    assert its["mg", 4e-3] * 3 < its["ssor", 4e-3]
+    assert its["mg", 2e-3] <= its["mg", 4e-3] + 6
+    assert its["ssor", 2e-3] > 1.5 * its["ssor", 4e-3]
+
+
+def test_multigrid_con_contacto_cem_coincide():
+    ph = limb_3d("pierna", None, length=24e-3, dx=4e-3)
+    el = ring_electrodes_3d(ph, 8, 10e-3, 10e-3)
+    v = {pc: simulate_eit_3d(QuasiStatic3DSolver(ph, F, preconditioner=pc), el, tol=1e-11).voltages
+         for pc in ("ssor", "mg")}
+    assert np.abs(v["mg"] - v["ssor"]).max() < 1e-7 * np.abs(v["ssor"]).max()
 
 
 def test_argumentos_invalidos():
