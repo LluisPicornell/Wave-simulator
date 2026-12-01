@@ -348,7 +348,9 @@ def gnfrac():
     k, j, i = np.nonzero(broken.masks["hematoma"])
     truth = np.array([g.x0 + i.mean() * dx, g.y0 + j.mean() * dx, g.z0 + k.mean() * dx])
     print(f"Centroide verdadero ({truth[0] * 1e3:.1f}, {truth[1] * 1e3:.1f}, {truth[2] * 1e3:.1f}) mm; 2 anillos "
-          "en x ± 8 mm; `lam` 1e-2 (el mejor del entreno con esferas, sin reajustar).\n")
+          "en x ± 8 mm; `lam` por regularizador = el elegido en el entreno con esferas (tabla F: Tikhonov 1e-3, "
+          "Laplaciano 1e-2), sin reajustar.\n")
+    lam_reg = {"tikhonov": 1e-3, "laplaciano": 1e-2}
     el = _stacked(healthy, [truth[0] - 8e-3, truth[0] + 8e-3])
     rng = np.random.default_rng(2)
     v0, n0, n1, sigma = _datos(healthy, broken, el, rng)
@@ -357,12 +359,12 @@ def gnfrac():
     for fac in (3, 2):
         model = EIT3DModel(healthy, F, el, factor=fac)
         for reg in ("tikhonov", "laplaciano"):
-            e1 = _pico(model, gauss_newton_3d(model, n1, data_ref=n0, reg=reg, lam=1e-2, n_iter=1).p, truth)
+            e1 = _pico(model, gauss_newton_3d(model, n1, data_ref=n0, reg=reg, lam=lam_reg[reg], n_iter=1).p, truth)
             t = time.time()
-            r = gauss_newton_3d(model, n1, data_ref=n0, reg=reg, lam=1e-2, n_iter=4)
+            r = gauss_newton_3d(model, n1, data_ref=n0, reg=reg, lam=lam_reg[reg], n_iter=4)
             t = time.time() - t
-            print(f"| {fac} / {fac * dx * 1e3:.0f} | {model.n_params} | {reg} | {r.iterations} | {e1:.1f} | "
-                  f"{_pico(model, r.p, truth):.1f} | {t:.0f} |", flush=True)
+            print(f"| {fac} / {fac * dx * 1e3:.0f} | {model.n_params} | {reg} ({lam_reg[reg]:g}) | {r.iterations} | "
+                  f"{e1:.1f} | {_pico(model, r.p, truth):.1f} | {t:.0f} |", flush=True)
     print()
 
 
