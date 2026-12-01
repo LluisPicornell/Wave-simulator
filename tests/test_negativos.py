@@ -1,5 +1,6 @@
 """Negativos difíciles (imitadores de fractura) y vistas transversales del generador de datasets."""
 
+import json
 from dataclasses import replace
 
 import numpy as np
@@ -9,6 +10,8 @@ from wavesim.phantoms import (MIMIC_KINDS, TISSUE_INDEX, Fracture, Mimic, longit
 
 DX = 0.06e-3
 KW = dict(width=24e-3, depth=12e-3, dx=DX, seed=3)
+#: Hash de configuración de ``generate_dataset(..., "mri", seed=3)`` con el código anterior a los imitadores.
+HASH_MRI_SEED3 = "d5ad1b7ae968"
 
 
 def _tissues(labels, cells):
@@ -53,3 +56,116 @@ def test_imitador_no_cambia_la_fractura():
 def test_imitador_desconocido_falla():
     with pytest.raises(ValueError):
         Mimic("bulto")
+
+
+# --------------------------------------------------------------------------
+# Generador de datasets: imitadores
+# --------------------------------------------------------------------------
+def test_draw_mimic_lejos_de_la_fractura_y_de_la_fisis():
+    from wavesim.datasets.generate import _MIMIC_CLEARANCE, draw_mimic
+    from wavesim.phantoms import random_fracture, random_limb_spec, random_pediatric_spec
+
+    rng = np.random.default_rng(0)
+    spec = random_limb_spec(rng, "tibia")
+    for _ in range(30):
+        fr = random_fracture(rng, "transversal", x_range=7e-3)
+        m = draw_mimic(rng, spec, fr, MIMIC_KINDS, 8e-3, 7e-3)
+        assert abs(m.position - fr.position) >= m.half_extent(spec.cortex) + _MIMIC_CLEARANCE - 1e-9
+        assert abs(m.position) <= 8e-3 + m.half_extent(spec.cortex)  # algo del imitador cae en la imagen
+    child = random_pediatric_spec(np.random.default_rng(1), "radio_distal_pediatrico", age_range=(6.0, 10.0))
+    p = child.physis
+    for _ in range(20):
+        m = draw_mimic(rng, child, None, ("foramen_nutricio",), 8e-3, 5e-3)
+        assert (m.position - p.position) * p.side <= -m.half_extent(child.cortex) - _MIMIC_CLEARANCE + 1e-9
+
+
+def test_dataset_con_imitadores_no_cambia_anatomia_ni_fractura(tmp_path):
+    from wavesim.datasets import generate_dataset
+
+    a = generate_dataset(tmp_path / "a", 3, "mri", seed=3, verbose=False)
+    b = generate_dataset(tmp_path / "b", 3, "mri", seed=3, verbose=False, mimic_fraction=1.0,
+                         mimic_kinds=("callo_en_consolidacion",))
+    ia, ib = (json.loads((d / "index.json").read_text()) for d in (a, b))
+    assert ia["config_hash"] != ib["config_hash"] and ib["mimic_fraction"] == 1.0 and "mimic_fraction" not in ia
+    for ra, rb in zip(ia["samples"], ib["samples"]):
+        assert ra["fracture_kind"] == rb["fracture_kind"] and ra["present"] == rb["present"]
+        assert ra["meta"]["spec"] == rb["meta"]["spec"] and ra["meta"]["fracture"] == rb["meta"]["fracture"]
+        assert ra["mimic_kind"] == "" and rb["mimic_kind"] == "callo_en_consolidacion"
+        assert ra["hard_negative"] == 0 and ra["healing"] == 0
+        with np.load(b / rb["file"]) as d:
+            assert d["mask_mimic"].shape == d["image"].shape and str(d["view"]) == "longitudinal"
+            assert bool(d["mask_mimic"].any()) == bool(rb["mimic_in_view"])
+            assert not (d["mask_mimic"].astype(bool) & d["mask_present"].astype(bool)).any()
+            if rb["mimic_in_view"]:
+                assert rb["healing"] == 1 and rb["hard_negative"] == int(rb["label"] == 0)
+
+
+def test_hash_de_configuracion_por_defecto_sin_cambios(tmp_path):
+    # Valor de antes de añadir imitadores y vista transversal (mismo dataset generado con el código anterior)
+    from wavesim.datasets import generate_dataset
+
+    out = generate_dataset(tmp_path, 1, "mri", seed=3, verbose=False)
+    assert json.loads((out / "index.json").read_text())["config_hash"] == HASH_MRI_SEED3
+
+
+# --------------------------------------------------------------------------
+# Vista transversal
+# --------------------------------------------------------------------------
+@pytest.mark.parametrize("preset", ["tibia", "antebrazo", "radio_distal_pediatrico"])
+def test_fantoma_transversal_con_la_anatomia_del_paciente(preset):
+    from wavesim.datasets.generate import auto_depth, random_spec
+    from wavesim.datasets.transverse import transverse_phantom
+
+    spec = random_spec(np.random.default_rng(2), preset)
+    dx = 0.1e-3
+    ph = transverse_phantom(spec, None, 20e-3, auto_depth(spec), dx, 4, realism=None)
+    assert ph.meta["view"] == "transverse" and ph.grid.x[0] == pytest.approx(-10e-3)
+    col = ph.labels[:, ph.grid.nx // 2]
+    keys = list(TISSUE_INDEX)
+    first_skin = int(np.argmax(col != TISSUE_INDEX["water"]))
+    first_bone = int(np.argmax(col == TISSUE_INDEX["cortical_bone"]))
+    assert keys[col[first_skin]] == "skin"
+    assert first_skin * dx == pytest.approx(spec.standoff, abs=2 * dx)
+    assert (first_bone - first_skin) * dx == pytest.approx(spec.skin + spec.fat + spec.muscle, abs=0.4e-3)
+    assert ph.meta["bone_top_depth"] == pytest.approx(first_bone * dx, abs=0.4e-3)
+    if spec.age is not None:
+        assert ph.mineralization == spec.mineralization < 1.0
+
+
+def test_criterio_de_visibilidad_transversal():
+    from wavesim.datasets import fracture_visible
+    from wavesim.phantoms import RingFracture
+
+    assert fracture_visible(RingFracture(angle_deg=20.0))
+    assert fracture_visible(RingFracture(angle_deg=-50.0))
+    assert not fracture_visible(RingFracture(angle_deg=80.0))
+    assert not fracture_visible(RingFracture(angle_deg=180.0))
+    assert not fracture_visible(RingFracture(kind="intracortical", span=(0.2, 0.8), gap=0.1e-3))
+    assert not fracture_visible(RingFracture(kind="contusion_osea", gap=0.0, microcracks=5))
+    assert fracture_visible(RingFracture(kind="estres", span=(0.0, 0.3), gap=0.1e-3, periosteal_reaction=1e-3))
+    assert not fracture_visible(RingFracture(kind="estres", span=(0.6, 1.0), gap=0.1e-3, endosteal_reaction=1e-3))
+
+
+def test_dataset_transversal_tac(tmp_path):
+    from wavesim.datasets import generate_dataset
+
+    out = generate_dataset(tmp_path, 2, "ct", preset="antebrazo", seed=1, verbose=False, transverse_fraction=1.0,
+                           fracture_prob=1.0)
+    idx = json.loads((out / "index.json").read_text())
+    assert idx["transverse_fraction"] == 1.0
+    for r in idx["samples"]:
+        assert r["view"] == "transverse" and r["present"] == 1 and r["meta"]["view"] == "transverse"
+        assert r["fracture_kind"] in ("longitudinal/espiroidea", "intracortical", "contusion_osea", "estres")
+        with np.load(out / r["file"]) as d:
+            assert d["mask_present"].any() and str(d["view"]) == "transverse"
+
+
+def test_muestra_transversal_de_ecografia():
+    from wavesim.datasets.generate import generate_sample
+
+    s = generate_sample(np.random.default_rng(4), "ultrasound", "antebrazo", fracture=True, view="transverse",
+                        width=16e-3, fracture_kinds=("longitudinal/espiroidea",), only_visible=True)
+    assert s["view"] == "transverse" and s["label"] == 1 and s["mask"].any()
+    assert s["image"].shape == s["mask"].shape and np.isnan(s["displacement_mm"])
+    cols = np.nonzero(s["mask"].any(axis=0))[0]
+    assert s["x_mm"][cols].min() > -8 and s["x_mm"][cols].max() < 8
