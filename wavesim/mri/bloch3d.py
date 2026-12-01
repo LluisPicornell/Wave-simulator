@@ -576,7 +576,7 @@ def bloch_scan3d(phantom: Phantom3D, sequence: Sequence | str = "GRE", b0: float
         iso = phantom_isochromats3d(phantom, b0, physics, weight=weight, n_sub=n_sub, center=center)
         iso.r = np.ascontiguousarray(iso.r - np.array([shift["x"], shift["y"], shift["z"]]))
         n_iso = iso.n
-        k = simulate_kspace(iso, sq, backend).reshape(shape[2], shape[1], shape[0])
+        k = simulate_kspace(iso, sq, backend).reshape(shape[1], shape[2], shape[0]).transpose(1, 0, 2)
         ks.append(k)
         vols.append(reconstruct3d(k))
     t1 = time.perf_counter()
