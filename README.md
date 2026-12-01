@@ -273,7 +273,7 @@ on top). The 2D code is unchanged.
 | Maxwell FDTD (TF/SF plane wave, SAR) | `em/fdtd3d.py` | β within +0.4 % and α within +1.2 % at 20 points per wavelength; field of a dielectric sphere against Mie within 3-5 % at 20-30 points per wavelength ([maxwell3d](docs/validacion/maxwell3d.md)) |
 | X-rays, cone-beam CT (FDK, OS-SART), 3D scatter | `em/xray3d.py` | trilinear projector against the 2D to 0.1 %; FDK central-plane error ~7 % independent of the cone angle (0-23.6°); extruded FDK against 2D FBP 1.4 % rms ([rayos_x3d](docs/validacion/rayos_x3d.md)) |
 | Light (Monte Carlo and diffusion) | `em/optics3d.py` | slabs against MCML within 4e-4 of the incident power (slab transmittance 0.9 % lower) ([optica3d](docs/validacion/optica3d.md)) |
-| MRI (susceptibility, arbitrary slices, chemical shift) | `mri/mri3d.py` | chemical shift −1.89 px against −1.92 px of the 2D Bloch engine (correlation 0.9978) ([rm3d](docs/validacion/rm3d.md)) |
+| MRI (susceptibility, arbitrary slices, chemical shift; **3D spatial Bloch** with isochromats, selective RF, GRE/SE, k-space) | `mri/{mri3d,bloch3d}.py` | chemical shift −1.89 px against −1.92 px of the 2D Bloch engine; 3D Bloch: single-voxel SE/GRE within 4e-4 of the signal equation, extruded phantom equals the 2D Bloch to 1e-4, slice profile FWHM within 0.4 % of the 2D engine, 3 ns per isochromat·line·step ([rm3d](docs/validacion/rm3d.md)) |
 | EIT (CEM, Jacobian, difference reconstruction) | `em/eit3d.py` | homogeneous box against the analytic potential, max error 0.15-0.56 %; the 2D overestimates a finite haematoma 3.3-4.5 times ([eit3d](docs/validacion/eit3d.md)) |
 
 `examples/16_multimodal_3d.py` studies one 3D leg with a displaced oblique

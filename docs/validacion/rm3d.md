@@ -6,10 +6,10 @@ Resultados de `benchmarks/mri3d_validation.py` (completo: unos 15 s, un hilo; se
 ecuaciones de señal por tejido (`sequences.tissue_signal`), las tablas de `materials.mri` (χ, fracción y picos de
 grasa), el motor de Bloch espacial (sólo para el perfil de corte) y la convención de lectura de `spatial.py`.
 
-Convenciones: arrays `(nz, ny, nx)` de `Phantom3D`; x = eje del hueso, z = profundidad. Todo el motor 3D es el
-**analítico** de `imaging.mri_scan` llevado a tres ejes. El simulador de Bloch espacial 2D no se ha llevado a 3D
-(sería un volumen de isocromatos con codificación en tres ejes); sólo se usa para el perfil del pulso de selección
-de corte, y se contrasta con él el desplazamiento químico y la distorsión (§4).
+Convenciones: arrays `(nz, ny, nx)` de `Phantom3D`; x = eje del hueso, z = profundidad. Hay **dos motores**: el
+**analítico** de `imaging.mri_scan` llevado a tres ejes (§1-§6, `mri3d.py`) y el **Bloch espacial 3D** por
+isocromatos (§7, `bloch3d.py`, `benchmarks/mri3d_bloch_validation.py`). En el analítico, el simulador 2D sólo
+aporta el perfil del pulso de selección de corte, y se contrasta con él el desplazamiento químico y la distorsión (§4).
 
 ## 1. Qué hay
 
@@ -141,9 +141,8 @@ La FFT 3D con relleno de 0.5 por lado (2× por eje, 8× vóxeles) domina el cost
 
 ## 6. Limitaciones
 
-- No hay Bloch espacial 3D: las secuencias de eventos, la saturación espectral, el T2' y la bobina de superficie
-  siguen siendo 2D (`bloch_scan` sobre un corte `slice_x/y/z`). `mri_scan3d` y `slice_scan` no modelan la pérdida de
-  señal intravóxel por T2* (sólo el desplazamiento de la señal); sí lo hace `bloch_scan` sobre un corte.
+- El motor analítico (`mri_scan3d`, `slice_scan`) no es Bloch espacial: no modela la pérdida de señal intravóxel por
+  T2* (sólo el desplazamiento de la señal); el Bloch 3D del §7 sí (ver sus limitaciones al final).
 - Las lecturas de `mri_scan3d` son por eje de la malla; en `slice_scan` la lectura es u o v del plano.
   El desplazamiento de la señal en vóxeles de la malla no incluye el solapamiento entre vóxeles de la imagen
   (el k-space recortado después sí produce el volumen parcial y el Gibbs).
@@ -153,3 +152,112 @@ La FFT 3D con relleno de 0.5 por lado (2× por eje, 8× vóxeles) domina el cost
 - El perfil de corte es el de un solo pulso de 90°, el mismo para todos los tejidos.
 - La susceptibilidad del hueso y los tejidos viene de `materials.mri` (ver `rm.md` y `tejidos_cuerpo.md` para su
   procedencia y sus incertidumbres); aquí sólo se valida el operador, no los valores de χ.
+
+## 7. Bloch espacial 3D por isocromatos (`wavesim/mri/bloch3d.py`)
+
+Resultados de `benchmarks/mri3d_bloch_validation.py` (completo: ~2 min con 4 hilos de Numba; secciones con
+`--only perfil voxel extruido susceptibilidad coste`). Tests rápidos (9, ~6 s en total con los 11 anteriores): los
+`test_bloch3d_*` de `tests/test_mri3d.py`.
+
+**Modelo.** Un isocromato por vóxel del `Phantom3D` y por especie (agua; grasa de `FAT_FRACTION` si hay desplazamiento
+químico, con uno o seis picos), con su `(Mx, My, Mz)`. Cada paso de la secuencia es una rotación exacta alrededor del
+campo efectivo `(B1x, B1y, Δω + γ G·r)` (`Δω`: ΔB0 del campo de susceptibilidad 3D de `field_map_hz3d`, más el
+desplazamiento químico) y la relajación (T2 transversal, T1 hacia `M0`). T2' se muestrea con `n_sub` cuantiles de una
+lorentziana de semianchura `1/T2'` (T2* de la tabla). Convención de signos la de `spatial.py` (`M_xy` precesa como
+`exp(-iωt)`; imagen = FFT inversa). El pulso selectivo es un sinc con ventana de Hamming (producto tiempo-ancho de
+banda 4, 1 ms, 24 tramos) con gradiente de selección `G = tbw / (γ̄ espesor duración)` y lóbulo de reenfoque; los
+cortes desplazados modulan el B1 con la frecuencia del corte. Secuencias: **GRE** (spoiled, `flip_deg`) y **SE**
+(90°_y-180°_x). El Mz estacionario se obtiene por vóxel de forma exacta (la evolución de Mz entre TR es afín:
+`Mz' = A Mz + B`, dos pasadas dan el punto fijo; el TR de `Sequence` y la `Mxy` destruida al final). Adquisición
+cartesiana: lectura con muestras cada `1/(BW n)`, una o dos codificaciones de fase; **cada línea de k-space se simula
+con su propio gradiente de fase** (el desfase por off-resonance sale de la física, no de una línea base). Modos:
+`mode="slices"` (2D multicorte, un pulso selectivo por corte) y `mode="3d"` (pulso duro y fase en dos ejes).
+Numba paralelo por bloques de vóxeles, con las matrices de rotación por paso precalculadas una vez por vóxel (las
+líneas sólo repiten el producto 3×3) y respaldo numpy (`backend="numpy"`, mismas ecuaciones; coinciden a < 1e-3).
+
+**Perfil de corte** (5 mm, sinc-Hamming tbw 4, 1 ms):
+
+| comparación | resultado |
+|---|---|
+| 5° frente a la transformada de Fourier del pulso discretizado: error máx / pico | 5.4e-3 |
+| FWHM del Bloch 3D (90°) / espesor nominal | 1.0841 |
+| FWHM nominal del Bloch 2D (`bloch_slice_profile`, 128 tramos, 2 ms) / espesor | 1.0887 (0.4 % de diferencia) |
+| perfiles 3D y 2D con FWHM = espesor: error máx / pico | 1.9e-3 |
+| fracción del peso dentro de ±espesor/2 (90°) | 0.845 (con 24 tramos; 0.886 con los 128 del 2D) |
+
+**Un vóxel, SE y GRE frente a `sequences.signal`** (T1 250-1800 ms, T2 60-120 ms, TR 20-4000 ms, TE 4-100 ms, flip
+15-90°; 8 casos, ver el script): error relativo máximo **4.2e-4** (SE: ≤ 3e-5; GRE: ≤ 4.2e-4, el residuo de la
+discretización del pulso duro de 50 µs con relajación).
+
+**Fantoma extruido en y frente a `bloch_scan` 2D** (piel, grasa, músculo y cortical; 1.5 T; sin artefactos ni T2';
+30×40 píxeles de 1 mm, 300 Hz/píxel):
+
+| secuencia | adquisición 3D | factor de escala 3D/2D | residuo rms / media | correlación | grasa/músculo 3D | 2D |
+|---|---|---|---|---|---|---|
+| T1 (SE) | pulso duro, 8 planos | 1.0000 | 1.0e-4 | 1.00000 | 2.8926 | 2.8920 |
+| GRE | pulso duro, 8 planos | 1.0001 | 1.0e-4 | 1.00000 | 2.3247 | 2.3251 |
+| T1 (SE) | corte selectivo de 4 mm | 0.9567 | 5.7e-2 | 0.99952 | 3.1904 | 2.8920 |
+| GRE | corte selectivo de 4 mm | 1.2641 | 1.6e-1 | 0.98574 | 1.9104 | 2.3251 |
+
+Con excitación uniforme el 3D reproduce el 2D a 1e-4 (el criterio de «debe coincidir»). Con el corte selectivo el
+resultado **difiere a propósito**: el 2D supone una lámina de excitación uniforme, el 3D integra el perfil real, cuyos
+flancos tienen ángulos de giro menores y por tanto otra saturación (el contraste cambia hasta un 10 % en SE y un 18 %
+en GRE de 20°). Es el efecto que el motor 2D no puede dar.
+
+**Artefacto de susceptibilidad** (antebrazo `limb_3d`, 46×46×16 celdas de 1.5 mm, GRE TR 30/TE 10 ms 20°, 3 T,
+100 Hz/píxel, B0 según x; |ΔB0| máx 142 Hz, p99 98 Hz: desplazamiento máximo 1.4 píxeles), 3D cartesiano con T2'
+muestreado (6 cuantiles) frente al modelo analítico actual `mri_scan3d` (señal desplazada, sin pérdida intravóxel):
+
+| comparación | resultado |
+|---|---|
+| correlación de las imágenes sin susceptibilidad (Bloch 3D, analítico) | 0.9989 |
+| correlación de las imágenes con susceptibilidad | 0.9812 |
+| Σ\|I_susc − I_0\| / Σ I_0: Bloch 3D / analítico | 0.0161 / 0.0203 |
+| Σ I_susc / Σ I_0: Bloch 3D / analítico | 0.9993 / 0.9940 |
+| correlación de los mapas de diferencia (susc. − sin susc.) | 0.353 |
+
+El Bloch 3D y el modelo analítico dan una perturbación del mismo orden (1.6 % frente a 2.0 % de la señal), pero sus
+mapas de diferencia sólo se parecen moderadamente (correlación 0.35): el analítico sólo desplaza la señal, el Bloch
+añade el desfase de los isocromatos dentro de cada vóxel y el reparto por interferencia en la imagen. No hay una
+referencia independiente de qué mapa es el correcto; la validación sólida de este artefacto sigue siendo la de §1-§4
+(operador dipolar frente a soluciones analíticas y desplazamiento frente al 2D). Con celdas de 1.5 mm y ΔB0 < 150 Hz el
+artefacto es pequeño; a 3 T con TE largos o fantomas más finos crece.
+
+**Coste** (4 hilos, 4 núcleos compartidos; RSS máx. del proceso de la sesión, incluye el fantoma):
+
+| caso | isocromatos | líneas | pasos | tiempo | µs / (isocromato·línea·paso) |
+|---|---|---|---|---|---|
+| GRE 3D 16³ | 4096 | 256 | 42 | 0.19 s | 0.0042 |
+| GRE 3D 24³ | 13824 | 576 | 50 | 1.20 s | 0.0030 |
+| SE 2D, 3 cortes de 16² | 11264 | 16 | 44 | 0.26 s | 0.033 (domina la precomputación por vóxel) |
+| antebrazo 46×46×16, T2' 6 cuantiles, 2 adquisiciones | 203 136 | 736 | ~45 | 104 s | 0.0034 |
+
+Es decir ~3 ns por isocromato, línea y paso (≈ 90 µs por vóxel de un 3D de 24³; 0.2 µs por isocromato y línea).
+El coste crece como `N_isocromatos × N_líneas × N_pasos`; un 3D de 64³ (262 k vóxeles, 4096 líneas) tardaría unos
+50 min (estimado, no medido), por eso la app no lo ofrece. Memoria: sólo `N × 5` flotantes más
+`N_bloques × líneas × muestras` complejos de salida (< 10 MB en estos casos); el RSS máximo del benchmark fue 466 MB,
+casi todo del fantoma y de numpy.
+
+**Limitaciones.**
+
+- Sólo GRE (spoiled) y SE; sin inversión-recuperación, saturación grasa, bobina de superficie, ruido ni sensibilidad
+  de recepción (el 2D los tiene). Sin muestreo no cartesiano ni imagen paralela.
+- Las secuencias suponen la destrucción ideal de la `Mxy` al final del TR; el estado estacionario de Mz es exacto bajo
+  esa hipótesis (no hay coherencias de TR a TR: un SSFP no se puede simular).
+- **El 180° de la SE es duro por defecto** (`refocus="hard"`, 50 µs, uniforme en el volumen): con un 180° selectivo
+  del mismo espesor (`refocus="selective"`) los bordes del corte, donde el 180° es imperfecto, crean un FID con la Mz
+  que quedó sin saturar, independiente de la fase codificada: una línea brillante central (≈ 15 % del eco en la
+  prueba) en la imagen. Ni los crushers (2-8 ciclos por espesor) ni el promedio de fase del 180° (EXORCYCLE) la
+  eliminaron en mis pruebas y no encontré el origen del término restante (par en la fase del 180° e insensible a la
+  intensidad del crusher), así que no se ofrece por defecto. Consecuencia: en el modelo, un corte de SE se excita con
+  perfil selectivo pero el 180° actúa sobre todo el volumen (no se pierde el reenfoque en los flancos).
+- Los cortes múltiples se simulan por separado: no se modela la saturación cruzada entre cortes del mismo TR ni el
+  entrelazado. Sólo se simulan los vóxeles a menos de `reach = 2.5` espesores del centro (lóbulos del sinc más allá
+  < 1 %, no medido para todos los casos).
+- Una celda por vóxel del fantoma: el perfil de corte se muestrea con `dx`; con celdas de 1 mm y cortes de 4-5 mm
+  (4-5 muestras) el área del perfil varía del orden del 10 % (ver el factor 0.957 de la tabla).
+- T2' con pocos cuantiles de la lorentziana (`n_sub`); con `n_sub = 1` no hay T2' (T2 en lugar de T2*). Con 16 cuantiles el
+  FID de un músculo a TE = 6 ms sale al 5 % de la analítica (test).
+- **App**: la modalidad RM de la app (`wavesim/app/modalities.py`, `simulate.py`) muestrea un corte 2D de una celda
+  de grosor del cuerpo (`BodyModel.sample`), no un volumen. Integrar el Bloch 3D exigiría muestrear una losa
+  (`Phantom3D`) del cuerpo, que la planificación y la caché de la app no soportan hoy; no se ha integrado.

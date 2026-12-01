@@ -177,3 +177,104 @@ def test_corte_oblicuo_de_un_cilindro_es_una_elipse():
         sig_m, sig_w = s.ideal.max(), s.ideal.min()
         area = ((s.ideal - sig_w) / (sig_m - sig_w)).sum() * (1e-3) ** 2  # fracción de músculo por píxel
         assert area == pytest.approx(np.pi * (a * 1e-3) ** 2 / np.cos(th), rel=0.04), grados
+
+
+# ----------------------------------------------------------------------------------------------------------
+# Bloch espacial 3D (mri/bloch3d.py)
+
+from wavesim.materials.mri import MRI  # noqa: E402
+from wavesim.mri import bloch3d as b3  # noqa: E402
+from wavesim.mri.sequences import Sequence, signal  # noqa: E402
+from wavesim.mri.spatial import BlochPhysics, bloch_scan  # noqa: E402
+
+
+def _un_voxel(seq, t1, t2, backend):
+    shape = (16, 8)
+    sq = b3.build_sequence(seq, 1.5, mode="3d", fov={"x": 0.016, "y": 0.008}, shape=shape, readout="x",
+                           phase=("y",), slice_axis=None, bandwidth=500.0)
+    iso = b3.Isochromats3D(np.zeros((1, 3)), np.ones(1), np.array([t1 * 1e-3]), np.array([t2 * 1e-3]), np.zeros(1))
+    return abs(b3.simulate_kspace(iso, sq, backend)[shape[1] // 2, shape[0] // 2])
+
+
+@pytest.mark.parametrize("seq,t1,t2", [(Sequence("a", "SE", 500.0, 40.0), 900, 80),
+                                       (Sequence("b", "SE", 2000.0, 20.0), 250, 60),
+                                       (Sequence("c", "GRE", 50.0, 5.0, flip_deg=30.0), 900, 80),
+                                       (Sequence("d", "GRE", 20.0, 4.0, flip_deg=60.0), 250, 60)])
+def test_bloch3d_un_voxel_sigue_la_ecuacion_analitica(seq, t1, t2):
+    """SE y GRE de un vóxel (T1, T2, TR, TE, flip) frente a ``signal``, con numba y con el respaldo numpy."""
+    ref = float(signal(1.0, t1, t2, t2, seq))
+    for backend in ("numba", "numpy"):
+        assert _un_voxel(seq, t1, t2, backend) == pytest.approx(ref, rel=2e-3), backend
+
+
+def test_bloch3d_perfil_de_corte_es_la_transformada_del_pulso():
+    """Ángulo pequeño: |M_xy(s)| es la FT del pulso; el FWHM coincide con el del motor 2D (1.089 nominal)."""
+    thk = 5e-3
+    s, p = b3.slice_profile3d(thk, flip=np.radians(5.0), n=241)
+    shape = b3._rf_shape(24, 4.0)
+    t = (np.arange(24) + 0.5) / 24 * 1e-3 - 0.5e-3
+    fase = 2j * np.pi * GAMMA_BAR * (4.0 / (GAMMA_BAR * thk * 1e-3)) * s[:, None] * t[None, :]
+    ft = np.abs((shape[None, :] * np.exp(-fase)).sum(1))
+    ft *= p.max() / ft.max()
+    assert np.abs(p - ft).max() / p.max() < 0.02
+    s90, p90 = b3.slice_profile3d(thk)
+    assert m._fwhm(s90, p90) / thk == pytest.approx(m.bloch_slice_profile(thk).fwhm_nominal / thk, rel=0.02)
+
+
+def test_bloch3d_multicorte_excita_el_corte_pedido_y_numba_coincide_con_numpy():
+    """Una lámina de músculo de 4 mm en z = +6 mm sólo da señal en el corte centrado ahí (convención de signo)."""
+    g = Grid3D(8, 8, 24, 1e-3, z0=-12e-3, x0=-4e-3, y0=-4e-3)
+    lab = np.full(g.shape, TISSUE_INDEX["air"], np.int16)
+    zc = g.z
+    lab[(zc > 4e-3) & (zc < 8e-3)] = TISSUE_INDEX["muscle"]
+    ph = Phantom3D(g, lab)
+    im = b3.bloch_scan3d(ph, "GRE", 1.5, mode="slices", matrix=(8, 8), n_slices=3, thickness=4e-3, slice_gap=0.5,
+                         bandwidth=500.0)
+    por_corte = np.abs(im.volume).mean(axis=(1, 2))  # cortes en z = -6, 0, +6 mm
+    assert por_corte[2] > 20 * por_corte[0] and por_corte[2] > 20 * por_corte[1]
+    kw = dict(mode="slices", matrix=(8, 8), n_slices=1, thickness=4e-3, bandwidth=500.0)
+    n = b3.bloch_scan3d(ph, "GRE", 1.5, backend="numpy", **kw)
+    d = b3.bloch_scan3d(ph, "GRE", 1.5, backend="numba", **kw)
+    assert np.abs(n.volume - d.volume).max() < 1e-3 * np.abs(d.volume).max() + 1e-12
+
+
+def test_bloch3d_extruido_con_pulso_duro_coincide_con_bloch_2d():
+    """Fantoma 2D extruido en y, adquisición 3D con pulso duro: cada plano es la imagen de ``bloch_scan`` 2D."""
+    ph2 = _fantoma_2d()
+    ph3 = extrude(ph2, ny=4)
+    phys = BlochPhysics(chemical_shift=False, susceptibility=False, t2_prime=False)
+    im2 = bloch_scan(ph2, "T1", 1.5, matrix=(30, 40), snr=0, texture=0.0, bandwidth=300.0, physics=phys)
+    im3 = b3.bloch_scan3d(ph3, "T1", 1.5, mode="3d", matrix=(4, 30, 40), phase="z", bandwidth=300.0)
+    a2, a3 = im2.magnitude, np.abs(im3.volume[2])
+    assert (a3 * a2).sum() / (a2 * a2).sum() == pytest.approx(1.0, abs=2e-3)
+    assert np.corrcoef(a2.ravel(), a3.ravel())[0, 1] > 0.9999
+
+
+def test_bloch3d_desplazamiento_quimico_de_la_grasa_en_la_lectura():
+    """La grasa aparece desplazada Δf/BW = -3.4 ppm γ̄ B0 / BW píxeles en la lectura (1 píxel con BW = 217 Hz)."""
+    shift_hz = 3.4e-6 * GAMMA_BAR * 1.5
+    g = Grid3D(16, 8, 8, 1e-3)
+    lab = np.full(g.shape, TISSUE_INDEX["air"], np.int16)
+    lab[:, :, 4:8] = TISSUE_INDEX["fat"]
+    ph = Phantom3D(g, lab)
+    cm = []
+    for cs in (False, True):
+        im = b3.bloch_scan3d(ph, "GRE", 1.5, mode="3d", matrix=(8, 8, 16), phase="y", bandwidth=shift_hz,
+                             physics=m.MRI3DPhysics(chemical_shift=cs))
+        perfil = np.abs(im.volume).sum(axis=(0, 1))
+        cm.append((perfil * np.arange(16)).sum() / perfil.sum())
+    assert cm[1] - cm[0] == pytest.approx(-1.0, abs=0.15)
+
+
+def test_bloch3d_t2_prime_con_cuantiles_da_el_t2_estrella():
+    """GRE de músculo con T2' muestreado (16 cuantiles lorentzianos) frente a la analítica con T2*."""
+    ph = homogeneous_phantom(Grid3D.from_size(4e-3, 4e-3, 4e-3, 1e-3), "muscle")
+    seq = Sequence("g", "GRE", 50.0, 6.0, flip_deg=30.0)
+    sq = b3.build_sequence(seq, 1.5, mode="3d", fov={"x": 4e-3, "y": 4e-3, "z": 4e-3}, shape=(4, 4, 4),
+                           readout="x", phase=("y", "z"), slice_axis=None, bandwidth=500.0)
+    iso = b3.phantom_isochromats3d(ph, 1.5, weight=1.0, n_sub=16)
+    iso.r[:] = 0.0  # sin codificación espacial: todas las celdas en el mismo punto
+    pd, t1, t2, t2s = MRI["muscle"].at_field(1.5)
+    k = b3.simulate_kspace(iso, sq, "numba")
+    ref = float(signal(1.0, t1, t2, t2s, seq)) * 64 * pd
+    assert abs(k[0].max()) == pytest.approx(ref, rel=0.05)
