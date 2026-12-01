@@ -53,7 +53,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..core.pml import _bands, _recursion, cpml_coefficients, cpml_profiles
-from ..materials.acoustic import ACOUSTIC, CORTICAL_STIFFNESS
+from ..materials.acoustic import ACOUSTIC, CORTICAL_STIFFNESS, nonlinearity_coefficient
 from ..phantoms.limb3d import Phantom3D
 from ..phantoms.phantom import TISSUE_INDEX
 from . import attenuation as att
@@ -438,6 +438,10 @@ class ElasticSolver3D:
         idéntica bit a bit a la de antes. ``0`` fuerza la clásica.
       - ``track_peak`` de ``run`` está desactivado por defecto: el mapa de
         presión máxima ocupa un array 3D más.
+      - ``nonlinear`` y ``beta``: no linealidad acústica cuadrática en los
+        fluidos, como en ``ElasticSolver`` (las tres deformaciones normales se
+        escalan por ``1 + 2 beta p / K`` con ``p`` en t + dt/2). Cuesta un array
+        3D más (y dos temporales con NumPy).
     """
 
     def __init__(
@@ -455,6 +459,8 @@ class ElasticSolver3D:
         dt: float | None = None,
         interface_correction: bool = True,
         pml_ratio: float | None = None,
+        nonlinear: bool = False,
+        beta: float | np.ndarray | None = None,
     ):
         self.backend = ElasticSolver._resolve_backend(backend, dtype)
         self.phantom = phantom
@@ -536,6 +542,14 @@ class ElasticSolver3D:
                             for s, _, _, axes in SHEAR}
         else:
             self.mem_a = self.mem_b = np.zeros(0)
+        self.nonlinear = bool(nonlinear)
+        if self.nonlinear:
+            if beta is None:
+                beta = phantom.property_map(nonlinearity_coefficient, dtype=np.float64)
+            beta = np.broadcast_to(np.asarray(beta, np.float64), shape)
+            # 2 beta / K (K = rho c² a f0); cero en los sólidos, que siguen lineales
+            self.nl_coef = f(np.where(solid, 0.0, 2.0 * beta / (rho * m.cp.astype(np.float64) ** 2)))
+            self.dt_k = self.dt_c11 if self.anisotropic else self.dt_pi
         del rho, fp, fs, relax_p, relax_s, shear_u, shear_r
 
         z = lambda: np.zeros(shape, dtype)  # noqa: E731
@@ -569,6 +583,8 @@ class ElasticSolver3D:
             self._init_numba()
         else:
             self._buf = {k: z() for k in ("d", "acc", "e1", "e2", "e3", "div", "a", "b", "f")}
+            if self.nonlinear:
+                self._buf.update(nl_p=z(), nl_f=z())
             self._tmp = np.zeros(g.size, dtype)
 
     # ------------------------------------------------------------------
@@ -609,6 +625,7 @@ class ElasticSolver3D:
             aniso = (False, flat, flat, flat, flat, stack, stack, stack, stack)
         self._nb_stress = (*normal, self.dt_mu["sxy"], self.dt_mu["sxz"], self.dt_mu["syz"], *mem_t, *aniso)
         self._nb_mem_ab = (np.asarray(self.mem_a, np.float64), np.asarray(self.mem_b, np.float64))
+        self._nb_nl = (True, self.nl_coef, self.dt_k) if self.nonlinear else (False, flat, flat)
 
     # ------------------------------------------------------------------
     def time_axis(self, nt: int) -> np.ndarray:
@@ -702,6 +719,8 @@ class ElasticSolver3D:
         e2 = self._derivative("eyy", self.vy, b["e2"], 1, False)
         e3 = self._derivative("ezz", self.vz, b["e3"], 0, False)
         a1, a2, fo, div = b["a"], b["b"], b["f"], b["div"]
+        if self.nonlinear:
+            self._nonlinear_strain(e1, e2, e3)
         normals = ((self.sxx, (e1, e2, e3)), (self.syy, (e2, e1, e3)), (self.szz, (e3, e1, e2)))
         if self.anisotropic:
             # sxx = C11 exx + C12 (eyy + ezz); syy = C12 exx + C_T eyy + C23 ezz; szz = C12 exx + C23 eyy + C_T ezz,
@@ -753,6 +772,22 @@ class ElasticSolver3D:
                     self._memory(stress, self.mem[st][m], fo, m, a2)
         self._apply_sources(n, pressure=True)
 
+    def _nonlinear_strain(self, e1, e2, e3) -> None:
+        """Escala las deformaciones normales por ``1 + (2 beta/K) p(t + dt/2)`` (ver ``ElasticSolver``)."""
+        pm, fac = self._buf["nl_p"], self._buf["nl_f"]
+        np.add(self.sxx, self.syy, out=pm)
+        pm += self.szz
+        pm *= -1.0 / 3.0
+        np.add(e1, e2, out=fac)
+        fac += e3
+        fac *= self.dt_k
+        fac *= 0.5
+        pm -= fac
+        np.multiply(self.nl_coef, pm, out=fac)
+        fac += 1.0
+        for e in (e1, e2, e3):
+            e *= fac
+
     def _aniso_rows(self, mech: int | None = None):
         """Tensiones normales y sus coeficientes de (exx, eyy, ezz); con ``mech``, los de esa memoria."""
         if mech is None:
@@ -792,6 +827,7 @@ class ElasticSolver3D:
             self.vx, self.vy, self.vz, *stresses,
             m["sxx"], m["syy"], m["szz"], m["sxy"], m["sxz"], m["syz"],
             *self._nb_stress, *self._nb_mem_ab, self.has_shear, c1, c2, *(p[k] for k in STRESS_DERIVS),
+            *self._nb_nl,
         )  # fmt: skip
         if self._slip:
             L = self.n_mech
