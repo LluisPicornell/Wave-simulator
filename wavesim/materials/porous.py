@@ -77,6 +77,52 @@ TRABECULAR_FILL = "marrow"
 
 PHYSICS = tuple(MIXING_RULE)
 
+# --------------------------------------------------------------------------
+# Mineralización de la matriz (hueso en crecimiento)
+# --------------------------------------------------------------------------
+#: Composición por volumen de la matriz cortical adulta sin poros (fracciones de mineral y de orgánico; el
+#: resto es agua) y densidades de cada fase (kg/m³). Valores de libro de texto (hidroxiapatita ~3000,
+#: colágeno ~1410, no verificados en la fuente): dan una matriz de ~1940 kg/m³, la que se deduce de la tabla
+#: acústica (1953), y un ~62 % de mineral en masa (ceniza de la cortical adulta: 60-66 %).
+MATRIX_MINERAL_VOLUME = 0.40
+MATRIX_ORGANIC_VOLUME = 0.35
+MINERAL_DENSITY = 3000.0
+ORGANIC_DENSITY = 1410.0
+WATER_DENSITY = 1000.0
+
+#: Exponente de los módulos de la matriz frente a su fracción de volumen de mineral. Öhman et al. (Bone
+#: 49:769, 2011; resumen, vía búsqueda web): el hueso cortical infantil tiene un 34 % menos de módulo de
+#: Young con un 17 % menos de densidad de ceniza que el adulto, y la densidad de ceniza explica el 86-91 %
+#: de la variación de la rigidez: ln(0.66)/ln(0.83) ≈ 2.2. Se aplica a la matriz (sin poros) suponiendo la
+#: misma ley; los poros se cuentan aparte (Hashin-Shtrikman).
+MINERALIZATION_MODULUS_EXPONENT = 2.2
+
+
+def mineralization_factors(mineralization: float) -> tuple[float, float]:
+    """``(factor de densidad, factor de los módulos)`` de la matriz ósea con mineralización relativa dada.
+
+    ``mineralization`` es la fracción de mineral **en masa** de la matriz relativa a la del adulto (1 =
+    adulto; el hueso infantil tiene un ~5.6 % menos de calcio por masa de matriz, Fratzl-Zelman et al.,
+    Bone 44:1043, 2009). El mineral que falta lo ocupa agua (el orgánico se conserva), como en el hueso
+    recién formado. Con 1 devuelve exactamente ``(1.0, 1.0)``.
+    """
+    m = float(mineralization)
+    if m == 1.0:
+        return 1.0, 1.0
+    v_m, v_o = MATRIX_MINERAL_VOLUME, MATRIX_ORGANIC_VOLUME
+    v_w = 1.0 - v_m - v_o
+
+    def density(v):
+        return MINERAL_DENSITY * v + ORGANIC_DENSITY * v_o + WATER_DENSITY * (1.0 - v_o - v)
+
+    w_adult = MINERAL_DENSITY * v_m / density(v_m)
+    w = m * w_adult
+    # fracción de volumen de mineral con fracción en masa w (mineral ↔ agua, orgánico fijo)
+    rest = ORGANIC_DENSITY * v_o + WATER_DENSITY * (v_w + v_m)
+    v = w * rest / (MINERAL_DENSITY - w * (MINERAL_DENSITY - WATER_DENSITY))
+    v = float(np.clip(v, 0.0, v_m + v_w))
+    return density(v) / density(v_m), (v / v_m) ** MINERALIZATION_MODULUS_EXPONENT
+
 
 # --------------------------------------------------------------------------
 # Reglas de mezcla escalares
@@ -216,11 +262,13 @@ def _alpha(key: str, f: np.ndarray, shear: bool = False) -> np.ndarray:
     return np.array([ACOUSTIC[key].alpha_np_per_m(fk, shear=shear) for fk in np.atleast_1d(f)])
 
 
-def elastic_matrix(f_hz) -> ElasticMatrix:
+def elastic_matrix(f_hz, mineralization: float = 1.0) -> ElasticMatrix:
     """Matriz cortical invertida en la porosidad de referencia (llena de sangre).
 
     Los módulos se obtienen por punto fijo sobre Hashin-Shtrikman 2D; la
-    densidad y la atenuación, invirtiendo la mezcla lineal.
+    densidad y la atenuación, invirtiendo la mezcla lineal. ``mineralization``
+    (1 = adulto) escala la densidad y los módulos de la matriz con
+    ``mineralization_factors``; la atenuación (Q) no cambia (sin datos).
     """
     phi_r = CORTICAL_REFERENCE_POROSITY["acoustic"]
     ref = CORTICAL_REFERENCE_FILL
@@ -233,7 +281,11 @@ def elastic_matrix(f_hz) -> ElasticMatrix:
     f = np.atleast_1d(np.asarray(f_hz, dtype=float))
     alpha_p = invert_host("linear", _alpha("cortical_bone", f), _alpha(ref, f), phi_r)
     alpha_s = _alpha("cortical_bone", f, shear=True) / (1.0 - phi_r)
-    return ElasticMatrix(invert_host("linear", rho_c, rho_f, phi_r), k_m, mu_m, alpha_p, alpha_s)
+    rho_m = invert_host("linear", rho_c, rho_f, phi_r)
+    if mineralization != 1.0:
+        f_rho, f_mod = mineralization_factors(mineralization)
+        rho_m, k_m, mu_m = rho_m * f_rho, k_m * f_mod, mu_m * f_mod
+    return ElasticMatrix(rho_m, k_m, mu_m, alpha_p, alpha_s)
 
 
 @dataclass(frozen=True)
@@ -260,7 +312,8 @@ def trabecular_exponents(matrix: ElasticMatrix) -> tuple[float, float]:
     return float(np.log((m_t - m_f) / (m_m - m_f)) / b), float(np.log(mu_t / matrix.mu) / b)
 
 
-def acoustic_effective(tissue: str, phi, f_hz, fill: str = CORTICAL_REFERENCE_FILL) -> AcousticEffective:
+def acoustic_effective(tissue: str, phi, f_hz, fill: str = CORTICAL_REFERENCE_FILL,
+                       mineralization: float = 1.0) -> AcousticEffective:
     """Densidad, velocidades y atenuación efectivas de un tejido poroso.
 
     - **Cortical**: matriz (``elastic_matrix``) con poros llenos de ``fill``.
@@ -281,10 +334,17 @@ def acoustic_effective(tissue: str, phi, f_hz, fill: str = CORTICAL_REFERENCE_FI
       ``phi (1 - phi)``, la varianza de un medio de dos fases (Born), que vale
       1 en la BV/TV de referencia y 0 en las celdas de trabécula o de médula
       puras, donde la dispersión ya la produce la red dibujada.
+
+    ``mineralization`` (1 = adulto, el comportamiento de siempre): mineralización
+    relativa de la matriz (hueso infantil, ver ``mineralization_factors``). El
+    contenido de los espacios trabeculares y los exponentes de la ley de
+    potencia se calibran siempre con la matriz adulta (la tabla es de adulto) y
+    se aplican a la matriz menos mineralizada.
     """
     phi = np.clip(np.atleast_1d(np.asarray(phi, dtype=float)), 0.0, 1.0)
     f = np.atleast_1d(np.asarray(f_hz, dtype=float))
-    mat = elastic_matrix(f)
+    adult = elastic_matrix(f)
+    mat = adult if mineralization == 1.0 else elastic_matrix(f, mineralization)
     if tissue == "cortical_bone":
         rho_f, k_f, _ = _moduli(fill)
         rho = (1.0 - phi) * mat.rho + phi * rho_f
@@ -295,17 +355,17 @@ def acoustic_effective(tissue: str, phi, f_hz, fill: str = CORTICAL_REFERENCE_FI
         s = 1.0 - phi
         b_r = TRABECULAR_REFERENCE_BVTV
         rho_t, _, _ = _moduli("trabecular_bone")
-        rho_space = invert_host("linear", rho_t, mat.rho, b_r)
+        rho_space = invert_host("linear", rho_t, adult.rho, b_r)
         rho = s * mat.rho + phi * rho_space
-        n_m, n_mu = trabecular_exponents(mat)
+        n_m, n_mu = trabecular_exponents(adult)
         _, k_f, _ = _moduli(TRABECULAR_FILL)
         m = k_f + (mat.k + mat.mu - k_f) * s**n_m
         mu = mat.mu * s**n_mu
         k = m - mu
         weight = (phi * s / (b_r * (1.0 - b_r)))[:, None]
         a_f = _alpha(TRABECULAR_FILL, f)
-        excess_p = _alpha("trabecular_bone", f) - (b_r * mat.alpha_p + (1.0 - b_r) * a_f)
-        excess_s = _alpha("trabecular_bone", f, shear=True) - b_r * mat.alpha_s
+        excess_p = _alpha("trabecular_bone", f) - (b_r * adult.alpha_p + (1.0 - b_r) * a_f)
+        excess_s = _alpha("trabecular_bone", f, shear=True) - b_r * adult.alpha_s
         alpha_p = s[:, None] * mat.alpha_p[None, :] + phi[:, None] * a_f[None, :] + weight * excess_p[None, :]
         alpha_s = s[:, None] * mat.alpha_s[None, :] + weight * excess_s[None, :]
     else:
