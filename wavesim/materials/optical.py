@@ -125,9 +125,10 @@ OPTICAL: dict[str, OpticalComposition] = {
 }
 
 # Tejidos del cuerpo entero. TODOS son de ORDEN DE MAGNITUD (factor ~2 en mu_s' y en mu_a): composiciones
-# (sangre, agua, grasa) y parámetros de scattering representativos del tipo de revisión de Jacques (2013) y de
-# medidas ex vivo en el rojo-NIR, recordados por el autor sin poder consultarlos en la sesión (sin red salvo
-# PyPI), por tanto NO verificados. g es el factor de anisotropía; el índice de refracción n no forma parte
+# (sangre, agua, grasa) y parámetros de scattering representativos. Contrastados sólo con las medias por grupo
+# de la tabla 2 de Jacques (2013) (ver docs/validacion/tejidos_cuerpo.md): los tejidos blandos parenquimatosos
+# caen a ±25 % de la media «otros tejidos blandos» a 800 nm; no hay fila por órgano, así que el resto no se
+# puede confirmar. g es el factor de anisotropía; el índice de refracción n no forma parte
 # del modelo de este módulo (n ≈ 1.36-1.40 para los tejidos blandos se fija en el Monte Carlo).
 OPTICAL.update({
     # inflado: mu_s' alto por las interfaces aire-tejido, poca masa de tejido por volumen
@@ -145,8 +146,9 @@ OPTICAL.update({
     "intestine": OpticalComposition(blood=0.05, so2=0.7, water=0.75, scat_a=15.0, scat_b=1.0, anisotropy=0.9),
     "bladder": OpticalComposition(blood=0.04, so2=0.7, water=0.8, scat_a=16.0, scat_b=1.0, anisotropy=0.9),
     "cartilage": OpticalComposition(blood=0.0, so2=0.7, water=0.7, scat_a=20.0, scat_b=1.0, anisotropy=0.9),
-    # colágeno denso: como la fascia
-    "tendon": OpticalComposition(blood=0.01, so2=0.7, water=0.65, fat=0.02, scat_a=46.0, scat_b=1.421),
+    # colágeno denso: media "otros tejidos fibrosos" de Jacques 2013 (tabla 2: a' = 29.2 cm⁻¹, f_Ray = 0.489,
+    # b_Mie = 0.644), ajustada a una ley de potencias a·(λ/500)^-b que reproduce su μs' a 800 nm (13.2 cm⁻¹)
+    "tendon": OpticalComposition(blood=0.01, so2=0.7, water=0.65, fat=0.02, scat_a=29.2, scat_b=1.69),
     "disc": OpticalComposition(blood=0.0, so2=0.7, water=0.75, scat_a=20.0, scat_b=1.0, anisotropy=0.9),
     "vitreous": OpticalComposition(water=1.0, baseline=False),
     # el cristalino sano es casi transparente: mu_s' << 1/cm y sin la absorción de fondo de las proteínas
