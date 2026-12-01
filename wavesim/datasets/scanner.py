@@ -33,7 +33,9 @@ class ScannerParams:
     gain_db: float = 0.0
     dynamic_range_db: float = 50.0
     gamma: float = 1.0  # curva de compresión: >1 oscurece los ecos débiles, <1 los realza
-    channel_snr_db: float | None = None  # ruido electrónico por canal (None = sin ruido)
+    # Ruido electrónico de canal (None = sin ruido): dB por encima del suelo del rango dinámico a los que queda
+    # su nivel eficaz en el fondo de la imagen, ya con TGC y ganancia (ver ``noisy_envelope``)
+    noise_margin_db: float | None = None
     noise_bandwidth: float = 0.7
     speckle_sigma_px: float = 0.0  # suavizado gaussiano de la envolvente
     edge_gain: float = 0.0  # realce de bordes (máscara de desenfoque)
@@ -74,7 +76,7 @@ def sample_scanner(rng: np.random.Generator, f_range: tuple[float, float] = (2.5
         depth_extra=float(rng.uniform(0.0, 8e-3)), tgc_db_per_cm=float(rng.uniform(0.2, 0.9) * 3.0),
         gain_db=float(rng.uniform(-6.0, 12.0)), dynamic_range_db=float(rng.uniform(40.0, 70.0)),
         gamma=float(np.exp(rng.uniform(np.log(0.7), np.log(1.4)))),
-        channel_snr_db=float(rng.uniform(15.0, 45.0)), noise_bandwidth=float(rng.uniform(0.5, 1.0)),
+        noise_margin_db=float(rng.uniform(4.0, 20.0)), noise_bandwidth=float(rng.uniform(0.5, 1.0)),
         speckle_sigma_px=float(rng.uniform(0.6, 1.8)) if smooth else 0.0,
         edge_gain=float(rng.uniform(0.3, 1.2)) if edges else 0.0, edge_sigma_px=float(rng.uniform(1.5, 3.0)))
 
@@ -114,19 +116,36 @@ def postprocess_bmode(envelope: np.ndarray, sp: ScannerParams) -> np.ndarray:
     return db
 
 
-def channel_noise(sp: ScannerParams, rng: np.random.Generator):
-    """``rf_transform`` para ``simulate_scan``: ruido electrónico gaussiano de banda del transductor.
+def noisy_envelope(scan, sp: ScannerParams, rng: np.random.Generator) -> dict:
+    """Envolvente con ruido electrónico de canal calibrado para que se vea en el fondo de la imagen.
 
-    La amplitud se fija respecto al valor eficaz de la parte no nula del RF de la emisión
-    (SNR global de canal), y el ruido se añade antes del beamforming y de la TGC, por lo que
-    en profundidad domina.
+    El ruido gaussiano de banda del transductor se añade a cada canal y pasa por el mismo formador
+    de haz y la misma TGC que el eco. Como el DAS es lineal, se forma la imagen del ruido sola y se
+    suma a la IQ del eco: ``|iq_eco + a·iq_ruido|·G(z)``. La amplitud ``a`` no se fija respecto al RF
+    (antes: SNR frente al valor eficaz de todo el RF, dominado por la superficie del hueso, que
+    dejaba el ruido decenas de dB bajo el rango dinámico y el 40-64 % de la imagen en el suelo,
+    un atajo para una red), sino para que en el 10 % más profundo de la imagen el ruido quede
+    ``noise_margin_db`` por encima del suelo del rango dinámico, como en un escáner con la ganancia
+    ajustada. Devuelve ``envelope``, ``iq`` (sin TGC) y ``rf`` (por emisión) con el ruido, y
+    ``channel_snr_db``: la SNR de canal equivalente (dB, frente al valor eficaz de las muestras no
+    nulas del RF) para los metadatos.
     """
+    from ..ultrasound.beamforming import bmode
     from ..ultrasound.fmc import band_noise
 
-    def apply(rf: np.ndarray, dt: float) -> np.ndarray:
-        live = rf[rf != 0]
-        rms = float(np.sqrt(np.mean(live ** 2))) if live.size else 0.0
-        noise = band_noise(rf.shape, dt, sp.f0, sp.noise_bandwidth, rng)
-        return rf + noise * rms * 10.0 ** (-sp.channel_snr_db / 20.0)
-
-    return apply
+    img = scan.image
+    dt = float(scan.t[1] - scan.t[0])
+    noise = [band_noise(rf.shape, dt, sp.f0, sp.noise_bandwidth, rng) for rf in scan.rf]
+    tgc = sp.tgc_db_per_cm if sp.tgc_db_per_cm is not None else 0.5 * sp.f0 / 1e6
+    nimg = bmode(noise, list(scan.angles), scan.t, scan.array.element_x, scan.array.z, img.x, img.z, c0=sp.bf_c0,
+                 t_peak=scan.array.pulse_peak_time, tgc_db_per_cm=tgc)
+    gain = nimg.envelope / np.maximum(np.abs(nimg.iq), 1e-30)  # G(z), el mismo para el eco
+    deep = nimg.envelope[-max(1, img.z.size // 10):]
+    target = 10.0 ** ((-sp.dynamic_range_db + sp.noise_margin_db - sp.gain_db) / 20.0)
+    a = target * img.envelope.max() / (np.sqrt(np.mean(deep ** 2)) + 1e-30)
+    iq = img.iq + a * nimg.iq
+    live = np.concatenate([rf[rf != 0] for rf in scan.rf])
+    rms = float(np.sqrt(np.mean(live ** 2))) if live.size else 0.0
+    snr = float(20.0 * np.log10(rms / a)) if rms > 0 else float("inf")
+    return {"envelope": np.abs(iq) * gain, "iq": iq, "rf": [rf + a * n for rf, n in zip(scan.rf, noise)],
+            "channel_snr_db": snr}

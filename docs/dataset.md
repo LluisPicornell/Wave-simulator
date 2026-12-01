@@ -21,7 +21,7 @@ Por muestra `<modalidad>_<k:05d>.npz` y un `<...>.json` de una línea (su regist
 | `gap_mm`, `displacement_mm`, `angle_deg`, `length_mm` | severidad (NaN sin fractura) |
 | `bbox_px` = (col0, row0, col1, row1), `bbox_mm` = (x0, z0, x1, z1) | caja de `mask_present` (-1/NaN sin fractura) |
 | `meta_json` | anatomía, fractura y parámetros del ecógrafo sorteados |
-| `iq`, `rf`, `rf_dt`, `element_x_mm`, `angles_deg` | con `save_raw` (ecografía): IQ complejo sin TGC y RF de canal (n_ondas, n_elementos, nt) con el ruido ya añadido |
+| `iq`, `rf`, `rf_dt`, `element_x_mm`, `angles_deg` | con `save_raw` (ecografía): IQ complejo sin TGC y RF de canal (n_ondas, n_elementos, nt) con el mismo ruido que la imagen |
 
 `label_mode="visible"` (por defecto): `label = visible`; las fracturas que la ecografía no ve quedan con `label=0`,
 `present=1`. `"present"`: `label = present`. `only_visible=True` no sortea fracturas invisibles.
@@ -41,10 +41,27 @@ Por muestra `<modalidad>_<k:05d>.npz` y un `<...>.json` de una línea (su regist
 
 Sortea (`wavesim/datasets/scanner.py`): f0 en 2.5-5 MHz (`f_range`), 1/3/5/7 ondas planas con abanico ±6-16°,
 ancho de sonda (60-95 % del útil), profundidad extra 0-8 mm, TGC, ganancia -6..+12 dB, rango dinámico 40-70 dB,
-curva gamma 0.7-1.4, ruido electrónico de canal (SNR 15-45 dB, banda del transductor, **antes** del beamforming),
+curva gamma 0.7-1.4, ruido electrónico de canal (banda del transductor, **antes** del beamforming y la TGC; ver abajo),
 suavizado de speckle, realce de bordes y velocidad del formador de haz ±3 % (la máscara usa esa velocidad). La malla es
 λ/8 a la velocidad más lenta. Todo se guarda en `meta_json` y en el registro (`scanner`). Por defecto (sin `randomize`):
 3 MHz, ángulos (-8, 0, 8), igual que antes.
+
+**Nivel del ruido.** La primera versión fijaba la SNR de canal (15-45 dB) frente al valor eficaz de todo el RF,
+dominado por el eco de la superficie del hueso: el ruido quedaba decenas de dB bajo el rango dinámico y el
+40-64 % de cada imagen salía exactamente en el valor mínimo (una zona negra uniforme bajo el hueso que una red
+puede usar como atajo). Ahora `noise_margin_db` (4-20 dB) fija dónde queda el ruido **en la imagen**: su nivel
+eficaz en el 10 % más profundo, ya con TGC y ganancia, queda esos dB por encima del suelo del rango dinámico,
+como en un escáner con la ganancia ajustada. El ruido sigue siendo de canal: se forma su imagen con el mismo DAS
+y se suma a la IQ del eco (el DAS es lineal). La SNR de canal resultante se guarda en `scanner.channel_snr_db`
+(9-36 dB en la medida de abajo). Medido con 6 tibias a 2.5 MHz, 1 onda plana, mismas semillas
+(`noise_margin_db` 4-18 dB):
+
+| | Imagen en el suelo del rango dinámico | Fondo (10 % más profundo) sobre el suelo | Desviación en el fondo |
+|---|---|---|---|
+| Sin ruido | 0-56 % (media 17 %) | 0.8-32 dB | 2.2-6.4 dB |
+| Ruido calibrado | 0-8 % (media 4 %) | 9-34 dB | 3.7-9.0 dB |
+
+Lo que sigue en el suelo son sombras intensas a media profundidad, donde la TGC aún es baja.
 
 ## Visibilidad en ecografía: criterio medido
 

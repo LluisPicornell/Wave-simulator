@@ -181,7 +181,7 @@ def test_ultrasound_randomize_saves_scanner_and_raw(tmp_path):
                            fracture_prob=1.0, label_mode="present", **kw)
     for r in _records(out):
         sp = r["scanner"]
-        assert sp["f0"] == pytest.approx(1.5e6) and sp["channel_snr_db"] > 0 and len(sp["angles"]) >= 1
+        assert sp["f0"] == pytest.approx(1.5e6) and sp["noise_margin_db"] > 0 and len(sp["angles"]) >= 1
         d = np.load(out / r["file"])
         assert d["rf"].shape[0] == len(sp["angles"]) and d["iq"].shape == d["image"].shape
         assert np.iscomplexobj(d["iq"]) and float(d["rf_dt"]) > 0 and d["element_x_mm"].size == d["rf"].shape[1]

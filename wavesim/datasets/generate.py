@@ -47,7 +47,7 @@ from ..phantoms import (FRACTURE_KINDS, BodyType, Fracture, LimbSpec, RealismSpe
 from ..phantoms.phantom import Phantom
 from ..ultrasound import simulate_bmode
 from ..ultrasound.scan import default_array
-from .scanner import ScannerParams, channel_noise, postprocess_bmode, sample_scanner
+from .scanner import ScannerParams, noisy_envelope, postprocess_bmode, sample_scanner
 
 #: Tipo de cuerpo pedido: ninguno (todos), un nombre, varios nombres o un ``BodyType``.
 BodyChoice = str | Sequence[str] | BodyType | None
@@ -95,22 +95,24 @@ def _ultrasound(ph: Phantom, rng, scanner: ScannerParams | None = None, save_raw
     """
     sp = scanner or ScannerParams()
     sp = replace(sp, **{k: v for k, v in (("f0", f0), ("angles", angles and tuple(angles)), ("c0", c0)) if v})
-    kw = {}
-    if sp.channel_snr_db is not None:
-        kw["rf_transform"] = channel_noise(sp, rng)
     array = default_array(ph, sp.f0, c0=sp.c0, fill=sp.fill)
     sc = simulate_bmode(ph, sp.f0, array=array, angles=sp.angles, c0=sp.c0, bf_c0=sp.bf_c0, pixel=sp.pixel,
-                        tgc_db_per_cm=sp.tgc_db_per_cm, **kw)
+                        tgc_db_per_cm=sp.tgc_db_per_cm)
     img = sc.image
+    env, iq, rf = img.envelope, img.iq, sc.rf
     mask = _apparent_mask(ph, img, sc.array.z, sp.bf_c0)
     extras = {"scanner": sp.to_dict(), "pixel_mm": (float(img.z[1] - img.z[0]) * 1e3, float(img.x[1] - img.x[0]) * 1e3)}
+    if sp.noise_margin_db is not None:
+        noisy = noisy_envelope(sc, sp, rng)
+        env, iq, rf = noisy["envelope"], noisy["iq"], noisy["rf"]
+        extras["scanner"]["channel_snr_db"] = noisy["channel_snr_db"]  # resultado de la calibración, para los metadatos
     if save_raw:
-        extras["iq"] = img.iq.astype(np.complex64)
-        extras["rf"] = np.stack(sc.rf).astype(np.float32)
+        extras["iq"] = iq.astype(np.complex64)
+        extras["rf"] = np.stack(rf).astype(np.float32)
         extras["rf_dt"] = float(sc.t[1] - sc.t[0])
         extras["element_x_mm"] = (sc.array.element_x * 1e3).astype(np.float32)
         extras["angles_deg"] = np.asarray(sc.angles, np.float32)
-    return postprocess_bmode(img.envelope, sp).astype(np.float32), mask, img.x, img.z, extras
+    return postprocess_bmode(env, sp).astype(np.float32), mask, img.x, img.z, extras
 
 
 def _ct(ph: Phantom, rng, n_angles=180, photons=1e5):

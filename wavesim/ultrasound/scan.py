@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -91,7 +90,6 @@ def simulate_scan(
     harmonic: str | None = None,
     harmonic_bandwidth: float = 0.6,
     bf_c0: float | None = None,
-    rf_transform: Callable[[np.ndarray, float], np.ndarray] | None = None,
     **bf_kwargs,
 ) -> UltrasoundScan:
     """Simula una ecografía con la secuencia de emisión ``mode`` y reconstruye el modo B.
@@ -129,8 +127,7 @@ def simulate_scan(
     (``array.response``), si se da, se aplica antes y debe dejar pasar 2 f0.
     ``bf_c0``: velocidad que usa el formador de haz (por defecto ``c0``, la de emisión y de la
     malla de píxeles); un valor distinto simula un escáner mal calibrado (la imagen se
-    desplaza en profundidad y se desenfoca). ``rf_transform(rf, dt)``: función aplicada a cada
-    RF de canal ya limpia y antes del beamforming (p. ej. para añadir ruido electrónico).
+    desplaza en profundidad y se desenfoca).
     Los argumentos adicionales (``cf_power``, ``max_lag``, ``kernel_px``) van al formador de haz.
     """
     if mode not in SCAN_MODES:
@@ -219,8 +216,6 @@ def simulate_scan(
         if harmonic is not None:
             rf = harmonic_bandpass(rf, solver.dt, 2.0 * f0, harmonic_bandwidth)
         rf[t[None, :] < (blank_delay[:, None] + blank)] = 0.0
-        if rf_transform is not None:
-            rf = rf_transform(rf, solver.dt)
         rf_list.append(rf)
         transmits.append(tx)
         if record_transmission and k == 0:
