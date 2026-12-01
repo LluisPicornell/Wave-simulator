@@ -115,7 +115,36 @@ simulaciones. Medidas con otro proceso de 2 hilos en la máquina: orden de magni
 
 ## 5. Imagen armónica (`examples/17_armonica.py`)
 
-PENDIENTE_EJEMPLO
+Sonda lineal de 2.5 MHz, onda plana a 0°, ~1 MPa en la cara de la sonda (`array.amplitude`), propagación no
+lineal con la B/A de cada tejido, dx = 36 µm (8 puntos por longitud de onda del 2.º armónico en la grasa). De las
+mismas simulaciones (dos polaridades) salen tres imágenes: fundamental (ecos sin filtrar), filtro gaussiano a
+2 f0 (ancho relativo 0.6) e inversión de pulso (suma de polaridades + el mismo filtro). Misma TGC
+(1.25 dB/cm) en las tres. 6 simulaciones FDTD (puntos en agua, tibia sana y tibia con fractura desplazada
+1 mm, cada una con las dos polaridades): 130 s de FDTD con 2 hilos.
+
+| imagen | FWHM lateral a 8 mm | a 14 mm | lóbulo lateral a 14 mm | grasa - cortical | cambio en la fractura |
+|---|---|---|---|---|---|
+| fundamental | 1.53 mm | 1.48 mm | -36.0 dB | -21.2 dB | 14.2 dB |
+| filtro 2 f0 | 1.24 mm | 1.17 mm | -37.7 dB | -22.9 dB | 12.8 dB |
+| inversión de pulso | 0.90 mm | 0.90 mm | -43.6 dB | -30.2 dB | 10.8 dB |
+
+- Resolución lateral: la inversión de pulso la mejora un 40 % (1.48 → 0.90 mm), algo menos que el factor 2 de
+  la longitud de onda porque el haz de emisión es una onda plana (sin foco, el estrechamiento del haz armónico en
+  emisión no actúa: lo que gana es la recepción a 2 f0). El filtro solo gana un 20 %: con ancho 0.6 la cola del
+  filtro deja pasar parte de la fundamental, que domina en amplitud.
+- Lóbulos laterales: -7.6 dB con inversión de pulso. En cambio aparecen ecos laterales nuevos en la imagen de
+  puntos (ondas de borde de la apertura de emisión, que también generan armónicos).
+- Capa grasa (hipoecoica, entre la piel y la cortical; la tibia anterior no tiene músculo encima): 9 dB menos
+  de nivel medio respecto al eco de la cortical con inversión de pulso. Parte es reducción de clutter cercano
+  (el armónico apenas existe en los primeros mm, así que las reverberaciones de la piel aportan poco) y parte es
+  que el speckle propio de la grasa también baja. No se separan las dos contribuciones.
+- Fractura: la diferencia media sana-fracturada en la zona del foco **baja** (14.2 → 10.8 dB). La imagen
+  armónica es más limpia, pero el cambio que produce la fractura (sombra y escalón de la cortical) se ve igual o
+  menos, porque el haz armónico es más débil detrás del hueso (2 f0 se atenúa más) y la referencia sana también
+  tiene menos señal. Con esta métrica la THI no mejora la detección de la fractura en este montaje.
+
+Limitaciones del ejemplo: una sola onda plana (sin compuesto ni foco), un solo caso de fractura y una semilla;
+las cifras son ilustrativas, no una estadística.
 
 ## Limitaciones
 
