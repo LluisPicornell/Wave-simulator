@@ -118,6 +118,9 @@ VOLUME_MIXTURES: dict[str, tuple[tuple[str, float], ...]] = {
     "tendon": (("fascia", 1.0),),
     "disc": (("cartilage", 1.0),),
     "fat_visceral": (("fat", 1.0),),
+    # cartílago del hueso en crecimiento: sin mineral, como el cartílago (ICRU 44)
+    "physis": (("cartilage", 1.0),),
+    "epiphyseal_cartilage": (("cartilage", 1.0),),
 }
 
 _PE_EXPONENT = 4.0

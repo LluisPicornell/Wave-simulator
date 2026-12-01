@@ -158,6 +158,9 @@ OPTICAL.update({
     "nerve": OpticalComposition(blood=0.01, so2=0.7, water=0.65, fat=0.2, scat_a=55.0, scat_b=1.0, anisotropy=0.85),
     "red_marrow": OpticalComposition(blood=0.15, so2=0.7, water=0.4, fat=0.4, scat_a=22.0, scat_b=0.8),
     "fat_visceral": OpticalComposition(blood=0.01, so2=0.8, water=0.15, fat=0.8, scat_a=18.4, scat_b=0.672),
+    # cartílago del hueso en crecimiento (est.: como el cartílago; la fisis, algo más de agua)
+    "physis": OpticalComposition(blood=0.0, so2=0.7, water=0.8, scat_a=18.0, scat_b=1.0, anisotropy=0.9),
+    "epiphyseal_cartilage": OpticalComposition(blood=0.0, so2=0.7, water=0.7, scat_a=20.0, scat_b=1.0, anisotropy=0.9),
 })
 
 

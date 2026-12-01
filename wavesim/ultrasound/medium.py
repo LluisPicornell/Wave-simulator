@@ -36,6 +36,9 @@ SCATTER_STRENGTH: dict[str, float] = {
     "spleen": 0.03, "heart": 0.025, "stomach": 0.02, "intestine": 0.02, "bladder": 0.003, "cartilage": 0.005,
     "tendon": 0.04, "disc": 0.01, "vitreous": 0.0, "lens": 0.002, "tooth": 0.02, "nerve": 0.03,
     "red_marrow": 0.02, "fat_visceral": 0.02,
+    # hueso en crecimiento (est.): la fisis es casi anecoica; la epífisis cartilaginosa, hipoecoica con un
+    # moteado fino (canales vasculares)
+    "physis": 0.003, "epiphyseal_cartilage": 0.006,
 }
 
 #: Tamaño de celda de referencia (m) de ``SCATTER_STRENGTH``: la ``dx`` de los

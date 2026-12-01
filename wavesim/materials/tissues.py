@@ -64,6 +64,11 @@ TISSUES: dict[str, TissueInfo] = {
         TissueInfo("nerve", "nervio", "#ffe082"),
         TissueInfo("red_marrow", "médula ósea roja", "#c2185b"),
         TissueInfo("fat_visceral", "grasa visceral", "#ffe9a0"),
+        # Hueso en crecimiento (fantomas pediátricos, ``wavesim.phantoms.pediatric``): la fisis o cartílago
+        # de crecimiento y el cartílago hialino de la epífisis aún no osificada. Fuentes y fiabilidad en
+        # docs/validacion/pediatrico.md.
+        TissueInfo("physis", "fisis (cartílago de crecimiento)", "#4db6ac"),
+        TissueInfo("epiphyseal_cartilage", "cartílago epifisario", "#b2dfdb"),
     ]
 }
 

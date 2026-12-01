@@ -136,6 +136,26 @@ ACOUSTIC.update({
     "fat_visceral": AcousticProps(911.0, 1450.0, 0.0, 0.6, 0.0, 1.0),
 })
 
+# ---------------------------------------------------------------------------
+# Cartílago del hueso en crecimiento (fantomas pediátricos)
+# ---------------------------------------------------------------------------
+# Cartílago hialino articular: velocidad "típicamente 1630 m/s" en tejido normal y atenuación de 1-147 dB/mm
+# entre 5 y 100 MHz (revisión de Nieminen et al., citada en búsqueda web, nov. 2026; no se leyó el original).
+# A 5 MHz, ~1 dB/mm = 10 dB/cm, es decir, ~2 dB/(cm·MHz). Cartílago bovino a 30 MHz: 1758 ± 107 m/s
+# perpendicular a la superficie y 1617 ± 55 m/s paralelo (también vía búsqueda). La densidad (1100 kg/m³)
+# es la del cartílago de ICRU 44 que ya usa la tabla de rayos X.
+# - epiphyseal_cartilage: cartílago hialino de la epífisis sin osificar. Se toma 1630 m/s y 1.5 dB/(cm·MHz)
+#   (atenuación: estimación por debajo del valor articular, que incluye frecuencias altas).
+# - physis: cartílago de crecimiento, más celular e hidratado (columnas de condrocitos) e hipoecoico en la
+#   ecografía. No se encontró una medida directa de su velocidad: 1600 m/s, 1080 kg/m³ y 1.0 dB/(cm·MHz)
+#   son estimaciones (no verificado) entre el cartílago hialino y el agua.
+# Los dos se tratan como fluidos (c_s = 0), a diferencia de "cartilage" (400 m/s, del atlas de cuerpo entero):
+# su onda S a MHz se extingue en micras y, con c_s > 0, la malla del ecógrafo (λ/8 en agua) no la resolvería.
+ACOUSTIC.update({
+    "physis": AcousticProps(1080.0, 1600.0, 0.0, 1.0, 0.0, 1.0),
+    "epiphyseal_cartilage": AcousticProps(1100.0, 1630.0, 0.0, 1.5, 0.0, 1.0),
+})
+
 
 # ---------------------------------------------------------------------------
 # No linealidad acústica: parámetro B/A

@@ -189,6 +189,9 @@ MIXTURES.update({
     "disc": (("cartilage", 1.0),),
     "tooth": (("cortical_bone", 1.0),),
     "fat_visceral": (("fat", 1.0),),
+    # cartílago del hueso en crecimiento: como el cartílago (sustituto, sin medida propia)
+    "physis": (("cartilage", 1.0),),
+    "epiphyseal_cartilage": (("cartilage", 1.0),),
 })
 
 GABRIEL_MAX_FREQ = 100e9
