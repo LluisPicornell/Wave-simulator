@@ -256,6 +256,20 @@ grieta. El modelo completo de electrodo (`contact_impedance`) incluye la
 impedancia de contacto, pero con la piel del fantoma el contacto apenas cambia
 la imagen; su valor típico no está verificado. Ver `docs/validacion/eit.md`.
 
+## Datasets para aprendizaje automático
+
+`examples/09_generar_dataset.py` (`wavesim.datasets.generate_dataset`) escribe muestras etiquetadas (imagen, máscara,
+etiqueta, tipo de fractura, severidad, caja, tamaño de píxel, semilla) de ecografía, TAC y RM. En ecografía la
+etiqueta separa las fracturas que la reflexión puede ver (grieta desde la cortical cercana, reacción perióstica) de
+las internas que no (intracortical, cortical lejana, contusión ósea, estrés endóstico): `label_mode="visible"` (por
+defecto) o `"present"`, y se guardan ambos indicadores. `randomize=True` sortea un ecógrafo distinto por muestra
+(2.5-5 MHz, ondas planas, apertura, TGC, ganancia, rango dinámico, ruido de canal antes del beamforming, suavizado
+de speckle, realce de bordes, velocidad del formador de haz); `save_raw` añade IQ y RF de canal. La generación es
+paralela (`workers=N`), reanudable, con semillas por muestra (el resultado no depende de `N`) y particiones
+train/val/test por paciente simulado. Medido con 4 núcleos: ~38 s por imagen a 3 MHz; ~1.0 imagen/min con
+`randomize` y 4 procesos. Formato, medida de visibilidad, costes y ejemplo de carga en PyTorch:
+[docs/dataset.md](docs/dataset.md).
+
 ## 3D y aplicación de cuerpo entero
 
 Todas las modalidades tienen ya una versión 3D que lee el mismo `Phantom3D`

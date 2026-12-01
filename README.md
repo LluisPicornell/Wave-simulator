@@ -260,6 +260,19 @@ crack. The complete electrode model (`contact_impedance`) includes the contact
 impedance, but with the phantom's skin the contact barely changes the image;
 its typical value is unverified. See `docs/validacion/eit.md`.
 
+## Datasets for machine learning
+
+`examples/09_generar_dataset.py` (`wavesim.datasets.generate_dataset`) writes labelled samples (image, mask, label,
+fracture kind, severity, bounding box, pixel spacing, seed) for ultrasound, CT and MRI. For ultrasound the label
+separates fractures that reflection imaging can see (a crack from the near cortex, periosteal reaction) from internal
+ones that it cannot (intracortical, far cortex, bone bruise, endosteal stress): `label_mode="visible"` (default) or
+`"present"`, and both flags are stored. `randomize=True` draws a different scanner per sample (2.5-5 MHz, plane
+waves, aperture, TGC, gain, dynamic range, channel noise before beamforming, speckle smoothing, edge enhancement,
+beamformer sound speed); `save_raw` adds IQ and channel RF. Generation is parallel (`workers=N`), resumable, with
+seeds per sample (the result does not depend on `N`) and train/val/test splits by simulated patient. Measured on 4
+cores: ~38 s per image at 3 MHz; ~1.0 image/min with `randomize` and 4 workers. Format, visibility measurement,
+costs and a PyTorch loading example: [docs/dataset.md](docs/dataset.md).
+
 ## 3D and whole-body app
 
 Every modality now has a 3D version that reads the same `Phantom3D`
