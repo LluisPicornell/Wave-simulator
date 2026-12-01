@@ -55,6 +55,12 @@ thigh). They include:
 - **body types** (`BODY_TYPES`: thin, normal, overweight, obese, muscular,
   osteoporotic elderly) that scale skin, fat, muscle and bone within published
   ranges; the datasets draw them at random;
+- **children** (`wavesim.phantoms.pediatric`, 0.5-16 years): age-scaled anatomy, thinner and more porous cortex,
+  less mineralised bone matrix (new `mineralization` parameter of the effective medium), thick periosteum, the
+  growth plate (physis) and a cartilaginous epiphysis with a secondary ossification centre that grows with age;
+  presets `radio_distal_pediatrico`, `tibia_distal_pediatrica` and `tibia_proximal_pediatrica`; paediatric
+  fractures (torus/buckle, greenstick, plastic deformation, Salter-Harris I-V, toddler's fracture, subperiosteal
+  haematoma). Sources and what is verified: [docs/validacion/pediatrico.md](docs/validacion/pediatrico.md);
 - ground-truth mask of the fracture (for segmentation);
 - an optional **realistic mode** (`realism="realista"`, see below): porous
   bone, trabecular network, fractal roughness, fasciae and periosteum.
@@ -271,7 +277,9 @@ waves, aperture, TGC, gain, dynamic range, channel noise before beamforming, spe
 beamformer sound speed); `save_raw` adds IQ and channel RF. Generation is parallel (`workers=N`), resumable, with
 seeds per sample (the result does not depend on `N`) and train/val/test splits by simulated patient. Measured on 4
 cores: ~38 s per image at 3 MHz; ~1.0 image/min with `randomize` and 4 workers. Format, visibility measurement,
-costs and a PyTorch loading example: [docs/dataset.md](docs/dataset.md).
+costs and a PyTorch loading example: [docs/dataset.md](docs/dataset.md). Children: `body="nino"` (or a paediatric
+preset) and `age_range`, or `child_fraction` to mix adults and children; each sample stores `age` and
+`physis_in_view`, because the normal growth plate is a fracture mimic that also appears in the negatives.
 
 ## 3D and whole-body app
 
@@ -413,6 +421,11 @@ risks). Summary of what was measured:
   within ≤ 1.5 %; Gauss-Newton locates an inclusion in a disc within
   0.08-0.33 mm (Laplacian, TV, Tikhonov); multigrid takes the solver from 922
   to 13-16 iterations ([rendimiento_em](docs/validacion/rendimiento_em.md)).
+- **Children** ([pediatrico](docs/validacion/pediatrico.md)): sources reached only through search-engine
+  abstracts (marked verified/unverified/estimate); the child cortex comes out 12-17 % slower than the adult one
+  (consistent with −34 % modulus in Öhman et al. 2011); the normal growth plate changes the image by 9-10 dB
+  against the same child without it, more than most fractures; the visibility criterion of the paediatric
+  fractures agrees with the measurement in 16/20 cases. Adults are unchanged bit for bit.
 - **3D** (one document per modality, linked in the table of "3D and whole-body
   app"): each solver is checked against analytic solutions and, on an
   extruded case, against the 2D; the atlas against the volumes of known

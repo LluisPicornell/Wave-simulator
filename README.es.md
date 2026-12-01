@@ -54,6 +54,13 @@ muslo). Incluyen:
 - **tipos de cuerpo** (`BODY_TYPES`: delgado, normal, sobrepeso, obeso,
   musculoso, anciano osteoporótico) que escalan piel, grasa, músculo y hueso
   según rangos publicados; los datasets los sortean;
+- **niños** (`wavesim.phantoms.pediatric`, 0.5-16 años): anatomía escalada con la edad, cortical más fina y
+  porosa, matriz ósea menos mineralizada (parámetro nuevo `mineralization` del medio efectivo), periostio grueso,
+  la fisis (cartílago de crecimiento) y una epífisis cartilaginosa con un núcleo de osificación secundario que crece
+  con la edad; presets `radio_distal_pediatrico`, `tibia_distal_pediatrica` y `tibia_proximal_pediatrica`;
+  fracturas pediátricas (rodete, tallo verde, deformación plástica, Salter-Harris I-V, fractura del niño que empieza
+  a andar, hematoma subperióstico). Fuentes y qué está verificado:
+  [docs/validacion/pediatrico.md](docs/validacion/pediatrico.md);
 - máscara de verdad de terreno de la fractura (para segmentación);
 - un **modo realista** opcional (`realism="realista"`, ver más abajo): hueso
   poroso, red trabecular, rugosidad fractal, fascias y periostio.
@@ -268,7 +275,9 @@ de speckle, realce de bordes, velocidad del formador de haz); `save_raw` añade 
 paralela (`workers=N`), reanudable, con semillas por muestra (el resultado no depende de `N`) y particiones
 train/val/test por paciente simulado. Medido con 4 núcleos: ~38 s por imagen a 3 MHz; ~1.0 imagen/min con
 `randomize` y 4 procesos. Formato, medida de visibilidad, costes y ejemplo de carga en PyTorch:
-[docs/dataset.md](docs/dataset.md).
+[docs/dataset.md](docs/dataset.md). Niños: `body="nino"` (o un preset pediátrico) y `age_range`, o `child_fraction`
+para mezclar adultos y niños; cada muestra guarda `age` y `physis_in_view`, porque la fisis normal es un imitador de
+fractura que también aparece en los negativos.
 
 ## 3D y aplicación de cuerpo entero
 
@@ -411,6 +420,11 @@ riesgos). Resumen de lo medido:
   ≤ 1.5 %; Gauss-Newton localiza una inclusión en un disco a 0.08-0.33 mm
   (Laplaciano, TV, Tikhonov); multigrid de 922 a 13-16 iteraciones
   ([rendimiento_em](docs/validacion/rendimiento_em.md)).
+- **Niños** ([pediatrico](docs/validacion/pediatrico.md)): fuentes consultadas sólo a través de los resúmenes
+  de un buscador (marcadas verificado/no verificado/estimación); la cortical infantil sale un 12-17 % más lenta que
+  la adulta (coherente con el −34 % de módulo de Öhman et al. 2011); la fisis normal cambia la imagen 9-10 dB
+  frente al mismo niño sin ella, más que casi cualquier fractura; el criterio de visibilidad de las fracturas
+  pediátricas coincide con la medida en 16/20 casos. El adulto no cambia bit a bit.
 - **3D** (un documento por modalidad, enlazados en la tabla de "3D y
   aplicación de cuerpo entero"): cada solver se comprueba frente a
   soluciones analíticas y, en un caso extruido, frente al 2D; el atlas,
