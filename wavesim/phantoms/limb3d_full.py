@@ -35,7 +35,7 @@ modo realista (porosidad cortical, red trabecular explícita).
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 
 import numpy as np
 
@@ -202,8 +202,18 @@ class Fracture3D:
 
     @classmethod
     def from_2d(cls, fracture: Fracture, **extra) -> "Fracture3D":
-        """La fractura 2D ``fracture`` como plano 3D (más los parámetros 3D de ``extra``)."""
-        return cls(**{**asdict(fracture), **extra})
+        """La fractura 2D ``fracture`` como plano 3D (más los parámetros 3D de ``extra``).
+
+        Los parámetros pediátricos de ``Fracture`` (rodete, arqueamiento, Salter-Harris, hematoma
+        subperióstico) no existen en 3D: deben tener su valor por defecto.
+        """
+        d = asdict(fracture)
+        own = {f.name for f in fields(cls)}
+        defaults = {f.name: f.default for f in fields(Fracture)}
+        extra_2d = [k for k in d if k not in own and d[k] != defaults[k]]
+        if extra_2d:
+            raise ValueError(f"El fantoma 3D no admite los parámetros pediátricos {extra_2d}")
+        return cls(**{**{k: v for k, v in d.items() if k in own}, **extra})
 
     far_side = Fracture.far_side
     opens_near_surface = Fracture.opens_near_surface
