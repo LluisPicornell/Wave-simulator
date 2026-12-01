@@ -42,8 +42,10 @@ import numpy as np
 from ..analysis import resample_mask, resample_mask_apparent_depth
 from ..em import xray
 from ..mri import mri_scan
-from ..phantoms import (FRACTURE_KINDS, BodyType, Fracture, LimbSpec, RealismSpec,
+from ..phantoms import (CORTICAL_FRACTURE_KINDS, FRACTURE_KINDS, BodyType, Fracture, LimbSpec, RealismSpec,
                         longitudinal_limb, random_fracture, random_limb_spec)
+from ..phantoms.pediatric import (PEDIATRIC_EQUIVALENT, PEDIATRIC_FRACTURE_KINDS, PEDIATRIC_PRESETS,
+                                  fracture_kinds_for, random_pediatric_fracture, random_pediatric_spec)
 from ..phantoms.phantom import Phantom
 from ..ultrasound import simulate_bmode
 from ..ultrasound.scan import default_array
@@ -51,6 +53,13 @@ from .scanner import ScannerParams, noisy_envelope, postprocess_bmode, sample_sc
 
 #: Tipo de cuerpo pedido: ninguno (todos), un nombre, varios nombres o un ``BodyType``.
 BodyChoice = str | Sequence[str] | BodyType | None
+
+#: Tipos de fractura por defecto en un niño: los propios del hueso en crecimiento más los corticales del adulto.
+CHILD_FRACTURE_KINDS = PEDIATRIC_FRACTURE_KINDS + CORTICAL_FRACTURE_KINDS
+#: Edades (años) por defecto de la población pediátrica.
+DEFAULT_AGE_RANGE = (0.5, 16.0)
+#: Cuerpo que pide una población pediátrica.
+CHILD_BODY = "nino"
 
 #: Fracturas que sólo existen bajo la médula: no caben en una imagen que no llegue a la cortical lejana.
 _FAR_KINDS = ("cortical_lejana",)
@@ -172,12 +181,54 @@ def auto_depth(spec: LimbSpec, minimum: float = 22e-3, below_cortex: float = 3e-
     return max(minimum, near_cortex_bottom + 0.5 * layers[4][1] + below_cortex)
 
 
+def is_pediatric(preset: str, body: BodyChoice = None) -> bool:
+    """¿Pide ``preset``/``body`` un niño? (``body="nino"`` o un preset pediátrico)."""
+    return preset in PEDIATRIC_PRESETS or (isinstance(body, str) and body == CHILD_BODY)
+
+
+def random_spec(rng: np.random.Generator, preset: str, body: BodyChoice = None, child: bool | None = None,
+                age_range: tuple[float, float] = DEFAULT_AGE_RANGE) -> LimbSpec:
+    """Anatomía aleatoria de un adulto (``random_limb_spec``) o de un niño (``random_pediatric_spec``).
+
+    ``child=None`` decide por ``preset`` y ``body`` (``is_pediatric``). Un preset adulto pasa a su
+    equivalente pediátrico (``PEDIATRIC_EQUIVALENT``) y al revés.
+    """
+    child = is_pediatric(preset, body) if child is None else child
+    if child:
+        preset = preset if preset in PEDIATRIC_PRESETS else PEDIATRIC_EQUIVALENT.get(preset, "radio_distal_pediatrico")
+        return random_pediatric_spec(rng, preset, age_range=tuple(age_range))
+    if preset in PEDIATRIC_PRESETS:
+        preset = {v: k for k, v in PEDIATRIC_EQUIVALENT.items()}[preset]
+    return random_limb_spec(rng, preset, body=None if body == CHILD_BODY else body)
+
+
+def _draw_fracture(rng: np.random.Generator, spec: LimbSpec, kinds: Sequence[str], x_range: float) -> Fracture:
+    """Fractura al azar entre ``kinds``; las pediátricas se colocan respecto a la fisis de ``spec``."""
+    if spec.age is None and not any(k in PEDIATRIC_FRACTURE_KINDS for k in kinds):
+        return random_fracture(rng, x_range=x_range, kinds=kinds)  # adulto: exactamente como siempre
+    kind = str(rng.choice(kinds))
+    if kind in PEDIATRIC_FRACTURE_KINDS:
+        return random_pediatric_fracture(rng, kind, physis=spec.physis, x_range=x_range)
+    return random_fracture(rng, kind, x_range=x_range)
+
+
+def physis_in_view(ph: Phantom, x: np.ndarray, z: np.ndarray) -> bool:
+    """¿Cae la fisis del fantoma dentro de la imagen (abscisas ``x`` y profundidad máxima ``z``)?"""
+    from ..phantoms.phantom import TISSUE_INDEX
+
+    xp = ph.meta.get("physis_x")
+    if xp is None or not np.any(ph.labels == TISSUE_INDEX["physis"]):
+        return False
+    return bool(x.min() <= xp <= x.max() and ph.meta["bone_top_depth"] < z.max())
+
+
 def make_phantom(rng: np.random.Generator, preset: str, fracture: bool, dx: float, width: float,
                  depth: float | str | None, body: BodyChoice = None,
                  fracture_kinds: Sequence[str] | None = None,
                  realism: str | RealismSpec | None = "realista", spec: LimbSpec | None = None,
                  seed: int | None = None, depth_extra: float = 0.0, accept=None,
-                 x_range: float = 8e-3, in_view=None) -> Phantom:
+                 x_range: float = 8e-3, in_view=None,
+                 age_range: tuple[float, float] = DEFAULT_AGE_RANGE) -> Phantom:
     """Fantoma longitudinal aleatorio, con un tipo de cuerpo y (si se pide) una fractura.
 
     ``depth``: profundidad de la imagen (m), ``"auto"`` (ver ``auto_depth``) o
@@ -200,18 +251,28 @@ def make_phantom(rng: np.random.Generator, preset: str, fracture: bool, dx: floa
     ``fracture_visible`` para un dataset sólo con fracturas visibles).
     Las grietas se dibujan con al menos una celda de ancho para que las fisuras
     finas no queden punteadas.
+    Niños (``body="nino"``, un preset pediátrico o un ``spec`` con edad): edad en ``age_range`` y, por
+    defecto, ``CHILD_FRACTURE_KINDS``, quitando los que el niño no puede tener (``fracture_kinds_for``:
+    Salter-Harris sin fisis abierta, fractura del niño que empieza a andar fuera de la tibia distal de 0.75-4
+    años).
     """
-    spec = spec or random_limb_spec(rng, preset, body=body)
+    if spec is None:
+        spec = (random_spec(rng, preset, body, age_range=age_range) if is_pediatric(preset, body)
+                else random_limb_spec(rng, preset, body=body))
     if depth == "auto":
         depth = auto_depth(spec) + depth_extra
     if not fracture:
         return longitudinal_limb(spec, None, width=width, depth=depth, dx=dx,
                                  seed=int(rng.integers(0, 2**31 - 1)) if seed is None else seed, realism=realism)
-    kinds = _kinds_in_view(spec, depth, fracture_kinds or FRACTURE_KINDS)
+    child = spec.age is not None
+    kinds = fracture_kinds or (CHILD_FRACTURE_KINDS if child else FRACTURE_KINDS)
+    if child or any(k in PEDIATRIC_FRACTURE_KINDS for k in kinds):
+        kinds = fracture_kinds_for(spec, kinds)
+    kinds = _kinds_in_view(spec, depth, kinds)
     if not kinds:
         raise ValueError(f"Ningún tipo de {fracture_kinds} cabe en una imagen de {depth * 1e3:.0f} mm de profundidad")
     for _ in range(_MAX_FRACTURE_TRIES):
-        fr = replace(random_fracture(rng, x_range=x_range, kinds=kinds), min_gap_cells=1.0)
+        fr = replace(_draw_fracture(rng, spec, kinds, x_range), min_gap_cells=1.0)
         if accept is not None and not accept(fr):
             continue
         ph = longitudinal_limb(spec, fr, width=width, depth=depth, dx=dx,
@@ -244,10 +305,48 @@ def fracture_visible(fr: Fracture | dict | None, modality: str = "ultrasound") -
     d = fr if isinstance(fr, dict) else asdict(fr)
     if modality != "ultrasound":
         return True
+    if d.get("kind") in PEDIATRIC_FRACTURE_KINDS:
+        return _pediatric_visible(d)
     span = d.get("span")
     if span is None:  # grieta desde la cortical cercana; la contusión ósea (gap=0) no tiene grieta cortical
         return (d.get("gap") or 0.0) > 0.0
     return float(span[0]) <= 0.0 and (d.get("periosteal_reaction") or 0.0) >= _MIN_PERIOSTEAL_REACTION
+
+
+#: Umbrales de visibilidad de las fracturas pediátricas en ecografía (m), medidos frente a un gemelo
+#: sano en ``benchmarks/pediatric_visibility.py`` (ver ``docs/dataset.md`` y docs/validacion/pediatrico.md).
+_MIN_BUCKLE = 0.5e-3
+_MIN_BOW = 1.5e-3
+_MIN_PHYSIS_CHANGE = 0.5e-3
+_MIN_SUBPERIOSTEAL = 0.5e-3
+
+
+def _pediatric_visible(d: dict) -> bool:
+    """Visibilidad en ecografía de una fractura pediátrica (ver ``fracture_visible``).
+
+    Visible si cambia la superficie del hueso o del cartílago del lado de la sonda: abombamiento del rodete,
+    grieta que abre la cortical cercana (tallo verde con la convexidad hacia la sonda, fractura del niño que
+    empieza a andar), arqueamiento grande (deformación plástica), ensanchamiento o desplazamiento de la fisis,
+    trazo de Salter-Harris II-IV o hematoma subperióstico. Salter-Harris V (compresión sin desplazamiento) y
+    las deformaciones pequeñas, no.
+    """
+    sub = (d.get("subperiosteal") or 0.0) >= _MIN_SUBPERIOSTEAL
+    kind = d["kind"]
+    if kind == "rodete":
+        return d["buckle"] >= _MIN_BUCKLE or sub
+    if kind == "deformacion_plastica":
+        return abs(d["bow"]) >= _MIN_BOW or sub
+    if kind == "tallo_verde":
+        span = d.get("span")
+        return (span is None or span[0] <= 0.0) or abs(d["bow"]) >= _MIN_BOW or sub
+    n = int(d.get("salter_harris") or 0)
+    if n == 5:
+        return sub
+    if n:
+        change = max(abs(d["physis_widening"]), abs(d["epiphysis_shift"]))
+        return n > 1 or change >= _MIN_PHYSIS_CHANGE or sub
+    # niño que empieza a andar: grieta oblicua desde la cortical cercana; hematoma subperióstico
+    return (d.get("gap") or 0.0) > 0.0 or sub
 
 
 def _mask_geometry(mask: np.ndarray, x_mm: np.ndarray, z_mm: np.ndarray):
@@ -273,7 +372,8 @@ def generate_sample(rng: np.random.Generator, modality: str, preset: str = "tibi
                     body: BodyChoice = None, fracture_kinds: Sequence[str] | None = None,
                     realism: str | RealismSpec | None = "realista", randomize: bool = False,
                     label_mode: str = "visible", only_visible: bool = False, save_raw: bool = False,
-                    patient: dict | None = None, f_range: tuple[float, float] = (2.5e6, 5e6), **kw) -> dict:
+                    patient: dict | None = None, f_range: tuple[float, float] = (2.5e6, 5e6),
+                    age_range: tuple[float, float] = DEFAULT_AGE_RANGE, **kw) -> dict:
     """Genera una muestra (imagen + etiqueta + máscara) de la modalidad indicada.
 
     ``depth``: profundidad de la imagen (m), ``"auto"`` (hasta la mitad de la
@@ -289,6 +389,9 @@ def generate_sample(rng: np.random.Generator, modality: str, preset: str = "tibi
     ``randomize`` (ecografía): sortea un ecógrafo (``scanner.sample_scanner``, frecuencia en ``f_range``);
     por defecto el ecógrafo histórico. ``save_raw``: guarda IQ y RF de canal. ``patient``: ``{"spec",
     "seed"}`` con la anatomía y semilla del paciente (ver ``generate_dataset``).
+    Niños: ``body="nino"`` o un preset pediátrico (``wavesim.phantoms.PEDIATRIC_PRESETS``), con edad en
+    ``age_range`` (años); se añaden ``age`` (NaN en el adulto) y ``physis_in_view`` (la fisis normal cae en la
+    imagen: un imitador de fractura que también aparece en las muestras sin fractura).
     Devuelve el diccionario descrito en el docstring del módulo (``scanner`` = ecógrafo usado).
     """
     if modality not in _RUNNERS:
@@ -318,7 +421,7 @@ def generate_sample(rng: np.random.Generator, modality: str, preset: str = "tibi
     accept = (lambda fr: fracture_visible(fr, modality)) if only_visible else None
     ph = make_phantom(rng, preset, fracture, dx, width, depth, body, fracture_kinds, realism,
                       spec=patient["spec"] if patient else None, seed=patient["seed"] if patient else None,
-                      depth_extra=depth_extra, accept=accept, x_range=x_range, in_view=in_view)
+                      depth_extra=depth_extra, accept=accept, x_range=x_range, in_view=in_view, age_range=age_range)
     image, mask, x, z, extras = _RUNNERS[modality](ph, rng, **runner_kw)
     mask = mask.astype(np.uint8)
     present = int(ph.has_fracture)
@@ -335,7 +438,9 @@ def generate_sample(rng: np.random.Generator, modality: str, preset: str = "tibi
            "fracture_kind": fr["kind"] if fr else "", "body_type": ph.meta["body_type"], "modality": modality,
            "gap_mm": gap * 1e3, "displacement_mm": fr["displacement"] * 1e3 if fr else np.nan,
            "angle_deg": fr["angle_deg"] if fr else np.nan, "length_mm": length, "bbox_px": np.array(bbox_px),
-           "bbox_mm": np.array(bbox_mm), "meta": ph.meta, "scanner": extras.pop("scanner", None)}
+           "bbox_mm": np.array(bbox_mm), "meta": ph.meta, "scanner": extras.pop("scanner", None),
+           "age": float(ph.meta["age"]) if ph.meta.get("age") is not None else np.nan,
+           "physis_in_view": int(physis_in_view(ph, x, z))}
     out.update(extras)
     return out
 
@@ -367,7 +472,7 @@ def _json_default(o):
 def _record(s: dict, name: str, cfg: dict, k: int, pid: int, split: str, chash: str) -> dict:
     """Registro de una muestra para el índice (todo menos las imágenes)."""
     keys = ("label", "present", "visible", "gap_mm", "displacement_mm", "angle_deg", "length_mm", "pixel_mm",
-            "body_type", "bbox_px", "bbox_mm", "scanner", "meta")
+            "body_type", "bbox_px", "bbox_mm", "scanner", "meta", "age", "physis_in_view")
     rec = {"file": name, "sample_index": k, "patient_id": pid, "split": split, "seed": cfg["seed"],
            "config_hash": chash, "fracture_kind": s["fracture_kind"] or None, **{q: s[q] for q in keys}}
     return json.loads(json.dumps(rec, default=_json_default))
@@ -384,6 +489,20 @@ def _is_valid(out: Path, name: str, chash: str) -> bool:
         return False
 
 
+def _patient_spec(prng: np.random.Generator, cfg: dict) -> LimbSpec:
+    """Anatomía del paciente: adulto o niño según ``child_fraction`` (sólo se sortea si la mezcla es parcial)."""
+    frac = cfg.get("child_fraction", 0.0)
+    if is_pediatric(cfg["preset"], cfg["body"]):
+        child = True
+    elif 0.0 < frac < 1.0:
+        child = bool(prng.random() < frac)
+    else:
+        child = frac >= 1.0
+    if not child and cfg["preset"] not in PEDIATRIC_PRESETS:
+        return random_limb_spec(prng, cfg["preset"], body=cfg["body"])  # adulto: exactamente como siempre
+    return random_spec(prng, cfg["preset"], cfg["body"], child=child, age_range=cfg.get("age_range", DEFAULT_AGE_RANGE))
+
+
 def _make_one(task: tuple) -> dict:
     """Genera y escribe la muestra ``k`` (función de módulo: la usan los procesos del pool)."""
     out, cfg, k, chash = task
@@ -393,18 +512,18 @@ def _make_one(task: tuple) -> dict:
         return json.loads((out / name).with_suffix(".json").read_text(encoding="utf-8"))
     pid = k // cfg["images_per_patient"]
     prng = np.random.default_rng(_spawn(cfg["seed"], 0, pid))
-    patient = {"spec": random_limb_spec(prng, cfg["preset"], body=cfg["body"]),
-               "seed": int(prng.integers(0, 2**31 - 1))}
+    patient = {"spec": _patient_spec(prng, cfg), "seed": int(prng.integers(0, 2**31 - 1))}
     rng = np.random.default_rng(_spawn(cfg["seed"], 1, k))
     s = generate_sample(rng, cfg["modality"], cfg["preset"], fracture_prob=cfg["fracture_prob"], body=cfg["body"],
                         fracture_kinds=cfg["fracture_kinds"], realism=cfg["realism"], randomize=cfg["randomize"],
                         label_mode=cfg["label_mode"], only_visible=cfg["only_visible"], save_raw=cfg["save_raw"],
-                        patient=patient, f_range=cfg["f_range"], **cfg["kw"])
+                        patient=patient, f_range=cfg["f_range"], age_range=cfg.get("age_range", DEFAULT_AGE_RANGE),
+                        **cfg["kw"])
     split = patient_split(cfg["seed"], pid, cfg["splits"]) if cfg["splits"] else ""
     rec = _record(s, name, cfg, k, pid, split, chash)
     arrays = {q: s[q] for q in ("image", "mask", "mask_present", "label", "present", "visible", "x_mm", "z_mm",
                                 "pixel_mm", "gap_mm", "displacement_mm", "angle_deg", "length_mm", "bbox_px",
-                                "bbox_mm", *(f for f in _RAW_FIELDS if f in s))}
+                                "bbox_mm", "age", "physis_in_view", *(f for f in _RAW_FIELDS if f in s))}
     arrays.update(fracture_kind=np.str_(s["fracture_kind"]), body_type=np.str_(s["body_type"]),
                   modality=np.str_(s["modality"]), split=np.str_(split), seed=cfg["seed"], sample_index=k,
                   patient_id=pid, meta_json=np.str_(json.dumps({"meta": s["meta"], "scanner": s["scanner"]},
@@ -443,7 +562,8 @@ def generate_dataset(out_dir: str | Path, n: int, modality: str = "ct", preset: 
                      workers: int = 1, randomize: bool = False, label_mode: str = "visible",
                      only_visible: bool = False, save_raw: bool = False, images_per_patient: int = 1,
                      splits: Sequence[float] | None = (0.8, 0.1, 0.1), resume: bool = True,
-                     f_range: tuple[float, float] = (2.5e6, 5e6), **kw) -> Path:
+                     f_range: tuple[float, float] = (2.5e6, 5e6), child_fraction: float = 0.0,
+                     age_range: tuple[float, float] = DEFAULT_AGE_RANGE, **kw) -> Path:
     """Escribe ``n`` muestras en ``out_dir`` y un índice ``index.json`` (ver el docstring del módulo).
 
     - ``workers``: procesos en paralelo (``spawn``; con ``NUMBA_NUM_THREADS``, ``OPENBLAS_NUM_THREADS`` y
@@ -454,6 +574,9 @@ def generate_dataset(out_dir: str | Path, n: int, modality: str = "ct", preset: 
     - ``images_per_patient``: imágenes que comparten anatomía (paciente); las particiones ``splits``
       (train, val, test; ``None`` = sin particiones) se asignan por paciente.
     - ``randomize``, ``label_mode``, ``only_visible``, ``save_raw``, ``f_range``: ver ``generate_sample``.
+    - Población pediátrica: ``body="nino"`` o un preset pediátrico (todos niños) o ``child_fraction`` (fracción
+      de pacientes niños, mezclados con adultos del ``body`` pedido; el preset adulto pasa a su equivalente
+      pediátrico). ``age_range``: edades (años) de los niños.
     El resto de argumentos (p. ej. ``sequence`` de RM, ``f0`` de ecografía) van a la modalidad.
     """
     if modality not in _RUNNERS:
@@ -465,6 +588,9 @@ def generate_dataset(out_dir: str | Path, n: int, modality: str = "ct", preset: 
            "randomize": randomize, "label_mode": label_mode, "only_visible": only_visible, "save_raw": save_raw,
            "images_per_patient": max(int(images_per_patient), 1), "splits": tuple(splits) if splits else None,
            "resume": resume, "f_range": tuple(f_range), "kw": kw}
+    if child_fraction > 0 or is_pediatric(preset, body):
+        # sólo en datasets con niños: el hash de configuración de los de adultos no cambia
+        cfg.update(child_fraction=float(child_fraction), age_range=tuple(age_range))
     desc = json.dumps({k: v for k, v in cfg.items() if k != "resume"}, sort_keys=True,
                       default=lambda o: asdict(o) if hasattr(o, "__dataclass_fields__") else str(o))
     chash = hashlib.sha1(desc.encode()).hexdigest()[:12]
@@ -502,5 +628,7 @@ def generate_dataset(out_dir: str | Path, n: int, modality: str = "ct", preset: 
               "fracture_kinds": cfg["fracture_kinds"], "randomize": randomize, "label_mode": label_mode,
               "only_visible": only_visible, "save_raw": save_raw, "images_per_patient": cfg["images_per_patient"],
               "splits": list(splits) if splits else None, "config_hash": chash, "n": n, "kwargs": kw}
+    if "child_fraction" in cfg:
+        header.update(child_fraction=cfg["child_fraction"], age_range=list(cfg["age_range"]))
     rebuild_index(out, json.loads(json.dumps(header, default=_json_default)))
     return out

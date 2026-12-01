@@ -946,7 +946,6 @@ def _apply_salter_harris(grid, X, Z, zs, thick, tissues, spec, fr: Fracture, lab
     _, _, rel = _bone_frame(Z, zs)
     in_bone = (rel >= 0.0) & (rel <= 1.0)
     half_w, half_0 = 0.5 * wide.thickness, 0.5 * ph.thickness
-    physis_band = in_bone & (np.abs(s) <= half_w)
     half_gap = 0.5 * max(fr.gap, fr.min_gap_cells * grid.dx)
     x = grid.x
     xp, side = ph.position, ph.side
@@ -957,7 +956,7 @@ def _apply_salter_harris(grid, X, Z, zs, thick, tissues, spec, fr: Fracture, lab
 
     z_entry = depth_at(xp, fr.sh_entry)
     crack = np.zeros(grid.shape, dtype=bool)
-    sep = physis_band.copy()
+    sep_zone = np.ones(grid.shape, dtype=bool)  # parte de la fisis por la que pasa la separación
     if kind == 1 or kind == 5:
         frag = s > 0
     elif kind == 2:
@@ -974,7 +973,7 @@ def _apply_salter_harris(grid, X, Z, zs, thick, tissues, spec, fr: Fracture, lab
         crack = (_segment_distance(X, Z, p0, p1) <= half_gap) & in_bone & (s > 0)
         part = (Z < z_entry) if fr.sh_near else (Z > z_entry)
         frag = (s > 0) & part
-        sep &= part
+        sep_zone = part
     elif kind == 4:
         x0 = xp - side * fr.sh_extent
         p0 = (x0, depth_at(x0, 0.0))
@@ -984,7 +983,7 @@ def _apply_salter_harris(grid, X, Z, zs, thick, tissues, spec, fr: Fracture, lab
         crack = (_segment_distance(X, Z, p0, p1) <= half_gap) & in_bone
         z_line = z_entry + slope * (X - xp)
         frag = (side * (X - xp) > -fr.sh_extent) & (Z < z_line)
-        sep &= np.abs(Z - z_entry) <= 1.5e-3
+        sep_zone = np.abs(Z - z_entry) <= 1.5e-3
     else:
         raise ValueError(f"Salter-Harris {kind} no existe (1-5)")
     out = base
@@ -997,10 +996,12 @@ def _apply_salter_harris(grid, X, Z, zs, thick, tissues, spec, fr: Fracture, lab
         out = np.where(frag, moved, base)
         shift = np.where(frag, fr.epiphysis_shift, 0.0)
     hem = TISSUE_INDEX["hematoma"]
-    gap_cells = physis_band & (np.abs(s) > half_0) if fr.physis_widening > 0 else np.zeros_like(crack)
+    # La fisis del fragmento desplazado se mueve con él: la máscara sigue al tejido, no a la banda sin desplazar.
+    band = (np.abs(s) <= half_w) & (out == TISSUE_INDEX["physis"])
+    gap_cells = band & (np.abs(s) > half_0) if fr.physis_widening > 0 else np.zeros_like(crack)
     out[gap_cells | crack] = hem
     masks["hematoma"] |= gap_cells | crack
-    masks["fracture"] |= crack | sep
+    masks["fracture"] |= crack | (band & sep_zone)
     return out, shift
 
 
