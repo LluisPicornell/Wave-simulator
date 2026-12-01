@@ -37,7 +37,7 @@ def test_imitador_local_con_mascara_y_sin_tocar_lo_demas(kind, realism):
     reach = m.half_extent() + (12e-3 if kind == "insercion" else 1e-3)
     assert np.all(np.abs(x[changed] - 3e-3) <= reach)
     expected = {"foramen_nutricio": {"blood"}, "callo_remodelado": {"cortical_bone"},
-                "callo_en_consolidacion": {"trabecular_bone", "cartilage"}, "insercion": {"tendon"}}[kind]
+                "callo_en_consolidacion": {"trabecular_bone", "epiphyseal_cartilage"}, "insercion": {"fascia"}}[kind]
     assert expected <= _tissues(a.labels, a.labels != b.labels)
     assert a.meta["mimics"][0]["kind"] == kind and "mimics" not in b.meta and "mimic" not in b.masks
 
@@ -71,7 +71,7 @@ def test_draw_mimic_lejos_de_la_fractura_y_de_la_fisis():
         fr = random_fracture(rng, "transversal", x_range=7e-3)
         m = draw_mimic(rng, spec, fr, MIMIC_KINDS, 8e-3, 7e-3)
         assert abs(m.position - fr.position) >= m.half_extent(spec.cortex) + _MIMIC_CLEARANCE - 1e-9
-        assert abs(m.position) <= 8e-3 + m.half_extent(spec.cortex)  # algo del imitador cae en la imagen
+        assert abs(m.position) <= 8e-3 + m.half_extent(spec.cortex, core=True)  # algo de su máscara cae en la imagen
     child = random_pediatric_spec(np.random.default_rng(1), "radio_distal_pediatrico", age_range=(6.0, 10.0))
     p = child.physis
     for _ in range(20):

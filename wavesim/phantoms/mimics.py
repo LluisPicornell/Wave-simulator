@@ -14,11 +14,13 @@ tiene que aprender la diferencia.
   (cortical lamelar, con su porosidad) de 0.5-2 mm en 10-25 mm, con algo de irregularidad. Etiqueta 0.
 - ``callo_en_consolidacion``: fractura de semanas en reparación: collar de hueso nuevo inmaduro (*woven bone*,
   modelado como trabecular, igual que la reacción perióstica de ``Fracture``) de 1-4 mm sobre el periostio, de
-  contorno irregular; la mitad de las veces conserva la línea de fractura, rellena de fibrocartílago (cartílago)
-  en lugar de sangre. No es una fractura aguda: ``label = 0``, con ``healing = 1`` en el dataset para quien
-  quiera etiquetarla de otro modo. Rangos sin verificar (estimación).
+  contorno irregular; la mitad de las veces conserva la línea de fractura, rellena de fibrocartílago en lugar de
+  sangre (tejido ``epiphyseal_cartilage``: cartílago modelado como fluido; el ``cartilage`` del atlas tiene onda S
+  de 400 m/s, que la malla del ecógrafo no resuelve). No es una fractura aguda: ``label = 0``, con
+  ``healing = 1`` en el dataset para quien quiera etiquetarla de otro modo. Rangos sin verificar (estimación).
 - ``insercion``: inserción tendinosa o cresta (entesis): tramo de 4-12 mm de cortical irregular con espículas y
-  pequeñas muescas (0.3-1 mm) y un tendón de 0.8-2 mm que llega a 5-20° del eje. Rangos estimados, sin verificar.
+  pequeñas muescas (0.3-1 mm) y un tendón de 0.8-2 mm (colágeno denso, como la fascia) que llega a 5-20° del
+  eje. Rangos estimados, sin verificar.
 
 La fisis normal del niño (``limb.Physis``) es el cuarto imitador; ya está en los negativos pediátricos.
 
@@ -82,14 +84,16 @@ class Mimic:
     def healing(self) -> bool:
         return self.kind in HEALING_KINDS
 
-    def half_extent(self, cortex: float = 4e-3) -> float:
+    def half_extent(self, cortex: float = 4e-3, core: bool = False) -> float:
         """Media extensión axial (m) que ocupa el imitador en un hueso de cortical ``cortex``.
 
         El canal nutricio cuenta también el vaso que asoma a las partes blandas (hasta 0.4 ``cortex`` por
-        encima del periostio, es decir, 0.9 ``cortex`` desde el centro de la cortical).
+        encima del periostio, es decir, 0.9 ``cortex`` desde el centro de la cortical); con ``core=True``, sólo
+        su tramo dentro de la cortical (el de la máscara).
         """
         if self.kind == "foramen_nutricio":
-            return 0.9 * cortex * np.tan(np.radians(abs(self.angle_deg))) + self.width
+            k = 0.5 if core else 0.9
+            return k * cortex * np.tan(np.radians(abs(self.angle_deg))) + self.width
         return 0.5 * self.length
 
 
@@ -233,7 +237,7 @@ def _healing_callus(m: Mimic, X, Z, zs, labels, mask, soft_idx, protected, perio
         zeta = _layer_zeta(Z, zs)
         line = (np.abs(across) <= 0.5 * m.width) & (zeta <= 1.0) & (lens | (zeta >= 0.0)) & ~protected
         line &= np.isin(labels, [t["cortical_bone"], t["trabecular_bone"]])
-        labels[line] = t["cartilage"]
+        labels[line] = t["epiphyseal_cartilage"]
         mask |= line
 
 
@@ -248,4 +252,6 @@ def _tendon(m: Mimic, X, Z, zs, labels, soft_idx, protected) -> None:
     across = side * (X - m.position) * np.sin(th) + (Z - z0) * np.cos(th)
     band = (np.abs(across + 0.5 * m.tendon) <= 0.5 * m.tendon) & (along >= 0.0) & (along <= 12e-3)
     band &= np.isin(labels, soft_idx) & (Z < zs[3][None, :]) & ~protected
-    labels[band] = TISSUE_INDEX["tendon"]
+    # Colágeno denso como la fascia (fluido): el «tendon» del atlas tiene onda S de 500 m/s que la malla del
+    # ecógrafo no resuelve (dispersión numérica)
+    labels[band] = TISSUE_INDEX["fascia"]

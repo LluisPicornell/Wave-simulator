@@ -345,26 +345,29 @@ def draw_mimic(rng: np.random.Generator, spec: LimbSpec, fracture: Fracture | No
                half_view: float, x_range: float) -> Mimic:
     """Imitador al azar entre ``kinds`` colocado en la imagen sin tocar la fractura ni la fisis.
 
-    El centro se sortea de modo que al menos 2 mm del imitador caigan en la imagen (``±half_view``) y quede a
-    ``_MIMIC_CLEARANCE`` de la fractura. En las muestras sin fractura se sortea una posición de fractura
-    «virtual» (uniforme en ``±x_range``, como la real) y se aplica la misma regla: así la colocación del
-    imitador sigue la misma distribución con y sin fractura y no delata la etiqueta. En un niño, el imitador
-    queda del lado de la diáfisis, a ``_MIMIC_CLEARANCE`` de la fisis. Si en 50 intentos no hay sitio, se usa
-    la posición más alejada de los conflictos.
+    El centro se sortea de modo que al menos 2 mm del imitador (de su máscara) caigan en la imagen
+    (``±half_view``) y quede a ``_MIMIC_CLEARANCE`` de la fractura. En las muestras sin fractura se sortea una
+    posición de fractura «virtual» (uniforme en ``±x_range``, como la real) y se aplica la misma regla: así la
+    colocación del imitador sigue la misma distribución con y sin fractura y no delata la etiqueta. En un niño, el imitador
+    queda siempre del lado de la diáfisis, a ``_MIMIC_CLEARANCE`` de la fisis (aunque no entre en la imagen).
+    Si en 50 intentos no hay sitio lejos de la fractura, se usa la posición más alejada de ella.
     """
     m = random_mimic(rng, kinds=kinds)
     ref = float(rng.uniform(-x_range, x_range))
     if fracture is not None:
         ref = fracture.position
     half = m.half_extent(spec.cortex)
-    span = max(half_view + half - _MIMIC_CLEARANCE, 0.0)
-    physis = spec.physis
-    best, best_margin = 0.0, -np.inf
+    span = max(half_view + m.half_extent(spec.cortex, core=True) - _MIMIC_CLEARANCE, 0.0)
+    lo, hi = -span, span
+    if spec.physis is not None:  # obligatorio: del lado de la diáfisis, sin tocar la fisis
+        limit = spec.physis.position - spec.physis.side * (half + _MIMIC_CLEARANCE)
+        lo, hi = (lo, min(hi, limit)) if spec.physis.side > 0 else (max(lo, limit), hi)
+        if lo > hi:
+            lo = hi = limit
+    best, best_margin = lo, -np.inf
     for _ in range(50):
-        p = float(rng.uniform(-span, span))
+        p = float(rng.uniform(lo, hi))
         margin = abs(p - ref) - half - _MIMIC_CLEARANCE
-        if physis is not None:
-            margin = min(margin, -(p - physis.position) * physis.side - half - _MIMIC_CLEARANCE)
         if margin >= 0:
             return replace(m, position=p)
         if margin > best_margin:
