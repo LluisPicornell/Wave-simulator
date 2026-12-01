@@ -196,11 +196,14 @@ class EITModel:
 
 
 def _edge_operator(active: np.ndarray) -> np.ndarray:
-    """Matriz de diferencias ``D`` (aristas x parámetros) entre celdas gruesas activas vecinas."""
+    """Matriz de diferencias ``D`` (aristas x parámetros) entre celdas gruesas activas vecinas (2D o 3D)."""
     idx = -np.ones(active.shape, dtype=int)
     idx[active] = np.arange(int(active.sum()))
     rows = []
-    for a, b in ((idx[:, :-1], idx[:, 1:]), (idx[:-1, :], idx[1:, :])):
+    for ax in reversed(range(active.ndim)):  # último eje primero: en 2D, el mismo orden de aristas de siempre
+        lo, hi = [slice(None)] * active.ndim, [slice(None)] * active.ndim
+        lo[ax], hi[ax] = slice(None, -1), slice(1, None)
+        a, b = idx[tuple(lo)], idx[tuple(hi)]
         ok = (a >= 0) & (b >= 0)
         rows.append(np.stack([a[ok], b[ok]], axis=1))
     edges = np.vstack(rows)
@@ -232,7 +235,8 @@ class _Regularizer:
     ``J'J``: así ``lam`` es adimensional y comparable entre regularizadores.
     """
 
-    def __init__(self, kind: str, active: np.ndarray, hess: np.ndarray, tv_beta: float = 1e-2):
+    def __init__(self, kind: str, active: np.ndarray, hess: np.ndarray, tv_beta: float = 1e-2,
+                 noser_floor: float = 0.0):
         if kind not in REGULARIZERS:
             raise ValueError(f"regularizador desconocido: {kind} (opciones: {REGULARIZERS})")
         self.kind, self.beta = kind, tv_beta
@@ -241,7 +245,10 @@ class _Regularizer:
         if kind == "tikhonov":
             base = np.eye(n)
         elif kind == "noser":
-            base = np.diag(np.diag(hess))
+            dg = np.diag(hess)
+            # Suelo opcional (fracción de la media): en 3D los bloques lejos de los electrodos tienen J'J ~ 0, casi
+            # no se penalizan y el máximo de la imagen se escapa al borde. 0 = NOSER original (el 2D no cambia).
+            base = np.diag(np.maximum(dg, noser_floor * dg.mean()))
         elif kind == "laplaciano":
             lap = self.d.T @ self.d
             base = lap.T @ lap
@@ -357,7 +364,7 @@ def gauss_newton(model: EITModel, data: np.ndarray, reg: str = "noser", lam: flo
     target = np.asarray(data, dtype=complex) if data_ref is None else v + (np.asarray(data) - np.asarray(data_ref))
     w = 1.0 / (noise_std if noise_std is not None else np.sqrt(np.mean(np.abs(target) ** 2)))
     jr = w * _stack(jac)
-    regularizer = _Regularizer(reg, model.active, jr.T @ jr, tv_beta)
+    regularizer = _Regularizer(reg, model.active, jr.T @ jr, tv_beta, getattr(model, "noser_floor", 0.0))
     noise_norm = None if noise_std is None else np.sqrt(2.0 * target.size)  # |W n| con W = 1/sigma
     lam_cur = float(lam) if not isinstance(lam, str) else 1e-2
     lcurve = None
