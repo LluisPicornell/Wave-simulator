@@ -6,7 +6,7 @@ Uso (desde la raíz del repositorio; < 2 GB):
     NUMBA_NUM_THREADS=4 PYTHONPATH=$(pwd) python benchmarks/mri3d_bloch_validation.py --only perfil voxel
 
 Secciones: ``perfil`` (perfil de corte frente a la transformada de Fourier del pulso y frente al del motor 2D),
-``voxel`` (señal SE/GRE de un vóxel frente a la ecuación analítica), ``extruido`` (fantoma 2D extruido y cortado frente a
+``voxel`` (señal SE/GRE de un vóxel frente a la ecuación analítica), ``extruido`` (fantoma 2D extruido frente a
 ``bloch_scan`` 2D), ``susceptibilidad`` (antebrazo con hueso: Bloch 3D frente al modelo analítico de ``mri_scan3d``) y
 ``coste`` (µs por isocromato, línea y paso; memoria). Imprime tablas en Markdown.
 """
@@ -143,7 +143,8 @@ def seccion_susceptibilidad() -> None:
     a0, a1 = base.magnitude[sl], sus.magnitude[sl]
     f = m.field_map_hz3d(ph, b0, phy_s)
     print(f"Malla {nz}×{ny}×{nx} de 1.5 mm; {sus.n_isochromats} isocromatos (T2' con 6 cuantiles); "
-          f"2 adquisiciones en {dt:.0f} s. |ΔB0| máx {np.abs(f).max():.0f} Hz, p99 {np.percentile(np.abs(f), 99):.0f} Hz "
+          f"2 adquisiciones en {dt:.0f} s. |ΔB0| máx {np.abs(f).max():.0f} Hz, "
+          f"p99 {np.percentile(np.abs(f), 99):.0f} Hz "
           f"(desplazamiento máx {np.abs(f).max() / bw:.2f} píxeles).\n")
 
     def cc(u, v):
@@ -164,7 +165,7 @@ def seccion_coste() -> None:
     print("\n## Coste\n")
     print("| caso | isocromatos | líneas | pasos | tiempo | µs / (isocromato·línea·paso) | RSS máx. del proceso |")
     print("|---|---|---|---|---|---|---|")
-    for n_vox, shape in ((16 ** 3, (16, 16, 16)), (24 ** 3, (24, 24, 24))):
+    for shape in ((16, 16, 16), (24, 24, 24)):
         n = shape[0]
         ph = homogeneous_phantom(Grid3D.from_size(n * 1e-3, n * 1e-3, n * 1e-3, 1e-3), "muscle")
         b3.bloch_scan3d(ph, "GRE", 1.5, mode="3d", matrix=(8, 8, 8), bandwidth=400.0)  # compilación

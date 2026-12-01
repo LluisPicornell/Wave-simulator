@@ -562,8 +562,13 @@ def bloch_scan3d(phantom: Phantom3D, sequence: Sequence | str = "GRE", b0: float
             sq = build_sequence(sequence, b0, mode="slices", fov=fov_d, shape=shape, readout=readout, phase=ph,
                                 slice_axis=slice_axis, thickness=thickness, slice_offset=c, bandwidth=bandwidth,
                                 refocus=refocus, max_lines=max_lines)
-            iso = phantom_isochromats3d(phantom, b0, physics, weight=weight, n_sub=n_sub, center=center,
-                                        window=(slice_axis, c, reach * thickness))
+            try:
+                iso = phantom_isochromats3d(phantom, b0, physics, weight=weight, n_sub=n_sub, center=center,
+                                            window=(slice_axis, c, reach * thickness))
+            except ValueError:  # corte sin ningún tejido con señal (aire): imagen vacía
+                ks.append(np.zeros((shape[1], shape[0]), complex))
+                vols.append(np.zeros((shape[1], shape[0]), complex))
+                continue
             iso.r = np.ascontiguousarray(iso.r - np.array([shift["x"], shift["y"], shift["z"]]))
             n_iso += iso.n
             k = simulate_kspace(iso, sq, backend)
