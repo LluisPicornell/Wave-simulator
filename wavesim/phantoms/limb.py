@@ -118,6 +118,26 @@ class Fracture:
 
     El hematoma perióstico sólo se forma en las superficies que la grieta
     atraviesa: una grieta intracortical no lo tiene.
+
+    Fracturas pediátricas (ver ``wavesim.phantoms.pediatric``; con sus valores
+    por defecto no cambian nada):
+
+    - ``buckle`` / ``buckle_length``: fractura en rodete (*torus*): las dos
+      corticales se abomban hacia fuera ``buckle`` metros en un tramo de
+      ``buckle_length`` centrado en ``position``, sin grieta.
+    - ``bow`` / ``bow_length``: arqueamiento del hueso entero (deformación
+      plástica; con grieta, tallo verde): flecha ``bow`` (m; positiva = convexo
+      hacia la sonda) de un arco parabólico de cuerda ``bow_length``.
+    - ``salter_harris`` (1-5): fractura de la fisis (necesita ``LimbSpec.physis``):
+      ``physis_widening`` ensancha (o, negativo, comprime) la fisis;
+      ``epiphysis_shift`` desplaza en profundidad el fragmento epifisario;
+      ``sh_entry`` es la profundidad relativa (0 = superficie cercana del hueso,
+      1 = lejana) a la que el trazo de los tipos II-IV cruza la fisis y
+      ``sh_extent`` (m) lo que se aleja de ella; ``sh_near`` pone el fragmento
+      metafisario (II) o epifisario (III) del lado de la sonda.
+    - ``subperiosteal``: grosor máximo (m) de un hematoma subperióstico de
+      longitud ``hematoma_length`` que despega y eleva el periostio (en el
+      niño está poco adherido) sobre la superficie cercana del hueso.
     """
 
     kind: str = "transversal"
@@ -141,6 +161,17 @@ class Fracture:
     periosteal_reaction: float = 0.0
     endosteal_reaction: float = 0.0
     reaction_length: float = 15e-3
+    buckle: float = 0.0
+    buckle_length: float = 6e-3
+    bow: float = 0.0
+    bow_length: float = 40e-3
+    salter_harris: int = 0
+    physis_widening: float = 0.0
+    epiphysis_shift: float = 0.0
+    sh_entry: float = 0.5
+    sh_extent: float = 6e-3
+    sh_near: bool = True
+    subperiosteal: float = 0.0
 
     @property
     def far_side(self) -> bool:
@@ -153,6 +184,43 @@ class Fracture:
         if self.gap <= 0:
             return False
         return self.span[0] <= 0.0 if self.span is not None else True
+
+
+@dataclass
+class Physis:
+    """Extremo de un hueso en crecimiento en el corte longitudinal: metáfisis, fisis y epífisis.
+
+    - ``position``: x (m) del centro de la fisis; ``side`` = +1 si la epífisis
+      queda a la derecha (x mayores), -1 a la izquierda.
+    - ``thickness``: grosor de la fisis (cartílago de crecimiento) a lo largo
+      del eje del hueso; ``undulation`` / ``undulation_length``: amplitud y
+      periodo de su ondulación (la fisis no es plana).
+    - ``epiphysis_length``: longitud de la epífisis desde la fisis hasta la
+      superficie articular (más allá, partes blandas de la articulación).
+    - ``nucleus``: tamaño relativo del núcleo de osificación secundario
+      (0 = epífisis sólo cartilaginosa, lactante; ~0.9 = casi toda osificada).
+      Es una elipse de hueso trabecular con un ribete cortical de ``nucleus_rim``,
+      separada de la fisis por ``nucleus_gap`` de cartílago.
+    - ``metaphysis_length``: tramo de la metáfisis junto a la fisis en el que
+      la médula pasa a hueso trabecular, la cortical se adelgaza hasta
+      ``1 - metaphysis_thinning`` de su grosor y el hueso se ensancha
+      ``flare`` por cada lado.
+    - ``phase``: fase de la ondulación (variación entre individuos).
+    """
+
+    position: float = 5e-3
+    side: int = 1
+    thickness: float = 1.5e-3
+    undulation: float = 0.4e-3
+    undulation_length: float = 4e-3
+    epiphysis_length: float = 12e-3
+    nucleus: float = 0.6
+    nucleus_rim: float = 0.3e-3
+    nucleus_gap: float = 1e-3
+    metaphysis_length: float = 12e-3
+    metaphysis_thinning: float = 0.5
+    flare: float = 1.0e-3
+    phase: float = 0.0
 
 
 @dataclass
@@ -188,6 +256,13 @@ class LimbSpec:
     vessels: tuple[tuple[float, float, float], ...] = ()
     trabecular: float = 0.0
     body: str = "normal"
+    # Niño (``wavesim.phantoms.pediatric``); los valores por defecto son el adulto de siempre.
+    periosteum: float = 0.0  # grosor explícito del periostio (m); 0 = el del modo realista (o ninguno)
+    physis: Physis | None = None
+    mineralization: float = 1.0  # mineralización relativa de la matriz ósea (ver ``materials.porous``)
+    porosity_scale: float = 1.0  # factor de la porosidad cortical del modo realista
+    age: float | None = None  # años (sólo informativo)
+    sex: str | None = None
 
     def layers(self) -> list[tuple[str, float]]:
         return [
@@ -410,16 +485,128 @@ def _stack_labels(Z: np.ndarray, zs: np.ndarray, tissues: list[str], background:
 
 
 def _limb_labels(Z: np.ndarray, zs: np.ndarray, tissues: list[str], spec: LimbSpec,
-                 soft: _LongitudinalSoft | None = None) -> np.ndarray:
-    """Etiquetas de las capas más el hueso trabecular que tapiza los endostios (y el tejido blando realista)."""
+                 soft: _LongitudinalSoft | None = None, X: np.ndarray | None = None,
+                 physis: Physis | None = None) -> np.ndarray:
+    """Etiquetas de las capas más el hueso trabecular que tapiza los endostios (y el tejido blando realista).
+
+    Con ``spec.physis`` (o ``physis``, que la sustituye) dibuja además la metáfisis, la fisis y la epífisis
+    (necesita ``X``); con ``spec.periosteum > 0``, un periostio de ese grosor.
+    """
     labels = _stack_labels(Z, zs, tissues, spec.background)
     if spec.trabecular > 0:
         med = labels == TISSUE_INDEX[spec.medullary]
         lining = (Z < zs[4][None, :] + spec.trabecular) | (Z >= zs[5][None, :] - spec.trabecular)
         labels[med & lining] = TISSUE_INDEX["trabecular_bone"]
+    physis = physis or spec.physis
+    if physis is not None:
+        _paint_growth(labels, X, Z, zs, physis)
     if soft is not None:
         soft.apply(labels, Z, zs)
+    elif spec.periosteum > 0:
+        _paint_periosteum(labels, Z, zs, spec.periosteum)
     return labels
+
+
+# --------------------------------------------------------------------------
+# Hueso en crecimiento: metáfisis, fisis y epífisis (fantomas pediátricos)
+# --------------------------------------------------------------------------
+def _smoothstep(u):
+    u = np.clip(u, 0.0, 1.0)
+    return u * u * (3.0 - 2.0 * u)
+
+
+def _growth_offsets(ph: Physis, xq: np.ndarray, out: np.ndarray) -> None:
+    """Ensanchamiento del hueso y adelgazamiento de la cortical hacia la fisis (modifica ``out``).
+
+    El peso vale 0 en la diáfisis y 1 desde la fisis, con una transición suave a lo largo de la metáfisis.
+    """
+    w = _smoothstep((ph.side * (xq - ph.position) + ph.metaphysis_length) / ph.metaphysis_length)
+    near, far = out[4] - out[3], out[6] - out[5]
+    out[3] -= ph.flare * w
+    out[6] += ph.flare * w
+    keep = 1.0 - ph.metaphysis_thinning * w
+    out[4] = out[3] + near * keep
+    out[5] = out[6] - far * keep
+
+
+def _soft_clamp(out: np.ndarray) -> None:
+    """Si el hueso sube (ensanchamiento, abombamiento), las partes blandas de encima se comprimen."""
+    for k in (2, 1):
+        out[k] = np.minimum(out[k], out[k + 1])
+
+
+def _physis_coordinate(X: np.ndarray, Z: np.ndarray, ph: Physis) -> np.ndarray:
+    """Distancia (m) a lo largo del eje del hueso desde el centro de la fisis ondulada (> 0 hacia la epífisis)."""
+    wave = ph.undulation * np.sin(2.0 * np.pi * Z / ph.undulation_length + ph.phase)
+    return ph.side * (X - ph.position - wave)
+
+
+def _bone_frame(Z: np.ndarray, zs: np.ndarray):
+    """Centro, semiespesor y profundidad relativa (0 periostio cercano, 1 lejano) del hueso en cada celda."""
+    top, bottom = zs[3][None, :], zs[6][None, :]
+    half = np.maximum(0.5 * (bottom - top), 1e-6)
+    return 0.5 * (top + bottom), half, (Z - top) / (2.0 * half)
+
+
+def _paint_growth(labels: np.ndarray, X: np.ndarray, Z: np.ndarray, zs: np.ndarray, ph: Physis) -> None:
+    """Metáfisis trabecular, fisis, epífisis cartilaginosa con su núcleo de osificación y extremo articular."""
+    t = TISSUE_INDEX
+    s = _physis_coordinate(X, Z, ph)
+    zc, half, rel = _bone_frame(Z, zs)
+    bone = (rel >= 0.0) & (rel <= 1.0) & np.isin(labels, [t[k] for k in BONE_TISSUES])
+    q = (Z - zc) / half
+    # Metáfisis: la cavidad medular junto a la fisis está llena de trabéculas (frente en cúpula)
+    meta = bone & (labels == t["marrow"]) & (s > -ph.metaphysis_length * (1.0 - 0.3 * q**2))
+    labels[meta] = t["trabecular_bone"]
+    half_t = 0.5 * ph.thickness
+    labels[bone & (np.abs(s) <= half_t)] = t["physis"]
+    epi = bone & (s > half_t)
+    labels[epi] = t["epiphyseal_cartilage"]
+    # Extremo articular redondeado; más allá, partes blandas de la articulación
+    d = s - half_t
+    radius = min(float(np.median(half)), 0.5 * ph.epiphysis_length)
+    reach = ph.epiphysis_length - radius * (1.0 - np.sqrt(np.clip(1.0 - q**2, 0.0, 1.0)))
+    labels[epi & (d > reach)] = t["muscle"]
+    if ph.nucleus <= 0:
+        return
+    cap = max(1e-3, 0.1 * ph.epiphysis_length)
+    avail = max(ph.epiphysis_length - ph.nucleus_gap - cap, 0.0)
+    a = 0.5 * ph.nucleus * avail
+    xn = ph.position + ph.side * (half_t + ph.nucleus_gap + 0.5 * avail)
+    col = int(np.argmin(np.abs(X[0] - xn)))
+    zc_n, half_n = float(zc[0, col]), float(half[0, col])
+    b = ph.nucleus * max(half_n - cap, 0.0)
+    if a <= 0 or b <= 0:
+        return
+    r = ((X - xn) / a) ** 2 + ((Z - zc_n) / b) ** 2
+    inner = ((X - xn) / max(a - ph.nucleus_rim, 1e-6)) ** 2 + ((Z - zc_n) / max(b - ph.nucleus_rim, 1e-6)) ** 2
+    region = epi & (d <= reach)
+    labels[region & (r <= 1.0)] = t["cortical_bone"]
+    labels[region & (inner <= 1.0)] = t["trabecular_bone"]
+
+
+def _paint_periosteum(labels: np.ndarray, Z: np.ndarray, zs: np.ndarray, thickness: float) -> None:
+    """Periostio explícito del modo básico: bandas de ``thickness`` sobre las dos superficies del hueso."""
+    soft = np.isin(labels, [TISSUE_INDEX[k] for k in ("muscle", "fat", "fascia")])
+    near = (Z >= zs[3][None, :] - thickness) & (Z < zs[3][None, :])
+    far = (Z >= zs[6][None, :]) & (Z < zs[6][None, :] + thickness)
+    labels[soft & (near | far)] = TISSUE_INDEX["periosteum"]
+
+
+def _bone_offsets(fr: Fracture, xq: np.ndarray) -> np.ndarray | None:
+    """Desplazamiento en profundidad de las 4 interfaces del hueso por un rodete o un arqueamiento."""
+    if fr.buckle <= 0 and fr.bow == 0:
+        return None
+    off = np.zeros((4, xq.size))
+    if fr.buckle > 0:
+        u = np.abs(xq - fr.position) / (0.5 * fr.buckle_length)
+        bump = fr.buckle * np.clip(1.0 - u, 0.0, 1.0)
+        off[0:2] -= bump  # la cortical cercana se abomba hacia la sonda
+        off[2:4] += bump  # y la lejana hacia el otro lado (el rodete rodea el hueso)
+    if fr.bow != 0:
+        u = (xq - fr.position) / (0.5 * fr.bow_length)
+        off -= fr.bow * np.clip(1.0 - u**2, 0.0, None)[None, :]
+    return off
 
 
 class _LongitudinalSoft:
@@ -521,6 +708,10 @@ def longitudinal_limb(
     if body is not None:
         spec = with_body_type(spec, body)
     real = _realism_for(realism, body, spec.body)
+    if real is not None and spec.porosity_scale != 1.0:
+        real = real.scaled(spec.porosity_scale)
+    if real is not None and real.soft is not None and spec.periosteum > 0:
+        real = replace(real, soft=replace(real.soft, periosteum=spec.periosteum))
     rng = np.random.default_rng(seed)
     layers = spec.layers()
     tissues = [t for t, _ in layers]
@@ -543,11 +734,18 @@ def longitudinal_limb(
         """Profundidad de las 10 interfaces en las abscisas ``xq`` (independiente de la malla)."""
         out = np.array([nominal[k] + profiles[k](xq - grid.x0) for k in range(len(nominal))])
         out[3:7] += tilt * xq[None, :]  # interfaces que pertenecen al hueso
+        deform = _bone_offsets(fracture, xq) if fracture is not None else None
+        if spec.physis is not None:
+            _growth_offsets(spec.physis, xq, out)
+        if deform is not None:
+            out[3:7] += deform
+        if spec.physis is not None or deform is not None:
+            _soft_clamp(out)
         return _monotonic(out, thick)
 
     zs = interfaces(x)
     soft = _LongitudinalSoft(real.soft, grid, X, Z, seed) if real is not None and real.soft is not None else None
-    labels = _limb_labels(Z, zs, tissues, spec, soft)
+    labels = _limb_labels(Z, zs, tissues, spec, soft, X)
     healthy_labels = labels.copy() if real is not None else None
     masks = {k: np.zeros(grid.shape, dtype=bool) for k in ("fracture", "hematoma", "edema")}
 
@@ -578,12 +776,15 @@ def longitudinal_limb(
         "bone_bottom_depth": float(np.interp(0.0, x, zs[6])),
         "skin_depth": float(np.interp(0.0, x, zs[0])),
     }
+    if spec.age is not None or spec.physis is not None:
+        meta.update(age=spec.age, sex=spec.sex, mineralization=spec.mineralization,
+                    physis_x=None if spec.physis is None else spec.physis.position)
     if real is None:
-        return Phantom(grid, labels, masks, het, meta)
+        return Phantom(grid, labels, masks, het, meta, mineralization=spec.mineralization)
     meta["realism"] = asdict(real)
     meta["microstructure"] = micro_info
     fill = real.cortical.fill if real.cortical is not None else "blood"
-    return Phantom(grid, labels, masks, het, meta, porosity, fill)
+    return Phantom(grid, labels, masks, het, meta, porosity, fill, spec.mineralization)
 
 
 def _longitudinal_bone(real: RealismSpec, grid: Grid2D, X, Z, labels, healthy_labels, masks, interfaces, tilt: float,
@@ -663,6 +864,149 @@ def _apply_longitudinal_fracture(grid, X, Z, zs, thick, tissues, spec, fr: Fract
     ``micro(longitud)`` añade la rugosidad fina de la superficie de fractura
     (modo realista) sin consumir números del generador ``rng``.
     """
+    if fr.salter_harris:
+        out, shift = _apply_salter_harris(grid, X, Z, zs, thick, tissues, spec, fr, labels, masks, soft)
+    else:
+        out, shift = _apply_crack(grid, X, Z, zs, thick, tissues, spec, fr, labels, masks, rng, soft, micro)
+    if fr.gap <= 0 and fr.microcracks == 0 and (fr.buckle > 0 or fr.bow != 0):
+        _label_deformation(X, Z, zs, fr, out, masks)
+    if fr.subperiosteal > 0 and fr.hematoma_length > 0:
+        _subperiosteal_hematoma(X, Z, zs, fr, out, masks, spec.periosteum or 0.15e-3)
+    return out, shift
+
+
+def _label_deformation(X, Z, zs, fr: Fracture, out, masks) -> None:
+    """Máscara de un rodete o una deformación plástica (sin grieta).
+
+    Es una convención (no hay una línea de fractura que marcar): en el rodete,
+    la cortical cercana y la lejana a lo largo del abombamiento
+    (``buckle_length``); en la deformación plástica, la cortical convexa (la
+    que trabaja a tracción: la cercana si ``bow > 0``) en el 30 % central del
+    arco (``0.3 bow_length``), donde la flecha es máxima.
+    """
+    zeta = _layer_coordinate(Z, zs)
+    if fr.buckle > 0:
+        half = 0.5 * fr.buckle_length
+        cortex = (zeta <= 1.0) | (zeta >= 2.0)
+    else:
+        half = 0.15 * fr.bow_length
+        cortex = (zeta <= 1.0) if fr.bow > 0 else (zeta >= 2.0)
+    zone = (np.abs(X - fr.position) <= half) & cortex & (out == TISSUE_INDEX["cortical_bone"])
+    masks["fracture"] |= zone
+
+
+def _subperiosteal_hematoma(X, Z, zs, fr: Fracture, out, masks, periosteum: float) -> None:
+    """Hematoma subperióstico: lente de sangre entre el hueso y el periostio, que queda elevado encima."""
+    top = zs[3][None, :]
+    u = (X - fr.position) / (0.5 * fr.hematoma_length)
+    h = fr.subperiosteal * np.sqrt(np.clip(1.0 - u**2, 0.0, None))
+    soft = np.isin(out, [TISSUE_INDEX[t] for t in _DISPLACEABLE])
+    lens = soft & (h > 0) & (Z < top) & (Z >= top - h)
+    out[lens] = TISSUE_INDEX["hematoma"]
+    masks["hematoma"] |= lens
+    cover = (h > 0) & (Z < top - h) & (Z >= top - h - periosteum)
+    cover &= np.isin(out, [TISSUE_INDEX[t] for t in ("muscle", "fat", "fascia")])
+    out[cover] = TISSUE_INDEX["periosteum"]
+
+
+def _segment_distance(X, Z, p0, p1) -> np.ndarray:
+    """Distancia de cada celda al segmento ``p0``-``p1``."""
+    (x0, z0), (x1, z1) = p0, p1
+    dx_, dz_ = x1 - x0, z1 - z0
+    t = np.clip(((X - x0) * dx_ + (Z - z0) * dz_) / max(dx_**2 + dz_**2, 1e-18), 0.0, 1.0)
+    return np.hypot(X - (x0 + t * dx_), Z - (z0 + t * dz_))
+
+
+def _apply_salter_harris(grid, X, Z, zs, thick, tissues, spec, fr: Fracture, labels, masks, soft):
+    """Fractura de la fisis (Salter-Harris I-V) en el corte longitudinal.
+
+    - I: la fisis se ensancha (``physis_widening``, relleno de hematoma) y la
+      epífisis se desliza (``epiphysis_shift``).
+    - II: además, un trazo sale de la fisis (a la profundidad ``sh_entry``) por
+      la metáfisis hasta la cortical (cercana si ``sh_near``) a ``sh_extent``
+      de la fisis; el fragmento metafisario (Thurston Holland) va con la epífisis.
+    - III: el trazo cruza la epífisis desde la fisis hasta la superficie
+      articular a la profundidad ``sh_entry``; sólo se desplaza la parte
+      cercana (``sh_near``) o lejana de la epífisis.
+    - IV: un trazo oblicuo atraviesa metáfisis, fisis y epífisis; se desplaza
+      lo que queda por encima de él.
+    - V: compresión: la fisis se estrecha (``physis_widening < 0``), sin trazo.
+
+    Máscara de la fractura: el trazo más la parte de la fisis por la que pasa
+    la separación (toda la fisis en I, II y V; la del fragmento en III; ±1.5 mm
+    alrededor del cruce en IV). La fisis sana no se etiqueta nunca.
+    """
+    ph = spec.physis
+    if ph is None:
+        raise ValueError("Una fractura de Salter-Harris necesita un hueso con fisis (LimbSpec.physis)")
+    kind = int(fr.salter_harris)
+    wide = replace(ph, thickness=max(ph.thickness + fr.physis_widening, 0.2e-3))
+    base = _limb_labels(Z, zs, tissues, spec, soft, X, physis=wide)
+    s = _physis_coordinate(X, Z, wide)
+    _, _, rel = _bone_frame(Z, zs)
+    in_bone = (rel >= 0.0) & (rel <= 1.0)
+    half_w, half_0 = 0.5 * wide.thickness, 0.5 * ph.thickness
+    half_gap = 0.5 * max(fr.gap, fr.min_gap_cells * grid.dx)
+    x = grid.x
+    xp, side = ph.position, ph.side
+
+    def depth_at(xq, r):
+        top, bottom = np.interp(xq, x, zs[3]), np.interp(xq, x, zs[6])
+        return float(top + r * (bottom - top))
+
+    z_entry = depth_at(xp, fr.sh_entry)
+    crack = np.zeros(grid.shape, dtype=bool)
+    sep_zone = np.ones(grid.shape, dtype=bool)  # parte de la fisis por la que pasa la separación
+    if kind == 1 or kind == 5:
+        frag = s > 0
+    elif kind == 2:
+        x1 = xp - side * fr.sh_extent
+        p0, p1 = (xp - side * half_w, z_entry), (x1, depth_at(x1, 0.0 if fr.sh_near else 1.0))
+        crack = (_segment_distance(X, Z, p0, p1) <= half_gap) & in_bone & (s < 0)
+        lam = np.clip((side * (X - xp) + fr.sh_extent) / max(fr.sh_extent - half_w, 1e-6), 0.0, 1.0)
+        z_line = p1[1] + lam * (p0[1] - p1[1])
+        beyond = (Z < z_line) if fr.sh_near else (Z > z_line)
+        frag = (s > 0) | ((s < 0) & (side * (X - xp) > -fr.sh_extent) & beyond & in_bone)
+    elif kind == 3:
+        p0 = (xp + side * half_w, z_entry)
+        p1 = (xp + side * (half_w + ph.epiphysis_length), z_entry)
+        crack = (_segment_distance(X, Z, p0, p1) <= half_gap) & in_bone & (s > 0)
+        part = (Z < z_entry) if fr.sh_near else (Z > z_entry)
+        frag = (s > 0) & part
+        sep_zone = part
+    elif kind == 4:
+        x0 = xp - side * fr.sh_extent
+        p0 = (x0, depth_at(x0, 0.0))
+        slope = (z_entry - p0[1]) / (xp - x0)
+        x1 = xp + side * (half_w + ph.epiphysis_length)
+        p1 = (x1, z_entry + slope * (x1 - xp))
+        crack = (_segment_distance(X, Z, p0, p1) <= half_gap) & in_bone
+        z_line = z_entry + slope * (X - xp)
+        frag = (side * (X - xp) > -fr.sh_extent) & (Z < z_line)
+        sep_zone = np.abs(Z - z_entry) <= 1.5e-3
+    else:
+        raise ValueError(f"Salter-Harris {kind} no existe (1-5)")
+    out = base
+    shift = None
+    if fr.epiphysis_shift != 0.0 and kind != 5:
+        zs_d = zs.copy()
+        zs_d[3:7] += fr.epiphysis_shift
+        zs_d = _monotonic(zs_d, thick)
+        moved = _limb_labels(Z, zs_d, tissues, spec, soft, X, physis=wide)
+        out = np.where(frag, moved, base)
+        shift = np.where(frag, fr.epiphysis_shift, 0.0)
+    hem = TISSUE_INDEX["hematoma"]
+    # La fisis del fragmento desplazado se mueve con él: la máscara sigue al tejido, no a la banda sin desplazar.
+    band = (np.abs(s) <= half_w) & (out == TISSUE_INDEX["physis"])
+    gap_cells = band & (np.abs(s) > half_0) if fr.physis_widening > 0 else np.zeros_like(crack)
+    out[gap_cells | crack] = hem
+    masks["hematoma"] |= gap_cells | crack
+    masks["fracture"] |= crack | (band & sep_zone)
+    return out, shift
+
+
+def _apply_crack(grid, X, Z, zs, thick, tissues, spec, fr: Fracture, labels, masks, rng, soft, micro):
+    """Grieta, edema, reacciones, microfracturas y hematoma perióstico (las fracturas de siempre)."""
     x = grid.x
     xc = fr.position
     z_top = float(np.interp(xc, x, zs[3]))
@@ -686,7 +1030,7 @@ def _apply_longitudinal_fracture(grid, X, Z, zs, thick, tissues, spec, fr: Fract
         zs_d = zs.copy()
         zs_d[3:7] += fr.displacement
         zs_d = _monotonic(zs_d, thick)
-        labels_d = _limb_labels(Z, zs_d, tissues, spec, soft)
+        labels_d = _limb_labels(Z, zs_d, tissues, spec, soft, X)
     else:
         zs_d, labels_d = zs, labels
 
@@ -1223,8 +1567,15 @@ def random_fracture(rng: np.random.Generator, kind: str | None = None, x_range: 
       0.5-2 mm) o nace en el endostio y llega hasta el 50-80 % del grosor
       desde el periostio (con reacción endóstica de 0.5-2 mm); reacción de
       10-30 mm de longitud y edema de médula (grados 2-4 de Fredericson).
+
+    Los tipos pediátricos (``pediatric.PEDIATRIC_FRACTURE_KINDS``) se delegan
+    en ``pediatric.random_pediatric_fracture`` (sin fisis: los de Salter-Harris
+    necesitan llamarla con la fisis del fantoma).
     """
     kind = kind or str(rng.choice(kinds))
+    from .pediatric import PEDIATRIC_FRACTURE_KINDS, random_pediatric_fracture
+    if kind in PEDIATRIC_FRACTURE_KINDS:
+        return random_pediatric_fracture(rng, kind, x_range=x_range)
     base = Fracture(
         kind=kind,
         position=float(rng.uniform(-x_range, x_range)),
@@ -1245,7 +1596,8 @@ def random_fracture(rng: np.random.Generator, kind: str | None = None, x_range: 
     if kind == "desplazada":
         return replace(base, displacement=float(rng.choice([-1, 1]) * rng.uniform(0.8e-3, 3e-3)))
     if kind == "conminuta":
-        extra = tuple((float(rng.uniform(-4e-3, 4e-3)), float(rng.uniform(-50, 50))) for _ in range(int(rng.integers(1, 4))))
+        extra = tuple((float(rng.uniform(-4e-3, 4e-3)), float(rng.uniform(-50, 50)))
+                      for _ in range(int(rng.integers(1, 4))))
         return replace(base, extra_cracks=extra)
     if kind in INTERNAL_FRACTURE_KINDS:
         return _internal_fracture(rng, base)

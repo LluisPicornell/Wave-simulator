@@ -36,6 +36,9 @@ SCATTER_STRENGTH: dict[str, float] = {
     "spleen": 0.03, "heart": 0.025, "stomach": 0.02, "intestine": 0.02, "bladder": 0.003, "cartilage": 0.005,
     "tendon": 0.04, "disc": 0.01, "vitreous": 0.0, "lens": 0.002, "tooth": 0.02, "nerve": 0.03,
     "red_marrow": 0.02, "fat_visceral": 0.02,
+    # hueso en crecimiento (est.): la fisis es casi anecoica; la epífisis cartilaginosa, hipoecoica con un
+    # moteado fino (canales vasculares)
+    "physis": 0.003, "epiphyseal_cartilage": 0.006,
 }
 
 #: Tamaño de celda de referencia (m) de ``SCATTER_STRENGTH``: la ``dx`` de los
@@ -136,7 +139,7 @@ def elastic_medium(phantom: Phantom, f0: float, n_mechanisms: int = 2, scatterin
     for m in range(n_mech):
         tau_p[m] = phantom.property_map({k: w[0, m] for k, w in table.items()}.__getitem__)
         tau_s[m] = phantom.property_map({k: w[1, m] for k, w in table.items()}.__getitem__)
-    if phantom.porosity is not None:
+    if phantom.porosity is not None or phantom.mineralization != 1.0:
         _porous_cells(phantom, f0, band, tau_sigma, rho, cp, cs, tau_p, tau_s)
     stiffness = _anisotropic_cortex(phantom, f0, rho, cp, cs) if anisotropic_bone else None
 
@@ -161,20 +164,39 @@ def _porous_cells(phantom: Phantom, f0: float, band: np.ndarray, tau_sigma: np.n
     cada celda. La onda S se suprime donde su velocidad cae por debajo de
     ``MIN_SHEAR_PPW`` puntos por longitud de onda. En la banda de borde
     (``MICROSTRUCTURE_EDGE``) la porosidad es la media del tejido.
+
+    Con ``phantom.mineralization != 1`` (hueso infantil) también las celdas de
+    hueso sin microestructura (porosidad ``NaN`` o sin mapa) toman el medio
+    efectivo, en la porosidad cortical o la BV/TV de referencia de la tabla:
+    así sólo cambia la matriz. En esas celdas la onda S no se suprime (como
+    en la tabla).
     """
     cs_min = MIN_SHEAR_PPW * f0 * phantom.grid.dx
     edge = np.ones(phantom.grid.shape, dtype=bool)
     e = MICROSTRUCTURE_EDGE
     edge[e:-e, e:-e] = False
+    mineral = phantom.mineralization
+    reference = {"cortical_bone": porous.CORTICAL_REFERENCE_POROSITY["acoustic"],
+                 "trabecular_bone": 1.0 - porous.TRABECULAR_REFERENCE_BVTV}
+    porosity = phantom.porosity if phantom.porosity is not None else np.full(phantom.grid.shape, np.nan)
     for key in porous.POROUS_TISSUES:
-        cells = (phantom.labels == TISSUE_INDEX[key]) & np.isfinite(phantom.porosity)
+        tissue = phantom.labels == TISSUE_INDEX[key]
+        explicit = tissue & np.isfinite(porosity)
+        table = tissue & ~explicit if mineral != 1.0 else np.zeros_like(tissue)
+        cells = explicit | table
         if not cells.any():
             continue
-        eff = porous.acoustic_effective(key, _PHI_SAMPLES, band, phantom.pore_fill)
-        phi_map = np.where(cells & edge, float(phantom.porosity[cells].mean()), phantom.porosity)
+        if mineral == 1.0:
+            eff = porous.acoustic_effective(key, _PHI_SAMPLES, band, phantom.pore_fill)
+        else:
+            eff = porous.acoustic_effective(key, _PHI_SAMPLES, band, phantom.pore_fill, mineralization=mineral)
+        phi_map = porosity
+        if explicit.any():
+            phi_map = np.where(explicit & edge, float(porosity[explicit].mean()), porosity)
+        phi_map = np.where(table, reference[key], phi_map)
         phi = phi_map[cells]
         shear = np.interp(phi, _PHI_SAMPLES, eff.c_s)
-        solid = shear >= cs_min
+        solid = (shear >= cs_min) | table[cells]
         rho[cells] = np.interp(phi, _PHI_SAMPLES, eff.rho)
         cp[cells] = np.interp(phi, _PHI_SAMPLES, eff.c_p)
         cs[cells] = np.where(solid, shear, 0.0)

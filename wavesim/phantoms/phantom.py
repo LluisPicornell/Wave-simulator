@@ -37,6 +37,12 @@ class Phantom:
       canales vasculares, médula en las cavidades de resorción). Los espacios
       trabeculares se llenan siempre con el contenido que implica la tabla
       del hueso trabecular (ver ``materials.porous``).
+    - ``mineralization``: mineralización de la matriz ósea relativa al adulto
+      (1 = adulto, el comportamiento de siempre; < 1 en el hueso infantil, ver
+      ``materials.porous.mineralization_factors``). Sólo la usa la acústica
+      (``ultrasound.medium``): con un valor distinto de 1, las celdas de hueso
+      sin microestructura toman también el medio efectivo, en la porosidad o
+      BV/TV de referencia de la tabla. El resto de físicas la ignoran.
 
     Cada modalidad pide sus mapas con ``property_map(..., physics=...)``, que
     aplica la regla de mezcla de esa física en las celdas porosas.
@@ -49,6 +55,7 @@ class Phantom:
     meta: dict = field(default_factory=dict)
     porosity: np.ndarray | None = None
     pore_fill: str = porous.CORTICAL_REFERENCE_FILL
+    mineralization: float = 1.0
 
     @property
     def fracture_mask(self) -> np.ndarray:
@@ -113,7 +120,7 @@ class Phantom:
         labels = self.labels.copy()
         labels[labels == TISSUE_INDEX[old]] = TISSUE_INDEX[new]
         return Phantom(self.grid, labels, dict(self.masks), self.heterogeneity, dict(self.meta), self.porosity,
-                       self.pore_fill)
+                       self.pore_fill, self.mineralization)
 
     def resample(self, dx: float) -> "Phantom":
         """Remuestrea por vecino más cercano (útil para modalidades de menor resolución).
@@ -129,4 +136,4 @@ class Phantom:
         het = self.heterogeneity[sel] if self.heterogeneity is not None else None
         por = self.porosity[sel] if self.porosity is not None else None
         return Phantom(new, self.labels[sel], {k: m[sel] for k, m in self.masks.items()}, het, dict(self.meta), por,
-                       self.pore_fill)
+                       self.pore_fill, self.mineralization)

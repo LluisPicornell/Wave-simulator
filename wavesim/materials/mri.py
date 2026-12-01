@@ -91,6 +91,10 @@ MRI.update({
     "nerve": MRIProps(0.70, (800.0, 1000.0), (70.0, 78.0)),  # T1: médula espinal/n. óptico; T2 3 T Stanisz
     "red_marrow": MRIProps(0.70, (550.0, 600.0), (50.0, 45.0), t2_prime_15=10.0),  # est.
     "fat_visceral": MRIProps(0.90, (343.0, 382.0), (58.0, 68.0)),
+    # cartílago del hueso en crecimiento (est.): la epífisis como el cartílago; la fisis, más hidratada,
+    # con T2 algo más largo (es hiperintensa en secuencias de agua)
+    "physis": MRIProps(0.80, (1100.0, 1300.0), (55.0, 45.0)),
+    "epiphyseal_cartilage": MRIProps(0.75, (1024.0, 1168.0), (42.0, 27.0)),
 })
 
 
@@ -185,5 +189,5 @@ SUSCEPTIBILITY_PPM.update({
     "fat_visceral": _soft_chi("fat_visceral"),
     **{k: _soft_chi(k) for k in (
         "brain_grey", "brain_white", "csf", "liver", "kidney", "spleen", "heart", "stomach", "intestine",
-        "bladder", "cartilage", "tendon", "disc", "vitreous", "lens", "nerve")},
+        "bladder", "cartilage", "tendon", "disc", "vitreous", "lens", "nerve", "physis", "epiphyseal_cartilage")},
 })

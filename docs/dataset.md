@@ -82,6 +82,56 @@ Con umbral 4 dB coinciden 25/27 con el criterio (fallan un estrés endóstico y 
 Una grieta que, por su inclinación, queda fuera de la sonda se vuelve a sortear (`in_view`); si aun así la máscara
 sale vacía, `visible=0`.
 
+## Niños
+
+Población pediátrica (anatomía, materiales y fuentes en [validacion/pediatrico.md](validacion/pediatrico.md)):
+
+- `body="nino"` o un preset pediátrico (`radio_distal_pediatrico`, `tibia_distal_pediatrica`,
+  `tibia_proximal_pediatrica`): todos los pacientes son niños, con edad uniforme en `age_range` (por defecto
+  0.5-16 años) y sexo al azar. Con `body="nino"` un preset adulto pasa a su equivalente (`antebrazo` → radio
+  distal, `tibia` → tibia distal, `tibia_metafisis` → tibia proximal).
+- `child_fraction=p`: mezcla; cada paciente es un niño con probabilidad `p` y, si no, un adulto del `body` pedido.
+  Con `child_fraction=0` y un preset adulto el dataset es idéntico bit a bit al de antes (también su hash de
+  configuración, que sólo incluye `child_fraction` y `age_range` cuando hay niños).
+- Fracturas por defecto en un niño: `CHILD_FRACTURE_KINDS` = las pediátricas (`PEDIATRIC_FRACTURE_KINDS`: rodete,
+  tallo verde, deformación plástica, Salter-Harris I-V, del niño que empieza a andar, hematoma subperióstico) más
+  las corticales del adulto. Se quitan las imposibles en ese niño: Salter-Harris sin fisis abierta y la del niño que
+  empieza a andar fuera de la tibia distal de 0.75-4 años. Se colocan respecto a la fisis del fantoma.
+- La fisis se coloca a 1-5.5 mm del centro, de modo que la **fisis normal aparece también en las muestras sin
+  fractura** (`label=0`): es el imitador de fractura más importante en el niño (una interrupción hipoecoica de la
+  cortical). Cada muestra guarda `physis_in_view` (la fisis cae dentro de la imagen) y `age` (años; NaN en un
+  adulto); `meta_json` lleva además `sex`, `mineralization` y `physis_x`.
+- Máscaras del rodete y de la deformación plástica (no hay línea de fractura): por convenio, la cortical del tramo
+  abombado (cercana y lejana) y la cortical convexa en el 30 % central del arco. En Salter-Harris, el trazo más la
+  parte de la fisis por la que pasa la separación; la fisis sana nunca se etiqueta.
+
+Visibilidad de los tipos pediátricos (`fracture_visible`, mismo método que arriba: `benchmarks/pediatric_visibility.py`,
+3 MHz, sin ruido, radio distal de 2-13 años o tibia distal de 0.75-4 años, frente al gemelo sano):
+
+| Tipo | edad (años) | parámetros | Δ (dB) | criterio final |
+|---|---|---|---|---|
+| rodete | 7.7 / 5.5 | abombamiento 0.7 / 0.6 mm | 4.2 / 4.3 | visible |
+| tallo verde, grieta en la cortical lejana | 8.7 / 5.6 | arco −1.0 / −1.9 mm | −2.9 / −2.8 | invisible |
+| tallo verde, grieta en la cortical cercana (figura) | 7 | arco 1.5 mm | 4.4 | visible |
+| deformación plástica | 6.2 / 11.6 | arco −2.5 / −0.9 mm | −3.1 / −5.7 | invisible |
+| Salter-Harris I | 4.1 / 11.1 | ensanch. 2.0 / 1.5 mm, desplaz. 1.1 / 0.2 mm | 4.6 / 3.8 | visible |
+| Salter-Harris II | 2.0 / 11.9 | desplaz. 1.6 / 2.6 mm | 2.2 / 4.7 | visible |
+| Salter-Harris III | 2.9 / 5.9 | desplaz. 1.0 / 1.7 mm | 6.1 / 0.2 | visible |
+| Salter-Harris IV | 5.7 / 3.8 | desplaz. 0.4 / 0.6 mm | 5.0 / 2.8 | visible |
+| Salter-Harris V | 2.8 / 2.1 | compresión 1.2 mm | 3.2 / 3.5 | invisible |
+| niño que empieza a andar | 1.3 / 3.5 | grieta 0.10 / 0.06 mm | 3.3 / fuera de la imagen | invisible (< 0.15 mm) |
+| hematoma subperióstico | 2.6 / 3.0 | elevación 2.3 / 1.2 mm | 5.9 / 3.4 | visible ≥ 1.5 mm |
+| **fisis normal** (sin fractura, frente al mismo niño sin fisis) | 2.6 / 4.5 | — | **10.3 / 8.7** | imitador |
+
+Con el criterio final (umbrales ajustados a esta medida y recalculado sobre las mismas fracturas y semillas)
+coinciden 16/20 con Δ ≥ 4 dB; fallan cuatro Salter-Harris (I de 3.8 dB, II, III y IV desplazados). La medida
+ROI − fuera infravalora los desplazamientos: la epífisis entera se mueve y cambia la imagen también fuera de la ROI
+(el Salter-Harris III de 0.2 dB es el caso extremo); por eso los tipos II-IV se mantienen visibles. Las
+deformaciones globales (arcos) dan Δ negativo por lo mismo: todo el hueso se mueve; sin el lado contralateral no
+queda nada local que ver y se etiquetan invisibles. **La fisis normal cambia la imagen más (9-10 dB) que casi
+cualquier fractura**: es el imitador que el dataset pone en los negativos. Muestra pequeña (2 por tipo), 3 MHz, sin
+ruido: el criterio es una guía, como el del adulto.
+
 ## Coste medido (4 núcleos, 1 imagen = 1 muestra)
 
 | Caso | s/imagen | img/min |

@@ -30,7 +30,9 @@ def test_registro_incluye_los_tejidos_nuevos_al_final():
     keys = tissue_keys()
     assert keys[:13] == ["water", "air", "skin", "fat", "muscle", "blood", "cortical_bone", "trabecular_bone",
                          "marrow", "hematoma", "edema", "fascia", "periosteum"]
-    assert keys[13:] == BODY
+    assert keys[13:13 + len(BODY)] == BODY
+    # después, los del hueso en crecimiento (fantomas pediátricos)
+    assert keys[13 + len(BODY):] == ["physis", "epiphyseal_cartilage"]
 
 
 @pytest.mark.parametrize("table", [ACOUSTIC, mri.MRI, optical.OPTICAL, SCATTER_STRENGTH, mri.SUSCEPTIBILITY_PPM,
