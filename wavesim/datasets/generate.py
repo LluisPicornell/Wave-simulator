@@ -1,26 +1,37 @@
 """Generación de datasets etiquetados (fractura sí/no + máscara) para entrenar redes neuronales.
 
-Cada muestra es un fichero ``.npz`` con:
-  - ``image``: imagen 2D float32 de la modalidad.
-  - ``mask``: máscara de la fractura en la malla de la imagen (uint8).
-  - ``label``: 1 si hay fractura, 0 si no.
-  - ``x_mm``, ``z_mm``: coordenadas de los píxeles.
-y ``index.json`` resume todas las muestras con sus metadatos (tipo de
-fractura, anatomía, semilla), de modo que cada imagen es reproducible.
+Formato (detalle y ejemplo de carga en ``docs/dataset.md``). Cada muestra es un ``.npz``
+``<modalidad>_<k:05d>.npz`` más un ``<...>.json`` de una línea (su registro del índice):
 
-Las anatomías se aleatorizan: un tipo de cuerpo (delgado, normal,
-sobrepeso, obeso, musculoso, anciano osteoporótico; ver
-``wavesim.phantoms.BODY_TYPES``) con variación continua, más ±10 % en cada
-grosor y la inclinación del hueso. La rugosidad cambia de realización con la
-semilla, pero no de parámetros. Por defecto los fantomas usan el modo realista (hueso poroso, trabéculas,
-fascias y periostio; ver ``wavesim.phantoms.realism``). La mitad de las muestras (por defecto)
-tiene una fractura aleatoria, que puede ser también interna (intracortical,
-de la cortical lejana, contusión ósea o por estrés).
+  - ``image``: imagen 2D float32 (ecografía: dB en ``[-rango dinámico, 0]``; TAC: HU; RM: magnitud).
+  - ``mask``: máscara de la fractura en la malla de la imagen (uint8); vacía si ``label == 0``.
+  - ``mask_present``: máscara geométrica de la fractura, aunque la modalidad no la vea.
+  - ``label``: la etiqueta de entrenamiento según ``label_mode`` (``"visible"`` o ``"present"``).
+  - ``present``: 1 si el fantoma tiene fractura. ``visible``: 1 si además la modalidad puede verla
+    (criterio físico en ``fracture_visibility``; en TAC y RM es igual a ``present``).
+  - ``x_mm``, ``z_mm``: coordenadas de los píxeles; ``pixel_mm = (dz, dx)``.
+  - ``fracture_kind``, ``body_type``, ``modality``, ``seed``, ``sample_index``, ``patient_id``, ``split``.
+  - severidad: ``gap_mm``, ``displacement_mm``, ``angle_deg``, ``length_mm`` (NaN sin fractura).
+  - ``bbox_px = (col0, row0, col1, row1)`` (incluyente) y ``bbox_mm = (x0, z0, x1, z1)`` de ``mask_present``
+    (-1/NaN sin fractura).
+  - ``meta_json``: metadatos completos (anatomía, fractura, parámetros del ecógrafo sorteados).
+  - con ``save_raw`` (ecografía): ``iq`` (complex64, imagen beamformada sin TGC), ``rf`` (n_ondas, n_elementos,
+    nt; float32, ya con el ruido de canal), ``rf_dt``, ``element_x_mm``, ``angles_deg``.
+
+``index.json`` resume todas las muestras y se reconstruye con ``rebuild_index`` a partir de los ``.json``.
+Las anatomías se aleatorizan por paciente simulado (``images_per_patient`` imágenes comparten fantoma de
+partida; las particiones train/val/test se deciden por paciente). Un tipo de cuerpo (``wavesim.phantoms.BODY_TYPES``)
+con variación continua, ±10 % en cada grosor y la inclinación del hueso. Por defecto los fantomas usan el modo
+realista (hueso poroso, trabéculas, fascias y periostio). La mitad de las muestras (por defecto) tiene una
+fractura aleatoria, que puede ser también interna (intracortical, cortical lejana, contusión ósea o por estrés).
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import multiprocessing
+import os
 import time
 from collections.abc import Sequence
 from dataclasses import asdict, replace
@@ -31,10 +42,12 @@ import numpy as np
 from ..analysis import resample_mask, resample_mask_apparent_depth
 from ..em import xray
 from ..mri import mri_scan
-from ..phantoms import (FRACTURE_KINDS, BodyType, LimbSpec, RealismSpec, longitudinal_limb, random_fracture,
-                        random_limb_spec)
+from ..phantoms import (FRACTURE_KINDS, BodyType, Fracture, LimbSpec, RealismSpec,
+                        longitudinal_limb, random_fracture, random_limb_spec)
 from ..phantoms.phantom import Phantom
 from ..ultrasound import simulate_bmode
+from ..ultrasound.scan import default_array
+from .scanner import ScannerParams, channel_noise, postprocess_bmode, sample_scanner
 
 #: Tipo de cuerpo pedido: ninguno (todos), un nombre, varios nombres o un ``BodyType``.
 BodyChoice = str | Sequence[str] | BodyType | None
@@ -47,20 +60,64 @@ _MAX_FRACTURE_TRIES = 10
 MODALITIES = ("ultrasound", "ct", "mri")
 
 
-# Cada modalidad devuelve (imagen, máscara de la fractura en la malla de la imagen, x, z).
-def _ultrasound(ph: Phantom, rng, f0=3e6, angles=(-8.0, 0.0, 8.0), c0=1540.0):
-    sc = simulate_bmode(ph, f0, angles=angles, c0=c0)
+def _apparent_mask(ph: Phantom, img, z_probe: float, c0: float) -> np.ndarray:
+    """Máscara de la fractura en la malla de la imagen de ecografía (profundidad aparente).
+
+    Muestrea un punto por píxel; una grieta más fina que el píxel (0.1-0.25 mm) puede quedar sin ningún
+    muestreo, y entonces se marca todo píxel que contenga alguna celda de grieta (como la RM). Una grieta
+    fuera de la imagen deja la máscara vacía.
+    """
+    mask = resample_mask_apparent_depth(ph, ph.fracture_mask, img.x, img.z, z_probe, c0)
+    if mask.any() or not ph.has_fracture:
+        return mask
+    from ..materials.acoustic import ACOUSTIC
+
+    g = ph.grid
+    c = ph.property_map(lambda k: ACOUSTIC[k].c_p)
+    j0 = int(np.clip(round((z_probe - g.z0) / g.dx), 0, g.nz - 1))
+    travel = np.cumsum(g.dx / c, axis=0)
+    z_app = z_probe + c0 * (travel - travel[j0][None, :])  # profundidad aparente de cada celda (como en analysis)
+    jj, ii = np.nonzero(ph.fracture_mask)
+    col = np.round((g.x[ii] - img.x[0]) / (img.x[1] - img.x[0])).astype(int)
+    row = np.round((z_app[jj, ii] - img.z[0]) / (img.z[1] - img.z[0])).astype(int)
+    ok = (col >= 0) & (col < img.x.size) & (row >= 0) & (row < img.z.size)
+    mask[row[ok], col[ok]] = 1
+    return mask
+
+
+# Cada modalidad devuelve (imagen, máscara de la fractura en la malla de la imagen, x, z, extras).
+def _ultrasound(ph: Phantom, rng, scanner: ScannerParams | None = None, save_raw: bool = False, f0=None,
+                angles=None, c0=None):
+    """Ecografía de ondas planas. ``scanner=None`` = ecógrafo histórico (3 MHz, 3 ángulos), reproducible.
+
+    ``f0``, ``angles`` y ``c0`` (compatibilidad) sustituyen campos del ecógrafo. La máscara va en la
+    profundidad aparente que ve el formador de haz (``bf_c0``).
+    """
+    sp = scanner or ScannerParams()
+    sp = replace(sp, **{k: v for k, v in (("f0", f0), ("angles", angles and tuple(angles)), ("c0", c0)) if v})
+    kw = {}
+    if sp.channel_snr_db is not None:
+        kw["rf_transform"] = channel_noise(sp, rng)
+    array = default_array(ph, sp.f0, c0=sp.c0, fill=sp.fill)
+    sc = simulate_bmode(ph, sp.f0, array=array, angles=sp.angles, c0=sp.c0, bf_c0=sp.bf_c0, pixel=sp.pixel,
+                        tgc_db_per_cm=sp.tgc_db_per_cm, **kw)
     img = sc.image
-    # La imagen está en profundidad aparente (tiempo × c0): la máscara se lleva a esa escala
-    mask = resample_mask_apparent_depth(ph, ph.fracture_mask, img.x, img.z, sc.array.z, c0)
-    return img.db.astype(np.float32), mask, img.x, img.z
+    mask = _apparent_mask(ph, img, sc.array.z, sp.bf_c0)
+    extras = {"scanner": sp.to_dict(), "pixel_mm": (float(img.z[1] - img.z[0]) * 1e3, float(img.x[1] - img.x[0]) * 1e3)}
+    if save_raw:
+        extras["iq"] = img.iq.astype(np.complex64)
+        extras["rf"] = np.stack(sc.rf).astype(np.float32)
+        extras["rf_dt"] = float(sc.t[1] - sc.t[0])
+        extras["element_x_mm"] = (sc.array.element_x * 1e3).astype(np.float32)
+        extras["angles_deg"] = np.asarray(sc.angles, np.float32)
+    return postprocess_bmode(img.envelope, sp).astype(np.float32), mask, img.x, img.z, extras
 
 
 def _ct(ph: Phantom, rng, n_angles=180, photons=1e5):
     ph = ph.replace_tissue("water", "air")
     ct = xray.ct_scan(ph, n_angles=n_angles, photons=photons, rng=rng)
     g = ph.grid
-    return ct.hu.astype(np.float32), resample_mask(ph, ph.fracture_mask, g.x, g.z), g.x, g.z
+    return ct.hu.astype(np.float32), resample_mask(ph, ph.fracture_mask, g.x, g.z), g.x, g.z, {}
 
 
 def _mri(ph: Phantom, rng, sequence="STIR", voxel=0.4e-3, snr=30.0):
@@ -68,7 +125,7 @@ def _mri(ph: Phantom, rng, sequence="STIR", voxel=0.4e-3, snr=30.0):
     im = mri_scan(ph, sequence, voxel=voxel, snr=snr, rng=rng)
     # El fantoma es mucho más fino que el vóxel: se marca cada vóxel que contiene
     # grieta (en vez de muestrear un punto), para que una fisura no desaparezca.
-    return im.magnitude.astype(np.float32), _block_any(ph.fracture_mask, *im.magnitude.shape), im.x, im.z
+    return im.magnitude.astype(np.float32), _block_any(ph.fracture_mask, *im.magnitude.shape), im.x, im.z, {}
 
 
 def _block_any(mask: np.ndarray, m_rows: int, m_cols: int) -> np.ndarray:
@@ -116,7 +173,9 @@ def auto_depth(spec: LimbSpec, minimum: float = 22e-3, below_cortex: float = 3e-
 def make_phantom(rng: np.random.Generator, preset: str, fracture: bool, dx: float, width: float,
                  depth: float | str | None, body: BodyChoice = None,
                  fracture_kinds: Sequence[str] | None = None,
-                 realism: str | RealismSpec | None = "realista") -> Phantom:
+                 realism: str | RealismSpec | None = "realista", spec: LimbSpec | None = None,
+                 seed: int | None = None, depth_extra: float = 0.0, accept=None,
+                 x_range: float = 8e-3, in_view=None) -> Phantom:
     """Fantoma longitudinal aleatorio, con un tipo de cuerpo y (si se pide) una fractura.
 
     ``depth``: profundidad de la imagen (m), ``"auto"`` (ver ``auto_depth``) o
@@ -130,32 +189,89 @@ def make_phantom(rng: np.random.Generator, preset: str, fracture: bool, dx: floa
     llega a ella y se vuelve a sortear la fractura si su máscara queda vacía
     (por ejemplo, una contusión profunda en una pierna obesa). Si aun así no
     hay fractura visible, se lanza un error en vez de etiquetar mal la muestra.
+    ``spec`` y ``seed``: anatomía y semilla de la microestructura de un paciente ya sorteado (si no, se
+    sortean aquí). ``depth_extra``: metros que se añaden a la profundidad ``"auto"``.
+    ``x_range``: la posición de la fractura se sortea en ±``x_range`` (m).
+    ``in_view(fantoma) -> bool``: si se da, se vuelve a sortear la fractura hasta que caiga en la zona que
+    abarca la imagen (la inclinación de la grieta puede sacarla de la sonda aunque su posición esté dentro).
+    ``accept(fractura) -> bool``: si se da, se vuelve a sortear la fractura hasta que lo cumpla (p. ej.
+    ``fracture_visible`` para un dataset sólo con fracturas visibles).
     Las grietas se dibujan con al menos una celda de ancho para que las fisuras
     finas no queden punteadas.
     """
-    spec = random_limb_spec(rng, preset, body=body)
+    spec = spec or random_limb_spec(rng, preset, body=body)
     if depth == "auto":
-        depth = auto_depth(spec)
+        depth = auto_depth(spec) + depth_extra
     if not fracture:
-        return longitudinal_limb(spec, None, width=width, depth=depth, dx=dx, seed=int(rng.integers(0, 2**31 - 1)),
-                                 realism=realism)
+        return longitudinal_limb(spec, None, width=width, depth=depth, dx=dx,
+                                 seed=int(rng.integers(0, 2**31 - 1)) if seed is None else seed, realism=realism)
     kinds = _kinds_in_view(spec, depth, fracture_kinds or FRACTURE_KINDS)
     if not kinds:
         raise ValueError(f"Ningún tipo de {fracture_kinds} cabe en una imagen de {depth * 1e3:.0f} mm de profundidad")
     for _ in range(_MAX_FRACTURE_TRIES):
-        fr = replace(random_fracture(rng, kinds=kinds), min_gap_cells=1.0)
-        ph = longitudinal_limb(spec, fr, width=width, depth=depth, dx=dx, seed=int(rng.integers(0, 2**31 - 1)),
-                               realism=realism)
-        if ph.has_fracture:
+        fr = replace(random_fracture(rng, x_range=x_range, kinds=kinds), min_gap_cells=1.0)
+        if accept is not None and not accept(fr):
+            continue
+        ph = longitudinal_limb(spec, fr, width=width, depth=depth, dx=dx,
+                               seed=int(rng.integers(0, 2**31 - 1)) if seed is None else seed, realism=realism)
+        if ph.has_fracture and (in_view is None or in_view(ph)):
             return ph
     raise ValueError(f"No se consiguió una fractura visible en {_MAX_FRACTURE_TRIES} intentos "
                      f"(preset {preset}, profundidad {depth}): revisa la profundidad de la imagen")
 
 
+LABEL_MODES = ("visible", "present")
+SPLIT_NAMES = ("train", "val", "test")
+
+#: Umbrales del criterio de visibilidad en ecografía (m); ver ``docs/dataset.md``.
+_MIN_PERIOSTEAL_REACTION = 0.5e-3
+
+
+def fracture_visible(fr: Fracture | dict | None, modality: str = "ultrasound") -> bool:
+    """¿Puede ver la modalidad esta fractura? (criterio físico, sin simular).
+
+    Ecografía de reflexión: sólo ve lo que rompe o cambia la superficie del hueso del lado de la sonda
+    (periostio cercano): una grieta que parte de la cortical cercana (fracturas corticales: ``span=None``
+    con ``gap > 0``) o la reacción perióstica de una fractura por estrés (``span[0] == 0`` y reacción
+    >= 0.5 mm). Las internas (intracortical, cortical lejana, contusión ósea, estrés endóstico) quedan por
+    debajo de la longitud de onda y no tocan esa superficie: son invisibles. Medido contra un gemelo
+    sano en ``docs/dataset.md``. TAC y RM: igual que ``present`` (no se ha medido otro criterio).
+    """
+    if fr is None:
+        return False
+    d = fr if isinstance(fr, dict) else asdict(fr)
+    if modality != "ultrasound":
+        return True
+    span = d.get("span")
+    if span is None:  # grieta desde la cortical cercana; la contusión ósea (gap=0) no tiene grieta cortical
+        return (d.get("gap") or 0.0) > 0.0
+    return float(span[0]) <= 0.0 and (d.get("periosteal_reaction") or 0.0) >= _MIN_PERIOSTEAL_REACTION
+
+
+def _mask_geometry(mask: np.ndarray, x_mm: np.ndarray, z_mm: np.ndarray):
+    """bbox (px y mm) y longitud (mm) de una máscara; -1/NaN si está vacía."""
+    rows, cols = np.nonzero(mask)
+    if rows.size == 0:
+        return (-1, -1, -1, -1), (np.nan,) * 4, np.nan
+    bbox_px = (int(cols.min()), int(rows.min()), int(cols.max()), int(rows.max()))
+    hx = 0.5 * (x_mm[1] - x_mm[0]) if x_mm.size > 1 else 0.0
+    hz = 0.5 * (z_mm[1] - z_mm[0]) if z_mm.size > 1 else 0.0
+    bbox_mm = (float(x_mm[cols.min()] - hx), float(z_mm[rows.min()] - hz), float(x_mm[cols.max()] + hx),
+               float(z_mm[rows.max()] + hz))
+    # Longitud: extensión máxima de los píxeles marcados sobre su eje principal (mm)
+    pts = np.stack([x_mm[cols], z_mm[rows]], axis=1)
+    pts = pts - pts.mean(axis=0)
+    axis = np.linalg.svd(pts, full_matrices=False)[2][0] if len(pts) > 1 else np.array([1.0, 0.0])
+    proj = pts @ axis
+    return bbox_px, bbox_mm, float(proj.max() - proj.min())
+
+
 def generate_sample(rng: np.random.Generator, modality: str, preset: str = "tibia", fracture: bool | None = None,
                     fracture_prob: float = 0.5, width: float = 24e-3, depth: float | str | None = "auto",
                     body: BodyChoice = None, fracture_kinds: Sequence[str] | None = None,
-                    realism: str | RealismSpec | None = "realista", **kw) -> dict:
+                    realism: str | RealismSpec | None = "realista", randomize: bool = False,
+                    label_mode: str = "visible", only_visible: bool = False, save_raw: bool = False,
+                    patient: dict | None = None, f_range: tuple[float, float] = (2.5e6, 5e6), **kw) -> dict:
     """Genera una muestra (imagen + etiqueta + máscara) de la modalidad indicada.
 
     ``depth``: profundidad de la imagen (m), ``"auto"`` (hasta la mitad de la
@@ -165,46 +281,224 @@ def generate_sample(rng: np.random.Generator, modality: str, preset: str = "tibi
     ``fracture_kinds``: tipos de fractura entre los que sortear (todos por
     defecto; p. ej. ``INTERNAL_FRACTURE_KINDS`` para un dataset de fracturas
     ocultas).
+    ``label_mode``: ``"visible"`` (por defecto) etiqueta 1 sólo las fracturas que la modalidad puede ver
+    (``fracture_visible``); las invisibles quedan con ``label=0`` y ``present=1``. ``"present"``: ``label =
+    present``. ``only_visible``: sólo sortea fracturas visibles (no hay muestras invisibles).
+    ``randomize`` (ecografía): sortea un ecógrafo (``scanner.sample_scanner``, frecuencia en ``f_range``);
+    por defecto el ecógrafo histórico. ``save_raw``: guarda IQ y RF de canal. ``patient``: ``{"spec",
+    "seed"}`` con la anatomía y semilla del paciente (ver ``generate_dataset``).
+    Devuelve el diccionario descrito en el docstring del módulo (``scanner`` = ecógrafo usado).
     """
     if modality not in _RUNNERS:
         raise ValueError(f"Modalidad '{modality}' no soportada; usa una de {MODALITIES}")
+    if label_mode not in LABEL_MODES:
+        raise ValueError(f"label_mode '{label_mode}' no válido; usa uno de {LABEL_MODES}")
     if fracture is None:
         fracture = bool(rng.random() < fracture_prob)
-    ph = make_phantom(rng, preset, fracture, _DX[modality], width, depth, body, fracture_kinds, realism)
-    image, mask, x, z = _RUNNERS[modality](ph, rng, **kw)
+    runner_kw = dict(kw)
+    dx, depth_extra, x_range, in_view = _DX[modality], 0.0, 8e-3, None
+    if modality == "ultrasound":
+        legacy = {k: runner_kw.pop(k) for k in ("f0", "angles", "c0") if k in runner_kw}
+        if randomize and legacy:
+            raise ValueError("f0/angles/c0 no se combinan con randomize=True")
+        sp = sample_scanner(rng, f_range) if randomize else ScannerParams(**{
+            k: (tuple(v) if k == "angles" else v) for k, v in legacy.items()})
+        dx, depth_extra = sp.dx, sp.depth_extra
+        # La grieta debe caer bajo la sonda (la imagen sólo cubre la apertura, que ocupa ``fill`` del ancho útil)
+        half_image = 0.5 * sp.fill * (width - 2 * 23 * dx)
+        x_range = min(x_range, max(half_image - 1e-3, 0.5e-3))
+
+        def in_view(ph):  # el centro de la grieta debe quedar bajo la apertura de la sonda
+            arr = default_array(ph, sp.f0, c0=sp.c0, fill=sp.fill)
+            xc = ph.grid.x[np.nonzero(ph.fracture_mask)[1]].mean()
+            return abs(xc - arr.x_center) < 0.5 * arr.aperture - 0.5e-3
+        runner_kw.update(scanner=sp, save_raw=save_raw)
+    accept = (lambda fr: fracture_visible(fr, modality)) if only_visible else None
+    ph = make_phantom(rng, preset, fracture, dx, width, depth, body, fracture_kinds, realism,
+                      spec=patient["spec"] if patient else None, seed=patient["seed"] if patient else None,
+                      depth_extra=depth_extra, accept=accept, x_range=x_range, in_view=in_view)
+    image, mask, x, z, extras = _RUNNERS[modality](ph, rng, **runner_kw)
     mask = mask.astype(np.uint8)
-    return {"image": image, "mask": mask, "label": int(ph.has_fracture), "x_mm": x * 1e3, "z_mm": z * 1e3,
-            "meta": ph.meta}
+    present = int(ph.has_fracture)
+    fr = ph.meta["fracture"] if present else None
+    # Una fractura fuera del campo de visión (máscara vacía) no es visible aunque la modalidad pudiera verla
+    visible = int(present and fracture_visible(fr, modality) and bool(mask.any()))
+    label = visible if label_mode == "visible" else present
+    x_mm, z_mm = x * 1e3, z * 1e3
+    bbox_px, bbox_mm, length = _mask_geometry(mask, x_mm, z_mm)
+    gap = (fr["gap"] or fr.get("microcrack_gap", 0.0)) if fr else np.nan
+    out = {"image": image, "mask": mask if label else np.zeros_like(mask), "mask_present": mask, "label": int(label),
+           "present": present, "visible": visible, "x_mm": x_mm, "z_mm": z_mm,
+           "pixel_mm": extras.pop("pixel_mm", (float(z_mm[1] - z_mm[0]), float(x_mm[1] - x_mm[0]))),
+           "fracture_kind": fr["kind"] if fr else "", "body_type": ph.meta["body_type"], "modality": modality,
+           "gap_mm": gap * 1e3, "displacement_mm": fr["displacement"] * 1e3 if fr else np.nan,
+           "angle_deg": fr["angle_deg"] if fr else np.nan, "length_mm": length, "bbox_px": np.array(bbox_px),
+           "bbox_mm": np.array(bbox_mm), "meta": ph.meta, "scanner": extras.pop("scanner", None)}
+    out.update(extras)
+    return out
+
+
+def _spawn(seed: int, *key: int) -> np.random.SeedSequence:
+    """Semilla hija ``key`` de ``seed``; no depende de cuántas se pidan ni de en qué orden (ni de ``workers``)."""
+    return np.random.SeedSequence(seed, spawn_key=key)
+
+
+def patient_split(seed: int, patient_id: int, splits: Sequence[float] = (0.8, 0.1, 0.1)) -> str:
+    """Partición (train/val/test) determinista de un paciente simulado: sólo depende de ``(seed, patient_id)``."""
+    if len(splits) != 3 or min(splits) < 0 or sum(splits) <= 0:
+        raise ValueError("splits: tres fracciones (train, val, test) no negativas")
+    u = float(np.random.default_rng(_spawn(seed, 2, patient_id)).random()) * sum(splits)
+    return SPLIT_NAMES[min(int(np.searchsorted(np.cumsum(splits), u, side="right")), 2)]
+
+
+_RAW_FIELDS = ("iq", "rf", "rf_dt", "element_x_mm", "angles_deg")
+
+
+def _json_default(o):
+    if isinstance(o, np.generic):
+        return o.item()
+    if isinstance(o, np.ndarray):
+        return o.tolist()
+    return str(o)
+
+
+def _record(s: dict, name: str, cfg: dict, k: int, pid: int, split: str, chash: str) -> dict:
+    """Registro de una muestra para el índice (todo menos las imágenes)."""
+    keys = ("label", "present", "visible", "gap_mm", "displacement_mm", "angle_deg", "length_mm", "pixel_mm",
+            "body_type", "bbox_px", "bbox_mm", "scanner", "meta")
+    rec = {"file": name, "sample_index": k, "patient_id": pid, "split": split, "seed": cfg["seed"],
+           "config_hash": chash, "fracture_kind": s["fracture_kind"] or None, **{q: s[q] for q in keys}}
+    return json.loads(json.dumps(rec, default=_json_default))
+
+
+def _is_valid(out: Path, name: str, chash: str) -> bool:
+    """Una muestra existente vale si su registro tiene la misma configuración y el ``.npz`` abre y trae imagen."""
+    try:
+        if json.loads((out / name).with_suffix(".json").read_text(encoding="utf-8"))["config_hash"] != chash:
+            return False
+        with np.load(out / name) as d:
+            return d["image"].ndim == 2
+    except Exception:
+        return False
+
+
+def _make_one(task: tuple) -> dict:
+    """Genera y escribe la muestra ``k`` (función de módulo: la usan los procesos del pool)."""
+    out, cfg, k, chash = task
+    out = Path(out)
+    name = f"{cfg['modality']}_{k:05d}.npz"
+    if cfg["resume"] and _is_valid(out, name, chash):
+        return json.loads((out / name).with_suffix(".json").read_text(encoding="utf-8"))
+    pid = k // cfg["images_per_patient"]
+    prng = np.random.default_rng(_spawn(cfg["seed"], 0, pid))
+    patient = {"spec": random_limb_spec(prng, cfg["preset"], body=cfg["body"]),
+               "seed": int(prng.integers(0, 2**31 - 1))}
+    rng = np.random.default_rng(_spawn(cfg["seed"], 1, k))
+    s = generate_sample(rng, cfg["modality"], cfg["preset"], fracture_prob=cfg["fracture_prob"], body=cfg["body"],
+                        fracture_kinds=cfg["fracture_kinds"], realism=cfg["realism"], randomize=cfg["randomize"],
+                        label_mode=cfg["label_mode"], only_visible=cfg["only_visible"], save_raw=cfg["save_raw"],
+                        patient=patient, f_range=cfg["f_range"], **cfg["kw"])
+    split = patient_split(cfg["seed"], pid, cfg["splits"]) if cfg["splits"] else ""
+    rec = _record(s, name, cfg, k, pid, split, chash)
+    arrays = {q: s[q] for q in ("image", "mask", "mask_present", "label", "present", "visible", "x_mm", "z_mm",
+                                "pixel_mm", "gap_mm", "displacement_mm", "angle_deg", "length_mm", "bbox_px",
+                                "bbox_mm", *(f for f in _RAW_FIELDS if f in s))}
+    arrays.update(fracture_kind=np.str_(s["fracture_kind"]), body_type=np.str_(s["body_type"]),
+                  modality=np.str_(s["modality"]), split=np.str_(split), seed=cfg["seed"], sample_index=k,
+                  patient_id=pid, meta_json=np.str_(json.dumps({"meta": s["meta"], "scanner": s["scanner"]},
+                                                               default=_json_default)))
+    # Escritura atómica: un fallo a medias no deja una muestra que parezca válida
+    tmp = out / f".{name}.tmp"
+    with open(tmp, "wb") as fh:
+        np.savez_compressed(fh, **arrays)
+    os.replace(tmp, out / name)
+    jtmp = out / f".{name}.json.tmp"
+    jtmp.write_text(json.dumps(rec, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(jtmp, (out / name).with_suffix(".json"))  # el registro va el último: marca la muestra completa
+    return rec
+
+
+def rebuild_index(out_dir: str | Path, header: dict | None = None) -> dict:
+    """Reconstruye ``index.json`` e ``index.jsonl`` a partir de los registros por muestra (``*.json``)."""
+    out = Path(out_dir)
+    recs = [json.loads(p.read_text(encoding="utf-8")) for p in out.glob("*_[0-9]*.json")]
+    recs.sort(key=lambda r: r["sample_index"])
+    if header is None:
+        try:
+            header = {k: v for k, v in json.loads((out / "index.json").read_text(encoding="utf-8")).items()
+                      if k != "samples"}
+        except (OSError, ValueError):
+            header = {}
+    (out / "index.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs), encoding="utf-8")
+    index = {**header, "samples": recs}
+    (out / "index.json").write_text(json.dumps(index, indent=1, ensure_ascii=False), encoding="utf-8")
+    return index
 
 
 def generate_dataset(out_dir: str | Path, n: int, modality: str = "ct", preset: str = "tibia", seed: int = 0,
                      fracture_prob: float = 0.5, verbose: bool = True, body: BodyChoice = None,
                      fracture_kinds: Sequence[str] | None = None, realism: str | RealismSpec | None = "realista",
-                     **kw) -> Path:
-    """Escribe ``n`` muestras en ``out_dir`` y un índice ``index.json`` (ver ``generate_sample``)."""
+                     workers: int = 1, randomize: bool = False, label_mode: str = "visible",
+                     only_visible: bool = False, save_raw: bool = False, images_per_patient: int = 1,
+                     splits: Sequence[float] | None = (0.8, 0.1, 0.1), resume: bool = True,
+                     f_range: tuple[float, float] = (2.5e6, 5e6), **kw) -> Path:
+    """Escribe ``n`` muestras en ``out_dir`` y un índice ``index.json`` (ver el docstring del módulo).
+
+    - ``workers``: procesos en paralelo (``spawn``; con ``NUMBA_NUM_THREADS``, ``OPENBLAS_NUM_THREADS`` y
+      ``OMP_NUM_THREADS`` = 1 en cada uno). La muestra ``k`` usa ``SeedSequence(seed, spawn_key=(1, k))``
+      y el paciente ``k // images_per_patient`` ``(0, p)``: el resultado no depende de ``workers`` ni de ``n``.
+      Llamar desde un ``if __name__ == "__main__":`` si ``workers > 1``.
+    - ``resume``: salta las muestras ya escritas con la misma configuración (índice por muestra ``.json``).
+    - ``images_per_patient``: imágenes que comparten anatomía (paciente); las particiones ``splits``
+      (train, val, test; ``None`` = sin particiones) se asignan por paciente.
+    - ``randomize``, ``label_mode``, ``only_visible``, ``save_raw``, ``f_range``: ver ``generate_sample``.
+    El resto de argumentos (p. ej. ``sequence`` de RM, ``f0`` de ecografía) van a la modalidad.
+    """
+    if modality not in _RUNNERS:
+        raise ValueError(f"Modalidad '{modality}' no soportada; usa una de {MODALITIES}")
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    rng = np.random.default_rng(seed)
-    index = []
-    t0 = time.time()
-    for k in range(n):
-        s = generate_sample(rng, modality, preset, fracture_prob=fracture_prob, body=body,
-                            fracture_kinds=fracture_kinds, realism=realism, **kw)
-        name = f"{modality}_{k:05d}.npz"
-        np.savez_compressed(out / name, image=s["image"], mask=s["mask"], label=s["label"], x_mm=s["x_mm"],
-                            z_mm=s["z_mm"])
-        fr = s["meta"]["fracture"]
-        kind = fr["kind"] if (fr and s["label"]) else None
-        index.append({"file": name, "label": s["label"], "fracture_kind": kind,
-                      "body_type": s["meta"]["body_type"], "meta": s["meta"]})
+    cfg = {"modality": modality, "preset": preset, "seed": seed, "fracture_prob": fracture_prob, "body": body,
+           "fracture_kinds": list(fracture_kinds) if fracture_kinds else None, "realism": realism,
+           "randomize": randomize, "label_mode": label_mode, "only_visible": only_visible, "save_raw": save_raw,
+           "images_per_patient": max(int(images_per_patient), 1), "splits": tuple(splits) if splits else None,
+           "resume": resume, "f_range": tuple(f_range), "kw": kw}
+    desc = json.dumps({k: v for k, v in cfg.items() if k != "resume"}, sort_keys=True,
+                      default=lambda o: asdict(o) if hasattr(o, "__dataclass_fields__") else str(o))
+    chash = hashlib.sha1(desc.encode()).hexdigest()[:12]
+    tasks = [(str(out), cfg, k, chash) for k in range(n)]
+    t0, done = time.time(), 0
+
+    def report(rec):
+        nonlocal done
+        done += 1
         if verbose:
-            print(f"[{k + 1}/{n}] {name} fractura={s['label']} cuerpo={s['meta']['body_type']} "
+            print(f"[{done}/{n}] {rec['file']} fractura={rec['label']} cuerpo={rec['body_type']} "
                   f"({time.time() - t0:.0f} s)", flush=True)
+
+    if workers <= 1:
+        for t in tasks:
+            report(_make_one(t))
+    else:
+        threads = {v: "1" for v in ("NUMBA_NUM_THREADS", "OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")}
+        saved = {v: os.environ.get(v) for v in threads}
+        os.environ.update(threads)  # el pool «spawn» hereda el entorno antes de importar NumPy/Numba
+        try:
+            with multiprocessing.get_context("spawn").Pool(workers) as pool:
+                for rec in pool.imap_unordered(_make_one, tasks):
+                    report(rec)
+        finally:
+            for v, old in saved.items():
+                if old is None:
+                    os.environ.pop(v, None)
+                else:
+                    os.environ[v] = old
     body_desc = asdict(body) if isinstance(body, BodyType) else (body if body is None or isinstance(body, str)
                                                                    else list(body))
-    with open(out / "index.json", "w", encoding="utf-8") as fh:
-        realism_desc = realism if realism is None or isinstance(realism, str) else asdict(realism)
-        json.dump({"modality": modality, "preset": preset, "seed": seed, "body": body_desc, "realism": realism_desc,
-                   "fracture_kinds": list(fracture_kinds) if fracture_kinds else None, "samples": index},
-                  fh, indent=1, ensure_ascii=False, default=float)
+    realism_desc = realism if realism is None or isinstance(realism, str) else asdict(realism)
+    header = {"modality": modality, "preset": preset, "seed": seed, "body": body_desc, "realism": realism_desc,
+              "fracture_kinds": cfg["fracture_kinds"], "randomize": randomize, "label_mode": label_mode,
+              "only_visible": only_visible, "save_raw": save_raw, "images_per_patient": cfg["images_per_patient"],
+              "splits": list(splits) if splits else None, "config_hash": chash, "n": n, "kwargs": kw}
+    rebuild_index(out, json.loads(json.dumps(header, default=_json_default)))
     return out
