@@ -222,13 +222,15 @@ def stress_kernel(
     aniso, dt_c11, dt_ct, dt_c12, dt_c23, dt_c11_t, dt_ct_t, dt_c12_t, dt_c23_t,
     mem_a, mem_b, has_shear, c1, c2,
     p_exx, p_eyy, p_ezz, p_exy_a, p_exy_b, p_exz_a, p_exz_b, p_eyz_a, p_eyz_b,
+    nonlinear, nl_coef, dt_k,
 ):  # fmt: skip
     """Deformaciones, tensiones y memorias viscoelásticas (Crank-Nicolson).
 
     Las memorias ``r**`` y los coeficientes ``*_t`` son pilas ``(n_mech, nz,
     ny, nx)``; con ``n_mech = 0`` no se leen. Con ``aniso`` las tensiones
     normales usan las rigideces transversalmente isótropas (eje x) en lugar de
-    ``dt_pi`` y ``dt_mu2``.
+    ``dt_pi`` y ``dt_mu2``. Con ``nonlinear``, las deformaciones normales de
+    las celdas con ``nl_coef != 0`` se escalan como en ``_nonlinear_strain``.
     """
     nz, ny, nx = vx.shape
     n_mech = mem_a.shape[0]
@@ -242,6 +244,15 @@ def stress_kernel(
             _dx(vx, e1, k, j, False, c1, c2, p_exx)
             _dy(vy, e2, k, j, False, c1, c2, p_eyy)
             _dz(vz, e3, k, j, False, c1, c2, p_ezz)
+            if nonlinear:
+                for i in range(nx):
+                    q = nl_coef[k, j, i]
+                    if q != F32(0.0):
+                        x1, x2, x3 = e1[i], e2[i], e3[i]
+                        pm = ((sxx[k, j, i] + syy[k, j, i]) + szz[k, j, i]) * F32(-1.0 / 3.0)
+                        pm = pm - ((dt_k[k, j, i] * ((x1 + x2) + x3)) * F32(0.5))
+                        fac = F32(1.0) + q * pm
+                        e1[i], e2[i], e3[i] = x1 * fac, x2 * fac, x3 * fac
             if aniso:
                 for i in range(nx):
                     # siempre en el orden exx, eyy, ezz (ver ``ElasticSolver3D._step_numpy``)

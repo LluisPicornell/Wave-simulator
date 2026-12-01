@@ -26,6 +26,8 @@ y ``mu`` es C55; el caso isótropo conserva su propio camino, más barato.
 - Atenuación viscoelástica GSLS (ver ``attenuation.py``) con memorias
   actualizadas por Crank-Nicolson.
 - Bordes absorbentes CPML en los cuatro lados.
+- No linealidad acústica opcional (``nonlinear=True``) en los fluidos: ecuación
+  de estado cuadrática con ``beta = 1 + B/(2A)`` (ver ``ElasticSolver``).
 
 Disposición en la malla (índices [j, i] = [z, x]):
     sxx, szz : (i, j)         vx : (i+1/2, j)
@@ -43,6 +45,7 @@ import numpy as np
 from ..core.pml import CPMLDerivative
 from ..phantoms.phantom import Phantom
 from . import attenuation as att
+from ..materials.acoustic import nonlinearity_coefficient
 from .medium import ElasticMedium, christoffel_speeds, elastic_medium
 
 C1, C2 = 9.0 / 8.0, -1.0 / 24.0
@@ -149,6 +152,19 @@ class ElasticSolver:
         ``dtype`` no es float32) o "auto" (Numba si está disponible, si no NumPy).
       - ``anisotropic_bone``: cortical transversalmente isótropa (ver
         ``medium.elastic_medium``). Si se pasa ``medium``, manda el medio.
+      - ``nonlinear``: no linealidad acústica cuadrática en los fluidos (los
+        tejidos blandos y el agua; el hueso sigue lineal). La ecuación de
+        estado pasa a ``dp/dt = -K (1 + 2 beta p / K) div(v)``, con
+        ``K = rho c²`` y ``beta = 1 + B/(2A)`` (``materials.acoustic.B_OVER_A``):
+        la velocidad local de la onda es ``c (1 + 2 beta p/K)^(1/2) ≈ c + beta u``,
+        la de la ecuación de Westervelt/Burgers para ondas progresivas (la
+        convección, el "1" de beta, va incluida en el coeficiente en lugar de
+        añadir ``(v·∇)v`` a la ecuación del movimiento). Se aplica escalando las
+        deformaciones normales por ``1 + 2 beta p / K`` (la parte relajada de la
+        atenuación ve la misma deformación) con ``p`` estimada en t + dt/2, lo
+        que mantiene el 2.º orden en el tiempo. ``beta`` (escalar o mapa
+        ``(nz, nx)``) sustituye a la tabla. Con ``nonlinear=False`` (defecto) el
+        paso es exactamente el lineal de siempre.
     """
 
     def __init__(
@@ -165,6 +181,8 @@ class ElasticSolver:
         backend: str = "auto",
         anisotropic_bone: bool = False,
         pml_ratio: float | None = None,
+        nonlinear: bool = False,
+        beta: float | np.ndarray | None = None,
     ):  # ``pml_ratio``: cociente de la M-PML; None = ``PML_RATIO`` sólo si una capa sólida cruza la CPML
         self.backend = self._resolve_backend(backend, dtype)
         self.phantom = phantom
@@ -252,6 +270,17 @@ class ElasticSolver:
         self.tmp_x = np.zeros((shape[0], shape[1] - 3), dtype)
         self.tmp_z = np.zeros((shape[0] - 3, shape[1]), dtype)
 
+        self.nonlinear = bool(nonlinear)
+        if self.nonlinear:
+            if beta is None:
+                beta = phantom.property_map(nonlinearity_coefficient)
+            beta = np.broadcast_to(np.asarray(beta, float), shape)
+            # 2 beta / K con el módulo que da la velocidad c a f0; cero en los sólidos (hueso lineal)
+            self.nl_coef = f(np.where(mu_u > 0, 0.0, 2.0 * beta / (m.rho * m.cp**2)))
+            # dt K no relajado: incremento lineal de p en un paso (para estimar p en t + dt/2)
+            self.dt_k = self.dt_c11 if self.anisotropic else self.dt_pi
+            self._nl_p, self._nl_f = z(), z()
+
         if pml_ratio is None:
             pml_ratio = PML_RATIO if _layer_crosses_pml(mu_u > 0, npml) else 0.0
         self.pml_ratio = float(pml_ratio)
@@ -317,6 +346,7 @@ class ElasticSolver:
             relax = (self.dt_pi_t, self.dt_mu2_t) if self.n_mech else (stack,) * 2
             self._nb_iso = (self.dt_pi, self.dt_mu2, self.dt_mu_xz, *relax, xz_t)
             self._nb_aniso = (False, flat, flat, flat, stack, stack, stack)
+        self._nb_nl = (True, self.nl_coef, self.dt_k) if self.nonlinear else (False, flat, flat)
 
     # ------------------------------------------------------------------
     def _check_sampling(self, dx: float) -> None:
@@ -441,7 +471,7 @@ class ElasticSolver:
             self._mem["rxx"], self._mem["rzz"], self._mem["rxz"],
             *self._nb_iso, *self._nb_mem,
             self.has_shear, self._nb_c1, self._nb_c2,
-            pml["exx"], pml["ezz"], pml["exz_a"], pml["exz_b"], *self._nb_aniso,
+            pml["exx"], pml["ezz"], pml["exz_a"], pml["exz_b"], *self._nb_aniso, *self._nb_nl,
         )  # fmt: skip
         if self._slip:
             self._slip_correct_numba("stress")
@@ -472,6 +502,8 @@ class ElasticSolver:
         ezz = d("ezz", self.vz, 0, False)
         exz = self.exz
         np.add(d("exz_a", self.vx, 0, True), d("exz_b", self.vz, 1, True), out=exz)
+        if self.nonlinear:
+            self._nonlinear_strain(exx, ezz)
 
         # --- tensiones (parte no relajada)
         div, a1, a2 = self.div, self.acc2, self.acc3
@@ -521,6 +553,25 @@ class ElasticSolver:
                     self._memory(self.sxz, self.rxz[m], f_xx, m, a2)
 
         self._apply_pressure_sources(n)
+
+    def _nonlinear_strain(self, exx, ezz) -> None:
+        """Escala las deformaciones normales por ``1 + (2 beta/K) p(t + dt/2)`` (ver la clase).
+
+        ``p`` en t + dt/2 se estima con el incremento lineal ``dt K div / 2``:
+        usar ``p(t)`` retrasaría medio paso el término no lineal y lo dejaría de
+        1.er orden en el tiempo. En los sólidos ``nl_coef = 0`` y el factor es 1 exacto.
+        """
+        pm, fac = self._nl_p, self._nl_f
+        np.add(self.sxx, self.szz, out=pm)
+        pm *= -0.5
+        np.add(exx, ezz, out=fac)
+        fac *= self.dt_k
+        fac *= 0.5
+        pm -= fac
+        np.multiply(self.nl_coef, pm, out=fac)
+        fac += 1.0
+        exx *= fac
+        ezz *= fac
 
     def _memory(self, stress, r, forcing, mech, tmp):
         """sigma += (r_new + r_old)/2 ;  r_new = A r_old - B F  (Crank-Nicolson)."""
