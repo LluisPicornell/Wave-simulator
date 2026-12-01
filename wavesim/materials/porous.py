@@ -103,7 +103,7 @@ def mineralization_factors(mineralization: float) -> tuple[float, float]:
 
     ``mineralization`` es la fracción de mineral **en masa** de la matriz relativa a la del adulto (1 =
     adulto; el hueso infantil tiene un ~5.6 % menos de calcio por masa de matriz, Fratzl-Zelman et al.,
-    Bone 44:1043, 2009). El mineral que falta lo ocupa agua (el orgánico se conserva), como en el hueso
+    Bone 2009, PMID 19268565). El mineral que falta lo ocupa agua (el orgánico se conserva), como en el hueso
     recién formado. Con 1 devuelve exactamente ``(1.0, 1.0)``.
     """
     m = float(mineralization)

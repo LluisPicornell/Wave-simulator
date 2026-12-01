@@ -60,14 +60,14 @@ _PERIOSTEUM_MM = (2.0, 1.6, 1.1, 0.8, 0.5, 0.2)
 _PHYSIS_AGE = (0.5, 5.0, 10.0, 13.0, 16.0)
 _PHYSIS_MM = (2.5, 2.0, 1.6, 1.2, 1.0)
 
-#: Mineralización de la matriz relativa al adulto. Fratzl-Zelman et al. (Bone 44:1043, 2009,
+#: Mineralización de la matriz relativa al adulto. Fratzl-Zelman et al. (Bone, 2009, PMID 19268565;
 #: resumen vía búsqueda): en niños sanos de 1.5-23 años el calcio medio de la matriz es un 5.6 %
 #: menor que en el adulto y no depende de la edad → 0.944. Lactante (0.92) y subida puberal hasta
 #: el adulto a los 18 años: ESTIMACIÓN.
 _MINERAL_AGE = (0.5, 2.0, 12.0, 18.0)
 _MINERAL = (0.92, 0.944, 0.944, 1.0)
 
-#: Factor de la porosidad cortical del modo realista (5 % en el adulto joven). Cai et al. (2017,
+#: Factor de la porosidad cortical del modo realista (5 % en el adulto joven). HAL hal-01468858 (2017,
 #: peroné, resumen): la fracción de volumen de poros de niños de 13 ± 4 años no difiere de la de
 #: adultos de 75 ± 13, cuya cortical es más porosa que la del adulto joven. Valores: ESTIMACIÓN.
 _POROSITY_AGE = (0.5, 6.0, 13.0, 18.0)

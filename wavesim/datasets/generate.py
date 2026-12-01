@@ -314,39 +314,43 @@ def fracture_visible(fr: Fracture | dict | None, modality: str = "ultrasound") -
 
 
 #: Umbrales de visibilidad de las fracturas pediátricas en ecografía (m), medidos frente a un gemelo
-#: sano en ``benchmarks/pediatric_visibility.py`` (ver ``docs/dataset.md`` y docs/validacion/pediatrico.md).
+#: sano en ``benchmarks/pediatric_visibility.py`` (tablas en ``docs/dataset.md`` y docs/validacion/pediatrico.md):
+#: rodete de 0.6-0.7 mm → Δ 4.2-4.3 dB; hematoma subperióstico de 2.3 mm → 5.9 dB y de 1.2 mm → 3.4 dB;
+#: fractura del niño que empieza a andar de 0.10 mm → 3.3 dB (como las fisuras finas del adulto).
 _MIN_BUCKLE = 0.5e-3
-_MIN_BOW = 1.5e-3
 _MIN_PHYSIS_CHANGE = 0.5e-3
-_MIN_SUBPERIOSTEAL = 0.5e-3
+_MIN_SUBPERIOSTEAL = 1.5e-3
+_MIN_TODDLER_GAP = 0.15e-3
 
 
 def _pediatric_visible(d: dict) -> bool:
     """Visibilidad en ecografía de una fractura pediátrica (ver ``fracture_visible``).
 
-    Visible si cambia la superficie del hueso o del cartílago del lado de la sonda: abombamiento del rodete,
-    grieta que abre la cortical cercana (tallo verde con la convexidad hacia la sonda, fractura del niño que
-    empieza a andar), arqueamiento grande (deformación plástica), ensanchamiento o desplazamiento de la fisis,
-    trazo de Salter-Harris II-IV o hematoma subperióstico. Salter-Harris V (compresión sin desplazamiento) y
-    las deformaciones pequeñas, no.
+    Visible: abombamiento del rodete (≥ 0.5 mm), grieta del tallo verde que abre la cortical cercana (convexidad
+    hacia la sonda), ensanchamiento o desplazamiento de la fisis ≥ 0.5 mm (Salter-Harris I), trazo de
+    Salter-Harris II-IV, grieta del niño que empieza a andar ≥ 0.15 mm o hematoma subperióstico ≥ 1.5 mm (en
+    cualquier tipo). Invisibles (medido): la deformación plástica (todo el hueso se arquea 1-3 mm en 3-6 cm; sin
+    el lado contralateral no hay nada local que ver), el tallo verde con la grieta en la cortical lejana y
+    Salter-Harris V (compresión sin desplazamiento).
     """
     sub = (d.get("subperiosteal") or 0.0) >= _MIN_SUBPERIOSTEAL
     kind = d["kind"]
     if kind == "rodete":
         return d["buckle"] >= _MIN_BUCKLE or sub
     if kind == "deformacion_plastica":
-        return abs(d["bow"]) >= _MIN_BOW or sub
+        return sub
     if kind == "tallo_verde":
         span = d.get("span")
-        return (span is None or span[0] <= 0.0) or abs(d["bow"]) >= _MIN_BOW or sub
+        return span is None or span[0] <= 0.0 or sub
     n = int(d.get("salter_harris") or 0)
     if n == 5:
         return sub
     if n:
         change = max(abs(d["physis_widening"]), abs(d["epiphysis_shift"]))
         return n > 1 or change >= _MIN_PHYSIS_CHANGE or sub
-    # niño que empieza a andar: grieta oblicua desde la cortical cercana; hematoma subperióstico
-    return (d.get("gap") or 0.0) > 0.0 or sub
+    if kind == "nino_que_empieza_a_andar":
+        return (d.get("gap") or 0.0) >= _MIN_TODDLER_GAP or sub
+    return sub  # hematoma subperióstico sobre una fisura oculta
 
 
 def _mask_geometry(mask: np.ndarray, x_mm: np.ndarray, z_mm: np.ndarray):
@@ -489,13 +493,17 @@ def _is_valid(out: Path, name: str, chash: str) -> bool:
         return False
 
 
-def _patient_spec(prng: np.random.Generator, cfg: dict) -> LimbSpec:
-    """Anatomía del paciente: adulto o niño según ``child_fraction`` (sólo se sortea si la mezcla es parcial)."""
+def _patient_spec(prng: np.random.Generator, cfg: dict, pid: int) -> LimbSpec:
+    """Anatomía del paciente: adulto o niño según ``child_fraction``.
+
+    El sorteo niño/adulto usa su propia semilla ``(3, paciente)``: los adultos de una mezcla tienen la misma
+    anatomía que en un dataset sólo de adultos con la misma semilla.
+    """
     frac = cfg.get("child_fraction", 0.0)
     if is_pediatric(cfg["preset"], cfg["body"]):
         child = True
     elif 0.0 < frac < 1.0:
-        child = bool(prng.random() < frac)
+        child = bool(np.random.default_rng(_spawn(cfg["seed"], 3, pid)).random() < frac)
     else:
         child = frac >= 1.0
     if not child and cfg["preset"] not in PEDIATRIC_PRESETS:
@@ -512,7 +520,7 @@ def _make_one(task: tuple) -> dict:
         return json.loads((out / name).with_suffix(".json").read_text(encoding="utf-8"))
     pid = k // cfg["images_per_patient"]
     prng = np.random.default_rng(_spawn(cfg["seed"], 0, pid))
-    patient = {"spec": _patient_spec(prng, cfg), "seed": int(prng.integers(0, 2**31 - 1))}
+    patient = {"spec": _patient_spec(prng, cfg, pid), "seed": int(prng.integers(0, 2**31 - 1))}
     rng = np.random.default_rng(_spawn(cfg["seed"], 1, k))
     s = generate_sample(rng, cfg["modality"], cfg["preset"], fracture_prob=cfg["fracture_prob"], body=cfg["body"],
                         fracture_kinds=cfg["fracture_kinds"], realism=cfg["realism"], randomize=cfg["randomize"],

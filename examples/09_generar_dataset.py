@@ -22,7 +22,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--modalidad", choices=MODALITIES, default="ct")
     parser.add_argument("--n", type=int, default=20)
-    parser.add_argument("--preset", default="tibia", choices=["tibia", "antebrazo", "muslo"])
+    parser.add_argument("--preset", default="tibia",
+                        choices=["tibia", "antebrazo", "muslo", "tibia_metafisis", "radio_distal_pediatrico",
+                                 "tibia_distal_pediatrica", "tibia_proximal_pediatrica"])
     parser.add_argument("--semilla", type=int, default=0)
     parser.add_argument("--prob-fractura", type=float, default=0.5)
     parser.add_argument("--secuencia", default="STIR", help="secuencia de RM (T1, T2, PD_FS, STIR, GRE, UTE)")
@@ -39,6 +41,10 @@ def main():
                         help="imágenes que comparten anatomía (las particiones se hacen por paciente)")
     parser.add_argument("--particiones", type=float, nargs=3, default=(0.8, 0.1, 0.1), metavar=("TRAIN", "VAL", "TEST"))
     parser.add_argument("--no-reanudar", action="store_true", help="rehace las muestras que ya existen")
+    parser.add_argument("--ninos", type=float, default=0.0, metavar="FRACCION",
+                        help="fracción de pacientes niños (1 = todos; con un preset pediátrico, todos)")
+    parser.add_argument("--edades", type=float, nargs=2, default=(0.5, 16.0), metavar=("MIN", "MAX"),
+                        help="edades de los niños (años)")
     parser.add_argument("--salida", default=None)
     args = parser.parse_args()
 
@@ -49,7 +55,8 @@ def main():
                      workers=args.workers, randomize=args.randomize, label_mode=args.label_mode,
                      only_visible=args.solo_visibles, save_raw=args.guardar_raw,
                      images_per_patient=args.imagenes_por_paciente, splits=tuple(args.particiones),
-                     resume=not args.no_reanudar, f_range=(args.rango_f0[0] * 1e6, args.rango_f0[1] * 1e6), **extra)
+                     resume=not args.no_reanudar, f_range=(args.rango_f0[0] * 1e6, args.rango_f0[1] * 1e6),
+                     child_fraction=args.ninos, age_range=tuple(args.edades), **extra)
     print("Dataset en", out)
 
 
