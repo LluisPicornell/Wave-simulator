@@ -68,3 +68,142 @@ def test_datasets_use_realistic_phantoms_by_default(tmp_path):
     assert idx["samples"][0]["meta"]["microstructure"]["cortical_porosity"] > 0
     basic = generate_dataset(tmp_path / "b", 1, "mri", seed=5, verbose=False, realism=None)
     assert json.loads((basic / "index.json").read_text())["realism"] is None
+
+
+# --------------------------------------------------------------------------
+# Visibilidad, ecógrafo aleatorio, paralelismo, reanudación y formato
+# --------------------------------------------------------------------------
+def _records(out):
+    return json.loads((out / "index.json").read_text())["samples"]
+
+
+def test_visibility_criterion_by_kind():
+    from wavesim.datasets import fracture_visible
+    from wavesim.phantoms import CORTICAL_FRACTURE_KINDS, random_fracture
+
+    rng = np.random.default_rng(0)
+    for kind in CORTICAL_FRACTURE_KINDS:
+        assert fracture_visible(random_fracture(rng, kind), "ultrasound")
+    for kind in ("intracortical", "cortical_lejana", "contusion_osea"):
+        assert not any(fracture_visible(random_fracture(rng, kind), "ultrasound") for _ in range(20))
+    # estrés: sólo la variante perióstica (reacción en la superficie) la ve la ecografía
+    est = [random_fracture(rng, "estres") for _ in range(40)]
+    assert {fracture_visible(f, "ultrasound") for f in est} == {True, False}
+    assert all(fracture_visible(f, "ultrasound") == (f.periosteal_reaction > 0) for f in est)
+    assert not fracture_visible(None)
+    # TAC y RM: visible = presente
+    assert fracture_visible(random_fracture(rng, "intracortical"), "ct")
+
+
+def test_scanner_postprocess_defaults_equal_bmode_db():
+    from wavesim.datasets import ScannerParams
+    from wavesim.datasets.scanner import postprocess_bmode
+    from wavesim.ultrasound.beamforming import BModeImage
+
+    env = np.abs(np.random.default_rng(0).standard_normal((30, 20))) ** 2
+    ref = BModeImage(env, np.arange(20.0), np.arange(30.0)).db
+    assert np.allclose(postprocess_bmode(env, ScannerParams()), ref)
+    sp = ScannerParams(speckle_sigma_px=1.0, edge_gain=0.5, gain_db=6.0, dynamic_range_db=40.0, gamma=1.3)
+    out = postprocess_bmode(env, sp)
+    assert out.max() <= 0 and out.min() >= -40.0 and not np.allclose(out, ref)
+
+
+def test_sample_scanner_is_reproducible_and_in_range():
+    from wavesim.datasets import sample_scanner
+
+    a, b = sample_scanner(np.random.default_rng(3)), sample_scanner(np.random.default_rng(3))
+    assert a == b and 2.5e6 <= a.f0 <= 5e6 and a.dx == pytest.approx(1450.0 / a.f0 / 8)
+    assert len({sample_scanner(np.random.default_rng(k)).f0 for k in range(5)}) == 5
+
+
+def test_splits_are_deterministic_by_patient():
+    from wavesim.datasets import patient_split
+
+    a = [patient_split(7, p) for p in range(200)]
+    assert a == [patient_split(7, p) for p in range(200)]
+    frac = {s: a.count(s) / 200 for s in ("train", "val", "test")}
+    assert 0.7 < frac["train"] < 0.9 and frac["val"] > 0.03 and frac["test"] > 0.03
+    assert a != [patient_split(8, p) for p in range(200)]
+
+
+def test_dataset_format_patients_and_resume(tmp_path):
+    from wavesim.datasets import rebuild_index
+
+    out = generate_dataset(tmp_path, 4, "mri", seed=11, verbose=False, images_per_patient=2)
+    recs = _records(out)
+    assert [r["patient_id"] for r in recs] == [0, 0, 1, 1] and recs[0]["split"] == recs[1]["split"]
+    d = np.load(out / recs[0]["file"])
+    assert {"image", "mask", "mask_present", "label", "present", "visible", "x_mm", "z_mm", "pixel_mm", "gap_mm",
+            "displacement_mm", "angle_deg", "length_mm", "bbox_px", "bbox_mm", "fracture_kind", "body_type", "seed",
+            "sample_index", "patient_id", "split", "meta_json"} <= set(d.files)
+    assert d["image"].shape == d["mask"].shape and int(d["seed"]) == 11
+    for r in recs:
+        d = np.load(out / r["file"])
+        assert int(d["label"]) == r["label"] == int(d["present"]) == int(d["visible"])
+        if r["label"]:
+            c0, r0, c1, r1 = d["bbox_px"]
+            assert d["mask"][r0:r1 + 1, c0:c1 + 1].any() and d["mask"].sum() == d["mask"][r0:r1 + 1, c0:c1 + 1].sum()
+            assert d["bbox_mm"][0] < d["bbox_mm"][2] and float(d["length_mm"]) > 0
+        else:
+            assert list(d["bbox_px"]) == [-1] * 4 and np.isnan(d["length_mm"])
+    # Reanudar: lo existente y válido no se toca; lo corrupto o sin registro se rehace
+    f0, f1, f2 = (out / r["file"] for r in recs[:3])
+    m0 = f0.stat().st_mtime_ns
+    f1.write_bytes(b"corrupto")
+    f2.with_suffix(".json").unlink()
+    (out / "index.json").unlink()
+    generate_dataset(tmp_path, 4, "mri", seed=11, verbose=False, images_per_patient=2)
+    assert f0.stat().st_mtime_ns == m0
+    assert np.load(f1)["image"].ndim == 2 and f2.with_suffix(".json").exists() and len(_records(out)) == 4
+    # Una configuración distinta no reutiliza muestras viejas
+    generate_dataset(tmp_path, 1, "mri", seed=12, verbose=False)
+    assert int(np.load(f0)["seed"]) == 12
+    # El índice se reconstruye desde los registros por muestra
+    (out / "index.json").unlink()
+    assert len(rebuild_index(out)["samples"]) == 4
+
+
+def test_results_do_not_depend_on_workers(tmp_path):
+    a = generate_dataset(tmp_path / "a", 3, "mri", seed=21, verbose=False, workers=1)
+    b = generate_dataset(tmp_path / "b", 3, "mri", seed=21, verbose=False, workers=2)
+    for ra, rb in zip(_records(a), _records(b), strict=True):
+        assert ra == rb
+        da, db = np.load(a / ra["file"]), np.load(b / rb["file"])
+        assert np.array_equal(da["image"], db["image"]) and np.array_equal(da["mask"], db["mask"])
+    # ... ni del número de muestras pedidas
+    c = generate_dataset(tmp_path / "c", 2, "mri", seed=21, verbose=False)
+    assert np.array_equal(np.load(c / "mri_00001.npz")["image"], np.load(a / "mri_00001.npz")["image"])
+
+
+def test_ultrasound_randomize_saves_scanner_and_raw(tmp_path):
+    kw = {"width": 16e-3, "f_range": (1.5e6, 1.5e6)}
+    out = generate_dataset(tmp_path, 2, "ultrasound", seed=2, verbose=False, randomize=True, save_raw=True,
+                           fracture_prob=1.0, label_mode="present", **kw)
+    for r in _records(out):
+        sp = r["scanner"]
+        assert sp["f0"] == pytest.approx(1.5e6) and sp["channel_snr_db"] > 0 and len(sp["angles"]) >= 1
+        d = np.load(out / r["file"])
+        assert d["rf"].shape[0] == len(sp["angles"]) and d["iq"].shape == d["image"].shape
+        assert np.iscomplexobj(d["iq"]) and float(d["rf_dt"]) > 0 and d["element_x_mm"].size == d["rf"].shape[1]
+        assert -sp["dynamic_range_db"] - 1e-3 <= d["image"].min() and d["image"].max() <= 1e-3
+        assert d["pixel_mm"][0] == pytest.approx(sp["pixel"] * 1e3, rel=0.02)
+        assert json.loads(str(d["meta_json"]))["scanner"]["f0"] == sp["f0"]
+    # las dos muestras sortean ecógrafos distintos
+    s = [r["scanner"] for r in _records(out)]
+    assert s[0]["gain_db"] != s[1]["gain_db"]
+
+
+def test_ultrasound_label_modes_and_only_visible():
+    from wavesim.phantoms import INTERNAL_FRACTURE_KINDS
+
+    kw = {"width": 16e-3, "f0": 1.5e6, "fracture_kinds": ("intracortical", "cortical_lejana")}
+    s = generate_sample(np.random.default_rng(4), "ultrasound", fracture=True, **kw)
+    assert s["present"] == 1 and s["visible"] == 0 and s["label"] == 0 and not s["mask"].any()
+    assert s["mask_present"].any() and s["fracture_kind"] in INTERNAL_FRACTURE_KINDS
+    p = generate_sample(np.random.default_rng(4), "ultrasound", fracture=True, label_mode="present", **kw)
+    assert p["label"] == 1 and p["mask"].any() and np.array_equal(p["image"], s["image"])
+    with pytest.raises(ValueError):  # sólo visibles y sólo tipos internos: no hay nada que sortear
+        generate_sample(np.random.default_rng(4), "ultrasound", fracture=True, only_visible=True, **kw)
+    v = generate_sample(np.random.default_rng(5), "ultrasound", fracture=True, only_visible=True, width=16e-3,
+                        f0=1.5e6)
+    assert v["visible"] == 1 and v["label"] == 1 and v["mask"].any()
