@@ -307,7 +307,11 @@ a sphere of r = 10 mm voxelised at 0.25 mm gives 4.1845 cm³ against 4.1888
 analytic; the body volume is 69.71 L against 69.72 L of the outer mesh; a 6 cm
 block with a transverse fracture is voxelised in 1.0-6.3 s (0.5-1.3 GB peak)
 for dx between 0.5 and 0.25 mm; the eight app modalities run in 0.2-8.9 s with
-minimal parameters (right tibia).
+minimal parameters (right tibia). The 20 tissues added for the body were checked
+against published tables (Gabriel 1996, ICRP 110, Stanisz 2005, Jacques 2013)
+through secondary copies, since the primary sites were not reachable: ~45 values
+confirmed and ~20 corrected; the acoustic properties, μ/ρ against NIST and the
+optics per organ remain unverified.
 
 **Attribution and licence** (the data are not in the repository):
 *BodyParts3D, © The Database Center for Life Science licensed under CC
@@ -367,6 +371,12 @@ risks). Summary of what was measured:
   price is a −28 dB (amplitude) reflection in bone.
 - **3D** ([elastico3d](docs/validacion/elastico3d.md)): velocities ≤ 0.4 %,
   equivalence with extruded 2D to ~1e-6 and oblique reflection within 0.8 %.
+- **Nonlinearity** ([no_linealidad](docs/validacion/no_linealidad.md)): second
+  harmonic in water against Fubini −0.4 % at 30 points per wavelength (σ = 0.5)
+  and against Burgers with attenuation within 0.7 %; extra cost +2-4 % in 2D.
+  Tissue harmonic imaging (pulse inversion, `examples/17_armonica.py`) narrows
+  the lateral FWHM from 1.48 to 0.90 mm and lowers fat clutter 9 dB, but the
+  fracture contrast drops from 14.2 to 10.8 dB.
 - **Ultrasound imaging** ([imagen_ultrasonido](docs/validacion/imagen_ultrasonido.md)):
   lateral FWHM within 12 % of theory; axial FWHM of a point scatterer
   **+9 to +17 %** (misses the 10 % target); speckle SNR 1.85 vs 1.91.
@@ -450,7 +460,9 @@ those tools, without needing to install them.
   or roughness, and **with the classic CPML**: an anisotropic cortex entering
   the layer without attenuation is unstable (use `bone_length`). The
   "radiograph" of a 2D slice is a 1D profile; the useful 2D X-ray image is CT.
-- **Ultrasound**: linear acoustics (no nonlinearity); soft tissue as a fluid;
+- **Ultrasound**: quadratic nonlinearity (B/A) only in fluids, opt-in with
+  `nonlinear=True` (bone stays linear; B/A of muscle and other tissues
+  unverified); soft tissue as a fluid;
   ideal probe except for the element response. The axial FWHM of a point
   scatterer is 9-17 % larger than theory and no beamforming variant clearly
   improves the visibility of the 0.15 mm crack (without electronic noise or an

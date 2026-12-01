@@ -305,7 +305,11 @@ analítico; el volumen del cuerpo es 69.71 L frente a 69.72 L de la malla
 exterior; un bloque de 6 cm con una fractura transversal se voxeliza en
 1.0-6.3 s (0.5-1.3 GB de pico) con dx entre 0.5 y 0.25 mm; las ocho
 modalidades de la app corren en 0.2-8.9 s con parámetros mínimos (tibia
-derecha).
+derecha). Los 20 tejidos añadidos para el cuerpo se contrastaron con tablas
+publicadas (Gabriel 1996, ICRP 110, Stanisz 2005, Jacques 2013) a través de
+copias secundarias, porque las webs primarias no eran accesibles: ~45 valores
+confirmados y ~20 corregidos; las propiedades acústicas, μ/ρ frente a NIST y la
+óptica por órgano siguen sin verificar.
 
 **Atribución y licencia** (los datos no están en el repositorio):
 *BodyParts3D, © The Database Center for Life Science licensed under CC
@@ -364,6 +368,13 @@ riesgos). Resumen de lo medido:
   es una reflexión de −28 dB (amplitud) en el hueso.
 - **3D** ([elastico3d](docs/validacion/elastico3d.md)): velocidades ≤ 0.4 %,
   equivalencia con el 2D extruido a ~1e-6 y reflexión oblicua a 0.8 %.
+- **No linealidad** ([no_linealidad](docs/validacion/no_linealidad.md)): segundo
+  armónico en agua frente a Fubini −0.4 % a 30 puntos por longitud de onda
+  (σ = 0.5) y frente a Burgers con atenuación dentro del 0.7 %; coste extra
+  +2-4 % en 2D. La imagen armónica de tejido (inversión de pulso,
+  `examples/17_armonica.py`) estrecha la FWHM lateral de 1.48 a 0.90 mm y baja
+  9 dB el clutter de la grasa, pero el contraste de la fractura baja de 14.2 a
+  10.8 dB.
 - **Imagen de ultrasonido** ([imagen_ultrasonido](docs/validacion/imagen_ultrasonido.md)):
   FWHM lateral dentro de 12 % de la teoría; FWHM axial de un dispersor puntual
   **+9 a +17 %** (no cumple el 10 %); SNR de speckle 1.85 frente a 1.91.
@@ -448,8 +459,9 @@ esas herramientas, sin necesidad de instalarlas.
   entra en la capa sin atenuación es inestable (usar `bone_length`). La
   "radiografía" de un corte 2D es un perfil 1D; la imagen de rayos X útil en 2D
   es el TAC.
-- **Ultrasonido**: acústica lineal (sin no linealidad); tejidos blandos como
-  fluido; sonda ideal salvo la respuesta de elemento. La FWHM axial de un
+- **Ultrasonido**: no linealidad cuadrática (B/A) sólo en fluidos y opcional
+  (`nonlinear=True`; el hueso sigue lineal; B/A de músculo y otros tejidos sin
+  verificar); tejidos blandos como fluido; sonda ideal salvo la respuesta de elemento. La FWHM axial de un
   dispersor puntual sale 9-17 % mayor que la teoría y ninguna variante de
   formación de haz mejora de forma clara la visibilidad de la fisura de 0.15 mm
   (sin ruido electrónico ni observador). La corrección de interfaz y la M-PML
