@@ -348,8 +348,9 @@ def draw_mimic(rng: np.random.Generator, spec: LimbSpec, fracture: Fracture | No
     El centro se sortea de modo que al menos 2 mm del imitador (de su máscara) caigan en la imagen
     (``±half_view``) y quede a ``_MIMIC_CLEARANCE`` de la fractura. En las muestras sin fractura se sortea una
     posición de fractura «virtual» (uniforme en ``±x_range``, como la real) y se aplica la misma regla: así la
-    colocación del imitador sigue la misma distribución con y sin fractura y no delata la etiqueta. En un niño, el imitador
-    queda siempre del lado de la diáfisis, a ``_MIMIC_CLEARANCE`` de la fisis (aunque no entre en la imagen).
+    colocación del imitador sigue la misma distribución con y sin fractura y no delata la etiqueta. En un niño,
+    el imitador queda siempre del lado de la diáfisis, a ``_MIMIC_CLEARANCE`` de la fisis (aunque no entre en la
+    imagen).
     Si en 50 intentos no hay sitio lejos de la fractura, se usa la posición más alejada de ella.
     """
     m = random_mimic(rng, kinds=kinds)
@@ -449,7 +450,9 @@ def _pediatric_visible(d: dict) -> bool:
 
 #: Vista transversal: ángulo máximo (grados, desde la vertical) de una grieta radial visible. Más allá, la
 #: superficie del hueso en la salida de la grieta está tan inclinada que el eco especular no vuelve a la sonda.
-_MAX_RING_ANGLE = 60.0
+#: Medido frente al gemelo sano (``benchmarks/hard_negatives.py``, tibia, 3 MHz): 0-30° → Δ 4.3-8.8 dB;
+#: 45° → 3.8 / 4.8 dB; 60° → 2.4 / 3.2 dB; 75° → 0.9 / 1.1 dB.
+_MAX_RING_ANGLE = 50.0
 
 
 def _ring_visible(d: dict) -> bool:

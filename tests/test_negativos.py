@@ -137,8 +137,8 @@ def test_criterio_de_visibilidad_transversal():
     from wavesim.phantoms import RingFracture
 
     assert fracture_visible(RingFracture(angle_deg=20.0))
-    assert fracture_visible(RingFracture(angle_deg=-50.0))
-    assert not fracture_visible(RingFracture(angle_deg=80.0))
+    assert fracture_visible(RingFracture(angle_deg=-45.0))
+    assert not fracture_visible(RingFracture(angle_deg=60.0))
     assert not fracture_visible(RingFracture(angle_deg=180.0))
     assert not fracture_visible(RingFracture(kind="intracortical", span=(0.2, 0.8), gap=0.1e-3))
     assert not fracture_visible(RingFracture(kind="contusion_osea", gap=0.0, microcracks=5))
