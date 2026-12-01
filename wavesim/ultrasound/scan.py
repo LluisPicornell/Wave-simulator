@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -89,6 +90,8 @@ def simulate_scan(
     nonlinear: bool = False,
     harmonic: str | None = None,
     harmonic_bandwidth: float = 0.6,
+    bf_c0: float | None = None,
+    rf_transform: Callable[[np.ndarray, float], np.ndarray] | None = None,
     **bf_kwargs,
 ) -> UltrasoundScan:
     """Simula una ecografía con la secuencia de emisión ``mode`` y reconstruye el modo B.
@@ -124,6 +127,10 @@ def simulate_scan(
     lineal y los armónicos impares) y aplica el mismo filtro (quita la componente
     de baja frecuencia que también sobrevive a la suma). La respuesta del elemento
     (``array.response``), si se da, se aplica antes y debe dejar pasar 2 f0.
+    ``bf_c0``: velocidad que usa el formador de haz (por defecto ``c0``, la de emisión y de la
+    malla de píxeles); un valor distinto simula un escáner mal calibrado (la imagen se
+    desplaza en profundidad y se desenfoca). ``rf_transform(rf, dt)``: función aplicada a cada
+    RF de canal ya limpia y antes del beamforming (p. ej. para añadir ruido electrónico).
     Los argumentos adicionales (``cf_power``, ``max_lag``, ``kernel_px``) van al formador de haz.
     """
     if mode not in SCAN_MODES:
@@ -212,6 +219,8 @@ def simulate_scan(
         if harmonic is not None:
             rf = harmonic_bandpass(rf, solver.dt, 2.0 * f0, harmonic_bandwidth)
         rf[t[None, :] < (blank_delay[:, None] + blank)] = 0.0
+        if rf_transform is not None:
+            rf = rf_transform(rf, solver.dt)
         rf_list.append(rf)
         transmits.append(tx)
         if record_transmission and k == 0:
@@ -219,13 +228,14 @@ def simulate_scan(
         res.traces = {}
         results.append(res)
 
+    c_bf = c0 if bf_c0 is None else bf_c0
     if mode == "plane" and beamformer == "das" and layers is None:
         # Camino original (DAS de ondas planas): mismo resultado que antes de añadir las opciones
-        img = bmode(rf_list, [tx.angle_deg for tx in transmits], t, ex, array.z, x_img, z_img, c0=c0,
+        img = bmode(rf_list, [tx.angle_deg for tx in transmits], t, ex, array.z, x_img, z_img, c0=c_bf,
                     t_peak=array.pulse_peak_time, tgc_db_per_cm=tgc_db_per_cm, f_number=f_number,
                     rx_window=rx_window)
     else:
-        img = bmode_channels(rf_list, transmits, t, ex, array.z, x_img, z_img, c0=c0, t_peak=array.pulse_peak_time,
+        img = bmode_channels(rf_list, transmits, t, ex, array.z, x_img, z_img, c0=c_bf, t_peak=array.pulse_peak_time,
                              tgc_db_per_cm=tgc_db_per_cm, f_number=f_number, rx_window=rx_window,
                              beamformer=beamformer, layers=layers, **bf_kwargs)
     angles_out = [tx.angle_deg for tx in transmits] if mode == "plane" else []
