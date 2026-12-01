@@ -277,7 +277,11 @@ train/val/test por paciente simulado. Medido con 4 núcleos: ~38 s por imagen a 
 `randomize` y 4 procesos. Formato, medida de visibilidad, costes y ejemplo de carga en PyTorch:
 [docs/dataset.md](docs/dataset.md). Niños: `body="nino"` (o un preset pediátrico) y `age_range`, o `child_fraction`
 para mezclar adultos y niños; cada muestra guarda `age` y `physis_in_view`, porque la fisis normal es un imitador de
-fractura que también aparece en los negativos.
+fractura que también aparece en los negativos. Negativos difíciles: `mimic_fraction` añade un imitador de fractura
+(canal nutricio, callo remodelado o en consolidación, inserción tendinosa) a muestras con y sin fractura, con los
+campos `mask_mimic`, `mimic_kind`, `healing` y `hard_negative`; `transverse_fraction` añade vistas transversales (eje
+corto) del mismo paciente. Medido frente a gemelos sanos en
+[docs/validacion/negativos_dificiles.md](docs/validacion/negativos_dificiles.md).
 
 ## 3D y aplicación de cuerpo entero
 

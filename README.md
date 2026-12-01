@@ -280,6 +280,10 @@ cores: ~38 s per image at 3 MHz; ~1.0 image/min with `randomize` and 4 workers. 
 costs and a PyTorch loading example: [docs/dataset.md](docs/dataset.md). Children: `body="nino"` (or a paediatric
 preset) and `age_range`, or `child_fraction` to mix adults and children; each sample stores `age` and
 `physis_in_view`, because the normal growth plate is a fracture mimic that also appears in the negatives.
+Hard negatives: `mimic_fraction` adds a fracture mimic (nutrient canal, remodelled or healing callus, tendon
+insertion) to samples with and without fracture, with `mask_mimic`, `mimic_kind`, `healing` and `hard_negative`
+fields; `transverse_fraction` adds short-axis (transverse) views of the same patient. Measured against healthy twins
+in [docs/validacion/negativos_dificiles.md](docs/validacion/negativos_dificiles.md).
 
 ## 3D and whole-body app
 
