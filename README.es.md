@@ -269,7 +269,7 @@ o fuente arriba). El código 2D no cambia.
 | Maxwell FDTD (onda plana TF/SF, SAR) | `em/fdtd3d.py` | β a +0.4 % y α a +1.2 % con 20 puntos por longitud de onda; campo de una esfera dieléctrica frente a Mie a 3-5 % con 20-30 puntos por longitud de onda ([maxwell3d](docs/validacion/maxwell3d.md)) |
 | Rayos X, TAC de haz cónico (FDK, OS-SART), scatter 3D | `em/xray3d.py` | proyector trilineal frente al 2D a 0.1 %; error de FDK en el plano central ~7 % independiente del ángulo de cono (0-23.6°); FDK extruido frente a FBP 2D 1.4 % rms ([rayos_x3d](docs/validacion/rayos_x3d.md)) |
 | Luz (Monte Carlo y difusión) | `em/optics3d.py` | losas frente a MCML a 4e-4 de la potencia incidente (transmitancia de la losa 0.9 % menor) ([optica3d](docs/validacion/optica3d.md)) |
-| RM (susceptibilidad, cortes arbitrarios, desplazamiento químico) | `mri/mri3d.py` | desplazamiento químico −1.89 px frente a −1.92 px del Bloch 2D (correlación 0.9978) ([rm3d](docs/validacion/rm3d.md)) |
+| RM (susceptibilidad, cortes arbitrarios, desplazamiento químico; **Bloch espacial 3D** con isocromatos, RF selectiva, GRE/SE, k-space) | `mri/{mri3d,bloch3d}.py` | desplazamiento químico −1.89 px frente a −1.92 px del Bloch 2D; Bloch 3D: SE/GRE de un vóxel a 4e-4 de la ecuación de señal, fantoma extruido igual al Bloch 2D a 1e-4, FWHM del perfil de corte al 0.4 % del 2D, 3 ns por isocromato·línea·paso ([rm3d](docs/validacion/rm3d.md)) |
 | EIT (CEM, jacobiano, reconstrucción de diferencias) | `em/eit3d.py` | caja homogénea frente al potencial analítico, error máx. 0.15-0.56 %; el 2D sobrestima 3.3-4.5 veces un hematoma finito ([eit3d](docs/validacion/eit3d.md)) |
 
 `examples/16_multimodal_3d.py` estudia una pierna 3D con una fractura oblicua
