@@ -35,6 +35,7 @@ from dataclasses import asdict, dataclass, replace
 import numpy as np
 
 from ..core.grid import Grid2D
+from .mimics import Mimic, mimic_offsets, paint_mimics
 from .phantom import TISSUE_INDEX, Phantom
 from .realism import (
     PoreSet, RealismSpec, SoftTissueStructure, band_coverage, dither, parallel_septa_coverage, resolve_realism,
@@ -690,6 +691,7 @@ def longitudinal_limb(
     bottom_margin: float = 3e-3,
     body: str | BodyType | None = None,
     realism: str | RealismSpec | None = None,
+    mimics: Sequence[Mimic] = (),
 ) -> Phantom:
     """Corte longitudinal de una extremidad, centrado en x = 0.
 
@@ -703,6 +705,9 @@ def longitudinal_limb(
     microestructura ósea se ajusta al tipo de cuerpo (porosidad del anciano
     osteoporótico). Usa subflujos aleatorios propios: la anatomía de capas y
     la fractura son las mismas que en el modo básico con la misma semilla.
+    ``mimics``: imitadores de fractura (``mimics.Mimic``: foramen nutricio, callos, inserción), con su
+    máscara en ``masks["mimic"]`` y sus parámetros en ``meta["mimics"]``. Usan sus propios números
+    aleatorios: el resto del fantoma no cambia, y sin imitadores es exactamente el de siempre.
     """
     spec = PRESETS[preset] if isinstance(preset, str) else preset
     if body is not None:
@@ -730,7 +735,7 @@ def longitudinal_limb(
             profiles[k] = SumProfile(profiles[k], real.roughness.profile(kind, width, rough_rng))
     tilt = np.tan(np.radians(spec.bone_tilt_deg))
 
-    def interfaces(xq: np.ndarray) -> np.ndarray:
+    def interfaces(xq: np.ndarray, with_mimics: bool = True) -> np.ndarray:
         """Profundidad de las 10 interfaces en las abscisas ``xq`` (independiente de la malla)."""
         out = np.array([nominal[k] + profiles[k](xq - grid.x0) for k in range(len(nominal))])
         out[3:7] += tilt * xq[None, :]  # interfaces que pertenecen al hueso
@@ -739,7 +744,10 @@ def longitudinal_limb(
             _growth_offsets(spec.physis, xq, out)
         if deform is not None:
             out[3:7] += deform
-        if spec.physis is not None or deform is not None:
+        shape = mimic_offsets(mimics, xq) if mimics and with_mimics else None
+        if shape is not None:
+            out[3:5] += shape  # callo remodelado o inserción: periostio y endostio cercanos
+        if spec.physis is not None or deform is not None or shape is not None:
             _soft_clamp(out)
         return _monotonic(out, thick)
 
@@ -758,6 +766,10 @@ def longitudinal_limb(
         labels, shift = _apply_longitudinal_fracture(grid, X, Z, zs, thick, tissues, spec, fracture, labels, masks,
                                                      rng, soft, micro)
 
+    if mimics:
+        periosteum = spec.periosteum or (real.soft.periosteum if real is not None and real.soft is not None
+                                         else 0.15e-3)
+        paint_mimics(mimics, X, Z, zs, interfaces(x, with_mimics=False), labels, masks, periosteum)
     _add_vessels(labels, X, Z, nominal[0], spec.vessels)
     porosity, micro_info = None, None
     if real is not None:
@@ -779,6 +791,8 @@ def longitudinal_limb(
     if spec.age is not None or spec.physis is not None:
         meta.update(age=spec.age, sex=spec.sex, mineralization=spec.mineralization,
                     physis_x=None if spec.physis is None else spec.physis.position)
+    if mimics:
+        meta["mimics"] = [asdict(m) for m in mimics]
     if real is None:
         return Phantom(grid, labels, masks, het, meta, mineralization=spec.mineralization)
     meta["realism"] = asdict(real)
