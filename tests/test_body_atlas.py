@@ -205,3 +205,79 @@ def test_load_body_elige_el_atlas():
     from wavesim.body.atlas import BodyParts3DAtlas
     body, warning = load_body("auto")
     assert isinstance(body, BodyParts3DAtlas) and warning is None
+
+
+# ---------------------------------------------------------------------------
+# Lateralidad: +x es la izquierda del sujeto (marco levógiro, x × y = -z, sin espejo anatómico)
+# ---------------------------------------------------------------------------
+def _marco_pecho(centro=(0.0, 0.15, 1.2)):
+    """Caja de la sonda sobre el pecho, haz hacia atrás (-y del cuerpo), x local = x del cuerpo."""
+    axes = np.column_stack([[1.0, 0, 0], [0, 0, 1.0], [0, -1.0, 0]])  # z × x = y local, det = +1
+    assert np.linalg.det(axes) == pytest.approx(1.0)
+    return np.array(centro), axes
+
+
+def _conteo(ph, nombre):
+    """(celdas en x < 0, celdas en x > 0) del tejido `nombre`; el marco local conserva el signo de x."""
+    lab = ph.labels == TISSUE_INDEX[nombre]
+    n = ph.grid.nx // 2
+    return int(lab[:, :, :n].sum()), int(lab[:, :, n:].sum())
+
+
+@needs_atlas
+def test_atlas_lateralidad_organos_y_huesos(atlas):
+    """Corazón, estómago, bazo, colon descendente y riñón izquierdo a +x; hígado, vesícula, apéndice y riñón derecho
+    a -x; los huesos y las regiones «derecho/izquierdo» cuelgan del lado correcto."""
+    def cx(patron):
+        import re
+        ps = [p for p in atlas.parts if re.search(patron, p.name_en.lower())]
+        assert ps, patron
+        w = np.array([max(p.volume_cm3, 1e-3) for p in ps])
+        return float(np.average([p.vertices[:, 0].mean() for p in ps], weights=w))
+
+    for patron in (r"^stomach$", r"^spleen$", r"^descending colon$", r"^left kidney$", r"cavity of left ventricle",
+                   r"wall of (left )?ventricle"):
+        assert cx(patron) > 0.01, patron
+    for patron in (r"^gallbladder$", r"^appendix$", r"^right kidney$", r"hepatovenous segment|lobe of liver",
+                   r"cavity of right atrium"):
+        assert cx(patron) < -0.01, patron
+    for b in atlas.bones():
+        x = 0.5 * (b.axis_start[0] + b.axis_end[0])
+        if b.name.endswith(("_derecho", "_derecha")):
+            assert x < 0, b.name
+        elif b.name.endswith(("_izquierdo", "_izquierda")):
+            assert x > 0, b.name
+    for k, (lo, hi) in atlas.regions().items():
+        if k.endswith(("_derecho", "_derecha")):
+            assert 0.5 * (lo[0] + hi[0]) < 0, k
+        elif k.endswith(("_izquierdo", "_izquierda")):
+            assert 0.5 * (lo[0] + hi[0]) > 0, k
+
+
+@needs_atlas
+def test_atlas_lateralidad_en_sample_y_mallas_sin_espejo(atlas):
+    """`sample` conserva el lado (hígado a la derecha, estómago a la izquierda) y todas las mallas tienen volumen
+    firmado positivo: el cambio de y (posterior -> anterior) no las dejó del revés ni en espejo."""
+    c, A = _marco_pecho()
+    ph = atlas.sample(c, A, (0.4, 0.2, 0.2), 2e-3)
+    h_der, h_izq = _conteo(ph, "liver")
+    e_der, e_izq = _conteo(ph, "stomach")
+    assert h_der > 1.2 * h_izq and e_izq > 5 * max(e_der, 1)
+    assert all(mesh_volume(p.vertices.astype(np.float64), p.faces) > 0 for p in atlas.parts if p.volume_cm3 > 5)
+
+
+def test_parametrico_lateralidad():
+    """El cuerpo paramétrico sigue el mismo convenio: corazón (sangre) a +x, hígado a -x, huesos con su lado."""
+    from wavesim.body.parametric import ParametricBody
+    body = ParametricBody()
+    c, A = _marco_pecho()
+    ph = body.sample(c, A, (0.4, 0.2, 0.2), 4e-3)
+    b_der, b_izq = _conteo(ph, "blood")
+    h_der, h_izq = _conteo(ph, "liver")
+    assert b_izq > 3 * max(b_der, 1) and h_der > 10 * max(h_izq, 1)
+    for b in body.bones():
+        x = 0.5 * (b.axis_start[0] + b.axis_end[0])
+        if b.name.endswith(("_derecho", "_derecha")):
+            assert x < 0, b.name
+        elif b.name.endswith(("_izquierdo", "_izquierda")):
+            assert x > 0, b.name
