@@ -115,7 +115,8 @@ MODALITIES: dict[str, Modality] = {m.key: m for m in [
         ],
         "fuente", (300.0, 1500.0, 1000.0, "Distancia fuente-piel"),
         "Detector plano perpendicular al rayo central, sin rejilla ni scatter (primario); el número de fotones "
-        "por píxel sale de los mAs con una fluencia de orden de magnitud.",
+        "por píxel sale de los mAs con un kerma de tubo de ~50 µGy/mAs a 1 m y 80 kVp (orden de magnitud "
+        "de la literatura).",
     ),
     Modality(
         "tac", "TAC de haz cónico (región)",

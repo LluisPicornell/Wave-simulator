@@ -5,7 +5,9 @@ import { OrbitControls } from 'three/addons/OrbitControls.js';
 import { TransformControls } from 'three/addons/TransformControls.js';
 
 const $ = (sel) => document.querySelector(sel);
-const GROUP_LABELS = { piel: 'Piel', musculo: 'Músculo', hueso: 'Hueso', organo: 'Órganos' };
+const GROUP_LABELS = { piel: 'Piel', musculo: 'Músculo', hueso: 'Hueso', organo: 'Órganos', diente: 'Dientes', ojo: 'Ojos',
+  nervio: 'Nervios', tendon: 'Tendones', vaso: 'Vasos', cerebro: 'Cerebro', corazon: 'Corazón', cartilago: 'Cartílago',
+  pulmon: 'Pulmones', via_aerea: 'Vía aérea' };
 const GROUP_DEFAULT = { piel: [true, 0.45], musculo: [false, 0.6], hueso: [true, 1.0], organo: [true, 0.85] };
 
 const state = {
