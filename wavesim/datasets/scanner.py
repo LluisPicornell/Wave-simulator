@@ -67,6 +67,13 @@ SCANNER_RANGES: dict[str, tuple[float, float]] = {
     "noise_bandwidth": (0.5, 1.0), "speckle_sigma_px": (0.6, 1.8), "edge_gain": (0.3, 1.2),
     "edge_sigma_px": (1.5, 3.0)}
 
+#: Rangos ajustados a ecografías reales de hueso (UltraBones100k, ``docs/validacion/sim_vs_real.md``): menos
+#: ganancia (el eco óseo no satura), rango dinámico algo mayor, ruido cerca del suelo del rango dinámico (sombras
+#: y fondo oscuros, como en las reales) y realce de bordes más suave. Opción (``scanner_ranges``), no el valor por
+#: defecto: viene de un solo equipo con cadáveres adultos.
+REAL_LIKE_RANGES: dict[str, tuple[float, float]] = {
+    "gain_db": (-14.0, 0.0), "dynamic_range_db": (50.0, 75.0), "noise_margin_db": (-6.0, 6.0), "edge_gain": (0.1, 0.4)}
+
 
 def sample_scanner(rng: np.random.Generator, f_range: tuple[float, float] = (2.5e6, 5e6),
                    ranges: dict[str, tuple[float, float]] | None = None) -> ScannerParams:

@@ -221,5 +221,9 @@ def test_scanner_ranges_override_only_their_field():
         assert replace(alt, gain_db=base.gain_db) == base  # mismo flujo aleatorio: el resto no cambia
     with pytest.raises(ValueError):
         sample_scanner(np.random.default_rng(0), ranges={"ganancia": (0.0, 1.0)})
+    from wavesim.datasets import REAL_LIKE_RANGES
+
+    sp = sample_scanner(np.random.default_rng(0), ranges=REAL_LIKE_RANGES)
+    assert -14.0 <= sp.gain_db <= 0.0 and -6.0 <= sp.noise_margin_db <= 6.0
     with pytest.raises(ValueError):
         generate_sample(np.random.default_rng(0), "ultrasound", scanner_ranges={"gain_db": (0.0, 1.0)})

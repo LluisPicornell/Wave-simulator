@@ -16,7 +16,8 @@ Métricas por imagen (``image_metrics``):
 - tamaño del grano: anchura a media altura de la autocovarianza de la envolvente, axial y lateral (mm);
 - contraste de la superficie ósea frente al tejido de encima, espesor axial del eco cortical (anchura a −6 dB)
   y sombra acústica posterior (dB bajo el tejido de encima y fracción de la sombra en el negro);
-- histograma: media, desviación, asimetría y curtosis del gris, fracción en el suelo y saturada.
+- histograma: media, desviación, asimetría y curtosis del gris, fracción en el suelo y saturada, y gris mediano
+  del 10 % más profundo (``deep_g``: dónde queda el fondo de ruido; ``noise_margin_db`` del ecógrafo simulado).
 
 ``frechet_distance`` resume la distancia entre dos conjuntos de vectores de métricas (gaussianas ajustadas,
 como el FID pero sobre estas métricas sencillas). Sin SciPy.
@@ -254,7 +255,7 @@ def image_metrics(gray: np.ndarray, pixel_mm: tuple[float, float], dynamic_range
     out.update(speckle_stats(g, soft, pixel_mm, dynamic_range_db, patch_mm))
     m, s, sk, ku = _moments(g.ravel())
     out.update(gray_mean=m, gray_std=s, gray_skew=sk, gray_kurt=ku, frac_floor=float(np.mean(g <= 0.02)),
-               frac_sat=float(np.mean(g >= 0.98)))
+               frac_sat=float(np.mean(g >= 0.98)), deep_g=float(np.median(g[-max(nz // 10, 1):])))
     keys = ("surface_depth_mm", "bone_g", "soft_g", "bone_contrast_g", "bone_contrast_db", "bone_thickness_mm",
             "shadow_g", "shadow_contrast_g", "shadow_contrast_db", "shadow_floor_frac")
     out.update({k: np.nan for k in keys})
