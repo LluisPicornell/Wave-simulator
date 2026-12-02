@@ -285,6 +285,14 @@ insertion) to samples with and without fracture, with `mask_mimic`, `mimic_kind`
 fields; `transverse_fraction` adds short-axis (transverse) views of the same patient. Measured against healthy twins
 in [docs/validacion/negativos_dificiles.md](docs/validacion/negativos_dificiles.md).
 
+Axial transmission (`--modalidad axial`, `wavesim.datasets.axial.generate_axial_dataset`): raw multichannel traces
+`(n_tx, n_rx, nt)` of a portable screening device without imaging (1-2 emitters and 1-8 receivers on the skin along
+the bone, 0.5-1 MHz; frequency, geometry, probe placement relative to the fracture, channel noise and per-element
+coupling drawn per sample), first-arrival features and labels (`visible` = detectable by this technique; the
+criterion agrees 90 % with a measurement against healthy twins). ~6 s per sample with 4 workers. Format, labels and
+measurements: [docs/dataset.md](docs/dataset.md#transmisión-axial-aparato-de-cribado-sin-imagen) and
+[docs/validacion/transmision_axial.md](docs/validacion/transmision_axial.md).
+
 ## 3D and whole-body app
 
 Every modality now has a 3D version that reads the same `Phantom3D`

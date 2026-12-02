@@ -283,6 +283,14 @@ campos `mask_mimic`, `mimic_kind`, `healing` y `hard_negative`; `transverse_frac
 corto) del mismo paciente. Medido frente a gemelos sanos en
 [docs/validacion/negativos_dificiles.md](docs/validacion/negativos_dificiles.md).
 
+Transmisión axial (`--modalidad axial`, `wavesim.datasets.axial.generate_axial_dataset`): trazas multicanal
+`(n_tx, n_rx, nt)` de un aparato portátil de cribado sin imagen (1-2 emisores y 1-8 receptores sobre la piel a lo
+largo del hueso, 0.5-1 MHz; frecuencia, geometría, colocación de la sonda respecto a la fractura, ruido de canal y
+acoplamiento de cada elemento sorteados por muestra), rasgos del primer arribo y etiquetas (`visible` = detectable
+por esta técnica; el criterio coincide en un 90 % con la medida frente a gemelos sanos). ~6 s por muestra con 4
+procesos. Formato, etiquetas y medidas: [docs/dataset.md](docs/dataset.md#transmisión-axial-aparato-de-cribado-sin-imagen)
+y [docs/validacion/transmision_axial.md](docs/validacion/transmision_axial.md).
+
 ## 3D y aplicación de cuerpo entero
 
 Todas las modalidades tienen ya una versión 3D que lee el mismo `Phantom3D`

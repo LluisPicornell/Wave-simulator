@@ -5,7 +5,8 @@ detección tener uno o varios emisores y uno o varios receptores, cuántos y en 
 
 Código: `benchmarks/estudio_emisores_receptores.py` (simulación y análisis, con caché en
 `outputs/estudio_er/`), `wavesim/ultrasound/fmc.py` (captura de matriz completa y reconstrucción
-de subconjuntos; tests en `tests/test_fmc.py`).
+de subconjuntos; tests en `tests/test_fmc.py`) y `wavesim/ultrasound/axial.py` (disparo de transmisión axial,
+detector de primer arribo y apilado; los usa también el dataset de transmisión axial, [dataset.md](dataset.md)).
 
 ## Respuesta corta
 
