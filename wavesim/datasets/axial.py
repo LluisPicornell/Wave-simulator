@@ -26,7 +26,8 @@ Formato de cada muestra ``axial_<k:05d>.npz`` (detalle en ``docs/dataset.md``):
     ``age``, ``snr_db``, ``f0_hz``, ``n_tx``, ``n_rx``, ``mimic_kind``, ``mimic_in_path``, ``physis_in_path``,
     ``hard_negative``.
   - con ``twin_check``: ``twin_dtof_ns``, ``twin_damp_db``, ``twin_sigma_ns``, ``twin_lost`` (n_tx) y
-    ``visible_measured`` (cambio frente al gemelo sano por encima del ruido: ``measure_against_twin``).
+    ``visible_measured`` (cambio frente al gemelo sano por encima del ruido: ``measure_against_twin``) y, en las
+    muestras sin fractura con imitador, ``mimic_measured`` (el mismo criterio frente a la pierna sin imitador).
 
 Las simulaciones son 2D (corte longitudinal, como el estudio). En 3D el coste se multiplicaría por ~500
 (el ancho lateral de la malla), así que no se ofrece.
@@ -453,17 +454,20 @@ def generate_axial_sample(rng: np.random.Generator, preset: str = "tibia", fract
     if save_clean:
         out["traces_clean"] = clean.astype(np.float32)
     if twin_check:
-        if present:
+        # Gemelo: el mismo fantoma sin la fractura (si la hay; el imitador se queda) o, en una muestra sin fractura
+        # con imitador, sin el imitador: mide cuánto se parece el imitador a una fractura para esta técnica.
+        target = "fractura" if present else ("imitador" if mimics else "")
+        nan = np.full(dev.n_tx, np.nan)
+        m = {"dtof": nan, "damp": nan, "sigma_t": nan, "lost": np.zeros(dev.n_tx, bool), "detectable": False}
+        if target:
             twin = longitudinal_limb(spec_s, None, width=width, depth=depth, dx=dx, seed=seed, realism=realism,
-                                     mimics=mimics)
+                                     mimics=mimics if present else ())
             clean_h = _shots(twin, dev, tx_x, rx_x, z_tx, z_rx, duration, t_out)
             m = measure_against_twin(gains * clean, gains * clean_h, t_out, offsets, dev.f0, sigma, rng, n_noise)
-            out.update(twin_dtof_ns=m["dtof"] * 1e9, twin_damp_db=m["damp"], twin_sigma_ns=m["sigma_t"] * 1e9,
-                       twin_lost=m["lost"].astype(np.uint8), visible_measured=int(m["detectable"]))
-        else:
-            nan = np.full(dev.n_tx, np.nan)
-            out.update(twin_dtof_ns=nan, twin_damp_db=nan, twin_sigma_ns=nan,
-                       twin_lost=np.zeros(dev.n_tx, np.uint8), visible_measured=0)
+        out.update(twin_target=target, twin_dtof_ns=m["dtof"] * 1e9, twin_damp_db=m["damp"],
+                   twin_sigma_ns=m["sigma_t"] * 1e9, twin_lost=m["lost"].astype(np.uint8),
+                   visible_measured=int(present and m["detectable"]),
+                   mimic_measured=int(target == "imitador" and m["detectable"]))
     return out
 
 
@@ -474,11 +478,13 @@ _ARRAY_KEYS = ("traces", "fs", "tx_u_mm", "rx_u_mm", "offsets_mm", "fas_tof_us",
                "stack_n", "velocity_ms", "atten_db_cm", "label", "present", "visible", "gap_mm", "displacement_mm",
                "angle_deg", "depth_fraction", "fracture_u_mm", "fracture_u_mm_virtual", "in_path", "fas_separable",
                "soft_mm", "snr_db", "f0_hz", "n_tx", "n_rx", "age", "mimic_in_path", "physis_in_path", "hard_negative")
-_OPTIONAL_KEYS = ("traces_clean", "twin_dtof_ns", "twin_damp_db", "twin_sigma_ns", "twin_lost", "visible_measured")
+_OPTIONAL_KEYS = ("traces_clean", "twin_dtof_ns", "twin_damp_db", "twin_sigma_ns", "twin_lost", "visible_measured",
+                  "mimic_measured")
 _RECORD_KEYS = ("label", "present", "visible", "fracture_kind", "body_type", "gap_mm", "displacement_mm", "angle_deg",
                 "depth_fraction", "placement", "fracture_u_mm", "in_path", "fas_separable", "soft_mm", "snr_db",
-                "f0_hz", "n_tx", "n_rx", "age", "mimic_kind", "mimic_in_path", "physis_in_path", "hard_negative", "device", "geometry",
-                "visible_measured", "twin_dtof_ns", "twin_sigma_ns", "twin_damp_db")
+                "f0_hz", "n_tx", "n_rx", "age", "mimic_kind", "mimic_in_path", "physis_in_path", "hard_negative",
+                "device", "geometry", "visible_measured", "mimic_measured", "twin_target", "twin_dtof_ns",
+                "twin_sigma_ns", "twin_damp_db")
 
 
 def _make_axial(task: tuple) -> dict:

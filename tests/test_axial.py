@@ -34,6 +34,15 @@ def test_imagen_por_defecto_bit_a_bit():
     assert h == "d65ba908d95475217c8843d5a63d22d3e631408f"
 
 
+def test_hash_de_configuracion_de_imagen_sin_cambios(tmp_path):
+    # Calculados con el código anterior al dataset axial (generate_dataset con 0 muestras sólo escribe el índice)
+    from wavesim.datasets import generate_dataset
+
+    for mod, kw, ref in (("ultrasound", {"randomize": True}, "7b1b0e694e78"), ("ct", {}, "263901544f62")):
+        out = generate_dataset(tmp_path / mod, 0, mod, seed=3, verbose=False, **kw)
+        assert json.loads((out / "index.json").read_text())["config_hash"] == ref
+
+
 def test_primer_arribo_de_un_pulso_sintetico():
     f0, dt = 1e6, 1e-8
     t = np.arange(1, 4001) * dt
@@ -131,6 +140,14 @@ def test_muestra_sin_fractura_no_delata_la_etiqueta():
     assert s["present"] == 0 and s["label"] == 0 and s["placement"] == "" and np.isnan(s["fracture_u_mm"])
     assert np.isfinite(s["fracture_u_mm_virtual"])  # la sonda se colocó respecto a una fractura virtual
     assert s["body_type"] == "obeso"
+
+
+def test_imitador_y_su_gemelo():
+    s = generate_axial_sample(np.random.default_rng(5), fracture=False, device=_DEV, body="normal", mimic_fraction=1.0,
+                              mimic_kinds=("callo_remodelado",), twin_check=True, n_noise=3)
+    assert s["mimic_kind"] == "callo_remodelado" and s["twin_target"] == "imitador"
+    assert s["visible_measured"] == 0 and s["mimic_measured"] in (0, 1) and s["label"] == 0
+    assert s["hard_negative"] == s["mimic_in_path"] or s["physis_in_path"]
 
 
 def test_dataset_axial_indice_y_reanudacion(tmp_path):
