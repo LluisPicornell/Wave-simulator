@@ -59,26 +59,47 @@ class ScannerParams:
         return d
 
 
-def sample_scanner(rng: np.random.Generator, f_range: tuple[float, float] = (2.5e6, 5e6)) -> ScannerParams:
+#: Rangos uniformes de ``sample_scanner`` (los del dataset por defecto). ``tgc`` multiplica 3 dB/cm;
+#: ``gamma`` se sortea log-uniforme. ``sample_scanner(ranges=...)`` sustituye los que se pasen.
+SCANNER_RANGES: dict[str, tuple[float, float]] = {
+    "bf_c0_factor": (0.97, 1.03), "fill": (0.6, 0.95), "depth_extra": (0.0, 8e-3), "tgc": (0.2, 0.9),
+    "gain_db": (-6.0, 12.0), "dynamic_range_db": (40.0, 70.0), "gamma": (0.7, 1.4), "noise_margin_db": (4.0, 20.0),
+    "noise_bandwidth": (0.5, 1.0), "speckle_sigma_px": (0.6, 1.8), "edge_gain": (0.3, 1.2),
+    "edge_sigma_px": (1.5, 3.0)}
+
+
+def sample_scanner(rng: np.random.Generator, f_range: tuple[float, float] = (2.5e6, 5e6),
+                   ranges: dict[str, tuple[float, float]] | None = None) -> ScannerParams:
     """Ecógrafo aleatorio. El coste FDTD 2D crece como f0³ (malla ∝ f², pasos ∝ f).
 
     ``f_range`` (2.5-5 MHz por defecto): a 5 MHz una imagen cuesta ~4.6 veces la de 3 MHz;
-    7 MHz saldría a ~13 veces (ver ``docs/dataset.md``).
+    7 MHz saldría a ~13 veces (ver ``docs/dataset.md``). ``ranges``: rangos que sustituyen a los de
+    ``SCANNER_RANGES`` (p. ej. los calibrados con imágenes reales, ``docs/validacion/sim_vs_real.md``). Se
+    consume el mismo número de valores aleatorios con cualquier rango, así que con la misma semilla sólo
+    cambian los parámetros cuyo rango cambia.
     """
+    if ranges:
+        unknown = set(ranges) - set(SCANNER_RANGES)
+        if unknown:
+            raise ValueError(f"Rangos desconocidos: {sorted(unknown)}; usa {sorted(SCANNER_RANGES)}")
+    r = {**SCANNER_RANGES, **(ranges or {})}
     n_ang = int(rng.choice([1, 3, 5, 7]))
     span = float(rng.uniform(6.0, 16.0))
     angles = tuple(float(a) for a in np.round(np.linspace(-span, span, n_ang), 1)) if n_ang > 1 else (0.0,)
     smooth = bool(rng.random() < 0.5)
     edges = bool(rng.random() < 0.4)
+    g0, g1 = r["gamma"]
     return ScannerParams(
         f0=float(rng.uniform(*f_range)), angles=angles, c0=1540.0,
-        bf_c0=float(1540.0 * rng.uniform(0.97, 1.03)), fill=float(rng.uniform(0.6, 0.95)),
-        depth_extra=float(rng.uniform(0.0, 8e-3)), tgc_db_per_cm=float(rng.uniform(0.2, 0.9) * 3.0),
-        gain_db=float(rng.uniform(-6.0, 12.0)), dynamic_range_db=float(rng.uniform(40.0, 70.0)),
-        gamma=float(np.exp(rng.uniform(np.log(0.7), np.log(1.4)))),
-        noise_margin_db=float(rng.uniform(4.0, 20.0)), noise_bandwidth=float(rng.uniform(0.5, 1.0)),
-        speckle_sigma_px=float(rng.uniform(0.6, 1.8)) if smooth else 0.0,
-        edge_gain=float(rng.uniform(0.3, 1.2)) if edges else 0.0, edge_sigma_px=float(rng.uniform(1.5, 3.0)))
+        bf_c0=float(1540.0 * rng.uniform(*r["bf_c0_factor"])), fill=float(rng.uniform(*r["fill"])),
+        depth_extra=float(rng.uniform(*r["depth_extra"])), tgc_db_per_cm=float(rng.uniform(*r["tgc"]) * 3.0),
+        gain_db=float(rng.uniform(*r["gain_db"])), dynamic_range_db=float(rng.uniform(*r["dynamic_range_db"])),
+        gamma=float(np.exp(rng.uniform(np.log(g0), np.log(g1)))),
+        noise_margin_db=float(rng.uniform(*r["noise_margin_db"])),
+        noise_bandwidth=float(rng.uniform(*r["noise_bandwidth"])),
+        speckle_sigma_px=float(rng.uniform(*r["speckle_sigma_px"])) if smooth else 0.0,
+        edge_gain=float(rng.uniform(*r["edge_gain"])) if edges else 0.0,
+        edge_sigma_px=float(rng.uniform(*r["edge_sigma_px"])))
 
 
 def _gauss_blur(a: np.ndarray, sigma: float) -> np.ndarray:

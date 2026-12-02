@@ -3,10 +3,10 @@
 from .axial import AxialDevice, generate_axial_dataset, generate_axial_sample
 from .generate import (MODALITIES, draw_mimic, fracture_visible, generate_dataset, generate_sample, make_phantom,
                        make_transverse_phantom, patient_split, rebuild_index)
-from .scanner import ScannerParams, sample_scanner
+from .scanner import SCANNER_RANGES, ScannerParams, sample_scanner
 from .transverse import VIEWS, cross_spec_from_limb, transverse_phantom
 
-__all__ = ["MODALITIES", "VIEWS", "AxialDevice", "ScannerParams", "cross_spec_from_limb", "draw_mimic",
-           "fracture_visible", "generate_axial_dataset", "generate_axial_sample", "generate_dataset", "generate_sample",
-           "make_phantom", "make_transverse_phantom", "patient_split", "rebuild_index", "sample_scanner",
-           "transverse_phantom"]
+__all__ = ["MODALITIES", "SCANNER_RANGES", "VIEWS", "AxialDevice", "ScannerParams", "cross_spec_from_limb",
+           "draw_mimic", "fracture_visible", "generate_axial_dataset", "generate_axial_sample", "generate_dataset",
+           "generate_sample", "make_phantom", "make_transverse_phantom", "patient_split", "rebuild_index",
+           "sample_scanner", "transverse_phantom"]

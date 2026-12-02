@@ -497,7 +497,8 @@ def generate_sample(rng: np.random.Generator, modality: str, preset: str = "tibi
                     patient: dict | None = None, f_range: tuple[float, float] = (2.5e6, 5e6),
                     age_range: tuple[float, float] = DEFAULT_AGE_RANGE, view: str = "longitudinal",
                     mimic_fraction: float = 0.0, mimic_kinds: Sequence[str] | None = None,
-                    mimic_rng: np.random.Generator | None = None, **kw) -> dict:
+                    mimic_rng: np.random.Generator | None = None,
+                    scanner_ranges: dict[str, tuple[float, float]] | None = None, **kw) -> dict:
     """Genera una muestra (imagen + etiqueta + máscara) de la modalidad indicada.
 
     ``depth``: profundidad de la imagen (m), ``"auto"`` (hasta la mitad de la
@@ -511,8 +512,9 @@ def generate_sample(rng: np.random.Generator, modality: str, preset: str = "tibi
     (``fracture_visible``); las invisibles quedan con ``label=0`` y ``present=1``. ``"present"``: ``label =
     present``. ``only_visible``: sólo sortea fracturas visibles (no hay muestras invisibles).
     ``randomize`` (ecografía): sortea un ecógrafo (``scanner.sample_scanner``, frecuencia en ``f_range``);
-    por defecto el ecógrafo histórico. ``save_raw``: guarda IQ y RF de canal. ``patient``: ``{"spec",
-    "seed"}`` con la anatomía y semilla del paciente (ver ``generate_dataset``).
+    por defecto el ecógrafo histórico. ``scanner_ranges``: rangos del sorteo que sustituyen a los de
+    ``scanner.SCANNER_RANGES`` (ver ``docs/validacion/sim_vs_real.md``). ``save_raw``: guarda IQ y RF de
+    canal. ``patient``: ``{"spec", "seed"}`` con la anatomía y semilla del paciente (ver ``generate_dataset``).
     Niños: ``body="nino"`` o un preset pediátrico (``wavesim.phantoms.PEDIATRIC_PRESETS``), con edad en
     ``age_range`` (años); se añaden ``age`` (NaN en el adulto) y ``physis_in_view`` (la fisis normal cae en la
     imagen: un imitador de fractura que también aparece en las muestras sin fractura).
@@ -541,7 +543,9 @@ def generate_sample(rng: np.random.Generator, modality: str, preset: str = "tibi
         legacy = {k: runner_kw.pop(k) for k in ("f0", "angles", "c0") if k in runner_kw}
         if randomize and legacy:
             raise ValueError("f0/angles/c0 no se combinan con randomize=True")
-        sp = sample_scanner(rng, f_range) if randomize else ScannerParams(**{
+        if scanner_ranges and not randomize:
+            raise ValueError("scanner_ranges sólo se usa con randomize=True")
+        sp = sample_scanner(rng, f_range, scanner_ranges) if randomize else ScannerParams(**{
             k: (tuple(v) if k == "angles" else v) for k, v in legacy.items()})
         dx, depth_extra = sp.dx, sp.depth_extra
         # La grieta debe caer bajo la sonda (la imagen sólo cubre la apertura, que ocupa ``fill`` del ancho útil)
@@ -685,7 +689,7 @@ def _make_one(task: tuple) -> dict:
                         fracture_kinds=cfg["fracture_kinds"], realism=cfg["realism"], randomize=cfg["randomize"],
                         label_mode=cfg["label_mode"], only_visible=cfg["only_visible"], save_raw=cfg["save_raw"],
                         patient=patient, f_range=cfg["f_range"], age_range=cfg.get("age_range", DEFAULT_AGE_RANGE),
-                        view=view, **extra, **cfg["kw"])
+                        view=view, scanner_ranges=cfg.get("scanner_ranges"), **extra, **cfg["kw"])
     split = patient_split(cfg["seed"], pid, cfg["splits"]) if cfg["splits"] else ""
     rec = _record(s, name, cfg, k, pid, split, chash)
     arrays = {q: s[q] for q in ("image", "mask", "mask_present", "label", "present", "visible", "x_mm", "z_mm",
@@ -756,7 +760,8 @@ def generate_dataset(out_dir: str | Path, n: int, modality: str = "ct", preset: 
                      splits: Sequence[float] | None = (0.8, 0.1, 0.1), resume: bool = True,
                      f_range: tuple[float, float] = (2.5e6, 5e6), child_fraction: float = 0.0,
                      age_range: tuple[float, float] = DEFAULT_AGE_RANGE, mimic_fraction: float = 0.0,
-                     mimic_kinds: Sequence[str] | None = None, transverse_fraction: float = 0.0, **kw) -> Path:
+                     mimic_kinds: Sequence[str] | None = None, transverse_fraction: float = 0.0,
+                     scanner_ranges: dict[str, tuple[float, float]] | None = None, **kw) -> Path:
     """Escribe ``n`` muestras en ``out_dir`` y un índice ``index.json`` (ver el docstring del módulo).
 
     - ``workers``: procesos en paralelo (``spawn``; con ``NUMBA_NUM_THREADS``, ``OPENBLAS_NUM_THREADS`` y
@@ -773,7 +778,9 @@ def generate_dataset(out_dir: str | Path, n: int, modality: str = "ct", preset: 
     - Negativos difíciles: ``mimic_fraction`` (fracción de muestras longitudinales con un imitador de fractura,
       con o sin fractura) y ``mimic_kinds`` (``phantoms.MIMIC_KINDS`` por defecto); ver ``generate_sample``.
     - ``transverse_fraction``: fracción de muestras en vista transversal (eje corto; 1 = todas).
-    Con estos tres en su valor por defecto el dataset (y su hash de configuración) es el de siempre.
+    - ``scanner_ranges`` (con ``randomize``): rangos del ecógrafo aleatorio que sustituyen a los de
+      ``scanner.SCANNER_RANGES``; con la misma semilla las anatomías y el resto del ecógrafo no cambian.
+    Con estos cuatro en su valor por defecto el dataset (y su hash de configuración) es el de siempre.
     El resto de argumentos (p. ej. ``sequence`` de RM, ``f0`` de ecografía) van a la modalidad.
     """
     if modality not in _RUNNERS:
@@ -792,6 +799,8 @@ def generate_dataset(out_dir: str | Path, n: int, modality: str = "ct", preset: 
         cfg.update(mimic_fraction=float(mimic_fraction), mimic_kinds=list(mimic_kinds) if mimic_kinds else None)
     if transverse_fraction > 0:
         cfg.update(transverse_fraction=float(transverse_fraction))
+    if scanner_ranges:
+        cfg.update(scanner_ranges={k: tuple(map(float, v)) for k, v in sorted(scanner_ranges.items())})
     desc = json.dumps({k: v for k, v in cfg.items() if k != "resume"}, sort_keys=True,
                       default=lambda o: asdict(o) if hasattr(o, "__dataclass_fields__") else str(o))
     chash = hashlib.sha1(desc.encode()).hexdigest()[:12]
