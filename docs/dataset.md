@@ -49,7 +49,9 @@ ancho de sonda (60-95 % del útil), profundidad extra 0-8 mm, TGC, ganancia -6..
 curva gamma 0.7-1.4, ruido electrónico de canal (banda del transductor, **antes** del beamforming y la TGC; ver abajo),
 suavizado de speckle, realce de bordes y velocidad del formador de haz ±3 % (la máscara usa esa velocidad). La malla es
 λ/8 a la velocidad más lenta. Todo se guarda en `meta_json` y en el registro (`scanner`). Por defecto (sin `randomize`):
-3 MHz, ángulos (-8, 0, 8), igual que antes.
+3 MHz, ángulos (-8, 0, 8), igual que antes. `scanner_ranges` (en `generate_sample` y `generate_dataset`) sustituye
+rangos del sorteo (`scanner.SCANNER_RANGES`) sin cambiar el resto con la misma semilla; los ajustados a ecografías
+reales de hueso y la comparación con ellas están en [validacion/sim_vs_real.md](validacion/sim_vs_real.md).
 
 **Nivel del ruido.** La primera versión fijaba la SNR de canal (15-45 dB) frente al valor eficaz de todo el RF,
 dominado por el eco de la superficie del hueso: el ruido quedaba decenas de dB bajo el rango dinámico y el

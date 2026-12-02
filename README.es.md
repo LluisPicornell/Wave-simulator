@@ -282,6 +282,12 @@ fractura que también aparece en los negativos. Negativos difíciles: `mimic_fra
 campos `mask_mimic`, `mimic_kind`, `healing` y `hard_negative`; `transverse_fraction` añade vistas transversales (eje
 corto) del mismo paciente. Medido frente a gemelos sanos en
 [docs/validacion/negativos_dificiles.md](docs/validacion/negativos_dificiles.md).
+Distancia simulación-realidad: `benchmarks/sim_vs_real.py` calcula las mismas estadísticas de imagen (speckle,
+tamaño del grano, eco óseo, sombra, histograma; `wavesim.datasets.realism_metrics`) sobre imágenes simuladas y reales
+(por defecto los fotogramas abiertos de UltraBones100k, CC BY 4.0, descargados al ejecutar; o PNG propios). Frente a
+ellas el ecógrafo por defecto satura el eco óseo, llena de ruido las sombras y tiene un speckle 2 veces más rugoso;
+`scanner_ranges=REAL_LIKE_RANGES` corrige lo primero y lo segundo:
+[docs/validacion/sim_vs_real.md](docs/validacion/sim_vs_real.md).
 
 Transmisión axial (`--modalidad axial`, `wavesim.datasets.axial.generate_axial_dataset`): trazas multicanal
 `(n_tx, n_rx, nt)` de un aparato portátil de cribado sin imagen (1-2 emisores y 1-8 receptores sobre la piel a lo

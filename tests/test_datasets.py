@@ -207,3 +207,23 @@ def test_ultrasound_label_modes_and_only_visible():
     v = generate_sample(np.random.default_rng(5), "ultrasound", fracture=True, only_visible=True, width=16e-3,
                         f0=1.5e6)
     assert v["visible"] == 1 and v["label"] == 1 and v["mask"].any()
+
+
+def test_scanner_ranges_override_only_their_field():
+    from dataclasses import replace
+
+    from wavesim.datasets import sample_scanner
+
+    for seed in range(5):
+        base = sample_scanner(np.random.default_rng(seed))
+        alt = sample_scanner(np.random.default_rng(seed), ranges={"gain_db": (-20.0, -10.0)})
+        assert -20.0 <= alt.gain_db <= -10.0
+        assert replace(alt, gain_db=base.gain_db) == base  # mismo flujo aleatorio: el resto no cambia
+    with pytest.raises(ValueError):
+        sample_scanner(np.random.default_rng(0), ranges={"ganancia": (0.0, 1.0)})
+    from wavesim.datasets import REAL_LIKE_RANGES
+
+    sp = sample_scanner(np.random.default_rng(0), ranges=REAL_LIKE_RANGES)
+    assert -14.0 <= sp.gain_db <= 0.0 and -6.0 <= sp.noise_margin_db <= 6.0
+    with pytest.raises(ValueError):
+        generate_sample(np.random.default_rng(0), "ultrasound", scanner_ranges={"gain_db": (0.0, 1.0)})
