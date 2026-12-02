@@ -284,6 +284,11 @@ Hard negatives: `mimic_fraction` adds a fracture mimic (nutrient canal, remodell
 insertion) to samples with and without fracture, with `mask_mimic`, `mimic_kind`, `healing` and `hard_negative`
 fields; `transverse_fraction` adds short-axis (transverse) views of the same patient. Measured against healthy twins
 in [docs/validacion/negativos_dificiles.md](docs/validacion/negativos_dificiles.md).
+Sim-to-real gap: `benchmarks/sim_vs_real.py` computes the same image statistics (speckle, grain size, bone echo,
+shadow, histogram; `wavesim.datasets.realism_metrics`) on simulated images and on real ones (by default the open
+UltraBones100k frames, CC BY 4.0, downloaded at run time; or your own PNGs). Against them the default scanner saturates
+the bone echo, fills shadows with noise and has 2x rougher speckle; `scanner_ranges=REAL_LIKE_RANGES` fixes the first
+two: [docs/validacion/sim_vs_real.md](docs/validacion/sim_vs_real.md).
 
 Axial transmission (`--modalidad axial`, `wavesim.datasets.axial.generate_axial_dataset`): raw multichannel traces
 `(n_tx, n_rx, nt)` of a portable screening device without imaging (1-2 emitters and 1-8 receivers on the skin along
