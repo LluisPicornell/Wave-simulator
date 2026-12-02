@@ -1,7 +1,9 @@
 # Datasets para ML
 
 `wavesim.datasets.generate_dataset` escribe muestras etiquetadas (imagen + máscara + metadatos) de ecografía, TAC y RM.
-CLI: `python examples/09_generar_dataset.py --modalidad ultrasound --n 200 --workers 4 --randomize`.
+CLI: `python examples/09_generar_dataset.py --modalidad ultrasound --n 200 --workers 4 --randomize`. Trazas de
+transmisión axial de un aparato de cribado sin imagen: `--modalidad axial`, ver
+[Transmisión axial](#transmisión-axial-aparato-de-cribado-sin-imagen).
 
 ## Formato
 
@@ -239,4 +241,129 @@ class FractureSet(Dataset):
         img = torch.from_numpy(d["image"])[None]            # (1, nz, nx)
         mask = torch.from_numpy(d["mask"].astype(np.float32))[None]
         return img, mask, int(d["label"])
+```
+
+## Transmisión axial (aparato de cribado sin imagen)
+
+`wavesim.datasets.axial.generate_axial_dataset` (CLI: `python examples/09_generar_dataset.py --modalidad axial --n 200
+--workers 4`) escribe trazas de **transmisión axial** (AT): 1 o 2 emisores y 1-8 receptores sobre la piel, alineados
+con el eje del hueso, a 0.5-1 MHz. Es la técnica que [el estudio de emisores y
+receptores](estudio_emisores_receptores.md) encontró útil para un aparato barato (AUC 0.84-0.94 con 1 emisor + 1
+receptor en fracturas que abren la cortical; sensible al ruido; no funciona en el cuerpo obeso). Misma maquinaria que el
+de imagen: pacientes, particiones por paciente, semillas por muestra (el aparato con su propio flujo `(6, k)`),
+reanudación, `workers`, niños (`child_fraction`, `body="nino"`), imitadores (`mimic_fraction`). Simulación 2D en el
+corte longitudinal (como el estudio); el 3D costaría ~500 veces más y no se ofrece.
+
+### Aparato y colocación (sorteados por muestra, `sample_device`, `place_probe`)
+
+| Parámetro | Rango por defecto | Por qué |
+|---|---|---|
+| `f0` | U(0.5, 1) MHz (`f_range`; hasta 1.5 MHz con malla más fina) | banda del estudio; el coste crece como f0³ |
+| emisores `n_tx` | 1 o 2 | 2 = uno en cada extremo, simétricos (cada uno registra en todos los receptores) |
+| receptores `n_rx`, paso | 1, 2, 4 u 8; U(1, 4) mm | |
+| separación emisor-primer receptor | U(35, 55) mm | el FAS sólo se separa de la onda directa en todas las piernas desde ~49 mm (estudio): incluye aparatos con receptores demasiado cerca |
+| SNR por canal | U(20, 40) dB respecto al FAS de la tibia de referencia a 50 mm | 40 dB = «buena electrónica» del estudio; 20 dB = 1 receptor ya no basta |
+| ganancia de acoplamiento | N(0, 2 dB) por elemento | supuesto, no medido |
+| inclinación de la sonda en el plano | N(0, 0.3°) (altura de cada elemento en el gel) | supuesto |
+| error de posición de cada elemento | N(0, 0.05 mm) | supuesto; la malla es de 0.1 mm |
+| colocación | `entre` (fractura entre un emisor y su receptor más cercano, ≥ 3 mm de ambos) 50 %, `bajo` (bajo los receptores ±2 mm) 25 %, `fuera` (3-15 mm más allá de la sonda) 25 % | `placement_probs` |
+
+La sonda se coloca respecto a una fractura sorteada **también en las muestras sanas** (que no se añade al fantoma): la
+geometría y el tamaño de la malla no delatan la etiqueta. Las fracturas de la cortical lejana no se sortean (la malla
+de la AT llega 8-12 mm bajo el endostio cercano).
+
+**Ruido.** Las trazas se dividen por `REFERENCE_FAS(f0)`, la amplitud del FAS a 50 mm en una tibia sana de referencia
+(cuerpo normal sin variación individual, hueso sin inclinar, medida con `reference_fas_amplitude`: 14.0 / 6.97 / 3.03 /
+1.28 / 0.963 Pa por cada 10⁵ Pa de fuente a 0.5 / 0.75 / 1 / 1.25 / 1.5 MHz). En esas unidades el FAS de referencia
+vale 1 y el ruido de canal (gaussiano filtrado a la banda, `band_noise` con ancho fraccional 1) tiene σ =
+10^(−SNR/20): con el mismo aparato, una pierna obesa o un receptor lejano dan menos SNR, como en la realidad.
+
+### Formato (`axial_<k:05d>.npz`)
+
+| Campo | Contenido |
+|---|---|
+| `traces` | float32 (n_tx, n_rx, nt), presión con ganancias y ruido, unidades de la referencia; `fs` (Hz, 20 MHz); t = (1..nt)/fs desde el disparo |
+| `traces_clean`, `traces_twin_clean` | con `save_clean`: sin ruido ni ganancias (y la gemela sana, con `twin_check`) |
+| `tx_u_mm`, `rx_u_mm`, `offsets_mm` | posiciones nominales en el eje de la sonda (origen en el emisor 0, hacia los receptores) y distancias emisor-receptor (n_tx, n_rx) |
+| `fas_tof_us`, `fas_amp_db` | primer arribo (FAS) por par emisor-receptor: tiempo y amplitud (dB); NaN = no detectado |
+| `stack_tof_us`, `stack_n`, `velocity_ms`, `atten_db_cm` | por emisor: tiempo del FAS apilado (los `stack_n` receptores más lejanos con FAS), velocidad aparente (≥ 2 receptores) y pendiente de atenuación |
+| `label`, `present`, `visible` | como en imagen; `visible` = detectable por la AT (criterio abajo) |
+| `fracture_kind`, `gap_mm`, `displacement_mm`, `angle_deg`, `depth_fraction` | tipo y severidad |
+| `placement`, `fracture_u_mm`, `in_path` | colocación, posición de la fractura en el eje de la sonda, dentro del tramo emisor-receptor ±3 mm |
+| `fracture_u_mm_virtual` | posición de la fractura usada para colocar la sonda (también en las sanas; no usar como entrada) |
+| `fas_separable`, `soft_mm` | separación máxima ≥ `min_separable_offset` (predicción del FAS separable de la onda directa); tejido blando sobre el hueso |
+| `snr_db`, `f0_hz`, `n_tx`, `n_rx`, `body_type`, `age` | aparato y paciente |
+| `mimic_kind`, `mimic_in_path`, `physis_in_path`, `hard_negative` | imitador o fisis dentro del tramo ±3 mm; `hard_negative = label == 0` con alguno de ellos |
+| `twin_dprime`, `twin_rho`, `twin_dtof_ns`, `twin_damp_db`, `visible_measured`, `mimic_measured` | con `twin_check` (doble coste): medida frente a la gemela sana |
+| `meta_json` | anatomía, fractura, imitadores, aparato completo y geometría real (posiciones x, z de cada elemento, malla) |
+
+`nt` y `n_rx` cambian de una muestra a otra: para un lote, rellenar con ceros hasta el máximo (o recortar a una
+ventana fija) y pasar una máscara de canales.
+
+### Visibilidad para la AT: criterio medido frente a la gemela sana
+
+`visible = axial_visible(...)` (sin simular): la fractura cae en el tramo de algún par emisor-receptor con 3 mm de
+holgura (`in_path`) y su tipo cambia el FAS (`kind_detectable`): todas las que cortan o deforman la cortical cercana
+o la fisis, también la deformación plástica, el estrés endóstico y los Salter-Harris (a diferencia de la ecografía
+de reflexión), y la intracortical sólo si se abre a la médula. No: contusión ósea, intracortical cerrada, rodete
+< 1 mm y hematoma subperióstico < 3 mm.
+
+Medida (`twin_check=True`, `measure_against_twin`): la misma pierna sin la fractura, con el mismo aparato. En la
+ventana del FAS de cada par (hasta el límite de la onda directa) se mide d' (filtro adaptado de la diferencia frente al
+ruido de canal) y ρ = ‖Δ‖/‖gemela‖. Visible medida si algún emisor tiene d' ≥ 5 y ρ ≥ 0.2. Con 120 fracturas al azar
+(25 % niños, todos los cuerpos y tipos, aparato y colocación sorteados; `benchmarks/transmision_axial.py`):
+
+| Grupo | n | Visible (criterio) | Visible (medida) | Acuerdo |
+|---|---|---|---|---|
+| Todas | 120 | 67 % | 67 % | **90 %** (6 criterio sí / medida no; 6 al revés) |
+| Fractura entre emisor y receptor | 70 | 87 % | 86 % | 96 % |
+| Bajo los receptores | 23 | 83 % | 65 % | 83 % |
+| Fuera de la sonda (3-15 mm) | 27 | 0 % | 19 % | 81 % |
+| Contusión ósea | 5 | 0 % | 0 % | 100 % |
+| Intracortical (abierta a la médula 5/5 medidas visibles; cerrada 1/5) | 13 | 38 % | 46 % | 92 % |
+
+Dentro del tramo el cambio es grande (ρ mediana 0.72; retraso del FAS apilado mediana 276 ns). Los imitadores
+(callo, canal nutricio, inserción) cambian el FAS tanto como las fracturas (85-100 % medibles dentro del tramo): para
+esta técnica son negativos muy difíciles. El FAS con ruido se detecta en el 100 % de las piernas delgadas, normales,
+musculosas y con sobrepeso, el 80 % de los niños, el 65 % de las obesas y el 62 % de las osteoporóticas.
+
+Detalle, desacuerdos, imitadores y figuras en [validacion/transmision_axial.md](validacion/transmision_axial.md).
+La «visibilidad» es frente a la gemela: dice que la información está en la señal, no que un detector sin gemela la
+encuentre (el estudio midió AUC 0.84-0.94 con 1 emisor + 1 receptor y 40 dB en las fracturas superficiales, y casi
+nada en el cuerpo obeso).
+
+### Coste medido (AT)
+
+| Caso | s/muestra |
+|---|---|
+| 1 núcleo, sin gemela (n = 6, con JIT) | 29 (8-16 con 1 emisor, 40-52 con 2) |
+| `workers=4`, 1 hilo c/u, sin gemela (n = 40) | 6.3 (9.5 muestras/min) |
+| `workers=4`, con gemela (`twin_check`, n = 120) | 14.9 |
+
+Unos 18 s de núcleo por disparo; el coste crece con el ancho de la sonda y con f0³. Una muestra pesa ~20-60 kB.
+
+### Cargar en PyTorch (AT)
+
+```python
+class AxialSet(Dataset):
+    """Rellena con ceros hasta (2, 8, nt) y devuelve la máscara de canales y las distancias emisor-receptor."""
+
+    def __init__(self, root, split="train", nt=1024):
+        self.root, self.nt = Path(root), nt
+        recs = json.loads((self.root / "index.json").read_text())["samples"]
+        self.recs = [r for r in recs if r["split"] == split]
+
+    def __len__(self):
+        return len(self.recs)
+
+    def __getitem__(self, i):
+        d = np.load(self.root / self.recs[i]["file"])
+        tr = d["traces"][:, :, : self.nt]
+        x = np.zeros((2, 8, self.nt), np.float32)
+        x[: tr.shape[0], : tr.shape[1], : tr.shape[2]] = tr
+        chan = np.zeros((2, 8), np.float32)
+        chan[: tr.shape[0], : tr.shape[1]] = 1
+        off = np.zeros((2, 8), np.float32)
+        off[: tr.shape[0], : tr.shape[1]] = d["offsets_mm"]
+        return torch.from_numpy(x), torch.from_numpy(chan), torch.from_numpy(off), int(d["label"])
 ```

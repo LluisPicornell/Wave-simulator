@@ -46,7 +46,8 @@ from wavesim.analysis import dilate, resample_mask, residual_db
 from wavesim.core.signals import analytic_signal, pulse_duration, pulse_peak_time
 from wavesim.phantoms import BODY_TYPES, longitudinal_limb, random_limb_spec
 from wavesim.ultrasound import ElasticSolver, LinearArray, das_plane_wave, line_receiver
-from wavesim.ultrasound.fmc import (FMCData, acquire_fmc, band_noise, delayed_pairs, fractional_delay, pair_image,
+from wavesim.ultrasound.axial import first_arrival, linear_fit, simulate_axial, stacked_arrival
+from wavesim.ultrasound.fmc import (FMCData, acquire_fmc, band_noise, delayed_pairs, pair_image,
                                     synthesize_rf)
 from wavesim.ultrasound.quality import fwhm_1d, point_scatterer_medium, water_phantom
 
@@ -149,19 +150,14 @@ def hi_array(grid) -> LinearArray:
 def sim_at(p, f0: float, side: int) -> dict:
     """Transmisión axial: emisor de λ/2 en x = side·45 mm, receptores en la misma línea cada 1 mm en ±20 mm."""
     g = p.grid
-    solver = ElasticSolver(p, f0, npml=NPML)
     z = g.z0 + (NPML + 3) * g.dx
-    w = min(1500.0 / f0 / 2, 2e-3)
-    arr = LinearArray(n_elements=1, pitch=w, element_width=w, z=z, x_center=side * AT_SRC, f0=f0)
     soft = p.meta["bone_top_depth"] - z
     max_off = AT_SRC + AT_RX
-    nt = int((pulse_duration(f0) + 2 * soft / 1400 + max_off / 3000 + 3 / f0) / solver.dt)
-    t = solver.time_axis(nt)
-    solver.add_source(arr.transmit_source(g, t, np.zeros(1)))
     rx = line_receiver(g, z, -AT_RX - 1e-4, AT_RX + 1e-4, spacing=1e-3)
-    solver.add_receiver("rx", rx)
-    res = solver.run(nt, track_peak=False)
-    return {"t": t[::2], "traces": res.traces["rx"][:, ::2].astype(np.float32), "x": g.x[rx.i],
+    duration = pulse_duration(f0) + 2 * soft / 1400 + max_off / 3000 + 3 / f0
+    res = simulate_axial(p, f0, side * AT_SRC, g.x[rx.i], z, z, duration=duration, npml=NPML)
+    t = res["t"]
+    return {"t": t[::2], "traces": res["traces"][:, ::2].astype(np.float32), "x": g.x[rx.i],
             "src_x": np.array(side * AT_SRC)}
 
 
@@ -634,69 +630,12 @@ AT_NS = (1, 2, 4, 8, 17)
 AT_MIN_OFFSET = 49e-3
 TT_NS = (1, 2, 4, 8, 25)
 AT_STATS = ("tiempo", "lentitud", "salto", "atenuacion")
-# Velocidades de prueba del apilado (velocidad aparente del FAS medida en las piernas sanas: 2500-3600 m/s)
-C_STACK = np.arange(2400.0, 4201.0, 200.0)
 TT_STATS = ("tof", "energia")
 
 
-def first_arrival(s: np.ndarray, t: np.ndarray, t_max: float, sigma: float, f0: float) -> tuple[float, float]:
-    """Instante del primer arribo (umbral) y su amplitud (dB) antes de ``t_max``; (nan, nan) si no se detecta
-    o si no queda 1.5 periodos antes de ``t_max`` (criterio del ejemplo 11).
-
-    Umbral = máx(25 % del máximo del tramo, 4σ del ruido): un detector de umbral fijo
-    referido a la señal, como el de los equipos de ultrasonometría axial.
-    """
-    seg = np.abs(s[t < t_max])
-    if seg.size < 4:
-        return np.nan, np.nan
-    peak = seg.max()
-    floor = max(4 * sigma, 10 ** (-50 / 20) * np.abs(s).max())  # como el ejemplo 11: -50 dB del máximo
-    if peak < floor:
-        return np.nan, np.nan
-    thr = max(0.25 * peak, floor)
-    k = int(np.argmax(seg >= thr))
-    if k == 0:
-        return np.nan, np.nan
-    frac = (thr - seg[k - 1]) / (seg[k] - seg[k - 1] + 1e-30)
-    dt = t[1] - t[0]
-    tof = t[k - 1] + frac * dt
-    if tof > t_max - 1.5 / f0:  # el pulso no cabe antes de t_max (la onda directa): no separable
-        return np.nan, np.nan
-    win = (t >= tof) & (t < tof + 1.5 / f0)
-    return float(tof), float(20 * np.log10(np.abs(s[win]).max() + 1e-30))
-
-
-def _fit(x, y):
-    ok = np.isfinite(y)
-    if ok.sum() < 2:
-        return np.nan, np.full_like(y, np.nan)
-    a, b = np.polyfit(x[ok], y[ok], 1)
-    return float(a), y - (a * x + b)
-
-
-def stacked_arrival(tr: np.ndarray, t: np.ndarray, off: np.ndarray, idx: np.ndarray, sigma: float,
-                    f0: float) -> float:
-    """Tiempo del primer arribo de las trazas ``idx`` apiladas, referido al receptor más lejano.
-
-    Cada traza se retrasa ``(off_ref − off_j)/c`` para alinear una onda de velocidad aparente
-    ``c`` y se promedian: el ruido independiente de n canales baja √n, que es lo que un
-    equipo con varios receptores gana frente a uno solo. ``c`` se elige entre ``C_STACK`` por
-    la mayor amplitud del primer arribo (apilado inclinado). Con un receptor es su primer arribo.
-    """
-    tp = pulse_peak_time(f0)
-    ref = off[idx].max()
-    if idx.size == 1:
-        return first_arrival(tr[idx[0]], t, tp + ref / EX11.C_SKIN - 2.2 / f0, sigma, f0)[0]
-    best_tof, best_amp = np.nan, -np.inf
-    for c in C_STACK:
-        lag = (ref - off[idx]) / c
-        stack = fractional_delay(tr[idx], lag, t[1] - t[0]).mean(0)
-        # la onda directa por la piel de cada receptor, retrasada igual que su traza, marca el límite
-        t_max = tp + np.min(off[idx] / EX11.C_SKIN + lag) - 2.2 / f0
-        tof, amp = first_arrival(stack, t, t_max, sigma / np.sqrt(idx.size), f0)
-        if np.isfinite(tof) and amp > best_amp:
-            best_tof, best_amp = tof, amp
-    return best_tof
+# El detector de primer arribo y el apilado están en ``wavesim.ultrasound.axial`` (los usa también el
+# generador de datasets); ``_fit`` es su ``linear_fit``.
+_fit = linear_fit
 
 
 def _at_dir(stack_tof: float, tof, amp, off, idx) -> np.ndarray:
