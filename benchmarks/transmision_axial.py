@@ -217,8 +217,10 @@ def figures(twins: list[dict]) -> None:
 
     IMG.mkdir(parents=True, exist_ok=True)
     # 1. Trazas sin ruido de una fractura dentro del tramo frente a su gemela, y las mismas con ruido
-    cand = [x for x in twins if x["visible_measured"] and x["n_rx"] >= 4 and x["n_tx"] == 1]
-    rec = max(cand, key=lambda x: x["snr_db"]) if cand else twins[0]
+    cand = [x for x in twins if x["visible_measured"] and x["n_rx"] >= 4 and x["n_tx"] == 1
+            and x["placement"] == "entre" and x["snr_db"] >= 30 and x["body_type"] != "nino"
+            and x["fracture_kind"] in ("transversal", "oblicua", "fisura", "desplazada", "incompleta")]
+    rec = max(cand, key=lambda x: min(np.nanmax(x["twin_rho"]), 1.5)) if cand else twins[0]
     with np.load(OUT / "gemelos" / rec["file"]) as d:
         tr, cl, tw, fs, off = d["traces"], d["traces_clean"], d["traces_twin_clean"], float(d["fs"]), d["offsets_mm"]
     t = np.arange(1, tr.shape[-1] + 1) / fs * 1e6
@@ -226,15 +228,19 @@ def figures(twins: list[dict]) -> None:
     fig, axs = plt.subplots(1, 2, figsize=(9, 4.2), sharey=True)
     step = np.diff(off[0]).min() if off.shape[1] > 1 else 2.0
     for ax, (title, a, b) in zip(axs, (("sin ruido", cl[0], tw[0]), ("registrada (con ruido)", tr[0], None))):
-        norm = 0.45 * step / max(np.abs(a).max(), 1e-12)
         for r in range(a.shape[0]):
+            # cada traza a su máximo en la ventana del FAS (la onda directa, que llega después, es mucho mayor)
+            win = t < lim[r]
+            norm = 0.45 * step / max(np.abs((a if b is None else b)[r][win]).max(), 1e-12)
             if b is not None:
-                ax.plot(t, off[0, r] + norm * b[r], color="#9a9a9a", lw=0.9, label="gemela sana" if r == 0 else None)
-            ax.plot(t, off[0, r] + norm * a[r], color="#2a6f97", lw=0.8, label="con fractura" if r == 0 else None)
+                ax.plot(t, off[0, r] + np.clip(norm * b[r], -0.5 * step, 0.5 * step), color="#9a9a9a", lw=1.4,
+                        label="gemela sana" if r == 0 else None)
+            ax.plot(t, off[0, r] + np.clip(norm * a[r], -0.5 * step, 0.5 * step), color="#2a6f97", lw=0.8,
+                    label="con fractura" if r == 0 else None)
             ax.plot([lim[r]] * 2, [off[0, r] - 0.4 * step, off[0, r] + 0.4 * step], color="#c8553d", lw=1.2)
         ax.set_title(title, fontsize=9)
         ax.set_xlabel("t (µs)")
-        ax.set_xlim(0, t[-1])
+        ax.set_xlim(0.4 * lim.min(), lim.max() + 0.5)
     axs[0].set_ylabel("distancia emisor-receptor (mm)")
     axs[0].legend(fontsize=7, loc="lower right")
     fig.suptitle(f"{rec['fracture_kind']} a {rec['fracture_u_mm']:.0f} mm del emisor, {rec['body_type']}, "
