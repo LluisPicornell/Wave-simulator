@@ -78,7 +78,7 @@ ROWS = [("speckle_gray_std", "Desv. del gris en tejido blando (parches de 2 mm)"
 
 
 def download(dest: Path = UB_DIR) -> Path:
-    """Clona sólo la carpeta de imágenes de ejemplo de UltraBones100k (≈60 MB) en ``dest``."""
+    """Clona sólo la carpeta de imágenes de ejemplo de UltraBones100k (~100 MB, medido) en ``dest``."""
     if (dest / UB_SUBDIR).is_dir():
         return dest / UB_SUBDIR
     dest.parent.mkdir(parents=True, exist_ok=True)

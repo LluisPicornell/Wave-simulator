@@ -22,7 +22,7 @@ PhysioNet ni arXiv. En GitHub no se encontraron ecografías abiertas de fractura
 «ultrasound fracture», «wrist ultrasound», «distal radius ultrasound», «bone ultrasound dataset»): la comparación
 con fracturas y con niños queda pendiente de datos.
 
-Descarga (sólo la carpeta de ejemplos, ~60 MB, a `outputs/real_us/ultrabones100k`, ignorado por git):
+Descarga (sólo la carpeta de ejemplos, ~100 MB con el historial de git, medido; a `outputs/real_us/ultrabones100k`, ignorado por git):
 
     python benchmarks/sim_vs_real.py --descargar
 
