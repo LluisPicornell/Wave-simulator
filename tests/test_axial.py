@@ -118,14 +118,17 @@ def test_criterio_de_visibilidad():
     tx, rx = np.array([0.0]), np.array([50e-3])
     assert min_separable_offset(soft, f0) < 50e-3 < min_separable_offset(3 * soft, 0.5e6)
     assert min_separable_offset(soft, 0.5e6) > min_separable_offset(soft, 1e6)  # más periodos a baja frecuencia
-    assert in_path(25e-3, tx, rx, soft) and not in_path(1e-3, tx, rx, soft) and not in_path(-5e-3, tx, rx, soft)
+    # Tramo emisor-receptor con 3 mm de holgura
+    assert in_path(25e-3, tx, rx) and in_path(-2e-3, tx, rx) and in_path(52e-3, tx, rx)
+    assert not in_path(-4e-3, tx, rx) and not in_path(54e-3, tx, rx)
     fr = {"kind": "fisura", "gap": 1e-4, "span": None}
-    assert axial_visible(fr, 25e-3, tx, rx, soft, f0)
-    assert not axial_visible(fr, 25e-3, tx, rx, 3 * soft, 0.5e6)  # FAS no separable de la onda directa
-    assert not axial_visible(None, 25e-3, tx, rx, soft, f0)
-    assert kind_detectable({"kind": "intracortical"}) and not kind_detectable({"kind": "contusion_osea"})
-    assert not kind_detectable({"kind": "estres", "span": (0.6, 1.0)})
-    assert not kind_detectable({"kind": "deformacion_plastica", "gap": 0.0})
+    assert axial_visible(fr, 25e-3, tx, rx) and not axial_visible(fr, 70e-3, tx, rx)
+    assert not axial_visible(None, 25e-3, tx, rx)
+    assert kind_detectable({"kind": "intracortical"}) and kind_detectable({"kind": "salter_harris_1"})
+    assert kind_detectable({"kind": "deformacion_plastica"}) and not kind_detectable({"kind": "contusion_osea"})
+    assert not kind_detectable({"kind": "intracortical", "span": (0.3, 0.7)})  # cerrada: no llega al endostio
+    assert not kind_detectable({"kind": "rodete", "buckle": 0.6e-3})
+    assert kind_detectable({"kind": "rodete", "buckle": 1.2e-3})
 
 
 def test_referencia_interpolada():

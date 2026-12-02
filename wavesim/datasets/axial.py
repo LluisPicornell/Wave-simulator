@@ -47,7 +47,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..phantoms import CORTICAL_FRACTURE_KINDS, FRACTURE_KINDS, MIMIC_KINDS, Fracture, LimbSpec, longitudinal_limb
+from ..phantoms import FRACTURE_KINDS, MIMIC_KINDS, Fracture, LimbSpec, longitudinal_limb
 from ..phantoms.limb import PRESETS, with_body_type
 from ..phantoms.pediatric import PEDIATRIC_FRACTURE_KINDS, fracture_kinds_for
 from ..phantoms.phantom import Phantom
@@ -185,21 +185,17 @@ def place_probe(rng: np.random.Generator, device: AxialDevice,
 # --------------------------------------------------------------------------
 # Criterio de visibilidad (detectabilidad) de la técnica
 # --------------------------------------------------------------------------
-#: Tipos que la transmisión axial puede detectar (si la fractura cae en el camino del FAS): los que cortan la
-#: cortical cercana, por donde viaja la onda de cabeza. Medido frente al gemelo sano en
-#: ``docs/validacion/transmision_axial.md``.
-AXIAL_DETECTABLE_KINDS = CORTICAL_FRACTURE_KINDS + ("intracortical",)
-
-
-def path_window(tx_u: float, rx_u: float, soft: float) -> tuple[float, float]:
-    """Tramo del eje (``u``, m) que la onda de cabeza recorre por el hueso entre un emisor y un receptor.
-
-    La onda baja y sube por el tejido blando (grosor ``soft``) con el ángulo crítico: entra en el hueso a
-    ``soft·tan θc`` del emisor y sale a la misma distancia del receptor. Vacío si están demasiado cerca.
-    """
-    lo, hi = sorted((tx_u, rx_u))
-    reach = soft * TAN_CRITICAL
-    return lo + reach, hi - reach
+#: Tipos que la transmisión axial no detecta aunque estén en el camino del FAS: la contusión ósea está en la médula y
+#: no cambia la cortical por la que viaja la onda de cabeza. Medido frente al gemelo sano (0/4 dentro del tramo) en
+#: ``docs/validacion/transmision_axial.md``, como los umbrales siguientes.
+AXIAL_UNDETECTABLE_KINDS = ("contusion_osea",)
+#: Rodete: abombamiento mínimo (m) que cambia el FAS (1.2 mm sí; 0.6-0.7 mm no; n = 3, umbral aproximado).
+_AT_MIN_BUCKLE = 1.0e-3
+#: Hematoma subperióstico mínimo (m) que cambia el FAS (4.0 mm sí; 2.5-2.7 mm no; n = 3, umbral aproximado).
+_AT_MIN_SUBPERIOSTEAL = 3.0e-3
+#: Holgura (m) del tramo emisor-receptor: una fractura a pocos mm por fuera aún cambia el FAS. Medido: 0-6 mm dan el
+#: mismo acuerdo (90-91 %); con 3 mm los dos tipos de desacuerdo se igualan (6 y 6 de 120).
+PATH_MARGIN = 3e-3
 
 
 #: Velocidad aparente del FAS con la que se predice si se separa de la onda directa (el estudio mide 2500-3600 m/s
@@ -221,43 +217,53 @@ def min_separable_offset(soft: float, f0: float, c_fas: float = C_FAS_TYPICAL) -
     return float(num / (1 / C_SKIN - 1 / c_fas))
 
 
-def in_path(u_f: float, tx_u: np.ndarray, rx_u: np.ndarray, soft: float, f0: float | None = None) -> bool:
-    """¿Cae la fractura en ``u_f`` en el tramo óseo del FAS de algún par emisor-receptor? Con ``f0``, sólo cuentan
-    los pares cuyo FAS se separa de la onda directa (``min_separable_offset``)."""
-    min_off = 0.0 if f0 is None else min_separable_offset(soft, f0)
+def in_path(u_f: float, tx_u: np.ndarray, rx_u: np.ndarray, margin: float = PATH_MARGIN) -> bool:
+    """¿Cae la fractura en ``u_f`` en el tramo de algún par emisor-receptor, con ``margin`` de holgura?
+
+    Se esperaba que contase sólo el tramo óseo de la onda de cabeza (sin los ``soft·tan θc`` de bajada y
+    subida por el tejido blando), pero la medida frente al gemelo dice otra cosa: una fractura bajo un
+    receptor o a 3-5 mm por fuera del emisor también cambia la ventana del FAS (a 0.5-1 MHz la longitud de onda
+    en el hueso es de 3-7 mm y la fractura dispersa el campo cercano del elemento).
+    """
     for t in np.atleast_1d(tx_u):
         for r in np.atleast_1d(rx_u):
-            if abs(r - t) < min_off:
-                continue
-            lo, hi = path_window(t, r, soft)
-            if lo < u_f < hi:
+            lo, hi = sorted((t, r))
+            if lo - margin < u_f < hi + margin:
                 return True
     return False
 
 
 def kind_detectable(fr: dict | Fracture | None) -> bool:
-    """¿Puede la transmisión axial ver este tipo de fractura (si está en el camino)? Ver ``axial_visible``."""
+    """¿Puede la transmisión axial ver esta fractura si está en el camino? (medido frente al gemelo sano)
+
+    Sí: todas las que cortan o deforman la cortical cercana o la fisis (corticales, estrés perióstica y endóstica,
+    tallo verde, deformación plástica, Salter-Harris, fractura del niño que empieza a andar) y la intracortical que
+    se abre a la médula. No: la contusión ósea, la intracortical cerrada (no llega al endostio: 1/5 medidas), el
+    rodete de menos de ``_AT_MIN_BUCKLE`` y el hematoma subperióstico de menos de ``_AT_MIN_SUBPERIOSTEAL``.
+    """
     if fr is None:
         return False
     d = fr if isinstance(fr, dict) else asdict(fr)
     kind = d.get("kind")
-    if kind in PEDIATRIC_FRACTURE_KINDS:
-        if kind in ("tallo_verde", "nino_que_empieza_a_andar"):
-            span = d.get("span")
-            return (d.get("gap") or 0.0) > 0 and (span is None or float(span[0]) <= 0.0)
+    sub = (d.get("subperiosteal") or 0.0) >= _AT_MIN_SUBPERIOSTEAL
+    if kind in AXIAL_UNDETECTABLE_KINDS:
         return False
-    if kind == "estres":
+    if kind == "intracortical":
         span = d.get("span")
-        return span is not None and float(span[0]) <= 0.0
-    return kind in AXIAL_DETECTABLE_KINDS
+        return span is None or float(span[1]) >= 1.0
+    if kind == "rodete":
+        return (d.get("buckle") or 0.0) >= _AT_MIN_BUCKLE or sub
+    if kind == "hematoma_subperiostico":
+        return sub
+    return True
 
 
-def axial_visible(fr: dict | Fracture | None, u_f: float, tx_u: np.ndarray, rx_u: np.ndarray, soft: float,
-                  f0: float) -> bool:
+def axial_visible(fr: dict | Fracture | None, u_f: float, tx_u: np.ndarray, rx_u: np.ndarray) -> bool:
     """Criterio de visibilidad de la transmisión axial (sin simular): tipo detectable (``kind_detectable``) y
-    fractura en el tramo óseo del FAS de algún par emisor-receptor cuyo FAS se separa de la onda directa
-    (``in_path`` con ``f0``)."""
-    return kind_detectable(fr) and in_path(u_f, tx_u, rx_u, soft, f0)
+    fractura en el tramo de algún par emisor-receptor, con ``PATH_MARGIN`` de holgura (``in_path``). No exige
+    que el FAS se separe de la onda directa (``fas_separable``): la medida frente al gemelo muestra que el
+    principio de la ventana cambia igual."""
+    return kind_detectable(fr) and in_path(u_f, tx_u, rx_u)
 
 
 #: Umbrales de ``measure_against_twin``: detectabilidad del cambio con un filtro adaptado (d') y cambio relativo de
@@ -431,13 +437,13 @@ def generate_axial_sample(rng: np.random.Generator, preset: str = "tibia", fract
 
     present = int(ph.has_fracture)
     frd = ph.meta["fracture"] if present else None
-    visible = int(present and axial_visible(frd, u_f, tx_u, rx_u, soft, dev.f0))
+    visible = int(present and axial_visible(frd, u_f, tx_u, rx_u))
     label = visible if label_mode == "visible" else present
     span = (min(tx_x.min(), rx_x.min()), max(tx_x.max(), rx_x.max()))
     mimic_list = ph.meta.get("mimics") or []
-    mimic_in = any(span[0] <= m["position"] <= span[1] for m in mimic_list)
+    mimic_in = any(span[0] - PATH_MARGIN < m["position"] < span[1] + PATH_MARGIN for m in mimic_list)
     px = ph.meta.get("physis_x")
-    physis_in = px is not None and span[0] <= px <= span[1]
+    physis_in = px is not None and span[0] - PATH_MARGIN < px < span[1] + PATH_MARGIN
     out = {
         "traces": traces, "fs": dev.fs, "tx_u_mm": tx_u * 1e3, "rx_u_mm": rx_u * 1e3, "offsets_mm": offsets * 1e3,
         "fas_tof_us": feats["tof"] * 1e6, "fas_amp_db": feats["amp_db"], "stack_tof_us": feats["stack_tof"] * 1e6,
@@ -449,7 +455,7 @@ def generate_axial_sample(rng: np.random.Generator, preset: str = "tibia", fract
         "angle_deg": frd["angle_deg"] if frd else np.nan,
         "depth_fraction": frd.get("depth_fraction", np.nan) if frd else np.nan,
         "placement": placement if present else "", "fracture_u_mm": u_f * 1e3 if present else np.nan,
-        "fracture_u_mm_virtual": u_f * 1e3, "in_path": int(in_path(u_f, tx_u, rx_u, soft)) if present else 0,
+        "fracture_u_mm_virtual": u_f * 1e3, "in_path": int(in_path(u_f, tx_u, rx_u)) if present else 0,
         "fas_separable": int(offsets.max() >= min_separable_offset(soft, dev.f0)),
         "soft_mm": soft * 1e3, "snr_db": dev.snr_db, "f0_hz": dev.f0, "n_tx": dev.n_tx, "n_rx": dev.n_rx,
         "age": float(ph.meta["age"]) if ph.meta.get("age") is not None else np.nan,
@@ -609,6 +615,6 @@ def reference_fas_amplitude(f0: float, offset: float = REFERENCE_OFFSET, seed: i
     return float(10 ** (first_arrival(r["traces"][0], r["t"], direct_wave_limit(f0, offset), 0.0, f0)[1] / 20))
 
 
-__all__ = ["AXIAL_DETECTABLE_KINDS", "PLACEMENTS", "REFERENCE_FAS", "AxialDevice", "axial_visible",
+__all__ = ["AXIAL_UNDETECTABLE_KINDS", "PATH_MARGIN", "PLACEMENTS", "REFERENCE_FAS", "AxialDevice", "axial_visible",
            "generate_axial_dataset", "generate_axial_sample", "in_path", "kind_detectable", "measure_against_twin",
            "place_probe", "reference_fas_amplitude", "sample_device"]
