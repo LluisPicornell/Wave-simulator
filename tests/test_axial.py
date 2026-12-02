@@ -68,6 +68,21 @@ def test_rasgos_de_una_onda_sintetica():
     assert np.all(f["tof"] < direct_wave_limit(f0, off))
 
 
+def test_medida_frente_al_gemelo_sintetica():
+    from wavesim.datasets.axial import measure_against_twin
+
+    f0, dt = 1e6, 1 / 20e6
+    t = np.arange(1, 1201) * dt
+    off = np.array([[50e-3]])
+    h = gaussian_pulse(t - 16e-6, f0)[None, None]
+    same = measure_against_twin(h, h, t, off, f0, 0.01)
+    assert same["dprime"][0] == 0 and not same["detectable"]
+    late = measure_against_twin(gaussian_pulse(t - 16.3e-6, f0)[None, None], h, t, off, f0, 0.01)
+    assert late["detectable"] and late["rho"][0] > 0.5 and late["dtof"][0] == pytest.approx(0.3e-6, abs=20e-9)
+    assert not measure_against_twin(1.02 * h, h, t, off, f0, 0.001)["detectable"]  # 2 %: debajo de rho_min
+    assert not measure_against_twin(2 * h, h, t, off, f0, 10.0)["detectable"]  # enterrado en el ruido
+
+
 def test_aparato_reproducible_y_en_rango():
     a = sample_device(np.random.default_rng(3))
     assert a == sample_device(np.random.default_rng(3))
@@ -120,7 +135,7 @@ def test_referencia_interpolada():
 
 def test_muestra_con_fractura_y_gemelo():
     s = generate_axial_sample(np.random.default_rng(2), fracture=True, device=_DEV, fracture_kinds=("transversal",),
-                              placement_probs=(1, 0, 0), body="normal", twin_check=True, save_clean=True, n_noise=3)
+                              placement_probs=(1, 0, 0), body="normal", twin_check=True, save_clean=True)
     assert s["traces"].dtype == np.float32 and s["traces"].shape[:2] == (1, 2)
     assert s["traces_clean"].shape == s["traces"].shape and s["fs"] == 20e6
     assert s["present"] == 1 and s["placement"] == "entre" and s["fracture_kind"] == "transversal"
@@ -144,7 +159,7 @@ def test_muestra_sin_fractura_no_delata_la_etiqueta():
 
 def test_imitador_y_su_gemelo():
     s = generate_axial_sample(np.random.default_rng(5), fracture=False, device=_DEV, body="normal", mimic_fraction=1.0,
-                              mimic_kinds=("callo_remodelado",), twin_check=True, n_noise=3)
+                              mimic_kinds=("callo_remodelado",), twin_check=True)
     assert s["mimic_kind"] == "callo_remodelado" and s["twin_target"] == "imitador"
     assert s["visible_measured"] == 0 and s["mimic_measured"] in (0, 1) and s["label"] == 0
     assert s["hard_negative"] == s["mimic_in_path"] or s["physis_in_path"]

@@ -13,7 +13,8 @@ Formato de cada muestra ``axial_<k:05d>.npz`` (detalle en ``docs/dataset.md``):
   - ``traces``: (n_tx, n_rx, nt) float32, presión en cada receptor para cada emisor, en unidades de la
     referencia (el FAS de una tibia sana de referencia a 50 mm vale ~1; ver ``REFERENCE_FAS``), con la
     ganancia de acoplamiento de cada elemento y el ruido de canal ya aplicados. ``fs`` (Hz); ``t0 = 0`` es
-    el instante de disparo. Con ``save_clean``: ``traces_clean`` (sin ruido ni ganancias).
+    el instante de disparo. Con ``save_clean``: ``traces_clean`` (sin ruido ni ganancias) y, con gemelo,
+    ``traces_twin_clean``.
   - ``tx_u_mm`` (n_tx), ``rx_u_mm`` (n_rx): posición nominal de los elementos en el eje de la sonda, con origen
     en el emisor 0 y sentido hacia los receptores. ``offsets_mm`` (n_tx, n_rx): distancia emisor-receptor.
   - rasgos derivados (NaN = no detectado): ``fas_tof_us`` y ``fas_amp_db`` (n_tx, n_rx); ``stack_tof_us``,
@@ -25,7 +26,7 @@ Formato de cada muestra ``axial_<k:05d>.npz`` (detalle en ``docs/dataset.md``):
     virtual que sólo sirvió para colocar la sonda: ver ``fracture_u_mm_virtual``), ``in_path``, ``body_type``,
     ``age``, ``snr_db``, ``f0_hz``, ``n_tx``, ``n_rx``, ``mimic_kind``, ``mimic_in_path``, ``physis_in_path``,
     ``hard_negative``.
-  - con ``twin_check``: ``twin_dtof_ns``, ``twin_damp_db``, ``twin_sigma_ns``, ``twin_lost`` (n_tx) y
+  - con ``twin_check``: ``twin_dprime``, ``twin_rho``, ``twin_dtof_ns``, ``twin_damp_db`` (n_tx),
     ``visible_measured`` (cambio frente al gemelo sano por encima del ruido: ``measure_against_twin``) y, en las
     muestras sin fractura con imitador, ``mimic_measured`` (el mismo criterio frente a la pierna sin imitador).
 
@@ -259,43 +260,51 @@ def axial_visible(fr: dict | Fracture | None, u_f: float, tx_u: np.ndarray, rx_u
     return kind_detectable(fr) and in_path(u_f, tx_u, rx_u, soft, f0)
 
 
-def measure_against_twin(traces_f: np.ndarray, traces_h: np.ndarray, t: np.ndarray, offsets: np.ndarray, f0: float,
-                         sigma: float, rng: np.random.Generator, n_noise: int = 8, k_sigma: float = 3.0,
-                         min_dtof: float = 0.0) -> dict:
-    """Cambio del FAS apilado de cada emisor frente al gemelo sano, comparado con el ruido.
+#: Umbrales de ``measure_against_twin``: detectabilidad del cambio con un filtro adaptado (d') y cambio relativo de
+#: la ventana del FAS (ρ). Elegidos con la distribución medida en docs/validacion/transmision_axial.md.
+TWIN_DPRIME_MIN = 5.0
+TWIN_RHO_MIN = 0.2
 
-    ``traces_f``/``traces_h``: trazas sin ruido (n_tx, n_rx, nt) de la pierna con fractura y de su gemela.
-    Para cada emisor, ``n_noise`` pares de realizaciones del ruido (σ = ``sigma``) dan la diferencia del tiempo
-    apilado ``d_k``; ``dtof`` es la diferencia sin ruido y ``sigma_t`` la desviación típica de ``d_k`` (el
-    error de comparar una medida con fractura y otra sana; estimación robusta, 1.4826·MAD). Detectable si
-    ``|dtof| ≥ k_sigma·sigma_t`` y ``≥ min_dtof``, o si el FAS se pierde (lo detecta el gemelo en ≥ la mitad
-    de las realizaciones y la pierna fracturada en < la mitad). Devuelve ``dtof``, ``damp`` (dB, media por
-    receptor sin ruido), ``sigma_t``, ``lost`` (n_tx) y ``detectable``.
+
+def measure_against_twin(traces_f: np.ndarray, traces_h: np.ndarray, t: np.ndarray, offsets: np.ndarray, f0: float,
+                         sigma: float, bandwidth: float = 1.0, dprime_min: float = TWIN_DPRIME_MIN,
+                         rho_min: float = TWIN_RHO_MIN) -> dict:
+    """Cambio de la señal del FAS frente al gemelo sano, comparado con el ruido de canal.
+
+    ``traces_f``/``traces_h``: trazas sin ruido (n_tx, n_rx, nt), con las ganancias del aparato, de la pierna
+    con fractura y de su gemela. Para cada par emisor-receptor se toma la ventana del FAS (hasta el límite de la
+    onda directa, ``direct_wave_limit``: lo que usa la técnica) y la diferencia Δ entre las dos trazas. Por
+    emisor:
+
+    - ``dprime``: detectabilidad de Δ con un filtro adaptado en el ruido de canal (σ = ``sigma``, filtrado a la
+      banda con ancho equivalente B ≈ 0.75·``bandwidth``·f0): d'² = 2·B·ΣΔ²/(fs·σ²). Es lo más que un detector
+      podría sacar de esa diferencia; no depende de un umbral de primer arribo, que con ruido salta de periodo.
+    - ``rho``: tamaño relativo del cambio, ‖Δ‖/‖gemelo‖ en la ventana (0 = nada; 1 = tan grande como el FAS).
+
+    Detectable si algún emisor tiene ``dprime ≥ dprime_min`` y ``rho ≥ rho_min``: el cambio sale del ruido y no
+    es un retoque de unos pocos por ciento que la variación entre personas taparía. Devuelve además ``dtof``
+    (s, diferencia del tiempo apilado sin ruido) y ``damp`` (dB, media por receptor), informativos.
     """
+    from ..ultrasound.axial import direct_wave_limit
+
+    n_tx = traces_f.shape[0]
+    fs = 1.0 / (t[1] - t[0])
+    b_eq = np.sqrt(np.pi / (8 * np.log(2))) * bandwidth * f0  # ∫|H|² df del filtro gaussiano de band_noise
+    dprime = np.zeros(n_tx)
+    rho = np.zeros(n_tx)
+    for a in range(n_tx):
+        win = t[None, :] < direct_wave_limit(f0, np.asarray(offsets[a], dtype=float))[:, None]
+        diff = np.sum(((traces_f[a] - traces_h[a]) * win) ** 2)
+        ref = np.sum((traces_h[a] * win) ** 2)
+        dprime[a] = np.sqrt(2 * b_eq * diff / fs) / sigma if sigma > 0 else np.inf
+        rho[a] = np.sqrt(diff / ref) if ref > 0 else np.inf
     clean_f = axial_features(traces_f, t, offsets, f0, 0.0)
     clean_h = axial_features(traces_h, t, offsets, f0, 0.0)
-    n_tx = traces_f.shape[0]
-    tf = np.full((n_noise, n_tx), np.nan)
-    th = np.full((n_noise, n_tx), np.nan)
-    dt = t[1] - t[0]
-    for k in range(n_noise):
-        nf = traces_f + sigma * band_noise(traces_f.shape, dt, f0, 1.0, rng)
-        nh = traces_h + sigma * band_noise(traces_h.shape, dt, f0, 1.0, rng)
-        tf[k] = axial_features(nf, t, offsets, f0, sigma)["stack_tof"]
-        th[k] = axial_features(nh, t, offsets, f0, sigma)["stack_tof"]
-    dtof = clean_f["stack_tof"] - clean_h["stack_tof"]
-    with warnings.catch_warnings():  # columnas sin ningún valor finito: NaN, que es lo que se quiere
+    with warnings.catch_warnings():  # filas sin ningún FAS: NaN, que es lo que se quiere
         warnings.simplefilter("ignore", RuntimeWarning)
-        d = tf - th  # desviación robusta (MAD): un salto de un periodo en alguna realización no la domina
-        sigma_t = 1.4826 * np.nanmedian(np.abs(d - np.nanmedian(d, axis=0)), axis=0)
         damp = np.nanmean(clean_f["amp_db"] - clean_h["amp_db"], axis=1)
-    found_f = np.isfinite(tf).mean(0)
-    found_h = np.isfinite(th).mean(0)
-    lost = (found_h >= 0.5) & (found_f < 0.5)
-    ok = np.isfinite(dtof) & np.isfinite(sigma_t) & (found_f >= 0.5) & (found_h >= 0.5)
-    shift = ok & (np.abs(np.nan_to_num(dtof)) >= np.maximum(k_sigma * np.nan_to_num(sigma_t), min_dtof))
-    return {"dtof": dtof, "damp": damp, "sigma_t": sigma_t, "lost": lost,
-            "detectable": bool(np.any(shift | lost))}
+    return {"dtof": clean_f["stack_tof"] - clean_h["stack_tof"], "damp": damp, "dprime": dprime, "rho": rho,
+            "detectable": bool(np.any((dprime >= dprime_min) & (rho >= rho_min)))}
 
 
 # --------------------------------------------------------------------------
@@ -339,7 +348,7 @@ def generate_axial_sample(rng: np.random.Generator, preset: str = "tibia", fract
                           device_kw: dict | None = None, placement_probs: Sequence[float] = DEFAULT_PLACEMENT_PROBS,
                           age_range: tuple[float, float] = DEFAULT_AGE_RANGE, mimic_fraction: float = 0.0,
                           mimic_kinds: Sequence[str] | None = None, mimic_rng: np.random.Generator | None = None,
-                          twin_check: bool = False, save_clean: bool = False, n_noise: int = 8) -> dict:
+                          twin_check: bool = False, save_clean: bool = False) -> dict:
     """Una muestra de transmisión axial (trazas, rasgos y etiquetas; ver el docstring del módulo).
 
     ``device``: aparato fijo; si no, se sortea con ``sample_device(device_rng or rng, **device_kw)``.
@@ -458,14 +467,16 @@ def generate_axial_sample(rng: np.random.Generator, preset: str = "tibia", fract
         # con imitador, sin el imitador: mide cuánto se parece el imitador a una fractura para esta técnica.
         target = "fractura" if present else ("imitador" if mimics else "")
         nan = np.full(dev.n_tx, np.nan)
-        m = {"dtof": nan, "damp": nan, "sigma_t": nan, "lost": np.zeros(dev.n_tx, bool), "detectable": False}
+        m = {"dtof": nan, "damp": nan, "dprime": nan, "rho": nan, "detectable": False}
         if target:
             twin = longitudinal_limb(spec_s, None, width=width, depth=depth, dx=dx, seed=seed, realism=realism,
                                      mimics=mimics if present else ())
             clean_h = _shots(twin, dev, tx_x, rx_x, z_tx, z_rx, duration, t_out)
-            m = measure_against_twin(gains * clean, gains * clean_h, t_out, offsets, dev.f0, sigma, rng, n_noise)
+            m = measure_against_twin(gains * clean, gains * clean_h, t_out, offsets, dev.f0, sigma, dev.bandwidth)
+            if save_clean:
+                out["traces_twin_clean"] = clean_h.astype(np.float32)
         out.update(twin_target=target, twin_dtof_ns=m["dtof"] * 1e9, twin_damp_db=m["damp"],
-                   twin_sigma_ns=m["sigma_t"] * 1e9, twin_lost=m["lost"].astype(np.uint8),
+                   twin_dprime=m["dprime"], twin_rho=m["rho"],
                    visible_measured=int(present and m["detectable"]),
                    mimic_measured=int(target == "imitador" and m["detectable"]))
     return out
@@ -478,13 +489,13 @@ _ARRAY_KEYS = ("traces", "fs", "tx_u_mm", "rx_u_mm", "offsets_mm", "fas_tof_us",
                "stack_n", "velocity_ms", "atten_db_cm", "label", "present", "visible", "gap_mm", "displacement_mm",
                "angle_deg", "depth_fraction", "fracture_u_mm", "fracture_u_mm_virtual", "in_path", "fas_separable",
                "soft_mm", "snr_db", "f0_hz", "n_tx", "n_rx", "age", "mimic_in_path", "physis_in_path", "hard_negative")
-_OPTIONAL_KEYS = ("traces_clean", "twin_dtof_ns", "twin_damp_db", "twin_sigma_ns", "twin_lost", "visible_measured",
-                  "mimic_measured")
+_OPTIONAL_KEYS = ("traces_clean", "traces_twin_clean", "twin_dtof_ns", "twin_damp_db", "twin_dprime", "twin_rho",
+                  "visible_measured", "mimic_measured")
 _RECORD_KEYS = ("label", "present", "visible", "fracture_kind", "body_type", "gap_mm", "displacement_mm", "angle_deg",
                 "depth_fraction", "placement", "fracture_u_mm", "in_path", "fas_separable", "soft_mm", "snr_db",
                 "f0_hz", "n_tx", "n_rx", "age", "mimic_kind", "mimic_in_path", "physis_in_path", "hard_negative",
                 "device", "geometry", "visible_measured", "mimic_measured", "twin_target", "twin_dtof_ns",
-                "twin_sigma_ns", "twin_damp_db")
+                "twin_dprime", "twin_rho", "twin_damp_db")
 
 
 def _make_axial(task: tuple) -> dict:
