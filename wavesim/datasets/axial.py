@@ -1,0 +1,597 @@
+"""Dataset de transmisión axial (AT): trazas multicanal de un dispositivo portátil de cribado, sin imagen.
+
+Un emisor (o dos, uno en cada extremo) y 1-8 receptores sobre la piel, alineados con el eje del hueso,
+a 0.5-1 MHz (hasta 1.5 MHz si se pide). Es la técnica que el estudio de emisores y receptores
+(``docs/estudio_emisores_receptores.md``) encontró útil para un aparato barato: AUC 0.84-0.94 con 1 emisor
++ 1 receptor en fracturas que abren la cortical, sensible al ruido y sin señal en el cuerpo obeso. La
+física de un disparo está en ``wavesim.ultrasound.axial``; aquí, el sorteo del aparato, la colocación de la
+sonda respecto a la fractura, el ruido, las etiquetas y la escritura del dataset (con la maquinaria de
+``generate.py``: pacientes, particiones, reanudación, procesos, semillas por muestra).
+
+Formato de cada muestra ``axial_<k:05d>.npz`` (detalle en ``docs/dataset.md``):
+
+  - ``traces``: (n_tx, n_rx, nt) float32, presión en cada receptor para cada emisor, en unidades de la
+    referencia (el FAS de una tibia sana de referencia a 50 mm vale ~1; ver ``REFERENCE_FAS``), con la
+    ganancia de acoplamiento de cada elemento y el ruido de canal ya aplicados. ``fs`` (Hz); ``t0 = 0`` es
+    el instante de disparo. Con ``save_clean``: ``traces_clean`` (sin ruido ni ganancias).
+  - ``tx_u_mm`` (n_tx), ``rx_u_mm`` (n_rx): posición nominal de los elementos en el eje de la sonda, con origen
+    en el emisor 0 y sentido hacia los receptores. ``offsets_mm`` (n_tx, n_rx): distancia emisor-receptor.
+  - rasgos derivados (NaN = no detectado): ``fas_tof_us`` y ``fas_amp_db`` (n_tx, n_rx); ``stack_tof_us``,
+    ``stack_n`` (receptores apilados), ``velocity_ms`` y ``atten_db_cm`` (n_tx).
+  - etiquetas: ``label`` (según ``label_mode``), ``present``, ``visible`` (detectable por esta técnica:
+    ``axial_visible``), ``fracture_kind``, severidad (``gap_mm``, ``displacement_mm``, ``angle_deg``,
+    ``depth_fraction``), ``placement`` (``entre``/``bajo``/``fuera``), ``fracture_u_mm`` (posición de la
+    fractura en el eje de la sonda; también en las muestras sin fractura, donde es la de una fractura
+    virtual que sólo sirvió para colocar la sonda: ver ``fracture_u_mm_virtual``), ``in_path``, ``body_type``,
+    ``age``, ``snr_db``, ``f0_hz``, ``n_tx``, ``n_rx``, ``mimic_kind``, ``mimic_in_path``, ``physis_in_path``,
+    ``hard_negative``.
+  - con ``twin_check``: ``twin_dtof_ns``, ``twin_damp_db``, ``twin_sigma_ns``, ``twin_lost`` (n_tx) y
+    ``visible_measured`` (cambio frente al gemelo sano por encima del ruido: ``measure_against_twin``).
+
+Las simulaciones son 2D (corte longitudinal, como el estudio). En 3D el coste se multiplicaría por ~500
+(el ancho lateral de la malla), así que no se ofrece.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import time
+import warnings
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass, replace
+from pathlib import Path
+
+import numpy as np
+
+from ..phantoms import CORTICAL_FRACTURE_KINDS, FRACTURE_KINDS, MIMIC_KINDS, Fracture, LimbSpec, longitudinal_limb
+from ..phantoms.limb import PRESETS, with_body_type
+from ..phantoms.pediatric import PEDIATRIC_FRACTURE_KINDS, fracture_kinds_for
+from ..phantoms.phantom import Phantom
+from ..ultrasound.axial import axial_duration, axial_features, simulate_axial
+from ..ultrasound.fmc import band_noise
+from .generate import (_FAR_KINDS, _MAX_FRACTURE_TRIES, CHILD_FRACTURE_KINDS, DEFAULT_AGE_RANGE, LABEL_MODES,
+                       BodyChoice, _draw_fracture, _is_valid, _json_default, _patient_spec, _spawn, draw_mimic,
+                       is_pediatric, patient_split, random_spec, rebuild_index, run_tasks)
+
+PLACEMENTS = ("entre", "bajo", "fuera")
+#: Probabilidad por defecto de cada colocación de la sonda respecto a la fractura (``PLACEMENTS``).
+DEFAULT_PLACEMENT_PROBS = (0.5, 0.25, 0.25)
+_NPML = 20
+_DX = 0.1e-3  # malla del estudio (0.5-1 MHz); a más frecuencia se afina como 1/f0
+#: Margen (m) de la malla a cada lado de la sonda y de la fractura (más la PML).
+_MARGIN = 8e-3
+#: Separación (m) de una fractura «entre» al elemento más próximo y de una «fuera» a la sonda (mínimo, máximo).
+_ENTRE_CLEAR = 3e-3
+_FUERA_RANGE = (3e-3, 15e-3)
+_BAJO_REACH = 2e-3  # «bajo»: hasta 2 mm fuera del tramo de receptores
+#: Altura del centro de la sonda en el gel (m bajo el borde superior de la malla, sin la PML) y holgura.
+_Z_TOP_CELLS = 3
+#: Ángulo crítico de la onda de cabeza (tejido blando 1540 m/s → cortical ~3500 m/s): tan θc ≈ 0.49.
+TAN_CRITICAL = float(np.tan(np.arcsin(1540.0 / 3500.0)))
+
+#: Amplitud (Pa, fuente de 1e5 Pa) del FAS a 50 mm del emisor en la tibia sana de referencia (cuerpo normal sin
+#: variación individual, hueso sin inclinar, realismo «realista», semilla 0), por frecuencia. Medida con
+#: ``reference_fas_amplitude`` (``benchmarks/transmision_axial.py --fase calibrar``); se interpola en log-log.
+REFERENCE_FAS = {0.5e6: 14.0, 0.75e6: 6.97, 1.0e6: 3.03, 1.25e6: 1.28, 1.5e6: 0.963}
+REFERENCE_OFFSET = 50e-3
+
+
+def reference_amplitude(f0: float) -> float:
+    """``REFERENCE_FAS`` interpolada en log-log (extrapolación constante fuera de la tabla)."""
+    f = np.array(sorted(REFERENCE_FAS))
+    a = np.array([REFERENCE_FAS[k] for k in f])
+    return float(np.exp(np.interp(np.log(f0), np.log(f), np.log(a))))
+
+
+# --------------------------------------------------------------------------
+# Aparato
+# --------------------------------------------------------------------------
+@dataclass(frozen=True)
+class AxialDevice:
+    """Parámetros del aparato de transmisión axial de una muestra.
+
+    Disposición en el eje de la sonda (``u``, m): emisor 0 en ``u = 0``, receptores en ``offset + k·pitch``
+    (k = 0..n_rx−1) y, con ``n_tx = 2``, el emisor 1 a ``offset`` del último receptor (disposición
+    simétrica: los dos emisores registran en todos los receptores). ``snr_db``: SNR por canal respecto al FAS de
+    la tibia de referencia a 50 mm (``REFERENCE_FAS``): con el mismo aparato, una pierna obesa da menos SNR.
+    ``gain_tx_db``/``gain_rx_db``: ganancia de acoplamiento (contacto, gel) de cada elemento. ``tilt_deg``:
+    inclinación de la sonda en el plano del corte (la altura de cada elemento en el gel cambia).
+    ``jitter_u``: error de posición de cada elemento (emisores y luego receptores), m. ``fs``: muestreo.
+    """
+
+    f0: float = 1e6
+    n_tx: int = 1
+    n_rx: int = 1
+    pitch: float = 2e-3
+    offset: float = 50e-3
+    snr_db: float = 40.0
+    gain_tx_db: tuple = ()
+    gain_rx_db: tuple = ()
+    tilt_deg: float = 0.0
+    jitter_u: tuple = ()
+    fs: float = 20e6
+    bandwidth: float = 1.0  # ancho fraccional del filtro de ruido (como el estudio)
+
+    def layout(self) -> tuple[np.ndarray, np.ndarray]:
+        """Posiciones nominales ``(tx_u, rx_u)`` en el eje de la sonda (m)."""
+        rx = self.offset + self.pitch * np.arange(self.n_rx)
+        tx = np.array([0.0, rx[-1] + self.offset][:self.n_tx])
+        return tx, rx
+
+    def gains(self) -> np.ndarray:
+        """Ganancia lineal (n_tx, n_rx) de cada par emisor-receptor."""
+        gt = np.zeros(self.n_tx) if len(self.gain_tx_db) == 0 else np.asarray(self.gain_tx_db)
+        gr = np.zeros(self.n_rx) if len(self.gain_rx_db) == 0 else np.asarray(self.gain_rx_db)
+        return 10 ** ((gt[:, None] + gr[None, :]) / 20)
+
+
+def sample_device(rng: np.random.Generator, f_range: tuple[float, float] = (0.5e6, 1e6),
+                  n_tx_choices: Sequence[int] = (1, 2), n_rx_choices: Sequence[int] = (1, 2, 4, 8),
+                  offset_range: tuple[float, float] = (35e-3, 55e-3), pitch_range: tuple[float, float] = (1e-3, 4e-3),
+                  snr_range_db: tuple[float, float] = (20.0, 40.0), gain_sigma_db: float = 2.0,
+                  tilt_sigma_deg: float = 0.3, jitter_sigma: float = 0.05e-3, fs: float = 20e6) -> AxialDevice:
+    """Aparato al azar (rangos por defecto justificados en ``docs/dataset.md``).
+
+    - ``f0`` uniforme en ``f_range``; ``n_tx`` y ``n_rx`` entre las opciones; ``pitch`` y ``offset`` (distancia
+      emisor-primer receptor) uniformes: el estudio mide que el FAS sólo se separa de la onda directa en todas
+      las piernas a ≥ 49 mm (0.5 MHz) y en el 0-70 % a 25-41 mm, así que 35-55 mm incluye aparatos con
+      receptores demasiado cerca.
+    - ``snr_db`` uniforme en ``snr_range_db``: 40 dB es la «buena electrónica» del estudio (1 emisor + 1
+      receptor basta) y 20 dB la mala (hacen falta varios receptores apilados).
+    - Ganancia de acoplamiento de cada elemento ~N(0, ``gain_sigma_db``) dB, inclinación ~N(0, ``tilt_sigma_deg``)
+      y error de posición de cada elemento ~N(0, ``jitter_sigma``): valores supuestos, no medidos.
+    """
+    n_tx = int(rng.choice(n_tx_choices))
+    n_rx = int(rng.choice(n_rx_choices))
+    return AxialDevice(
+        f0=float(rng.uniform(*f_range)), n_tx=n_tx, n_rx=n_rx, pitch=float(rng.uniform(*pitch_range)),
+        offset=float(rng.uniform(*offset_range)), snr_db=float(rng.uniform(*snr_range_db)),
+        gain_tx_db=tuple(float(v) for v in rng.normal(0.0, gain_sigma_db, n_tx)),
+        gain_rx_db=tuple(float(v) for v in rng.normal(0.0, gain_sigma_db, n_rx)),
+        tilt_deg=float(rng.normal(0.0, tilt_sigma_deg)),
+        jitter_u=tuple(float(v) for v in rng.normal(0.0, jitter_sigma, n_tx + n_rx)), fs=float(fs))
+
+
+def place_probe(rng: np.random.Generator, device: AxialDevice,
+                probs: Sequence[float] = DEFAULT_PLACEMENT_PROBS) -> tuple[str, float]:
+    """Colocación de la sonda respecto a la fractura: ``(placement, u_f)`` con ``u_f`` la posición de la
+    fractura en el eje de la sonda (m).
+
+    - ``entre``: entre un emisor y su receptor más próximo, a ≥ 3 mm de los dos (con dos emisores, de un
+      lado o del otro).
+    - ``bajo``: bajo el tramo de receptores (±2 mm).
+    - ``fuera``: de 3 a 15 mm más allá de un extremo de la sonda.
+    """
+    p = np.asarray(probs, dtype=float)
+    placement = PLACEMENTS[int(rng.choice(3, p=p / p.sum()))]
+    tx, rx = device.layout()
+    if placement == "entre":
+        u = float(rng.uniform(_ENTRE_CLEAR, max(device.offset - _ENTRE_CLEAR, _ENTRE_CLEAR)))
+        if device.n_tx == 2 and rng.random() < 0.5:
+            u = float(tx[1] - u)
+    elif placement == "bajo":
+        u = float(rng.uniform(rx[0] - _BAJO_REACH, rx[-1] + _BAJO_REACH))
+    else:
+        d = float(rng.uniform(*_FUERA_RANGE))
+        ends = (min(tx.min(), rx.min()), max(tx.max(), rx.max()))
+        u = ends[0] - d if rng.random() < 0.5 else ends[1] + d
+    return placement, u
+
+
+# --------------------------------------------------------------------------
+# Criterio de visibilidad (detectabilidad) de la técnica
+# --------------------------------------------------------------------------
+#: Tipos que la transmisión axial puede detectar (si la fractura cae en el camino del FAS): los que cortan la
+#: cortical cercana, por donde viaja la onda de cabeza. Medido frente al gemelo sano en
+#: ``docs/validacion/transmision_axial.md``.
+AXIAL_DETECTABLE_KINDS = CORTICAL_FRACTURE_KINDS + ("intracortical",)
+
+
+def path_window(tx_u: float, rx_u: float, soft: float) -> tuple[float, float]:
+    """Tramo del eje (``u``, m) que la onda de cabeza recorre por el hueso entre un emisor y un receptor.
+
+    La onda baja y sube por el tejido blando (grosor ``soft``) con el ángulo crítico: entra en el hueso a
+    ``soft·tan θc`` del emisor y sale a la misma distancia del receptor. Vacío si están demasiado cerca.
+    """
+    lo, hi = sorted((tx_u, rx_u))
+    reach = soft * TAN_CRITICAL
+    return lo + reach, hi - reach
+
+
+#: Velocidad aparente del FAS con la que se predice si se separa de la onda directa (el estudio mide 2500-3600 m/s
+#: en las piernas sanas; con 3000 m/s la predicción da ~45 mm a 0.5 MHz y 5 mm de tejido blando, como la medida).
+C_FAS_TYPICAL = 3000.0
+
+
+def min_separable_offset(soft: float, f0: float, c_fas: float = C_FAS_TYPICAL) -> float:
+    """Distancia emisor-receptor (m) a partir de la que el FAS llega 1.5 periodos antes del límite de la onda
+    directa (``ultrasound.axial.direct_wave_limit``), con tejido blando de grosor ``soft``.
+
+    Tiempo del FAS: bajada y subida por el tejido blando con el ángulo crítico (``2·soft/(c·cos θc)``) más el
+    tramo por el hueso a ``c_fas``; la onda directa va a ``C_SKIN``. Se despeja la distancia que separa los dos.
+    """
+    from ..ultrasound.axial import C_SKIN
+
+    cos_c = np.sqrt(1.0 - (1540.0 / 3500.0) ** 2)
+    num = 2 * soft * (1 / (1540.0 * cos_c) - TAN_CRITICAL / c_fas) + 3.7 / f0
+    return float(num / (1 / C_SKIN - 1 / c_fas))
+
+
+def in_path(u_f: float, tx_u: np.ndarray, rx_u: np.ndarray, soft: float, f0: float | None = None) -> bool:
+    """¿Cae la fractura en ``u_f`` en el tramo óseo del FAS de algún par emisor-receptor? Con ``f0``, sólo cuentan
+    los pares cuyo FAS se separa de la onda directa (``min_separable_offset``)."""
+    min_off = 0.0 if f0 is None else min_separable_offset(soft, f0)
+    for t in np.atleast_1d(tx_u):
+        for r in np.atleast_1d(rx_u):
+            if abs(r - t) < min_off:
+                continue
+            lo, hi = path_window(t, r, soft)
+            if lo < u_f < hi:
+                return True
+    return False
+
+
+def kind_detectable(fr: dict | Fracture | None) -> bool:
+    """¿Puede la transmisión axial ver este tipo de fractura (si está en el camino)? Ver ``axial_visible``."""
+    if fr is None:
+        return False
+    d = fr if isinstance(fr, dict) else asdict(fr)
+    kind = d.get("kind")
+    if kind in PEDIATRIC_FRACTURE_KINDS:
+        if kind in ("tallo_verde", "nino_que_empieza_a_andar"):
+            span = d.get("span")
+            return (d.get("gap") or 0.0) > 0 and (span is None or float(span[0]) <= 0.0)
+        return False
+    if kind == "estres":
+        span = d.get("span")
+        return span is not None and float(span[0]) <= 0.0
+    return kind in AXIAL_DETECTABLE_KINDS
+
+
+def axial_visible(fr: dict | Fracture | None, u_f: float, tx_u: np.ndarray, rx_u: np.ndarray, soft: float,
+                  f0: float) -> bool:
+    """Criterio de visibilidad de la transmisión axial (sin simular): tipo detectable (``kind_detectable``) y
+    fractura en el tramo óseo del FAS de algún par emisor-receptor cuyo FAS se separa de la onda directa
+    (``in_path`` con ``f0``)."""
+    return kind_detectable(fr) and in_path(u_f, tx_u, rx_u, soft, f0)
+
+
+def measure_against_twin(traces_f: np.ndarray, traces_h: np.ndarray, t: np.ndarray, offsets: np.ndarray, f0: float,
+                         sigma: float, rng: np.random.Generator, n_noise: int = 8, k_sigma: float = 3.0,
+                         min_dtof: float = 0.0) -> dict:
+    """Cambio del FAS apilado de cada emisor frente al gemelo sano, comparado con el ruido.
+
+    ``traces_f``/``traces_h``: trazas sin ruido (n_tx, n_rx, nt) de la pierna con fractura y de su gemela.
+    Para cada emisor, ``n_noise`` pares de realizaciones del ruido (σ = ``sigma``) dan la diferencia del tiempo
+    apilado ``d_k``; ``dtof`` es la diferencia sin ruido y ``sigma_t`` la desviación típica de ``d_k`` (el
+    error de comparar una medida con fractura y otra sana; estimación robusta, 1.4826·MAD). Detectable si
+    ``|dtof| ≥ k_sigma·sigma_t`` y ``≥ min_dtof``, o si el FAS se pierde (lo detecta el gemelo en ≥ la mitad
+    de las realizaciones y la pierna fracturada en < la mitad). Devuelve ``dtof``, ``damp`` (dB, media por
+    receptor sin ruido), ``sigma_t``, ``lost`` (n_tx) y ``detectable``.
+    """
+    clean_f = axial_features(traces_f, t, offsets, f0, 0.0)
+    clean_h = axial_features(traces_h, t, offsets, f0, 0.0)
+    n_tx = traces_f.shape[0]
+    tf = np.full((n_noise, n_tx), np.nan)
+    th = np.full((n_noise, n_tx), np.nan)
+    dt = t[1] - t[0]
+    for k in range(n_noise):
+        nf = traces_f + sigma * band_noise(traces_f.shape, dt, f0, 1.0, rng)
+        nh = traces_h + sigma * band_noise(traces_h.shape, dt, f0, 1.0, rng)
+        tf[k] = axial_features(nf, t, offsets, f0, sigma)["stack_tof"]
+        th[k] = axial_features(nh, t, offsets, f0, sigma)["stack_tof"]
+    dtof = clean_f["stack_tof"] - clean_h["stack_tof"]
+    with warnings.catch_warnings():  # columnas sin ningún valor finito: NaN, que es lo que se quiere
+        warnings.simplefilter("ignore", RuntimeWarning)
+        d = tf - th  # desviación robusta (MAD): un salto de un periodo en alguna realización no la domina
+        sigma_t = 1.4826 * np.nanmedian(np.abs(d - np.nanmedian(d, axis=0)), axis=0)
+        damp = np.nanmean(clean_f["amp_db"] - clean_h["amp_db"], axis=1)
+    found_f = np.isfinite(tf).mean(0)
+    found_h = np.isfinite(th).mean(0)
+    lost = (found_h >= 0.5) & (found_f < 0.5)
+    ok = np.isfinite(dtof) & np.isfinite(sigma_t) & (found_f >= 0.5) & (found_h >= 0.5)
+    shift = ok & (np.abs(np.nan_to_num(dtof)) >= np.maximum(k_sigma * np.nan_to_num(sigma_t), min_dtof))
+    return {"dtof": dtof, "damp": damp, "sigma_t": sigma_t, "lost": lost,
+            "detectable": bool(np.any(shift | lost))}
+
+
+# --------------------------------------------------------------------------
+# Muestra
+# --------------------------------------------------------------------------
+def _near_endosteum(spec: LimbSpec) -> float:
+    return spec.standoff + sum(t for _, t in spec.layers()[:4])
+
+
+def _grid_dx(f0: float) -> float:
+    return min(_DX, _DX * 1e6 / f0)
+
+
+def _shift(spec: LimbSpec, fr: Fracture, dx_shift: float) -> tuple[LimbSpec, Fracture]:
+    """Traslada la fractura (y la fisis del niño) ``dx_shift`` metros en x."""
+    if spec.physis is not None:
+        spec = replace(spec, physis=replace(spec.physis, position=spec.physis.position + dx_shift))
+    return spec, replace(fr, position=fr.position + dx_shift)
+
+
+def _resample(traces: np.ndarray, t: np.ndarray, t_out: np.ndarray) -> np.ndarray:
+    flat = traces.reshape(-1, traces.shape[-1])
+    out = np.stack([np.interp(t_out, t, s, left=0.0, right=0.0) for s in flat])
+    return out.reshape(traces.shape[:-1] + (t_out.size,))
+
+
+def _shots(ph: Phantom, dev: AxialDevice, tx_x, rx_x, z_tx, z_rx, duration: float, t_out: np.ndarray) -> np.ndarray:
+    """Trazas sin ruido (n_tx, n_rx, nt) muestreadas en ``t_out`` y escaladas por ``reference_amplitude``."""
+    out = []
+    for a in range(dev.n_tx):
+        r = simulate_axial(ph, dev.f0, tx_x[a], rx_x, z_tx[a], z_rx, duration=duration, npml=_NPML)
+        out.append(_resample(r["traces"], r["t"], t_out))
+    return np.stack(out) / reference_amplitude(dev.f0)
+
+
+def generate_axial_sample(rng: np.random.Generator, preset: str = "tibia", fracture: bool | None = None,
+                          fracture_prob: float = 0.5, body: BodyChoice = None,
+                          fracture_kinds: Sequence[str] | None = None, realism="realista",
+                          label_mode: str = "visible", patient: dict | None = None,
+                          device: AxialDevice | None = None, device_rng: np.random.Generator | None = None,
+                          device_kw: dict | None = None, placement_probs: Sequence[float] = DEFAULT_PLACEMENT_PROBS,
+                          age_range: tuple[float, float] = DEFAULT_AGE_RANGE, mimic_fraction: float = 0.0,
+                          mimic_kinds: Sequence[str] | None = None, mimic_rng: np.random.Generator | None = None,
+                          twin_check: bool = False, save_clean: bool = False, n_noise: int = 8) -> dict:
+    """Una muestra de transmisión axial (trazas, rasgos y etiquetas; ver el docstring del módulo).
+
+    ``device``: aparato fijo; si no, se sortea con ``sample_device(device_rng or rng, **device_kw)``.
+    ``placement_probs``: probabilidades de ``PLACEMENTS``. La sonda se coloca respecto a una fractura sorteada
+    también en las muestras sin fractura (que no se añade al fantoma): la geometría no delata la etiqueta.
+    ``twin_check``: simula también la gemela sana (mismo fantoma sin la fractura; el doble de coste) y mide
+    ``visible_measured`` con ``measure_against_twin``. El resto, como ``generate.generate_sample``. Las fracturas de
+    la cortical lejana no se sortean: la malla de la AT sólo llega 8-12 mm bajo el endostio cercano.
+    """
+    if label_mode not in LABEL_MODES:
+        raise ValueError(f"label_mode '{label_mode}' no válido; usa uno de {LABEL_MODES}")
+    if fracture is None:
+        fracture = bool(rng.random() < fracture_prob)
+    if patient is not None:
+        spec, seed = patient["spec"], patient["seed"]
+    else:
+        spec = random_spec(rng, preset, body, age_range=age_range)
+        seed = int(rng.integers(0, 2**31 - 1))
+    dev = device or sample_device(device_rng or rng, **(device_kw or {}))
+    dx = _grid_dx(dev.f0)
+    child = spec.age is not None
+    kinds = fracture_kinds or (CHILD_FRACTURE_KINDS if child else FRACTURE_KINDS)
+    if child or any(k in PEDIATRIC_FRACTURE_KINDS for k in kinds):
+        kinds = fracture_kinds_for(spec, kinds)
+    kinds = tuple(k for k in kinds if k not in _FAR_KINDS)
+    if not kinds:
+        raise ValueError(f"Ningún tipo de {fracture_kinds} es posible en la transmisión axial (cortical cercana)")
+    tx_u, rx_u = dev.layout()
+    jit = np.asarray(dev.jitter_u) if len(dev.jitter_u) else np.zeros(dev.n_tx + dev.n_rx)
+    tx_true, rx_true = tx_u + jit[:dev.n_tx], rx_u + jit[dev.n_tx:]
+    direction = 1.0 if rng.random() < 0.5 else -1.0
+    mrng = rng if mimic_rng is None else mimic_rng
+    use_mimic = mimic_fraction > 0 and mrng.random() < mimic_fraction
+    for _ in range(_MAX_FRACTURE_TRIES):
+        fr0 = replace(_draw_fracture(rng, spec, kinds, 8e-3), min_gap_cells=1.0)
+        placement, u_f = place_probe(rng, dev, placement_probs)
+        # Eje de la sonda → x: la fractura queda en su posición sorteada y la sonda alrededor; luego todo se
+        # traslada para centrar en la malla (centrada en x = 0) el tramo que ocupan sonda y fractura.
+        origin = fr0.position - direction * u_f
+        xs = origin + direction * np.concatenate([tx_true, rx_true])
+        lo, hi = min(xs.min(), fr0.position), max(xs.max(), fr0.position)
+        c = 0.5 * (lo + hi)
+        spec_s, fr = _shift(spec, fr0, -c)
+        origin -= c
+        width = (hi - lo) + 2 * _MARGIN + 2 * (_NPML + 1) * dx
+        tilt = abs(np.tan(np.radians(spec.bone_tilt_deg)))
+        depth = (_near_endosteum(spec) + (12e-3 if spec.trabecular else 8e-3) + tilt * width / 2
+                 + (_NPML + 3) * dx)
+        mimics = ()
+        if use_mimic:
+            half_view = 0.5 * (hi - lo)
+            mimics = (draw_mimic(mrng, spec_s, fr, mimic_kinds or MIMIC_KINDS, half_view, 8e-3),)
+        ph = longitudinal_limb(spec_s, fr if fracture else None, width=width, depth=depth, dx=dx, seed=seed,
+                               realism=realism, mimics=mimics)
+        if not fracture or ph.has_fracture:
+            break
+    else:
+        raise ValueError(f"No se consiguió una fractura en {_MAX_FRACTURE_TRIES} intentos (preset {preset})")
+    g = ph.grid
+    tx_x = origin + direction * tx_true
+    rx_x = origin + direction * rx_true
+    # Altura de los elementos en el gel: el centro a mitad del hueco entre la PML y la piel, más la inclinación
+    z_lo = g.z0 + (_NPML + _Z_TOP_CELLS) * dx
+    z_hi = g.z0 + spec.standoff - dx
+    zc = 0.5 * (z_lo + z_hi)
+    xc = 0.5 * (min(tx_x.min(), rx_x.min()) + max(tx_x.max(), rx_x.max()))
+    slope = np.tan(np.radians(dev.tilt_deg))
+    z_tx = np.clip(zc + slope * (tx_x - xc), z_lo, z_hi)
+    z_rx = np.clip(zc + slope * (rx_x - xc), z_lo, z_hi)
+    soft = ph.meta["bone_top_depth"] - zc
+    offsets = np.abs(rx_u[None, :] - tx_u[:, None])  # nominales: lo que el aparato cree
+    duration = axial_duration(dev.f0, soft, float(np.abs(rx_x[None, :] - tx_x[:, None]).max()))
+    t_out = np.arange(1, int(duration * dev.fs) + 1) / dev.fs
+    clean = _shots(ph, dev, tx_x, rx_x, z_tx, z_rx, duration, t_out)
+    gains = dev.gains()[:, :, None]
+    sigma = 10 ** (-dev.snr_db / 20)
+    noise = band_noise(clean.shape, 1 / dev.fs, dev.f0, dev.bandwidth, rng)
+    traces = (gains * clean + sigma * noise).astype(np.float32)
+    feats = axial_features(traces.astype(float), t_out, offsets, dev.f0, sigma)
+
+    present = int(ph.has_fracture)
+    frd = ph.meta["fracture"] if present else None
+    visible = int(present and axial_visible(frd, u_f, tx_u, rx_u, soft, dev.f0))
+    label = visible if label_mode == "visible" else present
+    span = (min(tx_x.min(), rx_x.min()), max(tx_x.max(), rx_x.max()))
+    mimic_list = ph.meta.get("mimics") or []
+    mimic_in = any(span[0] <= m["position"] <= span[1] for m in mimic_list)
+    px = ph.meta.get("physis_x")
+    physis_in = px is not None and span[0] <= px <= span[1]
+    out = {
+        "traces": traces, "fs": dev.fs, "tx_u_mm": tx_u * 1e3, "rx_u_mm": rx_u * 1e3, "offsets_mm": offsets * 1e3,
+        "fas_tof_us": feats["tof"] * 1e6, "fas_amp_db": feats["amp_db"], "stack_tof_us": feats["stack_tof"] * 1e6,
+        "stack_n": feats["stack_n"],        "velocity_ms": feats["velocity"], "atten_db_cm": feats["atten_db_m"] / 100,
+        "label": int(label), "present": present, "visible": visible,
+        "fracture_kind": frd["kind"] if frd else "", "body_type": ph.meta["body_type"],
+        "gap_mm": (frd["gap"] or frd.get("microcrack_gap", 0.0)) * 1e3 if frd else np.nan,
+        "displacement_mm": frd.get("displacement", np.nan) * 1e3 if frd else np.nan,
+        "angle_deg": frd["angle_deg"] if frd else np.nan,
+        "depth_fraction": frd.get("depth_fraction", np.nan) if frd else np.nan,
+        "placement": placement if present else "", "fracture_u_mm": u_f * 1e3 if present else np.nan,
+        "fracture_u_mm_virtual": u_f * 1e3, "in_path": int(in_path(u_f, tx_u, rx_u, soft)) if present else 0,
+        "fas_separable": int(offsets.max() >= min_separable_offset(soft, dev.f0)),
+        "soft_mm": soft * 1e3, "snr_db": dev.snr_db, "f0_hz": dev.f0, "n_tx": dev.n_tx, "n_rx": dev.n_rx,
+        "age": float(ph.meta["age"]) if ph.meta.get("age") is not None else np.nan,
+        "mimic_kind": ",".join(m["kind"] for m in mimic_list), "mimic_in_path": int(mimic_in),
+        "physis_in_path": int(physis_in), "hard_negative": int(label == 0 and (mimic_in or physis_in)),
+        "device": asdict(dev), "meta": ph.meta,
+        "geometry": {"direction": direction, "tx_x_mm": (tx_x * 1e3).tolist(), "rx_x_mm": (rx_x * 1e3).tolist(),
+                     "tx_z_mm": (z_tx * 1e3).tolist(), "rx_z_mm": (z_rx * 1e3).tolist(),
+                     "fracture_x_mm": fr.position * 1e3, "grid": [g.nz, g.nx, g.dx]},
+    }
+    if save_clean:
+        out["traces_clean"] = clean.astype(np.float32)
+    if twin_check:
+        if present:
+            twin = longitudinal_limb(spec_s, None, width=width, depth=depth, dx=dx, seed=seed, realism=realism,
+                                     mimics=mimics)
+            clean_h = _shots(twin, dev, tx_x, rx_x, z_tx, z_rx, duration, t_out)
+            m = measure_against_twin(gains * clean, gains * clean_h, t_out, offsets, dev.f0, sigma, rng, n_noise)
+            out.update(twin_dtof_ns=m["dtof"] * 1e9, twin_damp_db=m["damp"], twin_sigma_ns=m["sigma_t"] * 1e9,
+                       twin_lost=m["lost"].astype(np.uint8), visible_measured=int(m["detectable"]))
+        else:
+            nan = np.full(dev.n_tx, np.nan)
+            out.update(twin_dtof_ns=nan, twin_damp_db=nan, twin_sigma_ns=nan,
+                       twin_lost=np.zeros(dev.n_tx, np.uint8), visible_measured=0)
+    return out
+
+
+# --------------------------------------------------------------------------
+# Dataset
+# --------------------------------------------------------------------------
+_ARRAY_KEYS = ("traces", "fs", "tx_u_mm", "rx_u_mm", "offsets_mm", "fas_tof_us", "fas_amp_db", "stack_tof_us",
+               "stack_n", "velocity_ms", "atten_db_cm", "label", "present", "visible", "gap_mm", "displacement_mm",
+               "angle_deg", "depth_fraction", "fracture_u_mm", "fracture_u_mm_virtual", "in_path", "fas_separable",
+               "soft_mm", "snr_db", "f0_hz", "n_tx", "n_rx", "age", "mimic_in_path", "physis_in_path", "hard_negative")
+_OPTIONAL_KEYS = ("traces_clean", "twin_dtof_ns", "twin_damp_db", "twin_sigma_ns", "twin_lost", "visible_measured")
+_RECORD_KEYS = ("label", "present", "visible", "fracture_kind", "body_type", "gap_mm", "displacement_mm", "angle_deg",
+                "depth_fraction", "placement", "fracture_u_mm", "in_path", "fas_separable", "soft_mm", "snr_db",
+                "f0_hz", "n_tx", "n_rx", "age", "mimic_kind", "mimic_in_path", "physis_in_path", "hard_negative", "device", "geometry",
+                "visible_measured", "twin_dtof_ns", "twin_sigma_ns", "twin_damp_db")
+
+
+def _make_axial(task: tuple) -> dict:
+    """Genera y escribe la muestra ``k`` (función de módulo para el pool)."""
+    out, cfg, k, chash = task
+    out = Path(out)
+    name = f"axial_{k:05d}.npz"
+    if cfg["resume"] and _is_valid(out, name, chash, "traces", 3):
+        return json.loads((out / name).with_suffix(".json").read_text(encoding="utf-8"))
+    pid = k // cfg["images_per_patient"]
+    prng = np.random.default_rng(_spawn(cfg["seed"], 0, pid))
+    patient = {"spec": _patient_spec(prng, cfg, pid), "seed": int(prng.integers(0, 2**31 - 1))}
+    # Flujos propios: anatomía/fractura (1), imitador (4) y aparato (6). El aparato no cambia la fractura.
+    rng = np.random.default_rng(_spawn(cfg["seed"], 1, k))
+    extra = {}
+    if cfg.get("mimic_fraction", 0.0) > 0.0:
+        extra = dict(mimic_fraction=cfg["mimic_fraction"], mimic_kinds=cfg.get("mimic_kinds"),
+                     mimic_rng=np.random.default_rng(_spawn(cfg["seed"], 4, k)))
+    s = generate_axial_sample(rng, cfg["preset"], fracture_prob=cfg["fracture_prob"], body=cfg["body"],
+                              fracture_kinds=cfg["fracture_kinds"], realism=cfg["realism"],
+                              label_mode=cfg["label_mode"], patient=patient,
+                              device_rng=np.random.default_rng(_spawn(cfg["seed"], 6, k)),
+                              device_kw=cfg["device_kw"], placement_probs=cfg["placement_probs"],
+                              age_range=cfg.get("age_range", DEFAULT_AGE_RANGE), twin_check=cfg["twin_check"],
+                              save_clean=cfg["save_clean"], **extra)
+    split = patient_split(cfg["seed"], pid, cfg["splits"]) if cfg["splits"] else ""
+    rec = {"file": name, "sample_index": k, "patient_id": pid, "split": split, "seed": cfg["seed"],
+           "config_hash": chash, **{q: s[q] for q in _RECORD_KEYS if q in s}, "meta": s["meta"]}
+    rec["fracture_kind"] = s["fracture_kind"] or None
+    rec = json.loads(json.dumps(rec, default=_json_default))
+    arrays = {q: s[q] for q in _ARRAY_KEYS + _OPTIONAL_KEYS if q in s}
+    arrays.update(fracture_kind=np.str_(s["fracture_kind"]), body_type=np.str_(s["body_type"]),
+                  placement=np.str_(s["placement"]), mimic_kind=np.str_(s["mimic_kind"]), modality=np.str_("axial"),
+                  split=np.str_(split), seed=cfg["seed"], sample_index=k, patient_id=pid,
+                  meta_json=np.str_(json.dumps({"meta": s["meta"], "device": s["device"], "geometry": s["geometry"]},
+                                               default=_json_default)))
+    tmp = out / f".{name}.tmp"
+    with open(tmp, "wb") as fh:
+        np.savez_compressed(fh, **arrays)
+    os.replace(tmp, out / name)
+    jtmp = out / f".{name}.json.tmp"
+    jtmp.write_text(json.dumps(rec, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(jtmp, (out / name).with_suffix(".json"))  # el registro va el último: marca la muestra completa
+    return rec
+
+
+def generate_axial_dataset(out_dir: str | Path, n: int, preset: str = "tibia", seed: int = 0,
+                           fracture_prob: float = 0.5, verbose: bool = True, body: BodyChoice = None,
+                           fracture_kinds: Sequence[str] | None = None, realism="realista", workers: int = 1,
+                           label_mode: str = "visible", samples_per_patient: int = 1,
+                           splits: Sequence[float] | None = (0.8, 0.1, 0.1), resume: bool = True,
+                           f_range: tuple[float, float] = (0.5e6, 1e6), child_fraction: float = 0.0,
+                           age_range: tuple[float, float] = DEFAULT_AGE_RANGE, mimic_fraction: float = 0.0,
+                           mimic_kinds: Sequence[str] | None = None,
+                           placement_probs: Sequence[float] = DEFAULT_PLACEMENT_PROBS, twin_check: bool = False,
+                           save_clean: bool = False, device_kw: dict | None = None) -> Path:
+    """Escribe ``n`` muestras de transmisión axial en ``out_dir`` más ``index.json``/``index.jsonl``.
+
+    Como ``generate.generate_dataset`` (semillas por muestra, pacientes, particiones por paciente, reanudación,
+    procesos, niños, imitadores). ``samples_per_patient``: medidas que comparten anatomía. ``f_range`` y
+    ``device_kw`` (resto de argumentos de ``sample_device``): el aparato de cada muestra; ``placement_probs``,
+    ``twin_check`` y ``save_clean``: ver ``generate_axial_sample``.
+    """
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    dkw = dict(device_kw or {}, f_range=tuple(f_range))
+    cfg = {"modality": "axial", "preset": preset, "seed": seed, "fracture_prob": fracture_prob, "body": body,
+           "fracture_kinds": list(fracture_kinds) if fracture_kinds else None, "realism": realism,
+           "label_mode": label_mode, "images_per_patient": max(int(samples_per_patient), 1),
+           "splits": tuple(splits) if splits else None, "resume": resume, "device_kw": dkw,
+           "placement_probs": tuple(placement_probs), "twin_check": twin_check, "save_clean": save_clean}
+    if child_fraction > 0 or is_pediatric(preset, body):
+        cfg.update(child_fraction=float(child_fraction), age_range=tuple(age_range))
+    if mimic_fraction > 0:
+        cfg.update(mimic_fraction=float(mimic_fraction), mimic_kinds=list(mimic_kinds) if mimic_kinds else None)
+    desc = json.dumps({k: v for k, v in cfg.items() if k != "resume"}, sort_keys=True, default=_json_default)
+    chash = hashlib.sha1(desc.encode()).hexdigest()[:12]
+    tasks = [(str(out), cfg, k, chash) for k in range(n)]
+    t0, done = time.time(), 0
+
+    def report(rec):
+        nonlocal done
+        done += 1
+        if verbose:
+            print(f"[{done}/{n}] {rec['file']} fractura={rec['label']} cuerpo={rec['body_type']} "
+                  f"({time.time() - t0:.0f} s)", flush=True)
+
+    run_tasks(_make_axial, tasks, workers, report)
+    header = json.loads(json.dumps({k: v for k, v in cfg.items() if k != "resume"} | {"config_hash": chash, "n": n},
+                                   default=_json_default))
+    rebuild_index(out, header)
+    return out
+
+
+def reference_fas_amplitude(f0: float, offset: float = REFERENCE_OFFSET, seed: int = 0) -> float:
+    """Amplitud (Pa) del FAS a ``offset`` del emisor en la tibia sana de referencia (ver ``REFERENCE_FAS``)."""
+    from ..phantoms import BODY_TYPES
+    from ..ultrasound.axial import direct_wave_limit, first_arrival
+
+    spec = replace(with_body_type(PRESETS["tibia"], BODY_TYPES["normal"]), bone_tilt_deg=0.0)
+    dx = _grid_dx(f0)
+    width = offset + 2 * _MARGIN + 2 * (_NPML + 1) * dx
+    depth = _near_endosteum(spec) + 8e-3 + (_NPML + 3) * dx
+    ph = longitudinal_limb(spec, None, width=width, depth=depth, dx=dx, seed=seed, realism="realista")
+    g = ph.grid
+    z = g.z0 + (_NPML + _Z_TOP_CELLS) * dx
+    zc = 0.5 * (z + g.z0 + spec.standoff - dx)
+    tx = -offset / 2
+    r = simulate_axial(ph, f0, tx, [offset / 2], zc, zc, duration=axial_duration(f0, ph.meta["bone_top_depth"] - zc,
+                                                                                   offset), npml=_NPML)
+    return float(10 ** (first_arrival(r["traces"][0], r["t"], direct_wave_limit(f0, offset), 0.0, f0)[1] / 20))
+
+
+__all__ = ["AXIAL_DETECTABLE_KINDS", "PLACEMENTS", "REFERENCE_FAS", "AxialDevice", "axial_visible",
+           "generate_axial_dataset", "generate_axial_sample", "in_path", "kind_detectable", "measure_against_twin",
+           "place_probe", "reference_fas_amplitude", "sample_device"]

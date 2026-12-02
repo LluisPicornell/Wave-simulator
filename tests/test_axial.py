@@ -1,0 +1,147 @@
+"""Dataset de transmisión axial (``wavesim.datasets.axial``) y funciones del FAS (``wavesim.ultrasound.axial``)."""
+
+import hashlib
+import json
+import warnings
+
+import numpy as np
+import pytest
+
+from wavesim.core.signals import gaussian_pulse, pulse_peak_time
+from wavesim.datasets.axial import (PLACEMENTS, AxialDevice, axial_visible, generate_axial_dataset,
+                                    generate_axial_sample, in_path, kind_detectable, min_separable_offset, place_probe,
+                                    reference_amplitude, sample_device)
+from wavesim.ultrasound.axial import axial_features, direct_wave_limit, first_arrival
+
+# Aparato barato para los tests: 0.5 MHz, 1 emisor, 2 receptores cerca
+_DEV = AxialDevice(f0=0.5e6, n_tx=1, n_rx=2, pitch=3e-3, offset=40e-3, snr_db=40.0)
+_CHEAP = dict(f_range=(0.5e6, 0.5e6), n_tx_choices=(1,), n_rx_choices=(2,), offset_range=(36e-3, 38e-3))
+
+
+@pytest.fixture(autouse=True)
+def _sin_aviso_de_malla():
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message="Sólo .* puntos por longitud de onda")
+        yield
+
+
+def test_imagen_por_defecto_bit_a_bit():
+    # Huellas de generate_sample (semilla 7, con fractura) calculadas con el código de antes del dataset axial
+    from wavesim.datasets import generate_sample
+
+    s = generate_sample(np.random.default_rng(7), "ct", fracture=True)
+    h = hashlib.sha1(np.ascontiguousarray(s["image"]).tobytes() + s["mask_present"].tobytes()).hexdigest()
+    assert h == "d65ba908d95475217c8843d5a63d22d3e631408f"
+
+
+def test_primer_arribo_de_un_pulso_sintetico():
+    f0, dt = 1e6, 1e-8
+    t = np.arange(1, 4001) * dt
+    tof0 = 12e-6
+    s = 0.2 * gaussian_pulse(t - tof0, f0) + 5.0 * gaussian_pulse(t - 30e-6, f0)  # FAS débil y onda directa
+    tof, amp = first_arrival(s, t, 26e-6, 0.0, f0)
+    assert tof0 + pulse_peak_time(f0) - 1.5 / f0 < tof < tof0 + pulse_peak_time(f0)
+    assert amp == pytest.approx(20 * np.log10(0.2), abs=1.0)
+    assert np.isnan(first_arrival(s, t, 13e-6, 0.0, f0)[0])  # el pulso no cabe antes del límite
+
+
+def test_rasgos_de_una_onda_sintetica():
+    # FAS a 3000 m/s que decae 0.5 dB/mm en 4 receptores; el apilado se refiere al más lejano
+    f0, dt = 1e6, 1e-8
+    t = np.arange(1, 6001) * dt
+    off = np.array([[45e-3, 48e-3, 51e-3, 54e-3]])
+    amp = 10 ** (-0.5 * (off - 45e-3) * 1e3 / 20)
+    tr = np.stack([[a * gaussian_pulse(t - o / 3000.0, f0) for a, o in zip(amp[0], off[0])]])
+    f = axial_features(tr, t, off, f0, 0.0)
+    assert f["velocity"][0] == pytest.approx(3000.0, rel=0.02)
+    assert f["atten_db_m"][0] == pytest.approx(500.0, rel=0.05)
+    assert f["stack_n"][0] == 4 and f["stack_tof"][0] == pytest.approx(f["tof"][0, -1], abs=50e-9)
+    assert np.all(f["tof"] < direct_wave_limit(f0, off))
+
+
+def test_aparato_reproducible_y_en_rango():
+    a = sample_device(np.random.default_rng(3))
+    assert a == sample_device(np.random.default_rng(3))
+    for k in range(20):
+        d = sample_device(np.random.default_rng(k))
+        assert 0.5e6 <= d.f0 <= 1e6 and d.n_tx in (1, 2) and d.n_rx in (1, 2, 4, 8)
+        assert 35e-3 <= d.offset <= 55e-3 and 20 <= d.snr_db <= 40
+        assert len(d.gain_rx_db) == d.n_rx and len(d.jitter_u) == d.n_tx + d.n_rx
+        tx, rx = d.layout()
+        assert tx[0] == 0 and rx[0] == pytest.approx(d.offset) and tx.size == d.n_tx
+        if d.n_tx == 2:
+            assert tx[1] - rx[-1] == pytest.approx(d.offset)
+
+
+@pytest.mark.parametrize("placement", PLACEMENTS)
+def test_colocacion_de_la_sonda(placement):
+    dev = AxialDevice(n_tx=2, n_rx=4, pitch=2e-3, offset=40e-3)
+    tx, rx = dev.layout()
+    probs = [float(p == placement) for p in PLACEMENTS]
+    for k in range(30):
+        p, u = place_probe(np.random.default_rng(k), dev, probs)
+        assert p == placement
+        if p == "entre":
+            assert (3e-3 <= u <= 37e-3) or (tx[1] - 37e-3 <= u <= tx[1] - 3e-3)
+        elif p == "bajo":
+            assert rx[0] - 2e-3 <= u <= rx[-1] + 2e-3
+        else:
+            assert u < -3e-3 or u > tx[1] + 3e-3
+
+
+def test_criterio_de_visibilidad():
+    soft, f0 = 5e-3, 1e6
+    tx, rx = np.array([0.0]), np.array([50e-3])
+    assert min_separable_offset(soft, f0) < 50e-3 < min_separable_offset(3 * soft, 0.5e6)
+    assert min_separable_offset(soft, 0.5e6) > min_separable_offset(soft, 1e6)  # más periodos a baja frecuencia
+    assert in_path(25e-3, tx, rx, soft) and not in_path(1e-3, tx, rx, soft) and not in_path(-5e-3, tx, rx, soft)
+    fr = {"kind": "fisura", "gap": 1e-4, "span": None}
+    assert axial_visible(fr, 25e-3, tx, rx, soft, f0)
+    assert not axial_visible(fr, 25e-3, tx, rx, 3 * soft, 0.5e6)  # FAS no separable de la onda directa
+    assert not axial_visible(None, 25e-3, tx, rx, soft, f0)
+    assert kind_detectable({"kind": "intracortical"}) and not kind_detectable({"kind": "contusion_osea"})
+    assert not kind_detectable({"kind": "estres", "span": (0.6, 1.0)})
+    assert not kind_detectable({"kind": "deformacion_plastica", "gap": 0.0})
+
+
+def test_referencia_interpolada():
+    assert reference_amplitude(1e6) == pytest.approx(3.03)
+    assert reference_amplitude(0.5e6) > reference_amplitude(0.7e6) > reference_amplitude(1e6)
+
+
+def test_muestra_con_fractura_y_gemelo():
+    s = generate_axial_sample(np.random.default_rng(2), fracture=True, device=_DEV, fracture_kinds=("transversal",),
+                              placement_probs=(1, 0, 0), body="normal", twin_check=True, save_clean=True, n_noise=3)
+    assert s["traces"].dtype == np.float32 and s["traces"].shape[:2] == (1, 2)
+    assert s["traces_clean"].shape == s["traces"].shape and s["fs"] == 20e6
+    assert s["present"] == 1 and s["placement"] == "entre" and s["fracture_kind"] == "transversal"
+    assert 3 <= s["fracture_u_mm"] <= 37 and s["label"] == s["visible"]
+    assert s["offsets_mm"].tolist() == [[40.0, 43.0]]
+    # La geometría real: la fractura entre el emisor y el primer receptor, en la dirección de la sonda
+    g = s["geometry"]
+    u_true = (g["fracture_x_mm"] - g["tx_x_mm"][0]) * g["direction"]
+    assert u_true == pytest.approx(s["fracture_u_mm"], abs=0.5)
+    assert s["twin_dtof_ns"].shape == (1,) and s["visible_measured"] in (0, 1)
+    noise = s["traces"][0, :, :50] - s["traces_clean"][0, :, :50]  # antes de que llegue nada: sólo ruido
+    assert 0.3e-2 < noise.std() < 3e-2  # 40 dB → σ = 0.01 en unidades de la referencia
+
+
+def test_muestra_sin_fractura_no_delata_la_etiqueta():
+    s = generate_axial_sample(np.random.default_rng(4), fracture=False, device=_DEV, body="obeso")
+    assert s["present"] == 0 and s["label"] == 0 and s["placement"] == "" and np.isnan(s["fracture_u_mm"])
+    assert np.isfinite(s["fracture_u_mm_virtual"])  # la sonda se colocó respecto a una fractura virtual
+    assert s["body_type"] == "obeso"
+
+
+def test_dataset_axial_indice_y_reanudacion(tmp_path):
+    out = generate_axial_dataset(tmp_path, 2, seed=1, verbose=False, device_kw=_CHEAP, fracture_prob=0.5)
+    idx = json.loads((out / "index.json").read_text())
+    assert idx["modality"] == "axial" and len(idx["samples"]) == 2
+    rec = idx["samples"][0]
+    assert rec["file"] == "axial_00000.npz" and rec["split"] in ("train", "val", "test")
+    with np.load(out / "axial_00001.npz") as d:
+        assert d["traces"].ndim == 3 and str(d["modality"]) == "axial"
+        assert d["fas_tof_us"].shape == d["offsets_mm"].shape
+    mtime = (out / "axial_00000.npz").stat().st_mtime_ns
+    generate_axial_dataset(tmp_path, 2, seed=1, verbose=False, device_kw=_CHEAP, fracture_prob=0.5)
+    assert (out / "axial_00000.npz").stat().st_mtime_ns == mtime  # reanudación: no se rehace

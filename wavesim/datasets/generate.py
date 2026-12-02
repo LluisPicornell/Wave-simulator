@@ -631,13 +631,14 @@ def _record(s: dict, name: str, cfg: dict, k: int, pid: int, split: str, chash: 
     return json.loads(json.dumps(rec, default=_json_default))
 
 
-def _is_valid(out: Path, name: str, chash: str) -> bool:
-    """Una muestra existente vale si su registro tiene la misma configuración y el ``.npz`` abre y trae imagen."""
+def _is_valid(out: Path, name: str, chash: str, key: str = "image", ndim: int = 2) -> bool:
+    """Una muestra existente vale si su registro tiene la misma configuración y el ``.npz`` abre y trae imagen
+    (``key`` con ``ndim`` dimensiones; las trazas de la transmisión axial son ``"traces"``, 3D)."""
     try:
         if json.loads((out / name).with_suffix(".json").read_text(encoding="utf-8"))["config_hash"] != chash:
             return False
         with np.load(out / name) as d:
-            return d["image"].ndim == 2
+            return d[key].ndim == ndim
     except Exception:
         return False
 
@@ -724,6 +725,29 @@ def rebuild_index(out_dir: str | Path, header: dict | None = None) -> dict:
     return index
 
 
+def run_tasks(fn, tasks: Sequence, workers: int, report) -> None:
+    """Ejecuta ``fn(tarea)`` para cada tarea (en ``workers`` procesos ``spawn`` si > 1) y pasa cada resultado a
+    ``report``. En los procesos, ``NUMBA_NUM_THREADS``, ``OPENBLAS_NUM_THREADS``, ``OMP_NUM_THREADS`` y
+    ``MKL_NUM_THREADS`` = 1: el paralelismo es entre muestras."""
+    if workers <= 1:
+        for t in tasks:
+            report(fn(t))
+    else:
+        threads = {v: "1" for v in ("NUMBA_NUM_THREADS", "OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")}
+        saved = {v: os.environ.get(v) for v in threads}
+        os.environ.update(threads)  # el pool «spawn» hereda el entorno antes de importar NumPy/Numba
+        try:
+            with multiprocessing.get_context("spawn").Pool(workers) as pool:
+                for rec in pool.imap_unordered(fn, tasks):
+                    report(rec)
+        finally:
+            for v, old in saved.items():
+                if old is None:
+                    os.environ.pop(v, None)
+                else:
+                    os.environ[v] = old
+
+
 def generate_dataset(out_dir: str | Path, n: int, modality: str = "ct", preset: str = "tibia", seed: int = 0,
                      fracture_prob: float = 0.5, verbose: bool = True, body: BodyChoice = None,
                      fracture_kinds: Sequence[str] | None = None, realism: str | RealismSpec | None = "realista",
@@ -781,23 +805,7 @@ def generate_dataset(out_dir: str | Path, n: int, modality: str = "ct", preset: 
             print(f"[{done}/{n}] {rec['file']} fractura={rec['label']} cuerpo={rec['body_type']} "
                   f"({time.time() - t0:.0f} s)", flush=True)
 
-    if workers <= 1:
-        for t in tasks:
-            report(_make_one(t))
-    else:
-        threads = {v: "1" for v in ("NUMBA_NUM_THREADS", "OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")}
-        saved = {v: os.environ.get(v) for v in threads}
-        os.environ.update(threads)  # el pool «spawn» hereda el entorno antes de importar NumPy/Numba
-        try:
-            with multiprocessing.get_context("spawn").Pool(workers) as pool:
-                for rec in pool.imap_unordered(_make_one, tasks):
-                    report(rec)
-        finally:
-            for v, old in saved.items():
-                if old is None:
-                    os.environ.pop(v, None)
-                else:
-                    os.environ[v] = old
+    run_tasks(_make_one, tasks, workers, report)
     body_desc = asdict(body) if isinstance(body, BodyType) else (body if body is None or isinstance(body, str)
                                                                    else list(body))
     realism_desc = realism if realism is None or isinstance(realism, str) else asdict(realism)

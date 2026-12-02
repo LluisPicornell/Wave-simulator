@@ -146,8 +146,10 @@ def axial_features(traces: np.ndarray, t: np.ndarray, offsets: np.ndarray, f0: f
     """Rasgos del FAS de los disparos ``traces`` (n_tx, n_rx, nt) con receptores a ``offsets`` (n_tx, n_rx) m.
 
     Por emisor y receptor: ``tof`` (s) y ``amp_db`` (dB, de la escala de las trazas) del primer arribo
-    (``first_arrival`` con la onda directa como límite). Por emisor: ``stack_tof`` (apilado de todos sus
-    receptores, referido al más lejano), ``velocity`` (m/s, inversa de la pendiente tiempo-distancia; nan con
+    (``first_arrival`` con la onda directa como límite). Por emisor: ``stack_tof`` (apilado de sus
+    receptores, referido al más lejano) y ``stack_n`` (cuántos: los ``m`` más lejanos con el mayor ``m`` que da
+    FAS; un receptor cercano cuyo FAS no se separa de la onda directa acortaría la ventana de todo el
+    apilado), ``velocity`` (m/s, inversa de la pendiente tiempo-distancia; nan con
     menos de 2 receptores con FAS) y ``atten_db_m`` (dB/m, pendiente de la amplitud con la distancia, cambiada
     de signo: positiva si la señal decae). ``sigma``: ruido de canal, fija el umbral (4σ). NaN = no detectado.
     """
@@ -155,6 +157,7 @@ def axial_features(traces: np.ndarray, t: np.ndarray, offsets: np.ndarray, f0: f
     tof = np.full((n_tx, n_rx), np.nan)
     amp = np.full((n_tx, n_rx), np.nan)
     stack = np.full(n_tx, np.nan)
+    stack_n = np.zeros(n_tx, dtype=int)
     vel = np.full(n_tx, np.nan)
     att = np.full(n_tx, np.nan)
     for a in range(n_tx):
@@ -162,9 +165,14 @@ def axial_features(traces: np.ndarray, t: np.ndarray, offsets: np.ndarray, f0: f
         lim = direct_wave_limit(f0, off, c_skin)
         for r in range(n_rx):
             tof[a, r], amp[a, r] = first_arrival(traces[a, r], t, lim[r], sigma, f0)
-        stack[a] = stacked_arrival(traces[a], t, off, np.arange(n_rx), sigma, f0, c_skin)
+        far = np.argsort(off)[::-1]
+        for m in range(n_rx, 0, -1):
+            stack[a] = stacked_arrival(traces[a], t, off, np.sort(far[:m]), sigma, f0, c_skin)
+            if np.isfinite(stack[a]):
+                stack_n[a] = m
+                break
         if n_rx >= 2:
             slope, _ = linear_fit(off, tof[a])
             vel[a] = 1.0 / slope if np.isfinite(slope) and slope > 0 else np.nan
             att[a] = -linear_fit(off, amp[a])[0]
-    return {"tof": tof, "amp_db": amp, "stack_tof": stack, "velocity": vel, "atten_db_m": att}
+    return {"tof": tof, "amp_db": amp, "stack_tof": stack, "stack_n": stack_n, "velocity": vel, "atten_db_m": att}
