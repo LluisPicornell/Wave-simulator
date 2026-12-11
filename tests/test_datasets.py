@@ -227,3 +227,37 @@ def test_scanner_ranges_override_only_their_field():
     assert -14.0 <= sp.gain_db <= 0.0 and -6.0 <= sp.noise_margin_db <= 6.0
     with pytest.raises(ValueError):
         generate_sample(np.random.default_rng(0), "ultrasound", scanner_ranges={"gain_db": (0.0, 1.0)})
+
+
+def test_reanudar_muestras_de_un_formato_anterior(tmp_path):
+    """Una muestra escrita antes de los campos nuevos (mismo hash) se completa o se rehace al reanudar."""
+    out = generate_dataset(tmp_path, 2, "mri", seed=5, verbose=False)
+    recs = _records(out)
+    f0, f1 = (out / r["file"] for r in recs)
+    ref = {k: np.load(f0)[k] for k in ("image", "mask")}
+    late = ("age", "physis_in_view", "view", "mimic_kind", "mimic_in_view", "healing", "hard_negative")
+    for f in (f0, f1):  # simula el formato antiguo: sin los campos nuevos en el .npz ni en el registro
+        with np.load(f) as d:
+            arrays = {k: d[k] for k in d.files if k not in (*late, "mask_mimic")}
+        np.savez_compressed(f, **arrays)
+        rec = json.loads(f.with_suffix(".json").read_text())
+        f.with_suffix(".json").write_text(json.dumps({k: v for k, v in rec.items() if k not in late}))
+    generate_dataset(tmp_path, 2, "mri", seed=5, verbose=False)
+    new = _records(out)
+    for r, f in zip(new, (f0, f1), strict=True):
+        assert all(k in r for k in late) and r["view"] == "longitudinal" and r["mimic_kind"] == ""
+        assert np.isnan(r["age"]) and r["hard_negative"] == 0 and r["physis_in_view"] == 0
+        with np.load(f) as d:
+            assert {*late, "mask_mimic"} <= set(d.files) and not d["mask_mimic"].any()
+            assert d["mask_mimic"].shape == d["image"].shape and str(d["view"]) == "longitudinal"
+    assert np.array_equal(np.load(f0)["image"], ref["image"])  # completada, no rehecha
+    # Con niños no se puede deducir la edad: se rehace (y sale igual que una generación nueva)
+    from wavesim.datasets.generate import _late_defaults
+
+    cfg = {"preset": "tibia", "body": None, "child_fraction": 0.5}
+    rec = {k: v for k, v in recs[0].items() if k not in late}
+    assert _late_defaults(rec, cfg) is None
+    assert _late_defaults({**rec, "age": 7.0, "physis_in_view": 1}, cfg) == {
+        "view": "longitudinal", "mimic_kind": "", "mimic_in_view": 0, "healing": 0,
+        "hard_negative": int(rec["label"] == 0)}
+    assert _late_defaults(rec, {**cfg, "child_fraction": 0.0, "mimic_fraction": 0.5}) is None

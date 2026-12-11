@@ -647,6 +647,78 @@ def _is_valid(out: Path, name: str, chash: str, key: str = "image", ndim: int = 
         return False
 
 
+#: Campos añadidos al formato después de la primera versión del generador. Una muestra escrita antes no los
+#: tiene, pero su hash de configuración no cambia (con sus opciones por defecto, las nuevas funciones no entran
+#: en el hash): al reanudar se completan con su valor por defecto o, si no se puede deducir, se rehace.
+_LATE_RECORD_FIELDS = ("age", "physis_in_view", "view", "mimic_kind", "mimic_in_view", "healing", "hard_negative")
+_LATE_ARRAY_FIELDS = ("age", "physis_in_view", "view", "mask_mimic", "mimic_kind", "mimic_in_view", "healing",
+                      "hard_negative")
+
+
+def _late_defaults(rec: dict, cfg: dict) -> dict | None:
+    """Valores de los campos nuevos que le faltan a un registro antiguo (``None`` = no se pueden deducir).
+
+    Sólo se deducen cuando la configuración no pudo producir otro valor: sin ``mimic_fraction`` no hay
+    imitador; sin ``transverse_fraction`` la vista es longitudinal; sin niños (ni ``child_fraction`` ni preset o
+    cuerpo pediátrico) no hay edad ni fisis. ``hard_negative`` se recalcula con su definición a partir de
+    ``label``, ``mimic_in_view`` y ``physis_in_view``. Cualquier otro caso se rehace (la muestra es
+    determinista: sale igual que con una generación nueva).
+    """
+    missing = [k for k in _LATE_RECORD_FIELDS if k not in rec]
+    if not missing:
+        return {}
+    child = is_pediatric(cfg["preset"], cfg["body"]) or cfg.get("child_fraction", 0.0) > 0
+    out: dict = {}
+    for k in missing:
+        if k in ("mimic_kind", "mimic_in_view", "healing"):
+            if cfg.get("mimic_fraction", 0.0) > 0:
+                return None
+            out[k] = "" if k == "mimic_kind" else 0
+        elif k == "view":
+            if cfg.get("transverse_fraction", 0.0) > 0:
+                return None
+            out[k] = "longitudinal"
+        elif k in ("age", "physis_in_view"):
+            if child:
+                return None
+            out[k] = float("nan") if k == "age" else 0  # como ``_record`` (NaN en el adulto)
+    if "hard_negative" in missing:
+        full = {**rec, **out}
+        out["hard_negative"] = int(full["label"] == 0 and (full["mimic_in_view"] or full["physis_in_view"]))
+    return out
+
+
+def _upgrade_sample(out: Path, name: str, cfg: dict) -> dict | None:
+    """Completa una muestra válida escrita con una versión anterior del formato; ``None`` si hay que rehacerla.
+
+    Reescribe el ``.npz`` (con ``mask_mimic`` vacía de la forma de la imagen, ``age`` NaN, etc.) y su
+    registro de forma atómica, como ``_make_one``. Si no le falta nada, devuelve el registro tal cual.
+    """
+    jpath = (out / name).with_suffix(".json")
+    rec = json.loads(jpath.read_text(encoding="utf-8"))
+    fill = _late_defaults(rec, cfg)
+    if fill is None:
+        return None
+    with np.load(out / name) as d:
+        arrays = {k: d[k] for k in d.files}
+    missing_arrays = [k for k in _LATE_ARRAY_FIELDS if k not in arrays]
+    if not fill and not missing_arrays:
+        return rec
+    rec.update(fill)
+    values = {**{k: rec[k] for k in _LATE_RECORD_FIELDS}, "mask_mimic": np.zeros_like(arrays["image"], np.uint8)}
+    for k in missing_arrays:
+        v = values[k]
+        arrays[k] = np.str_(v) if isinstance(v, str) else v
+    tmp = out / f".{name}.tmp"
+    with open(tmp, "wb") as fh:
+        np.savez_compressed(fh, **arrays)
+    os.replace(tmp, out / name)
+    jtmp = out / f".{name}.json.tmp"
+    jtmp.write_text(json.dumps(rec, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(jtmp, jpath)
+    return rec
+
+
 def _patient_spec(prng: np.random.Generator, cfg: dict, pid: int) -> LimbSpec:
     """Anatomía del paciente: adulto o niño según ``child_fraction``.
 
@@ -671,7 +743,9 @@ def _make_one(task: tuple) -> dict:
     out = Path(out)
     name = f"{cfg['modality']}_{k:05d}.npz"
     if cfg["resume"] and _is_valid(out, name, chash):
-        return json.loads((out / name).with_suffix(".json").read_text(encoding="utf-8"))
+        rec = _upgrade_sample(out, name, cfg)  # muestra de una versión anterior: completar o rehacer
+        if rec is not None:
+            return rec
     pid = k // cfg["images_per_patient"]
     prng = np.random.default_rng(_spawn(cfg["seed"], 0, pid))
     patient = {"spec": _patient_spec(prng, cfg, pid), "seed": int(prng.integers(0, 2**31 - 1))}
