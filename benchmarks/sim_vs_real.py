@@ -117,12 +117,16 @@ def real_metrics(real_dir: Path, pixel_mm: float | None, dr: float, crop_right: 
 
 
 def generate(sim_dir: Path, n: int, workers: int, f_range: tuple[float, float], seed: int, preset: str = "tibia",
-             ranges: dict | None = None) -> None:
-    """Dataset de ecografía con ecógrafo aleatorio (como ``docs/dataset.md``); ``ranges`` = ``scanner_ranges``."""
+             ranges: dict | None = None, save_raw: bool = False) -> None:
+    """Dataset de ecografía con ecógrafo aleatorio (como ``docs/dataset.md``); ``ranges`` = ``scanner_ranges``.
+
+    ``save_raw`` guarda la IQ y su parte de ruido (``iq_noise``): con ellas ``--reprocesar`` rehace las imágenes con
+    otros rangos del posprocesado sin repetir la FDTD.
+    """
     from wavesim.datasets import generate_dataset
 
     generate_dataset(sim_dir, n, modality="ultrasound", preset=preset, seed=seed, randomize=True, workers=workers,
-                     f_range=f_range, scanner_ranges=ranges)
+                     f_range=f_range, scanner_ranges=ranges, save_raw=save_raw)
 
 
 def guided_surface(gray: np.ndarray, row: float, pixel_mm: float, tol_mm: float = 1.0) -> np.ndarray:
@@ -237,6 +241,7 @@ def main() -> None:
     ap.add_argument("--preset", default="tibia", help="anatomía simulada (antebrazo: ~11 mm de tejido sobre el hueso)")
     ap.add_argument("--calibrado", action="store_true",
                     help="genera con REAL_LIKE_RANGES (rangos del ecógrafo ajustados a las reales)")
+    ap.add_argument("--raw", action="store_true", help="con --generar: guarda la IQ (para --reprocesar)")
     ap.add_argument("--figura", type=Path, default=FIG)
     args = ap.parse_args()
 
@@ -244,7 +249,7 @@ def main() -> None:
         print("Imágenes reales en", download())
     if args.generar:
         generate(args.sim_dir, args.generar, args.workers, (args.f_range[0] * 1e6, args.f_range[1] * 1e6), args.seed,
-                 args.preset, REAL_LIKE_RANGES if args.calibrado else None)
+                 args.preset, REAL_LIKE_RANGES if args.calibrado else None, args.raw)
     if not args.real_dir.is_dir():
         sys.exit(f"No hay imágenes reales en {args.real_dir}: usa --descargar o --real-dir")
     real = real_metrics(args.real_dir, args.real_pixel_mm, args.real_dr, args.real_crop_right, args.real_f0)

@@ -154,7 +154,9 @@ def noisy_envelope(scan, sp: ScannerParams, rng: np.random.Generator) -> dict:
     dejaba el ruido decenas de dB bajo el rango dinámico y el 40-64 % de la imagen en el suelo,
     un atajo para una red), sino para que en el 10 % más profundo de la imagen el ruido quede
     ``noise_margin_db`` por encima del suelo del rango dinámico, como en un escáner con la ganancia
-    ajustada. Devuelve ``envelope``, ``iq`` (sin TGC) y ``rf`` (por emisión) con el ruido, y
+    ajustada. Devuelve ``envelope``, ``iq`` (sin TGC) y ``rf`` (por emisión) con el ruido,
+    ``iq_noise`` (la parte de ruido de ``iq``: ``iq − iq_noise`` es el eco limpio, y como ``a`` es lineal
+    en ``10^((−DR + margen − ganancia)/20)`` se puede volver a escalar sin repetir la simulación) y
     ``channel_snr_db``: la SNR de canal equivalente (dB, frente al valor eficaz de las muestras no
     nulas del RF) para los metadatos.
     """
@@ -176,4 +178,41 @@ def noisy_envelope(scan, sp: ScannerParams, rng: np.random.Generator) -> dict:
     rms = float(np.sqrt(np.mean(live ** 2))) if live.size else 0.0
     snr = float(20.0 * np.log10(rms / a)) if rms > 0 else float("inf")
     return {"envelope": np.abs(iq) * gain, "iq": iq, "rf": [rf + a * n for rf, n in zip(scan.rf, noise)],
-            "channel_snr_db": snr}
+            "iq_noise": a * nimg.iq, "channel_snr_db": snr}
+
+
+#: Campos de ``ScannerParams`` que fijan la adquisición (la FDTD, el formador de haz, la TGC y la forma del ruido):
+#: ``reprocess_bmode`` sólo puede cambiar los demás.
+ACQUISITION_FIELDS = ("f0", "angles", "c0", "bf_c0", "fill", "depth_extra", "tgc_db_per_cm", "noise_bandwidth")
+
+
+def reprocess_bmode(iq: np.ndarray, iq_noise: np.ndarray, depth: np.ndarray, old: ScannerParams | dict,
+                    new: ScannerParams) -> np.ndarray:
+    """Imagen en dB de una muestra guardada con ``save_raw`` para otro posprocesado y otro nivel de ruido.
+
+    ``iq`` e ``iq_noise`` son los de la muestra (sin TGC; ``iq_noise`` es la parte de ruido), ``depth`` la
+    profundidad de cada fila bajo la sonda (m) y ``old`` el ecógrafo con el que se generó. ``new`` debe tener la
+    misma adquisición (``ACQUISITION_FIELDS``) y puede cambiar ganancia, rango dinámico, margen del ruido, curva y
+    posprocesado. El ruido se reescala sin volver a sortearlo: en ``noisy_envelope`` su amplitud es proporcional
+    a ``10^((−DR + margen − ganancia)/20)`` y lo demás (máximo del eco, ruido del fondo) no depende de ``new``.
+    Así se comparan varios ecógrafos sobre las mismas anatomías sin repetir la simulación
+    (``benchmarks/sim_vs_real.py``).
+    """
+    o = old if isinstance(old, dict) else old.to_dict()
+    n = new.to_dict()
+    for k in ACQUISITION_FIELDS:
+        a, b = o.get(k), n.get(k)
+        same = (np.allclose(a, b, rtol=1e-6) if a is not None and b is not None and np.size(a) == np.size(b)
+                else a == b)
+        if not same:
+            raise ValueError(f"Adquisición distinta en '{k}': {a} frente a {b}")
+    if o.get("noise_margin_db") is None or n.get("noise_margin_db") is None:
+        raise ValueError("reprocess_bmode necesita ruido electrónico (noise_margin_db) en los dos ecógrafos")
+    level = lambda d: -d["dynamic_range_db"] + d["noise_margin_db"] - d["gain_db"]  # noqa: E731
+    scale = 10.0 ** ((level(n) - level(o)) / 20.0)
+    iq = np.asarray(iq, complex)
+    noise = np.asarray(iq_noise, complex)
+    tgc = new.tgc_db_per_cm if new.tgc_db_per_cm is not None else 0.5 * new.f0 / 1e6
+    gain = 10.0 ** (tgc * np.maximum(np.asarray(depth, float), 0.0) * 100.0 / 20.0)
+    env = np.abs(iq - noise + scale * noise) * gain[:, None]
+    return postprocess_bmode(env, new)

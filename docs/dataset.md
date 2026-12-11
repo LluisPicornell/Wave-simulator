@@ -26,7 +26,7 @@ Por muestra `<modalidad>_<k:05d>.npz` y un `<...>.json` de una línea (su regist
 | `view` | `"longitudinal"` o `"transverse"` (ver [Vista transversal](#vista-transversal-eje-corto)) |
 | `mask_mimic`, `mimic_kind`, `mimic_in_view`, `healing`, `hard_negative` | imitador de fractura (ver [Negativos difíciles](#negativos-difíciles-imitadores-de-fractura)) |
 | `age`, `physis_in_view` | niños (ver [Niños](#niños)) |
-| `iq`, `rf`, `rf_dt`, `element_x_mm`, `angles_deg` | con `save_raw` (ecografía): IQ complejo sin TGC y RF de canal (n_ondas, n_elementos, nt) con el mismo ruido que la imagen |
+| `iq`, `iq_noise`, `rf`, `rf_dt`, `element_x_mm`, `angles_deg` | con `save_raw` (ecografía): IQ complejo sin TGC y RF de canal (n_ondas, n_elementos, nt) con el mismo ruido que la imagen; `iq_noise` es la parte de ruido de `iq` (con ruido electrónico activo) |
 
 `label_mode="visible"` (por defecto): `label = visible`; las fracturas que la ecografía no ve quedan con `label=0`,
 `present=1`. `"present"`: `label = present`. `only_visible=True` no sortea fracturas invisibles.
