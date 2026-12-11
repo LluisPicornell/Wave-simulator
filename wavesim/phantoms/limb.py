@@ -35,7 +35,7 @@ from dataclasses import asdict, dataclass, replace
 import numpy as np
 
 from ..core.grid import Grid2D
-from .mimics import Mimic, mimic_offsets, paint_mimics
+from .mimics import Mimic, RingMimic, mimic_offsets, paint_mimics, paint_ring_mimics, ring_mimic_offsets
 from .phantom import TISSUE_INDEX, Phantom
 from .realism import (
     PoreSet, RealismSpec, SoftTissueStructure, band_coverage, dither, parallel_septa_coverage, resolve_realism,
@@ -43,9 +43,11 @@ from .realism import (
 )
 from .roughness import RoughProfile, SumProfile
 
-BONE_TISSUES = ("cortical_bone", "trabecular_bone", "marrow")
+# La médula roja sólo aparece en los niños (``pediatric.red_marrow``); en el adulto no hay ninguna celda suya,
+# así que añadirla aquí no cambia nada.
+BONE_TISSUES = ("cortical_bone", "trabecular_bone", "marrow", "red_marrow")
 SOFT_TISSUES = ("muscle", "fat", "skin")
-MEDULLARY_TISSUES = ("marrow", "trabecular_bone")
+MEDULLARY_TISSUES = ("marrow", "trabecular_bone", "red_marrow")
 #: Partes blandas que pueden ocupar un hematoma, una reacción perióstica o un
 #: vaso. Fascia y periostio sólo existen en el modo realista, así que en el
 #: básico la lista equivale a músculo y grasa.
@@ -557,7 +559,7 @@ def _paint_growth(labels: np.ndarray, X: np.ndarray, Z: np.ndarray, zs: np.ndarr
     bone = (rel >= 0.0) & (rel <= 1.0) & np.isin(labels, [t[k] for k in BONE_TISSUES])
     q = (Z - zc) / half
     # Metáfisis: la cavidad medular junto a la fisis está llena de trabéculas (frente en cúpula)
-    meta = bone & (labels == t["marrow"]) & (s > -ph.metaphysis_length * (1.0 - 0.3 * q**2))
+    meta = bone & np.isin(labels, [t["marrow"], t["red_marrow"]]) & (s > -ph.metaphysis_length * (1.0 - 0.3 * q**2))
     labels[meta] = t["trabecular_bone"]
     half_t = 0.5 * ph.thickness
     labels[bone & (np.abs(s) <= half_t)] = t["physis"]
@@ -1283,6 +1285,10 @@ class RingFracture:
     periosteal_reaction: float = 0.0
     endosteal_reaction: float = 0.0
     reaction_length: float = 12e-3
+    # Fracturas pediátricas en el corte transversal (``pediatric.random_pediatric_ring_fracture``); 0 = ninguna
+    buckle: float = 0.0  # rodete: la cortical se abomba hacia fuera en el arco ``arc_deg``
+    subperiosteal: float = 0.0  # hematoma subperióstico que eleva el periostio en el arco ``arc_deg``
+    arc_deg: float = 90.0
 
 
 CROSS_PRESETS: dict[str, CrossSectionSpec] = {
@@ -1317,12 +1323,16 @@ def cross_section_limb(
     seed: int = 0,
     body: str | BodyType | None = None,
     realism: str | RealismSpec | None = None,
+    mimics: Sequence[RingMimic] = (),
 ) -> Phantom:
     """Sección axial de una extremidad centrada en (0, 0).
 
     ``body``: tipo de cuerpo (nombre de ``BODY_TYPES`` o ``BodyType``).
     ``realism``: como en ``longitudinal_limb``. En este corte los canales
     corticales salen casi circulares y el perimisio forma polígonos.
+    ``mimics``: imitadores de fractura (``mimics.RingMimic``), con su máscara en ``masks["mimic"]`` y sus
+    parámetros en ``meta["mimics"]``; sin imitadores (y sin rodete ni hematoma subperióstico en la fractura)
+    el fantoma es exactamente el de siempre.
     """
     spec = CROSS_PRESETS[preset] if isinstance(preset, str) else preset
     if body is not None:
@@ -1351,8 +1361,8 @@ def cross_section_limb(
 
     rough_rng = stream(seed, "roughness") if real is not None else None
     fine_rough = real is not None and real.roughness is not None
-    bone_geom = []
-    for b in spec.bones:
+    bone_geom, shape_geom = [], []
+    for i, b in enumerate(spec.bones):
         bx, bz = b.center
         rb = np.hypot(X - bx, Z - bz)
         thb = np.arctan2(X - bx, -(Z - bz))
@@ -1362,11 +1372,29 @@ def cross_section_limb(
         if fine_rough:
             h_out = SumProfile(h_out, real.roughness.profile("periosteal", cb, rough_rng, periodic=True))
             h_in = SumProfile(h_in, real.roughness.profile("endosteal", cb, rough_rng, periodic=True))
-        r_out = b.outer_radius + h_out(thb * b.outer_radius)
-        r_in = np.maximum(b.outer_radius - b.cortex + h_in(thb * b.outer_radius), 0.3e-3)
-        labels[rb <= r_out] = TISSUE_INDEX["cortical_bone"]
+        shape = _ring_shape(fracture, mimics, i, b.outer_radius)
+        if shape is None:
+            r_out = b.outer_radius + h_out(thb * b.outer_radius)
+            r_in = np.maximum(b.outer_radius - b.cortex + h_in(thb * b.outer_radius), 0.3e-3)
+            r_lift = r_out
+            shape_geom.append((rb, thb, r_out, r_out, r_in, r_in, r_lift))
+        else:
+            # Imitadores de forma, rodete y hematoma subperióstico: se desplazan las interfaces del hueso
+            # (los poros corticales y el periostio las siguen); ``r_lift`` añade el collar o el hematoma que
+            # levanta el periostio
+            d_out, d_in, lift = shape
+            r_out0 = b.outer_radius + h_out(thb * b.outer_radius)
+            r_in0 = np.maximum(b.outer_radius - b.cortex + h_in(thb * b.outer_radius), 0.3e-3)
+            h_out = SumProfile(h_out, _AngleOffset(d_out, b.outer_radius))
+            h_in = SumProfile(h_in, _AngleOffset(d_in, b.outer_radius))
+            r_out = b.outer_radius + h_out(thb * b.outer_radius)
+            r_in = np.maximum(np.minimum(b.outer_radius - b.cortex + h_in(thb * b.outer_radius), r_out - 0.2e-3),
+                              0.3e-3)
+            r_lift = r_out + lift(thb)
+            shape_geom.append((rb, thb, r_out0, r_out, r_in0, r_in, r_lift))
+        labels[rb <= r_lift] = TISSUE_INDEX["cortical_bone"]
         labels[rb <= r_in] = TISSUE_INDEX[b.medullary]
-        bone_geom.append((b, h_out, h_in, rb, r_out))
+        bone_geom.append((b, h_out, h_in, rb, r_lift))
 
     if real is not None and real.soft is not None:
         _cross_soft(real.soft, spec, grid, X, Z, R, TH, labels, r_fat, r_mus, bone_geom, seed)
@@ -1374,14 +1402,18 @@ def cross_section_limb(
     for vx, vz, r in spec.vessels:
         labels[((X - vx) ** 2 + (Z - vz) ** 2 <= r**2) & soft] = TISSUE_INDEX["blood"]
 
-    healthy_labels = labels.copy() if real is not None else None
     masks = {k: np.zeros(grid.shape, dtype=bool) for k in ("fracture", "hematoma", "edema")}
+    if fracture is not None and (fracture.buckle > 0 or fracture.subperiosteal > 0):
+        _ring_pediatric(fracture, spec.bones[fracture.bone_index], shape_geom[fracture.bone_index], labels, masks)
+    healthy_labels = labels.copy() if real is not None else None
     if fracture is not None:
         micro = None
         if fine_rough:
             def micro(length):
                 return real.roughness.profile("fracture", length, rough_rng, scale=fracture.roughness)
         _apply_ring_fracture(X, Z, spec, fracture, labels, masks, rng, dx, micro)
+    if mimics:
+        paint_ring_mimics(mimics, X, Z, spec.bones, shape_geom, labels, masks)
 
     porosity, micro_info = None, None
     if real is not None:
@@ -1396,12 +1428,71 @@ def cross_section_limb(
         "label": int(fracture is not None),
         "body_type": spec.body,
     }
+    if mimics:
+        meta["mimics"] = [asdict(m) for m in mimics]
     if real is None:
         return Phantom(grid, labels, masks, het, meta)
     meta["realism"] = asdict(real)
     meta["microstructure"] = micro_info
     fill = real.cortical.fill if real.cortical is not None else "blood"
     return Phantom(grid, labels, masks, het, meta, porosity, fill)
+
+
+class _AngleOffset:
+    """Perfil de un desplazamiento dado en función del ángulo, llamado con la longitud de arco ``s = θ·r0``."""
+
+    def __init__(self, fn, r0: float):
+        self.fn, self.r0 = fn, r0
+
+    def __call__(self, s) -> np.ndarray:
+        return self.fn(np.asarray(s, dtype=float) / self.r0)
+
+
+def _ring_shape(fracture: RingFracture | None, mimics: Sequence[RingMimic], bone_index: int, radius: float):
+    """Desplazamientos ``(d_out, d_in, lift)`` (funciones del ángulo) del hueso ``bone_index`` por los
+    imitadores de forma, el rodete y el hematoma subperióstico; ``None`` si no hay ninguno."""
+    mim = ring_mimic_offsets(mimics, bone_index, radius) if mimics else None
+    fr = fracture if (fracture is not None and fracture.bone_index == bone_index
+                      and (fracture.buckle > 0 or fracture.subperiosteal > 0)) else None
+    if mim is None and fr is None:
+        return None
+
+    def weight(th):
+        u = ((th - np.radians(fr.angle_deg) + np.pi) % (2 * np.pi) - np.pi) / np.radians(0.5 * fr.arc_deg)
+        return np.where(np.abs(u) < 1.0, np.cos(0.5 * np.pi * np.clip(u, -1.0, 1.0)) ** 2, 0.0)
+
+    def d_out(th):
+        out = mim[0](th) if mim else np.zeros_like(th, dtype=float)
+        return out + fr.buckle * weight(th) if fr is not None and fr.buckle > 0 else out
+
+    def d_in(th):
+        out = mim[1](th) if mim else np.zeros_like(th, dtype=float)
+        # El rodete abomba toda la cortical hacia fuera (periostio y endostio)
+        return out + fr.buckle * weight(th) if fr is not None and fr.buckle > 0 else out
+
+    def lift(th):
+        out = mim[2](th) if mim else np.zeros_like(th, dtype=float)
+        return out + fr.subperiosteal * weight(th) if fr is not None and fr.subperiosteal > 0 else out
+
+    return d_out, d_in, lift
+
+
+def _ring_pediatric(fr: RingFracture, b: BoneSpec, geom, labels, masks) -> None:
+    """Rodete y hematoma subperióstico del corte transversal (la forma ya está en ``geom``).
+
+    Rodete: la máscara es la cortical abombada (más de 0.1 ``buckle`` de desplazamiento), como en el corte
+    longitudinal. Hematoma subperióstico: lo que levanta el periostio (de ``r_out`` a ``r_lift``) pasa a ser
+    hematoma (máscara ``hematoma``; la fisura oculta la dibuja ``_apply_ring_fracture`` con su ``span``).
+    """
+    rb, th, r_out0, r_out, r_in0, r_in, r_lift = geom
+    cort = labels == TISSUE_INDEX["cortical_bone"]
+    if fr.buckle > 0:
+        bulged = cort & (r_out - r_out0 > 0.1 * fr.buckle) & (rb >= r_in) & (rb <= r_out)
+        masks["fracture"] |= bulged
+    if fr.subperiosteal > 0:
+        hem = cort & (rb > r_out) & (rb <= r_lift)
+        labels[hem] = TISSUE_INDEX["hematoma"]
+        masks["hematoma"] |= hem
 
 
 def _cross_soft(soft: SoftTissueStructure, spec: CrossSectionSpec, grid: Grid2D, X, Z, R, TH, labels, r_fat, r_mus,

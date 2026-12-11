@@ -11,9 +11,12 @@ grosores; el resto de huesos del preset (peroné, cúbito) se escala con él. Se
 ``dx`` de la ecografía y se recorta una ventana de la anchura y profundidad de la imagen centrada sobre el
 hueso, con el gel de acoplamiento (``standoff``) entre la sonda y la piel, igual que el corte longitudinal.
 
-Niños: anatomía del niño (grosores, mineralización, porosidad y periostio), corte por la diáfisis o la metáfisis
-sin fisis, y sólo las fracturas de ``RING_FRACTURE_KINDS`` (las pediátricas, que dependen de la fisis o del
-arqueamiento del hueso a lo largo de su eje, no tienen versión transversal aquí).
+Niños: anatomía del niño (grosores, mineralización, porosidad, periostio y médula roja), corte por la diáfisis
+o la metáfisis sin fisis, las fracturas de ``RING_FRACTURE_KINDS`` y las pediátricas que tienen sección
+(``RING_PEDIATRIC_KINDS``: rodete, tallo verde, niño que empieza a andar y hematoma subperióstico). Las de
+Salter-Harris y la deformación plástica no la tienen (ver ``pediatric.RING_PEDIATRIC_KINDS``).
+
+Imitadores de fractura (``mimics.RingMimic``): foramen nutricio, callos e inserción cortados de través.
 """
 
 from __future__ import annotations
@@ -26,7 +29,8 @@ import numpy as np
 from ..core.grid import Grid2D
 from ..phantoms import CROSS_PRESETS, CrossSectionSpec, LimbSpec, RingFracture, cross_section_limb
 from ..phantoms.limb import CORTICAL_FRACTURE_KINDS, RING_FRACTURE_KINDS, random_ring_fracture
-from ..phantoms.pediatric import PEDIATRIC_EQUIVALENT
+from ..phantoms.mimics import RingMimic, random_ring_mimic
+from ..phantoms.pediatric import PEDIATRIC_EQUIVALENT, RING_PEDIATRIC_KINDS, random_pediatric_ring_fracture
 from ..phantoms.phantom import TISSUE_INDEX, Phantom
 from ..phantoms.realism import resolve_realism
 
@@ -83,15 +87,16 @@ def cross_spec_from_limb(spec: LimbSpec) -> tuple[CrossSectionSpec, int]:
                    body=spec.body), t
 
 
-def transverse_kinds(kinds: Sequence[str] | None) -> tuple[str, ...]:
-    """Tipos de fractura del corte transversal para los pedidos (``None`` = todos).
+def transverse_kinds(kinds: Sequence[str] | None, child: bool = False) -> tuple[str, ...]:
+    """Tipos de fractura del corte transversal para los pedidos (``None`` = todos los de la población).
 
     Las fracturas corticales del corte longitudinal se ven aquí como la grieta radial de ``RingFracture``;
-    las pediátricas no tienen versión transversal y se descartan.
+    las pediátricas con sección (``RING_PEDIATRIC_KINDS``) se mantienen y el resto se descartan. ``child``:
+    con ``kinds=None``, un niño puede tener además las pediátricas.
     """
     if kinds is None:
-        return TRANSVERSE_KINDS
-    out = [k for k in kinds if k in TRANSVERSE_KINDS]
+        return TRANSVERSE_KINDS + (RING_PEDIATRIC_KINDS if child else ())
+    out = [k for k in kinds if k in TRANSVERSE_KINDS or k in RING_PEDIATRIC_KINDS]
     if any(k in CORTICAL_FRACTURE_KINDS for k in kinds) and _RING_CRACK not in out:
         out.insert(0, _RING_CRACK)
     return tuple(out)
@@ -99,7 +104,51 @@ def transverse_kinds(kinds: Sequence[str] | None) -> tuple[str, ...]:
 
 def draw_ring_fracture(rng: np.random.Generator, kinds: Sequence[str], bone_index: int = 0) -> RingFracture:
     """Fractura transversal al azar entre ``kinds``, con grietas de al menos una celda (como el longitudinal)."""
-    return replace(random_ring_fracture(rng, kinds=kinds, bone_index=bone_index), min_gap_cells=1.0)
+    if not any(k in RING_PEDIATRIC_KINDS for k in kinds):
+        return replace(random_ring_fracture(rng, kinds=kinds, bone_index=bone_index), min_gap_cells=1.0)
+    kind = str(rng.choice(kinds))
+    if kind in RING_PEDIATRIC_KINDS:
+        return random_pediatric_ring_fracture(rng, kind, bone_index=bone_index)
+    return replace(random_ring_fracture(rng, kind, bone_index=bone_index), min_gap_cells=1.0)
+
+
+#: Ángulo máximo (grados, desde la vertical) del centro de un imitador transversal: bajo la sonda.
+RING_MIMIC_MAX_ANGLE = 35.0
+#: Separación mínima (m, a lo largo de la superficie) entre un imitador transversal y la fractura.
+_RING_CLEARANCE = 2e-3
+
+
+def draw_ring_mimic(rng: np.random.Generator, spec: LimbSpec, fracture: RingFracture | None, kinds: Sequence[str],
+                    scale: float = 1.0) -> RingMimic:
+    """Imitador del corte transversal al azar entre ``kinds``, en la cara del hueso que mira a la sonda.
+
+    El centro se sortea a ±``RING_MIMIC_MAX_ANGLE`` de la vertical y, si hay fractura, a ``_RING_CLEARANCE``
+    de su grieta (o de su arco) a lo largo de la superficie; en las muestras sin fractura se sortea un ángulo de
+    fractura «virtual» (como el de ``random_ring_fracture``) y se aplica la misma regla, para que la posición no
+    delate la etiqueta. ``scale``: talla relativa del niño (altura y grosores; los arcos ya salen del radio
+    de su hueso). Si en 50 intentos no hay sitio, se usa el ángulo más alejado de la fractura.
+    """
+    cs, t = cross_spec_from_limb(spec)
+    radius = cs.bones[t].outer_radius
+    m = random_ring_mimic(rng, kinds=kinds, radius=radius, bone_index=t)
+    if scale != 1.0:
+        m = replace(m, height=m.height * scale, endosteal=m.endosteal * scale, tendon=m.tendon * scale)
+    ref = float(rng.uniform(-45.0, 45.0))
+    half_fr = 0.0
+    if fracture is not None:
+        ref = fracture.angle_deg
+        half_fr = np.radians(0.5 * fracture.arc_deg) if (fracture.buckle > 0 or fracture.subperiosteal > 0) else 0.0
+    half = m.half_arc(radius)
+    best, best_margin = 0.0, -np.inf
+    for _ in range(50):
+        a = float(rng.uniform(-RING_MIMIC_MAX_ANGLE, RING_MIMIC_MAX_ANGLE))
+        d = abs((a - ref + 180.0) % 360.0 - 180.0)
+        margin = (np.radians(d) - half - half_fr) * radius - _RING_CLEARANCE
+        if margin >= 0:
+            return replace(m, angle_deg=a)
+        if margin > best_margin:
+            best, best_margin = a, margin
+    return replace(m, angle_deg=best)
 
 
 def _crop(ph: Phantom, i0: int, j0: int, nx: int, nz: int, x0: float, z0: float) -> Phantom:
@@ -112,7 +161,7 @@ def _crop(ph: Phantom, i0: int, j0: int, nx: int, nz: int, x0: float, z0: float)
 
 
 def transverse_phantom(spec: LimbSpec, fracture: RingFracture | None, width: float, depth: float, dx: float,
-                       seed: int, realism="realista") -> Phantom:
+                       seed: int, realism="realista", mimics: Sequence[RingMimic] = ()) -> Phantom:
     """Ventana ``width`` × ``depth`` de la sección axial del paciente, con la sonda arriba y centrada en el hueso.
 
     Mismas coordenadas que ``longitudinal_limb`` (x en ±width/2, z = 0 en la sonda, gel ``spec.standoff``
@@ -127,7 +176,7 @@ def transverse_phantom(spec: LimbSpec, fracture: RingFracture | None, width: flo
             real = real.scaled(spec.porosity_scale)
         if real.soft is not None and spec.periosteum > 0:
             real = replace(real, soft=replace(real.soft, periosteum=spec.periosteum))
-    full = cross_section_limb(cs, fracture, dx=dx, seed=seed, realism=real)
+    full = cross_section_limb(cs, fracture, dx=dx, seed=seed, realism=real, mimics=mimics)
     g = full.grid
     bx, bz = cs.bones[t].center
     i_c = int(round((bx - g.x0) / dx))

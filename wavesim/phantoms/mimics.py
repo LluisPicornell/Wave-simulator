@@ -8,8 +8,10 @@ tiene que aprender la diferencia.
 - ``foramen_nutricio``: canal vascular que atraviesa la cortical cercana en oblicuo, lleno de sangre (arteria y
   venas nutricias). Liso, sin escalón ni hematoma: en ecografía, una línea hipoecoica oblicua que interrumpe la
   cortical. Diámetro 0.4-1.2 mm e inclinación 45-70° respecto a la perpendicular a la cortical (el canal recorre
-  varios milímetros a lo largo del hueso). **Valores sin verificar** (orden de magnitud de los estudios de
-  forámenes en hueso seco, de 0.5-1.5 mm; la inclinación es una estimación).
+  varios milímetros a lo largo del hueso). Diámetro: compatible con los estudios de tibias secas (0.6-0.7 mm de
+  media en uno, mediana 1.65 mm en otro; resúmenes). La inclinación es una estimación **sin verificar**, quizá
+  corta: en fémur y húmero el canal mide > 20 mm, ≥ 70° con una cortical de 4-7 mm
+  (``docs/validacion/negativos_dificiles.md``).
 - ``callo_remodelado``: fractura antigua ya consolidada y remodelada: engrosamiento fusiforme de la cortical
   (cortical lamelar, con su porosidad) de 0.5-2 mm en 10-25 mm, con algo de irregularidad. Etiqueta 0.
 - ``callo_en_consolidacion``: fractura de semanas en reparación: collar de hueso nuevo inmaduro (*woven bone*,
@@ -213,7 +215,7 @@ def _nutrient_canal(m: Mimic, X, Z, zs, labels, mask, soft_idx, protected) -> No
     _, across = _line(X, Z, m.position, zc, m.angle_deg)
     zeta = _layer_zeta(Z, zs)
     canal = (np.abs(across) <= 0.5 * m.width) & (zeta >= -0.4) & (zeta <= 1.08) & ~protected
-    fillable = np.isin(labels, [t["cortical_bone"], t["trabecular_bone"], t["marrow"], *soft_idx])
+    fillable = np.isin(labels, [t["cortical_bone"], t["trabecular_bone"], t["marrow"], t["red_marrow"], *soft_idx])
     canal &= fillable
     labels[canal] = t["blood"]
     mask |= canal & (zeta >= 0.0) & (zeta <= 1.0)
@@ -255,3 +257,209 @@ def _tendon(m: Mimic, X, Z, zs, labels, soft_idx, protected) -> None:
     # Colágeno denso como la fascia (fluido): el «tendon» del atlas tiene onda S de 500 m/s que la malla del
     # ecógrafo no resuelve (dispersión numérica)
     labels[band] = TISSUE_INDEX["fascia"]
+
+
+# --------------------------------------------------------------------------
+# Vista transversal (eje corto)
+# --------------------------------------------------------------------------
+@dataclass
+class RingMimic:
+    """Imitador de fractura en el corte transversal (``cross_section_limb``).
+
+    El corte es perpendicular al eje del hueso, así que cada imitador sale como su sección:
+
+    - ``foramen_nutricio``: el canal oblicuo cortado de través es un agujero elíptico lleno de sangre dentro de
+      la cortical, a la profundidad relativa ``depth`` (0 = periostio, 1 = endostio) que corresponda al punto
+      del recorrido que cae en el corte. Su eje tangencial mide ``width`` y el radial ``width / sin(obliquity)``
+      (el canal corre ``obliquity_deg`` respecto a la perpendicular a la cortical, casi a lo largo del eje).
+    - ``callo_remodelado``: engrosamiento de la cortical de ``height`` (y ``endosteal`` hacia la médula) en un
+      arco ``arc_deg`` centrado en ``angle_deg`` (perfil cos², más la rugosidad ``irregularity``).
+    - ``callo_en_consolidacion``: collar de hueso inmaduro (trabecular) de ``height`` sobre el arco, con el
+      periostio encima; ``residual_line``: línea radial de fibrocartílago de anchura ``width`` que cruza el
+      collar y la cortical a ``line_offset_deg`` del centro del arco.
+    - ``insercion``: espículas y muescas (hasta ``height``) en un arco de ``arc_deg`` y el tendón cortado de
+      través (elipse de colágeno denso de grosor ``tendon``) apoyado en la cortical.
+
+    ``angle_deg``: dirección desde el centro del hueso (0 = hacia la sonda, como ``RingFracture``).
+    ``seed``: semilla de los detalles aleatorios (espículas, rugosidad).
+    """
+
+    kind: str = "foramen_nutricio"
+    angle_deg: float = 0.0
+    arc_deg: float = 60.0
+    height: float = 0.0
+    endosteal: float = 0.0
+    width: float = 0.8e-3
+    depth: float = 0.5
+    obliquity_deg: float = 60.0
+    residual_line: bool = False
+    line_offset_deg: float = 0.0
+    irregularity: float = 0.0
+    tendon: float = 0.0
+    bone_index: int = 0
+    seed: int = 0
+
+    def __post_init__(self):
+        if self.kind not in MIMIC_KINDS:
+            raise ValueError(f"Imitador '{self.kind}' desconocido; usa uno de {MIMIC_KINDS}")
+
+    @property
+    def healing(self) -> bool:
+        return self.kind in HEALING_KINDS
+
+    def half_arc(self, radius: float) -> float:
+        """Media extensión angular (rad) del imitador en un hueso de radio ``radius``."""
+        if self.kind == "foramen_nutricio":
+            return 0.5 * self.width / max(radius, 1e-6) + 1e-3 / max(radius, 1e-6)
+        return np.radians(0.5 * self.arc_deg)
+
+
+def random_ring_mimic(rng: np.random.Generator, kind: str | None = None, kinds: Sequence[str] = MIMIC_KINDS,
+                      angle_deg: float = 0.0, radius: float = 10e-3, bone_index: int = 0) -> RingMimic:
+    """Imitador aleatorio del corte transversal, con los rangos de ``random_mimic`` (orden de magnitud, sin
+    verificar) llevados a la sección.
+
+    Las extensiones a lo largo de la superficie (10-25 mm de los callos, 4-12 mm de la inserción) pasan a arco
+    con el radio ``radius`` del hueso (hasta 270°: el callo puede rodear casi todo el hueso). El corte cae
+    cerca del centro del callo, así que su altura es la máxima del rango.
+    """
+    kind = kind or str(rng.choice(kinds))
+    u = rng.uniform
+    seed = int(rng.integers(0, 2**31 - 1))
+
+    def arc(lo: float, hi: float) -> float:
+        return float(min(np.degrees(u(lo, hi) / max(radius, 1e-6)), 270.0))
+
+    if kind == "foramen_nutricio":
+        return RingMimic(kind, angle_deg, width=float(u(0.4e-3, 1.2e-3)), depth=float(u(0.15, 0.85)),
+                         obliquity_deg=float(u(45.0, 70.0)), bone_index=bone_index, seed=seed)
+    if kind == "callo_remodelado":
+        return RingMimic(kind, angle_deg, arc(10e-3, 25e-3), height=float(u(0.5e-3, 2e-3)),
+                         endosteal=float(u(0.0, 1e-3)), irregularity=float(u(0.02e-3, 0.1e-3)),
+                         bone_index=bone_index, seed=seed)
+    if kind == "callo_en_consolidacion":
+        return RingMimic(kind, angle_deg, arc(10e-3, 25e-3), height=float(u(1e-3, 4e-3)),
+                         irregularity=float(u(0.05e-3, 0.3e-3)), residual_line=bool(rng.random() < 0.5),
+                         width=float(u(0.1e-3, 0.4e-3)), line_offset_deg=float(rng.normal(0.0, 15.0)),
+                         bone_index=bone_index, seed=seed)
+    return RingMimic(kind, angle_deg, arc(4e-3, 12e-3), height=float(u(0.3e-3, 1e-3)), tendon=float(u(0.8e-3, 2e-3)),
+                     line_offset_deg=float(rng.choice([-1.0, 1.0]) * u(0.2, 0.5)), bone_index=bone_index, seed=seed)
+
+
+def _wrap(a: np.ndarray) -> np.ndarray:
+    return (a + np.pi) % (2.0 * np.pi) - np.pi
+
+
+def _arc_weight(m: RingMimic, th: np.ndarray) -> np.ndarray:
+    """Perfil cos² del imitador a lo largo del arco (1 en su centro, 0 fuera de ``arc_deg``)."""
+    return _taper(_wrap(th - np.radians(m.angle_deg)) / np.radians(0.5 * m.arc_deg))
+
+
+def _arc_rough(m: RingMimic, th: np.ndarray, radius: float) -> np.ndarray:
+    """Rugosidad (m) del contorno del imitador en las direcciones ``th`` (cero sin ``irregularity``)."""
+    if m.irregularity <= 0:
+        return np.zeros_like(th)
+    length = np.radians(m.arc_deg) * radius
+    rough = RoughProfile(length, m.irregularity, 1.5e-3, np.random.default_rng(m.seed))
+    return rough(np.clip(_wrap(th - np.radians(m.angle_deg)) * radius + 0.5 * length, 0.0, length))
+
+
+def ring_mimic_offsets(mimics: Sequence[RingMimic], bone_index: int, radius: float):
+    """Funciones ``(d_out, d_in, lift)`` de la dirección ``th`` (rad) para el hueso ``bone_index``, o ``None``.
+
+    ``d_out``: desplazamiento hacia fuera del periostio (callo remodelado, inserción: hueso cortical);
+    ``d_in``: del endostio (negativo = la cortical crece hacia la médula); ``lift``: collar de hueso inmaduro
+    del callo en consolidación sobre el periostio (el periostio de partes blandas sube con él).
+    """
+    mine = [m for m in mimics if m.bone_index == bone_index and m.kind != "foramen_nutricio"]
+    if not mine:
+        return None
+
+    def d_out(th):
+        out = np.zeros_like(th, dtype=float)
+        for m in mine:
+            w = _arc_weight(m, th)
+            if m.kind == "callo_remodelado":
+                out += np.maximum(m.height * w + _arc_rough(m, th, radius) * np.sqrt(w), 0.0)
+            elif m.kind == "insercion":
+                s = _wrap(th - np.radians(m.angle_deg)) * radius
+                out -= _insertion_profile(
+                    Mimic("insercion", 0.0, length=np.radians(m.arc_deg) * radius, height=m.height, seed=m.seed), s)
+        return out
+
+    def d_in(th):
+        out = np.zeros_like(th, dtype=float)
+        for m in mine:
+            if m.kind == "callo_remodelado":
+                out -= m.endosteal * _arc_weight(m, th)
+        return out
+
+    def lift(th):
+        out = np.zeros_like(th, dtype=float)
+        for m in mine:
+            if m.kind == "callo_en_consolidacion":
+                w = _arc_weight(m, th)
+                out += np.maximum(m.height * w + _arc_rough(m, th, radius) * np.sqrt(w), 0.0)
+        return out
+
+    return d_out, d_in, lift
+
+
+def paint_ring_mimics(mimics: Sequence[RingMimic], X: np.ndarray, Z: np.ndarray, bones, geoms, labels: np.ndarray,
+                      masks: dict) -> None:
+    """Dibuja lo que no es forma del hueso (canal, collar, línea residual, tendón) y la máscara ``mimic``.
+
+    ``bones``: ``BoneSpec`` de la sección; ``geoms[i]``: ``(rb, th, r_out0, r_out, r_in0, r_in, r_lift)`` del
+    hueso ``i`` (radios sin y con los imitadores de forma; iguales si no lleva ninguno). No se tocan las
+    celdas de la fractura ni de su hematoma.
+    """
+    t = TISSUE_INDEX
+    soft_idx = [t[k] for k in _SOFT]
+    protected = masks["fracture"] | masks["hematoma"]
+    mask = masks.setdefault("mimic", np.zeros(labels.shape, dtype=bool))
+    cort, trab = t["cortical_bone"], t["trabecular_bone"]
+    for m in mimics:
+        b = bones[m.bone_index]
+        bx, bz = b.center
+        rb, th, r_out0, r_out, r_in0, r_in, r_lift = geoms[m.bone_index]
+        phi = np.radians(m.angle_deg)
+        ux, uz = np.sin(phi), -np.cos(phi)
+        if m.kind == "foramen_nutricio":
+            rc = b.outer_radius - m.depth * b.cortex
+            px, pz = bx + ux * rc, bz + uz * rc
+            tan_ = (X - px) * uz - (Z - pz) * ux
+            rad_ = (X - px) * ux + (Z - pz) * uz
+            semi_r = 0.5 * m.width / max(np.sin(np.radians(abs(m.obliquity_deg))), 0.2)
+            hole = ((tan_ / (0.5 * m.width)) ** 2 + (rad_ / semi_r) ** 2 <= 1.0) & ~protected
+            hole &= np.isin(labels, [cort, trab, t["marrow"], t["red_marrow"], *soft_idx])
+            labels[hole] = t["blood"]
+            mask |= hole & (rb <= r_out) & (rb >= r_in)
+            continue
+        near = np.abs(_wrap(th - phi)) <= np.radians(0.5 * m.arc_deg)
+        if m.kind in _SHAPE_KINDS:
+            changed = ((rb > np.minimum(r_out0, r_out)) & (rb <= np.maximum(r_out0, r_out)))
+            changed |= (rb > np.minimum(r_in0, r_in)) & (rb <= np.maximum(r_in0, r_in))
+            mask |= changed & near & ~protected
+            if m.kind == "insercion" and m.tendon > 0:
+                # Tendón cortado de través: elipse aplanada (3 × grosor de ancho) apoyada en la cortical, a un
+                # lado del centro de la inserción (``line_offset_deg`` en fracción del arco)
+                a = phi + m.line_offset_deg * np.radians(m.arc_deg)
+                rc = b.outer_radius + 0.5 * m.tendon + 0.05e-3
+                cx, cz = bx + np.sin(a) * rc, bz - np.cos(a) * rc
+                tan_ = (X - cx) * (-np.cos(a)) - (Z - cz) * np.sin(a)
+                rad_ = (X - cx) * np.sin(a) + (Z - cz) * (-np.cos(a))
+                tendon = ((tan_ / (1.5 * m.tendon)) ** 2 + (rad_ / (0.5 * m.tendon)) ** 2 <= 1.0)
+                labels[tendon & np.isin(labels, soft_idx) & ~protected] = t["fascia"]
+            continue
+        # Callo en consolidación: el hueso se pintó hasta ``r_lift``; el collar es hueso inmaduro (trabecular)
+        collar = (rb > r_out) & (rb <= r_lift) & (labels == cort) & near & ~protected
+        labels[collar] = trab
+        mask |= collar
+        if m.residual_line:
+            a = phi + np.radians(m.line_offset_deg)
+            across = (X - bx) * (-np.cos(a)) - (Z - bz) * np.sin(a)
+            along = (X - bx) * np.sin(a) + (Z - bz) * (-np.cos(a))
+            line = (np.abs(across) <= 0.5 * m.width) & (along > 0) & (rb >= r_in) & (rb <= r_lift) & ~protected
+            line &= np.isin(labels, [cort, trab])
+            labels[line] = t["epiphyseal_cartilage"]
+            mask |= line

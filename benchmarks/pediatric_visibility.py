@@ -2,16 +2,16 @@
 
 Uso (desde la raíz del repositorio):
 
-    NUMBA_NUM_THREADS=4 python benchmarks/pediatric_visibility.py               # 2 muestras por tipo (26 min medidos)
-    NUMBA_NUM_THREADS=4 python benchmarks/pediatric_visibility.py --n 1         # rápido (~13 min)
-    NUMBA_NUM_THREADS=4 python benchmarks/pediatric_visibility.py --figuras     # sólo docs/img/pediatrico_*.png (3 min)
+    NUMBA_NUM_THREADS=2 python benchmarks/pediatric_visibility.py               # 6 niños (90 simulaciones)
+    NUMBA_NUM_THREADS=2 python benchmarks/pediatric_visibility.py --informe     # tabla de lo ya medido
+    NUMBA_NUM_THREADS=2 python benchmarks/pediatric_visibility.py --figuras     # sólo docs/img/pediatrico_*.png
 
-Para cada tipo de ``PEDIATRIC_FRACTURE_KINDS`` se sortea un niño (``random_pediatric_spec``: radio
-distal, o tibia distal de 0.75-4 años para la fractura del niño que empieza a andar), una fractura
-(``random_pediatric_fracture``) y se simula la ecografía del generador de datasets (3 MHz, ondas planas
-(-8, 0, 8)°, modo realista, sin ruido) del fantoma fracturado y de su gemelo sano (misma anatomía y
-semilla). Medida, como en ``docs/dataset.md``: Δ = RMS de |dB(fractura) − dB(sano)| en la ROI de la
-máscara (ampliada ±2 mm en x y ±1.5 mm en z) menos el mismo RMS fuera de la ROI. El criterio
+Para cada niño ``k`` (``random_pediatric_spec``: radio distal de 2-13 años) se sortea una fractura de cada
+tipo de ``PEDIATRIC_FRACTURE_KINDS`` (``random_pediatric_fracture``) y se simula la ecografía del generador
+de datasets (3 MHz, ondas planas (-8, 0, 8)°, modo realista) del fantoma fracturado y de su gemelo sano
+(misma anatomía y semilla); la fractura del niño que empieza a andar, en una tibia distal de 0.75-4 años
+con su propio gemelo. Medidas sin ruido y con el ruido de canal calibrado de un ecógrafo aleatorio, en la
+ROI de la máscara y en la ventana de 4 × 3 mm que más cambia (ver ``_visibilidad.py``). El criterio
 ``fracture_visible`` se compara con Δ ≥ 4 dB.
 
 La fisis normal como imitador: el mismo niño con y sin fisis (``physis=None``: hueso de adulto en el
@@ -29,7 +29,9 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import _visibilidad as _vis  # noqa: E402
 from wavesim.datasets.generate import _ultrasound, auto_depth, fracture_visible  # noqa: E402
 from wavesim.datasets.scanner import ScannerParams  # noqa: E402
 from wavesim.phantoms import longitudinal_limb  # noqa: E402
@@ -62,54 +64,86 @@ def delta_db(a: np.ndarray, b: np.ndarray, roi_mask: np.ndarray, x: np.ndarray, 
     return float(np.sqrt(np.mean(d[roi] ** 2)) - np.sqrt(np.mean(d[~roi] ** 2)))
 
 
-def pair(kind: str, k: int):
-    rng = np.random.default_rng(1000 + 37 * k + PEDIATRIC_FRACTURE_KINDS.index(kind))
-    if kind == "nino_que_empieza_a_andar":
-        spec = random_pediatric_spec(rng, "tibia_distal_pediatrica", age_range=(0.75, 4.0))
-    else:
-        spec = random_pediatric_spec(rng, "radio_distal_pediatrico", age_range=(2.0, 13.0))
-    fr = replace(random_pediatric_fracture(rng, kind, physis=spec.physis, x_range=5e-3), min_gap_cells=1.0)
-    seed = int(rng.integers(0, 2**31 - 1))
-    _, frac_img, mask, x, z = image(spec, fr, seed)
-    _, healthy, _, _, _ = image(spec, None, seed)
-    return spec, fr, delta_db(frac_img, healthy, mask, x, z), bool(mask.any())
+def sim(spec, fr, seed: int):
+    """Fantoma del generador (``spec``, fractura ``fr``) y su simulación: (fantoma, scan, imagen, máscara, x, z)."""
+    sp = _vis.SP
+    ph = longitudinal_limb(spec, fr, width=WIDTH, depth=auto_depth(spec), dx=sp.dx, seed=seed, realism="realista")
+    sc, img, mask, _ = _vis.scan(ph)
+    return ph, sc, img, mask, sc.image.x, sc.image.z
 
 
-def physis_pair(k: int):
-    rng = np.random.default_rng(5000 + k)
-    spec = random_pediatric_spec(rng, "radio_distal_pediatrico", age_range=(2.0, 13.0))
-    seed = int(rng.integers(0, 2**31 - 1))
-    ph, with_physis, _, x, z = image(spec, None, seed)
-    _, without, _, _, _ = image(replace(spec, physis=None), None, seed)
-    roi = np.zeros_like(with_physis, dtype=bool)
-    col = np.argmin(np.abs(x - spec.physis.position))
-    top = np.argmin(np.abs(z - ph.meta["bone_top_depth"]))
-    roi[top:top + 3, col] = True
-    return spec, delta_db(with_physis, without, roi, x, z)
+def _params(fr) -> dict:
+    return {"rodete_mm": fr.buckle * 1e3, "arco_mm": fr.bow * 1e3, "sh": fr.salter_harris,
+            "ensanchamiento_mm": fr.physis_widening * 1e3, "desplazamiento_mm": fr.epiphysis_shift * 1e3,
+            "subperiostico_mm": fr.subperiosteal * 1e3, "grieta_mm": fr.gap * 1e3, "span": fr.span}
 
 
-def measure(n: int) -> None:
-    print("| tipo | edad | parámetros | Δ (dB) | criterio | Δ ≥ 4 dB |")
-    print("|---|---|---|---|---|---|")
-    agree = total = 0
-    for kind in PEDIATRIC_FRACTURE_KINDS:
-        for k in range(n):
-            t0 = time.time()
-            spec, fr, delta, inside = pair(kind, k)
-            vis = fracture_visible(fr) and inside
-            agree += vis == (delta >= THRESHOLD_DB)
-            total += 1
-            par = (f"buckle {fr.buckle * 1e3:.1f} bow {fr.bow * 1e3:.1f} SH{fr.salter_harris} "
-                   f"ens {fr.physis_widening * 1e3:.1f} desp {fr.epiphysis_shift * 1e3:.1f} "
-                   f"subp {fr.subperiosteal * 1e3:.1f} gap {fr.gap * 1e3:.2f} span {fr.span}")
-            print(f"| {kind} | {spec.age:.1f} | {par} | {delta:.1f} | {int(vis)} | {int(delta >= THRESHOLD_DB)} |"
-                  f" <!-- {time.time() - t0:.0f} s -->", flush=True)
-    print(f"\nCoinciden {agree}/{total} con el umbral de {THRESHOLD_DB} dB.\n")
-    print("| fisis normal (imitador) | edad | Δ (dB) frente al mismo niño sin fisis |")
-    print("|---|---|---|")
+def _case_name(kind: str, fr) -> str:
+    if kind == "tallo_verde":
+        return "tallo_verde (grieta cercana)" if fr.span is None or fr.span[0] <= 0 else "tallo_verde (grieta lejana)"
+    return kind
+
+
+def measure(n: int, out: Path) -> None:
+    """``n`` niños (radio distal de 2-13 años; tibia distal de 0.75-4 años para el niño que empieza a andar).
+
+    Cada niño ``k`` tiene una sola anatomía y un solo gemelo sano para todos los tipos (cada tipo con su propia
+    fractura aleatoria), y un ecógrafo aleatorio para las medidas con ruido (ver ``_visibilidad``).
+    """
+    res = _vis.Results(out)
+    radius_kinds = [k for k in PEDIATRIC_FRACTURE_KINDS if k != "nino_que_empieza_a_andar"]
     for k in range(n):
-        spec, delta = physis_pair(k)
-        print(f"| radio distal | {spec.age:.1f} | {delta:.1f} |", flush=True)
+        sp_noise = _vis.noise_scanner(20000 + k)
+        rng = np.random.default_rng(1000 + 37 * k)
+        spec = random_pediatric_spec(rng, "radio_distal_pediatrico", age_range=(2.0, 13.0))
+        seed = int(rng.integers(0, 2**31 - 1))
+        twin = None
+        for j, kind in enumerate(radius_kinds):
+            frng = np.random.default_rng(3000 + 37 * k + j)
+            fr = replace(random_pediatric_fracture(frng, kind, physis=spec.physis, x_range=5e-3), min_gap_cells=1.0)
+            name = _case_name(kind, fr)
+            if res.has("pediatrico", f"{name}#{j}", k):
+                continue
+            twin = twin or sim(spec, None, seed)
+            t0 = time.time()
+            _, sc, img, mask, x, z = sim(spec, fr, seed)
+            m = _vis.measures((sc, img), twin[1:3], mask, x, z, sp_noise, 40000 + 100 * k + j)
+            res.add({"bloque": "pediatrico", "caso": f"{name}#{j}", "k": k, "edad": spec.age,
+                     "params": _params(fr), "dentro": bool(mask.any()),
+                     "criterio": bool(fracture_visible(fr) and mask.any()), **m, "s": round(time.time() - t0)})
+        if not res.has("pediatrico", "fisis normal", k):
+            twin = twin or sim(spec, None, seed)
+            ph, sc_w, with_physis, _, x, z = twin
+            _, sc_n, without, _, _, _ = sim(replace(spec, physis=None), None, seed)
+            roi = np.zeros_like(with_physis, dtype=bool)
+            col = np.argmin(np.abs(x - spec.physis.position))
+            top = np.argmin(np.abs(z - ph.meta["bone_top_depth"]))
+            roi[top:top + 3, col] = True
+            m = _vis.measures((sc_w, with_physis), (sc_n, without), roi, x, z, sp_noise, 40000 + 100 * k + 90)
+            res.add({"bloque": "pediatrico", "caso": "fisis normal", "k": k, "edad": spec.age, "criterio": None,
+                     **m})
+        if not res.has("pediatrico", "nino_que_empieza_a_andar", k):
+            rng = np.random.default_rng(1500 + 37 * k)
+            tspec = random_pediatric_spec(rng, "tibia_distal_pediatrica", age_range=(0.75, 4.0))
+            tseed = int(rng.integers(0, 2**31 - 1))
+            fr = replace(random_pediatric_fracture(rng, "nino_que_empieza_a_andar", physis=tspec.physis, x_range=5e-3),
+                         min_gap_cells=1.0)
+            _, sc, img, mask, x, z = sim(tspec, fr, tseed)
+            ttwin = sim(tspec, None, tseed)
+            m = _vis.measures((sc, img), ttwin[1:3], mask, x, z, sp_noise, 40000 + 100 * k + 95)
+            res.add({"bloque": "pediatrico", "caso": "nino_que_empieza_a_andar", "k": k, "edad": tspec.age,
+                     "params": _params(fr), "dentro": bool(mask.any()),
+                     "criterio": bool(fracture_visible(fr) and mask.any()), **m})
+    report(res.rows)
+
+
+def report(rows: list[dict]) -> None:
+    """Tabla por tipo (los sufijos ``#j`` se agrupan) y acuerdo del criterio con cada medida."""
+    rows = [{**r, "caso": r["caso"].split("#")[0]} for r in rows]
+    print("\n".join(_vis.summarize(rows, "pediatrico")))
+    for key in ("roi", "roi_ruido", ("roi", "win"), ("roi_ruido", "win_ruido")):
+        ok, tot = _vis.agreement(rows, "pediatrico", key)
+        print(f"Acuerdo del criterio con {key} ≥ {_vis.THRESHOLD_DB} dB: {ok}/{tot}")
 
 
 def figures() -> None:
@@ -172,13 +206,18 @@ def figures() -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--n", type=int, default=2, help="muestras por tipo de fractura")
+    ap.add_argument("--n", type=int, default=6, help="niños (muestras por tipo de fractura)")
+    ap.add_argument("--salida", type=Path, default=ROOT / "benchmarks" / "data" / "visibilidad" / "pediatrico.jsonl",
+                    help="resultados (JSONL, reanudable)")
     ap.add_argument("--figuras", action="store_true", help="sólo las figuras de docs/img/pediatrico_*.png")
+    ap.add_argument("--informe", action="store_true", help="sólo la tabla de los resultados ya medidos")
     args = ap.parse_args()
     if args.figuras:
         figures()
+    elif args.informe:
+        report(_vis.Results(args.salida).rows)
     else:
-        measure(args.n)
+        measure(args.n, args.salida)
 
 
 if __name__ == "__main__":

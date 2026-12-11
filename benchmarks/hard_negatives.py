@@ -23,20 +23,23 @@ from __future__ import annotations
 
 import argparse
 import sys
-import time
 from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import _visibilidad as _vis  # noqa: E402
 
 from wavesim.datasets.generate import _ultrasound, auto_depth, draw_mimic, fracture_visible  # noqa: E402
 from wavesim.datasets.scanner import ScannerParams  # noqa: E402
-from wavesim.datasets.transverse import draw_ring_fracture, transverse_phantom  # noqa: E402
+from wavesim.datasets.transverse import draw_ring_fracture, draw_ring_mimic, transverse_phantom  # noqa: E402
 from wavesim.phantoms import (  # noqa: E402
-    MIMIC_KINDS, RingFracture, longitudinal_limb, random_fracture, random_limb_spec, random_pediatric_spec,
+    MIMIC_KINDS, longitudinal_limb, random_fracture, random_limb_spec, random_pediatric_spec,
 )
+from wavesim.phantoms.pediatric import random_pediatric_ring_fracture, size_factor  # noqa: E402
 
 WIDTH = 24e-3
 THRESHOLD_DB = 4.0
@@ -84,44 +87,58 @@ MIMIC_CASES = [(k, k, None) for k in MIMIC_KINDS if k != "callo_en_consolidacion
 ]
 
 
-def mimic_pair(case: int, k: int, child: bool):
-    name, kind, line = MIMIC_CASES[case]
-    rng, spec, seed = _patient(k, child, case)
-    m = draw_mimic(rng, spec, None, (kind,), HALF_VIEW, X_RANGE)
-    if line is not None:
-        m = replace(m, residual_line=line)
-    _, with_m, _, mmask, x, z = image(spec, None, seed, (m,))
-    _, healthy, _, _, _, _ = image(spec, None, seed)
-    return spec, m, delta_db(with_m, healthy, mmask, x, z)
+def sim(spec, fr=None, seed: int = 0, mimics=(), view: str = "longitudinal"):
+    """Fantoma del generador y su simulación: (fantoma, scan, imagen, máscara de fractura, máscara de imitador)."""
+    if view == "transverse":
+        ph = transverse_phantom(spec, fr, WIDTH, auto_depth(spec), SP.dx, seed, mimics=mimics)
+    else:
+        ph = longitudinal_limb(spec, fr, width=WIDTH, depth=auto_depth(spec), dx=SP.dx, seed=seed, realism="realista",
+                               mimics=mimics)
+    sc, img, mask, mm = _vis.scan(ph)
+    return ph, sc, img, mask, mm if mm is not None else np.zeros_like(mask)
 
 
-def fracture_pair(kind: str, k: int, child: bool):
-    rng, spec, seed = _patient(k, child, 17 if kind == "fisura" else 23)
-    fr = replace(random_fracture(rng, kind, x_range=X_RANGE), min_gap_cells=1.0)
-    _, broken, mask, _, x, z = image(spec, fr, seed)
-    _, healthy, _, _, _, _ = image(spec, None, seed)
-    return spec, fr, delta_db(broken, healthy, mask, x, z)
+def _mimic_params(m) -> dict:
+    d = {k: getattr(m, k) for k in ("position", "angle_deg", "arc_deg", "length", "height", "width", "depth",
+                                    "obliquity_deg", "residual_line", "tendon") if hasattr(m, k)}
+    return {k: (v * 1e3 if k in ("position", "length", "height", "width", "tendon") else v) for k, v in d.items()}
 
 
-def measure_mimics(n: int) -> None:
-    print("| caso | paciente | parámetros | Δ (dB) |")
-    print("|---|---|---|---|")
+def measure_mimics(n: int, res) -> None:
+    """Imitadores del corte longitudinal (adulto y niño): un paciente y un gemelo por ``k`` para todos los casos."""
     for child in (False, True):
         who = "niño" if child else "adulto"
-        for case, (name, _, _) in enumerate(MIMIC_CASES):
-            for k in range(n):
-                t0 = time.time()
-                spec, m, delta = mimic_pair(case, k, child)
-                par = (f"pos {m.position * 1e3:.1f} long {m.length * 1e3:.0f} alt {m.height * 1e3:.1f} "
-                       f"anch {m.width * 1e3:.2f} áng {m.angle_deg:.0f}")
-                age = f" {spec.age:.1f} a" if child else ""
-                print(f"| {name} | {who}{age} | {par} | {delta:.1f} | <!-- {time.time() - t0:.0f} s -->", flush=True)
-        for kind in ("fisura", "transversal"):
-            for k in range(n):
-                spec, fr, delta = fracture_pair(kind, k, child)
-                age = f" {spec.age:.1f} a" if child else ""
-                print(f"| fractura {kind} (referencia) | {who}{age} | gap {fr.gap * 1e3:.2f} | {delta:.1f} |",
-                      flush=True)
+        bloque = f"imitadores_{who}"
+        for k in range(n):
+            rng, spec, seed = _patient(k, child, 0)
+            sp_noise = _vis.noise_scanner(21000 + k + (500 if child else 0))
+            twin = None
+            for case, (name, kind, line) in enumerate(MIMIC_CASES):
+                crng = np.random.default_rng(7100 + 101 * k + case + (50 if child else 0))
+                m = draw_mimic(crng, spec, None, (kind,), HALF_VIEW, X_RANGE, fit_view=True)
+                if line is not None:
+                    m = replace(m, residual_line=line)
+                if res.has(bloque, name, k):
+                    continue
+                twin = twin or sim(spec, None, seed)
+                _, sc, img, _, mm = sim(spec, None, seed, (m,))
+                x, z = sc.image.x, sc.image.z
+                meas = _vis.measures((sc, img), twin[1:3], mm, x, z, sp_noise, 50000 + 100 * k + case)
+                res.add({"bloque": bloque, "caso": name, "k": k, "edad": spec.age, "params": _mimic_params(m),
+                         "dentro": bool(mm.any()), "criterio": None, **meas})
+            for j, kind in enumerate(("fisura", "transversal")):
+                name = f"fractura {kind} (referencia)"
+                if res.has(bloque, name, k):
+                    continue
+                frng = np.random.default_rng(7300 + 101 * k + j + (50 if child else 0))
+                fr = replace(random_fracture(frng, kind, x_range=X_RANGE), min_gap_cells=1.0)
+                twin = twin or sim(spec, None, seed)
+                _, sc, img, mask, _ = sim(spec, fr, seed)
+                x, z = sc.image.x, sc.image.z
+                meas = _vis.measures((sc, img), twin[1:3], mask, x, z, sp_noise, 50000 + 100 * k + 20 + j)
+                res.add({"bloque": bloque, "caso": name, "k": k, "edad": spec.age,
+                         "params": {"grieta_mm": fr.gap * 1e3},
+                         "dentro": bool(mask.any()), "criterio": bool(fracture_visible(fr) and mask.any()), **meas})
 
 
 #: Casos de la vista transversal: (nombre, generador de la fractura).
@@ -137,34 +154,83 @@ def _ring_cases():
         ("estres", kind("estres"))]
 
 
-def transverse_pair(case: int, k: int):
-    name, make = _ring_cases()[case]
-    rng = np.random.default_rng(9000 + 101 * k + case)
-    spec = random_limb_spec(rng, "tibia", body="normal")
-    seed = int(rng.integers(0, 2**31 - 1))
-    fr: RingFracture = make(rng)
-    _, broken, mask, _, x, z = image(spec, fr, seed, view="transverse")
-    _, healthy, _, _, _, _ = image(spec, None, seed, view="transverse")
-    return fr, delta_db(broken, healthy, mask, x, z), bool(mask.any())
+def _child_ring_cases():
+    def ped(name, far=None):
+        def make(rng):
+            fr = random_pediatric_ring_fracture(rng, name)
+            if far is not None:
+                fr = replace(fr, angle_deg=float(rng.uniform(-45, 45)) + (180.0 if far else 0.0))
+            return fr
+        return make
+
+    return [("rodete", ped("rodete")), ("tallo_verde (grieta cercana)", ped("tallo_verde", False)),
+            ("tallo_verde (grieta lejana)", ped("tallo_verde", True)),
+            ("hematoma_subperiostico", ped("hematoma_subperiostico")),
+            ("grieta radial ±45° (referencia)", lambda rng: draw_ring_fracture(rng, ("longitudinal/espiroidea",)))]
 
 
-def measure_transverse(n: int) -> None:
-    print("| caso | parámetros | Δ (dB) | criterio | Δ ≥ 4 dB |")
-    print("|---|---|---|---|---|")
-    agree = total = 0
-    for case, (name, _) in enumerate(_ring_cases()):
-        for k in range(n):
-            t0 = time.time()
-            fr, delta, inside = transverse_pair(case, k)
-            vis = fracture_visible(fr) and inside
-            if np.isfinite(delta):
-                agree += vis == (delta >= THRESHOLD_DB)
-                total += 1
-            par = (f"áng {fr.angle_deg:.0f} gap {fr.gap * 1e3:.2f} span {fr.span} "
-                   f"reac {fr.periosteal_reaction * 1e3:.1f}/{fr.endosteal_reaction * 1e3:.1f}")
-            print(f"| {name} | {par} | {delta:.1f} | {int(vis)} | {int(delta >= THRESHOLD_DB)} |"
-                  f" <!-- {time.time() - t0:.0f} s -->", flush=True)
-    print(f"\nCoinciden {agree}/{total} con el umbral de {THRESHOLD_DB} dB.\n")
+def _ring_params(fr) -> dict:
+    return {"angulo": fr.angle_deg, "grieta_mm": fr.gap * 1e3, "span": fr.span,
+            "reaccion_mm": (fr.periosteal_reaction * 1e3, fr.endosteal_reaction * 1e3), "rodete_mm": fr.buckle * 1e3,
+            "subperiostico_mm": fr.subperiosteal * 1e3, "arco": fr.arc_deg}
+
+
+def _transverse_block(res, bloque: str, k: int, spec, seed: int, cases, mimic_cases, sp_noise, salt: int) -> None:
+    twin = None
+    for j, (name, make) in enumerate(cases):
+        if res.has(bloque, name, k):
+            continue
+        fr = make(np.random.default_rng(salt + 101 * k + j))
+        twin = twin or sim(spec, None, seed, view="transverse")
+        _, sc, img, mask, _ = sim(spec, fr, seed, view="transverse")
+        x, z = sc.image.x, sc.image.z
+        meas = _vis.measures((sc, img), twin[1:3], mask, x, z, sp_noise, salt * 10 + 100 * k + j)
+        res.add({"bloque": bloque, "caso": name, "k": k, "edad": spec.age, "params": _ring_params(fr),
+                 "dentro": bool(mask.any()), "criterio": bool(fracture_visible(fr) and mask.any()), **meas})
+    scale = size_factor(spec.age, spec.sex) if spec.age is not None else 1.0
+    for j, (name, kind, line) in enumerate(mimic_cases):
+        if res.has(bloque, f"imitador: {name}", k):
+            continue
+        m = draw_ring_mimic(np.random.default_rng(salt + 50 + 101 * k + j), spec, None, (kind,), scale)
+        if line is not None:
+            m = replace(m, residual_line=line)
+        twin = twin or sim(spec, None, seed, view="transverse")
+        _, sc, img, _, mm = sim(spec, None, seed, (m,), view="transverse")
+        x, z = sc.image.x, sc.image.z
+        meas = _vis.measures((sc, img), twin[1:3], mm, x, z, sp_noise, salt * 10 + 100 * k + 50 + j)
+        res.add({"bloque": bloque, "caso": f"imitador: {name}", "k": k, "edad": spec.age,
+                 "params": _mimic_params(m), "dentro": bool(mm.any()), "criterio": None, **meas})
+
+
+def measure_transverse(n: int, res) -> None:
+    """Vista transversal: tibia de adulto (grietas e internas, imitadores) y radio distal de niño de 2-13 años
+    (fracturas pediátricas con sección, imitadores y una grieta de referencia); la fractura del niño que empieza a
+    andar, en la tibia distal de 0.75-4 años."""
+    for k in range(n):
+        sp_noise = _vis.noise_scanner(22000 + k)
+        rng = np.random.default_rng(9000 + 101 * k)
+        spec = random_limb_spec(rng, "tibia", body="normal")
+        _transverse_block(res, "transversal_adulto", k, spec, int(rng.integers(0, 2**31 - 1)), _ring_cases(),
+                          MIMIC_CASES, sp_noise, 9100)
+        rng = np.random.default_rng(9500 + 101 * k)
+        spec = random_pediatric_spec(rng, "radio_distal_pediatrico", age_range=(2.0, 13.0))
+        _transverse_block(res, "transversal_nino", k, spec, int(rng.integers(0, 2**31 - 1)), _child_ring_cases(),
+                          MIMIC_CASES, sp_noise, 9600)
+        rng = np.random.default_rng(9800 + 101 * k)
+        spec = random_pediatric_spec(rng, "tibia_distal_pediatrica", age_range=(0.75, 4.0))
+        _transverse_block(res, "transversal_nino", k, spec, int(rng.integers(0, 2**31 - 1)),
+                          [("nino_que_empieza_a_andar", lambda r: random_pediatric_ring_fracture(
+                              r, "nino_que_empieza_a_andar"))], [], sp_noise, 9900)
+
+
+def report(rows: list[dict]) -> None:
+    for bloque in dict.fromkeys(r["bloque"] for r in rows):
+        print(f"\n### {bloque}\n")
+        print("\n".join(_vis.summarize(rows, bloque)))
+        for key in ("roi", "roi_ruido", ("roi", "win"), ("roi_ruido", "win_ruido")):
+            ok, tot = _vis.agreement(rows, bloque, key)
+            if tot:
+                print(f"Acuerdo del criterio con {key} ≥ {_vis.THRESHOLD_DB} dB: {ok}/{tot}")
 
 
 def figures() -> None:
@@ -258,17 +324,23 @@ def figures() -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--n", type=int, default=2, help="muestras por caso")
+    ap.add_argument("--n", type=int, default=6, help="pacientes (muestras por caso)")
     ap.add_argument("--parte", choices=("imitadores", "transversal", "todo"), default="todo")
+    ap.add_argument("--salida", type=Path, default=ROOT / "benchmarks" / "data" / "visibilidad" / "negativos.jsonl",
+                    help="resultados (JSONL, reanudable)")
     ap.add_argument("--figuras", action="store_true", help="sólo las figuras de docs/img/")
+    ap.add_argument("--informe", action="store_true", help="sólo las tablas de los resultados ya medidos")
     args = ap.parse_args()
     if args.figuras:
         figures()
         return
-    if args.parte in ("imitadores", "todo"):
-        measure_mimics(args.n)
-    if args.parte in ("transversal", "todo"):
-        measure_transverse(args.n)
+    res = _vis.Results(args.salida)
+    if not args.informe:
+        if args.parte in ("imitadores", "todo"):
+            measure_mimics(args.n, res)
+        if args.parte in ("transversal", "todo"):
+            measure_transverse(args.n, res)
+    report(res.rows)
 
 
 if __name__ == "__main__":
