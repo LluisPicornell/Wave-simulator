@@ -285,8 +285,9 @@ corto) del mismo paciente. Medido frente a gemelos sanos en
 Distancia simulación-realidad: `benchmarks/sim_vs_real.py` calcula las mismas estadísticas de imagen (speckle,
 tamaño del grano, eco óseo, sombra, histograma; `wavesim.datasets.realism_metrics`) sobre imágenes simuladas y reales
 (por defecto los fotogramas abiertos de UltraBones100k, CC BY 4.0, descargados al ejecutar; o PNG propios). Frente a
-ellas el ecógrafo por defecto satura el eco óseo, llena de ruido las sombras y tiene un speckle 2 veces más rugoso;
-`scanner_ranges=REAL_LIKE_RANGES` corrige lo primero y lo segundo:
+ellas el ecógrafo por defecto satura el eco óseo, llena de ruido las sombras y tiene un speckle 2 veces más rugoso
+(las reales tienen el speckle promediado); `scanner_ranges=REAL_LIKE_RANGES` corrige las tres cosas a costa de un grano
+axial más grueso, y lo que queda es sobre todo el tamaño del grano en mm, que fija la frecuencia simulada, más baja:
 [docs/validacion/sim_vs_real.md](docs/validacion/sim_vs_real.md).
 
 Transmisión axial (`--modalidad axial`, `wavesim.datasets.axial.generate_axial_dataset`): trazas multicanal
