@@ -12,6 +12,9 @@ DX = 0.06e-3
 KW = dict(width=24e-3, depth=12e-3, dx=DX, seed=3)
 #: Hash de configuración de ``generate_dataset(..., "mri", seed=3)`` con el código anterior a los imitadores.
 HASH_MRI_SEED3 = "d5ad1b7ae968"
+#: Huella de ``cross_section_limb("pierna", RingFracture(angle_deg=20), dx=0.25 mm, seed=1, realista)`` con el
+#: código anterior a los imitadores y fracturas pediátricas transversales.
+HASH_CROSS_PIERNA = "f25bea9b9a6f"
 
 
 def _tissues(labels, cells):
@@ -182,3 +185,70 @@ def test_muestra_transversal_de_ecografia():
     assert s["image"].shape == s["mask"].shape and np.isnan(s["displacement_mm"])
     cols = np.nonzero(s["mask"].any(axis=0))[0]
     assert s["x_mm"][cols].min() > -8 and s["x_mm"][cols].max() < 8
+
+
+@pytest.mark.parametrize("kind", MIMIC_KINDS)
+def test_imitador_transversal_local_con_mascara(kind):
+    from wavesim.datasets.generate import auto_depth
+    from wavesim.datasets.transverse import draw_ring_mimic, transverse_phantom
+    from wavesim.phantoms import random_limb_spec
+
+    spec = random_limb_spec(np.random.default_rng(3), "tibia", body="normal")
+    m = draw_ring_mimic(np.random.default_rng(4), spec, None, (kind,))
+    if kind == "callo_en_consolidacion":
+        m = replace(m, residual_line=True)
+    assert abs(m.angle_deg) <= 35.0
+    args = (spec, None, 24e-3, auto_depth(spec), 0.1e-3, 5)
+    a = transverse_phantom(*args, mimics=(m,))
+    b = transverse_phantom(*args)
+    assert "mimic" not in b.masks and b.meta.get("mimics") is None
+    mask = a.masks["mimic"]
+    changed = a.labels != b.labels
+    assert mask.any() and (changed & mask).any() and a.meta["mimics"][0]["kind"] == kind
+    # Todo lo que cambia está junto al imitador (en su arco, a pocos mm del hueso)
+    zz, xx = np.nonzero(changed)
+    zm, xm = np.nonzero(mask)
+    assert abs(np.median(a.grid.x[xx]) - np.median(a.grid.x[xm])) < 6e-3
+    tissues = _tissues(a.labels, mask)
+    expected = {"foramen_nutricio": {"blood"}, "callo_remodelado": {"cortical_bone"},
+                "callo_en_consolidacion": {"trabecular_bone", "epiphyseal_cartilage"},
+                "insercion": {"cortical_bone"}}[kind]
+    assert tissues & expected
+
+
+@pytest.mark.parametrize("kind", ["rodete", "tallo_verde", "nino_que_empieza_a_andar", "hematoma_subperiostico"])
+def test_fractura_pediatrica_transversal(kind):
+    from wavesim.datasets import fracture_visible
+    from wavesim.datasets.generate import auto_depth
+    from wavesim.datasets.transverse import draw_ring_fracture, transverse_kinds, transverse_phantom
+    from wavesim.phantoms import random_pediatric_spec
+
+    assert kind in transverse_kinds(None, child=True) and kind not in transverse_kinds(None)
+    assert "salter_harris_2" not in transverse_kinds(("salter_harris_2", kind))
+    spec = random_pediatric_spec(np.random.default_rng(6), "radio_distal_pediatrico", age_range=(4.0, 10.0))
+    fr = draw_ring_fracture(np.random.default_rng(7), (kind,))
+    if kind == "tallo_verde":
+        fr = replace(fr, angle_deg=10.0)
+    args = (spec, None, 24e-3, auto_depth(spec), 0.1e-3, 5)
+    a = transverse_phantom(spec, fr, *args[2:])
+    b = transverse_phantom(*args)
+    assert a.has_fracture and (a.labels != b.labels).any()
+    if kind == "rodete":
+        assert fr.buckle > 0 and fr.gap == 0 and not a.masks["hematoma"].any()
+        assert fracture_visible(fr) == (abs(fr.angle_deg) <= 50 and fr.buckle >= 0.5e-3)
+    if kind == "hematoma_subperiostico":
+        assert (a.labels[a.masks["hematoma"]] == TISSUE_INDEX["hematoma"]).all()
+        assert a.masks["hematoma"].sum() > 20 * a.masks["fracture"].sum()
+    if kind == "tallo_verde":
+        assert fracture_visible(fr) and not fracture_visible(replace(fr, angle_deg=190.0))
+
+
+def test_transversal_adulto_sin_cambios():
+    """Sin imitadores ni fracturas pediátricas la sección es la de antes (huella de las etiquetas)."""
+    import hashlib
+
+    from wavesim.phantoms import RingFracture, cross_section_limb
+
+    ph = cross_section_limb("pierna", RingFracture(angle_deg=20.0), dx=0.25e-3, seed=1, realism="realista")
+    h = hashlib.sha1(ph.labels.tobytes() + np.nan_to_num(ph.porosity, nan=-1).tobytes()).hexdigest()[:12]
+    assert h == HASH_CROSS_PIERNA

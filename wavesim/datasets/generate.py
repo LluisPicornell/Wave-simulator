@@ -58,7 +58,7 @@ from ..phantoms.phantom import Phantom
 from ..ultrasound import simulate_bmode
 from ..ultrasound.scan import default_array
 from .scanner import ScannerParams, noisy_envelope, postprocess_bmode, sample_scanner
-from .transverse import VIEWS, draw_ring_fracture, transverse_kinds, transverse_phantom
+from .transverse import VIEWS, draw_ring_fracture, draw_ring_mimic, transverse_kinds, transverse_phantom
 
 #: Tipo de cuerpo pedido: ninguno (todos), un nombre, varios nombres o un ``BodyType``.
 BodyChoice = str | Sequence[str] | BodyType | None
@@ -306,12 +306,14 @@ def make_transverse_phantom(rng: np.random.Generator, preset: str, fracture: boo
                             fracture_kinds: Sequence[str] | None = None,
                             realism: str | RealismSpec | None = "realista", spec: LimbSpec | None = None,
                             seed: int | None = None, depth_extra: float = 0.0, accept=None, in_view=None,
-                            age_range: tuple[float, float] = DEFAULT_AGE_RANGE) -> Phantom:
+                            age_range: tuple[float, float] = DEFAULT_AGE_RANGE, mimic=None) -> Phantom:
     """Fantoma de la vista transversal (eje corto; ver ``transverse.py``), como ``make_phantom``.
 
     La anatomía es la del mismo ``LimbSpec`` (sorteado aquí si no se da). Fracturas: ``RingFracture`` entre
-    ``transverse_kinds(fracture_kinds)`` (grieta radial e internas; la cortical lejana sólo si ``depth`` llega).
+    ``transverse_kinds(fracture_kinds)`` (grieta radial e internas; la cortical lejana sólo si ``depth`` llega;
+    en un niño, también las pediátricas con sección).
     ``depth=None``: hasta 3 mm bajo la cortical lejana del hueso explorado.
+    ``mimic(spec, fractura | None) -> tupla de RingMimic``: imitadores (ver ``transverse.draw_ring_mimic``).
     """
     if spec is None:
         spec = (random_spec(rng, preset, body, age_range=age_range) if is_pediatric(preset, body)
@@ -322,8 +324,9 @@ def make_transverse_phantom(rng: np.random.Generator, preset: str, fracture: boo
         depth = spec.standoff + sum(t for _, t in spec.layers()[:6]) + 3e-3
     if not fracture:
         return transverse_phantom(spec, None, width, depth, dx,
-                                  int(rng.integers(0, 2**31 - 1)) if seed is None else seed, realism)
-    kinds = _kinds_in_view(spec, depth, transverse_kinds(fracture_kinds))
+                                  int(rng.integers(0, 2**31 - 1)) if seed is None else seed, realism,
+                                  mimics=mimic(spec, None) if mimic else ())
+    kinds = _kinds_in_view(spec, depth, transverse_kinds(fracture_kinds, child=spec.age is not None))
     if not kinds:
         raise ValueError(f"Ningún tipo de {fracture_kinds} tiene versión transversal que quepa en la imagen")
     for _ in range(_MAX_FRACTURE_TRIES):
@@ -331,7 +334,7 @@ def make_transverse_phantom(rng: np.random.Generator, preset: str, fracture: boo
         if accept is not None and not accept(fr):
             continue
         ph = transverse_phantom(spec, fr, width, depth, dx, int(rng.integers(0, 2**31 - 1)) if seed is None else seed,
-                                realism)
+                                realism, mimics=mimic(spec, fr) if mimic else ())
         if ph.has_fracture and (in_view is None or in_view(ph)):
             return ph
     raise ValueError(f"No se consiguió una fractura transversal visible en {_MAX_FRACTURE_TRIES} intentos "
@@ -411,10 +414,10 @@ def fracture_visible(fr: Fracture | dict | None, modality: str = "ultrasound") -
     d = fr if isinstance(fr, dict) else asdict(fr)
     if modality != "ultrasound":
         return True
+    if "bone_index" in d:  # RingFracture: vista transversal (también las pediátricas con sección)
+        return _ring_visible(d)
     if d.get("kind") in PEDIATRIC_FRACTURE_KINDS:
         return _pediatric_visible(d)
-    if "bone_index" in d:  # RingFracture: vista transversal
-        return _ring_visible(d)
     span = d.get("span")
     if span is None:  # grieta desde la cortical cercana; la contusión ósea (gap=0) no tiene grieta cortical
         return (d.get("gap") or 0.0) > 0.0
@@ -474,10 +477,18 @@ def _ring_visible(d: dict) -> bool:
     Como en el longitudinal: visible si la grieta atraviesa toda la cortical (``span=None`` con ``gap > 0``) o
     es la de estrés perióstica (``span`` desde 0, reacción ≥ 0.5 mm), y además sale por la cara del hueso que
     mira a la sonda (``|angle_deg|`` ≤ ``_MAX_RING_ANGLE``). Las internas y la cortical lejana, invisibles.
+    Pediátricas (con el mismo límite de ángulo): rodete ≥ 0.5 mm, hematoma subperióstico ≥ 1.5 mm, grieta del
+    niño que empieza a andar ≥ 0.15 mm y la del tallo verde, como las del longitudinal.
     """
     angle = abs((float(d.get("angle_deg") or 0.0) + 180.0) % 360.0 - 180.0)
     if angle > _MAX_RING_ANGLE:
         return False
+    if (d.get("buckle") or 0.0) > 0:
+        return d["buckle"] >= _MIN_BUCKLE
+    if (d.get("subperiosteal") or 0.0) > 0:
+        return d["subperiosteal"] >= _MIN_SUBPERIOSTEAL
+    if d.get("kind") == "nino_que_empieza_a_andar":
+        return (d.get("gap") or 0.0) >= _MIN_TODDLER_GAP
     span = d.get("span")
     if span is None:
         return (d.get("gap") or 0.0) > 0.0
@@ -533,9 +544,10 @@ def generate_sample(rng: np.random.Generator, modality: str, preset: str = "tibi
     imagen: un imitador de fractura que también aparece en las muestras sin fractura).
     ``view``: ``"longitudinal"`` (por defecto, el de siempre) o ``"transverse"`` (eje corto, ver
     ``transverse.py``; fracturas ``RingFracture``).
-    Negativos difíciles (sólo vista longitudinal): con probabilidad ``mimic_fraction`` la muestra lleva un
-    imitador de fractura (``phantoms.mimics``; tipos ``mimic_kinds``, todos por defecto) colocado con
-    ``draw_mimic``, haya o no fractura. Se sortea con ``mimic_rng`` (por defecto ``rng``; ``generate_dataset``
+    Negativos difíciles: con probabilidad ``mimic_fraction`` la muestra lleva un imitador de fractura
+    (``phantoms.mimics``; tipos ``mimic_kinds``, todos por defecto) colocado con ``draw_mimic`` (o
+    ``transverse.draw_ring_mimic`` en la vista transversal), haya o no fractura. Se sortea con ``mimic_rng``
+    (por defecto ``rng``; ``generate_dataset``
     usa un flujo propio para que anatomía y fractura no cambien). Se añaden ``mask_mimic``, ``mimic_kind``,
     ``mimic_in_view``, ``healing`` (callo en consolidación en la imagen) y ``hard_negative`` (``label = 0``
     con un imitador o la fisis normal en la imagen).
@@ -573,15 +585,22 @@ def generate_sample(rng: np.random.Generator, modality: str, preset: str = "tibi
     accept = (lambda fr: fracture_visible(fr, modality)) if only_visible else None
     common = dict(spec=patient["spec"] if patient else None, seed=patient["seed"] if patient else None,
                   depth_extra=depth_extra, accept=accept, in_view=in_view, age_range=age_range)
-    if view == "transverse":
-        ph = make_transverse_phantom(rng, preset, fracture, dx, width, depth, body, fracture_kinds, realism, **common)
-    else:
-        mimic = None
-        mrng = rng if mimic_rng is None else mimic_rng
-        if mimic_fraction > 0 and mrng.random() < mimic_fraction:
+    mimic = None
+    mrng = rng if mimic_rng is None else mimic_rng
+    if mimic_fraction > 0 and mrng.random() < mimic_fraction:
+        if view == "transverse":
+
+            def mimic(spec, fr):
+                k = size_factor(spec.age, spec.sex or "F") if spec.age is not None else 1.0
+                return (draw_ring_mimic(mrng, spec, fr, mimic_kinds or MIMIC_KINDS, k),)
+        else:
 
             def mimic(spec, fr):
                 return (draw_mimic(mrng, spec, fr, mimic_kinds or MIMIC_KINDS, half_view, x_range, fit_view=True),)
+    if view == "transverse":
+        ph = make_transverse_phantom(rng, preset, fracture, dx, width, depth, body, fracture_kinds, realism,
+                                     mimic=mimic, **common)
+    else:
         ph = make_phantom(rng, preset, fracture, dx, width, depth, body, fracture_kinds, realism, x_range=x_range,
                           mimic=mimic, **common)
     image, mask, x, z, extras = _RUNNERS[modality](ph, rng, **runner_kw)

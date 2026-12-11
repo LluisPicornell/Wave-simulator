@@ -38,7 +38,11 @@ Por muestra `<modalidad>_<k:05d>.npz` y un `<...>.json` de una línea (su regist
 - `workers=N`: procesos `spawn` con `NUMBA_NUM_THREADS=OPENBLAS_NUM_THREADS=OMP_NUM_THREADS=1`. Si se usa desde un
   script, protegerlo con `if __name__ == "__main__":`.
 - Reanudar: se salta toda muestra cuyo `.json` tiene el mismo hash de configuración y cuyo `.npz` abre. Se escribe el
-  `.npz` y, al final, el `.json` (atómico).
+  `.npz` y, al final, el `.json` (atómico). Una muestra de una versión anterior del formato (sin `age`,
+  `physis_in_view`, `view`, `mask_mimic`, `mimic_kind`, `mimic_in_view`, `healing`, `hard_negative`; su hash es el
+  mismo porque esas opciones, en su valor por defecto, no entran en él) se completa con el valor por defecto cuando
+  la configuración no pudo producir otro (sin niños, sin imitadores, sin vista transversal; `hard_negative` se
+  recalcula con su definición) y, si no, se rehace (test).
 - Particiones train/val/test por paciente (`splits`, `patient_split(seed, paciente)`), guardadas en cada registro.
   Con `images_per_patient > 1` las imágenes comparten anatomía y microestructura.
 
@@ -142,8 +146,8 @@ ruido: el criterio es una guía, como el del adulto.
 ## Negativos difíciles (imitadores de fractura)
 
 Un detector entrenado sólo con huesos lisos aprende que cualquier interrupción o bulto de la cortical es una
-fractura. `mimic_fraction=p` pone, con probabilidad `p`, un imitador en la muestra (vista longitudinal), **haya o no
-fractura**, para que su presencia no sea un atajo hacia la etiqueta (`mimic_kinds` elige los tipos;
+fractura. `mimic_fraction=p` pone, con probabilidad `p`, un imitador en la muestra (vista longitudinal o
+transversal), **haya o no fractura**, para que su presencia no sea un atajo hacia la etiqueta (`mimic_kinds` elige los tipos;
 `wavesim.phantoms.MIMIC_KINDS` por defecto). Geometría en `wavesim/phantoms/mimics.py`:
 
 | Tipo | Qué es | Modelo | Etiqueta |
@@ -158,10 +162,17 @@ Rangos de diámetro, inclinación y alturas **sin verificar** (orden de magnitud
 `label` sigue siendo «fractura aguda»: un callo en consolidación no lo es, y quien quiera tratarlo como positivo
 puede usar `label | healing`. La máscara del imitador nunca entra en `mask` ni en `mask_present`.
 
-- Colocación (`draw_mimic`): al menos 2 mm del imitador dentro de la imagen y a ≥ 2 mm de la fractura. En las
-  muestras sin fractura se sortea una posición de fractura «virtual» con la misma distribución que la real y se
-  aplica la misma regla, de modo que la posición del imitador no delata la etiqueta. En un niño, siempre del lado de
-  la diáfisis y lejos de la fisis.
+- Colocación (`draw_mimic(..., fit_view=True)`): al menos la mitad del tramo de la máscara (y no menos de 2 mm)
+  dentro de la imagen y a ≥ 2 mm de la fractura. En las muestras sin fractura se sortea una posición de fractura
+  «virtual» con la misma distribución que la real y se aplica la misma regla, de modo que la posición del imitador
+  no delata la etiqueta. En un niño, siempre del lado de la diáfisis y lejos de la fisis, con la longitud y la
+  altura de callos e inserción escaladas con su talla relativa. Antes bastaban 2 mm en la imagen y el callo del niño
+  (con tamaños de adulto) quedaba casi fuera: fracción media del callo en la imagen (300 sorteos) 0.26 → 0.61 en
+  el niño y 0.38 → 0.60 en el adulto. Esto cambia los datasets con imitadores generados antes (no los que no
+  tienen).
+- Vista transversal: `transverse.draw_ring_mimic` pone el imitador cortado de través (`RingMimic`: el canal
+  nutricio como un agujero elíptico en la cortical, los callos y la inserción como un arco del anillo cortical, el
+  tendón como una elipse de colágeno) a ±35° de la vertical y a ≥ 2 mm (a lo largo de la superficie) de la grieta.
 - Campos: `mask_mimic` (uint8, en la malla de la imagen; en ecografía, en profundidad aparente), `mimic_kind` (`""`
   sin imitador), `mimic_in_view`, `healing` (callo en consolidación en la imagen) y `hard_negative`
   (`label = 0` con un imitador o la fisis normal en la imagen; la fisis cuenta como negativo difícil).
@@ -194,9 +205,13 @@ piel. Peroné o cúbito aparecen si caben en la ventana.
 - Visibilidad (`fracture_visible` con una `RingFracture`): grieta que atraviesa la cortical, o estrés perióstico
   con reacción ≥ 0.5 mm, que sale por la cara que mira a la sonda (|ángulo| ≤ 50°). Internas y cortical lejana:
   invisibles.
-- Niños: anatomía, mineralización, porosidad y periostio del niño, corte de la diáfisis o metáfisis **sin fisis**;
-  sólo las fracturas de `RING_FRACTURE_KINDS` (las pediátricas dependen de la fisis o del arqueamiento a lo largo
-  del eje y no tienen versión transversal). Sin imitadores en esta vista.
+- Niños: anatomía, mineralización, porosidad, periostio y médula roja del niño, corte de la diáfisis o metáfisis
+  **sin fisis**; las fracturas de `RING_FRACTURE_KINDS` y las pediátricas con sección (`RING_PEDIATRIC_KINDS`:
+  rodete, tallo verde, niño que empieza a andar y hematoma subperióstico; `random_pediatric_ring_fracture`).
+  Salter-Harris y deformación plástica no tienen versión transversal: el corte es un plano perpendicular al eje y la
+  fisis un disco de 1-2.5 mm en ese mismo plano (o no la toca o cae dentro del cartílago, sin cortical), y el arco
+  de la deformación plástica no cambia nada local en una sección.
+- Imitadores: los cuatro tipos (ver arriba), con `mimic_fraction` como en el longitudinal.
 - Coste: la sección se genera entera a la `dx` de la ecografía y se recorta (pierna ~7 s, antebrazo ~2.5 s, muslo
   ~18 s con el modo realista); la simulación es la misma que en el longitudinal.
 

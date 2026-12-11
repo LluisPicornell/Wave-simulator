@@ -11,6 +11,7 @@ se modela aquí (fuentes, cifras y qué está verificado en
 - **Calidad ósea**: matriz menos mineralizada (``mineralization``, que usa el
   medio efectivo de ``materials.porous``) y cortical más porosa en el modo
   realista (``porosity_scale``).
+- **Médula roja** en la diáfisis del niño pequeño (``marrow_tissue``; amarilla desde ~5.5 años).
 - **Periostio** grueso (0.5-2 mm según la edad) y poco adherido: el hematoma
   subperióstico lo despega y eleva.
 - **Extremo del hueso** (``Physis``): metáfisis trabecular y ensanchada con
@@ -35,7 +36,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from .limb import PRESETS, Fracture, LimbSpec, Physis
+from .limb import PRESETS, Fracture, LimbSpec, Physis, RingFracture
 
 # --------------------------------------------------------------------------
 # Tablas por edad
@@ -72,6 +73,25 @@ _MINERAL = (0.92, 0.944, 0.944, 1.0)
 #: adultos de 75 ± 13, cuya cortical es más porosa que la del adulto joven. Valores: ESTIMACIÓN.
 _POROSITY_AGE = (0.5, 6.0, 13.0, 18.0)
 _POROSITY = (2.5, 2.2, 2.0, 1.0)
+
+
+#: Médula de la diáfisis: roja (hematopoyética) en el lactante y amarilla (grasa) en el adulto. La conversión
+#: empieza en la diáfisis: grasa visible en la RM del fémur desde los 3 meses y habitual (heterogénea) a los
+#: 12 (estudio de RM de 81 niños; resumen vía búsqueda, Radiology 1990), amarilla homogénea hacia los 10 años
+#: según los datos anteriores que ese estudio cita. La metáfisis conserva médula roja más tiempo (aquí es
+#: trabecular y no cambia). Fracción roja de la diáfisis: 1 hasta 1 año, 0 a los 10 (interpolación lineal,
+#: ESTIMACIÓN); el fantoma pinta la médula de un solo tejido, roja mientras la fracción supera 0.5.
+_RED_MARROW_AGE = (1.0, 10.0)
+
+
+def red_marrow_fraction(age: float) -> float:
+    """Fracción de médula roja en la diáfisis a esa edad (estimación, ver ``_RED_MARROW_AGE``)."""
+    return float(np.interp(age, _RED_MARROW_AGE, (1.0, 0.0)))
+
+
+def marrow_tissue(age: float) -> str:
+    """Tejido de la cavidad medular del niño: ``"red_marrow"`` mientras predomina la roja, si no ``"marrow"``."""
+    return "red_marrow" if red_marrow_fraction(age) > 0.5 else "marrow"
 
 
 def size_factor(age: float, sex: str = "F") -> float:
@@ -130,8 +150,11 @@ class GrowingBone:
 #:   15-18 años, en menos de un año). VERIFICADO (rango).
 #: - tibia distal: núcleo hacia los 6 meses ("durante el primer año"); cierre a los 12-17 años en
 #:   niñas y 15-20 en niños ("completo a los 14-15", con la RM algo más tarde). VERIFICADO (rango).
-#: - tibia proximal: núcleo presente al nacer o poco después y cierre ~15-16 (niñas) / 17-18
-#:   (niños): NO VERIFICADO (libros de texto de anatomía, de memoria).
+#: - tibia proximal: núcleo presente al nacer o poco después (NO VERIFICADO, libros de texto de
+#:   anatomía); cierre a los 15.9 años (niñas) y 16.9 (niños) de media en una serie de RM de rodilla
+#:   de 99 niños de 4-18 años («How to predict the dimensions of anterior cruciate ligament in children
+#:   based on MRI?», Medicine 2023; PMC10637532), que cita estudios previos con cierres más tempranos
+#:   y el más joven a los 12 años: VERIFICADO (resumen). Antes: 15.5 / 17.5, de memoria.
 #: Grosores del adulto equivalente: estimaciones de anatomía ecográfica (dorso del radio distal con
 #: los tendones extensores como "músculo"; cara anteromedial de la tibia, subcutánea).
 GROWING_BONES: dict[str, GrowingBone] = {
@@ -149,7 +172,7 @@ GROWING_BONES: dict[str, GrowingBone] = {
         LimbSpec(name="tibia_proximal_pediatrica", skin=1.5e-3, fat=4e-3, muscle=0.0, cortex=2e-3, medulla=30e-3,
                  muscle_far=28e-3),
         side=-1, epiphysis=20e-3, metaphysis=22e-3, flare=2.5e-3,
-        appears={"F": 0.0, "M": 0.0}, closes={"F": 15.5, "M": 17.5}),
+        appears={"F": 0.0, "M": 0.0}, closes={"F": 15.9, "M": 16.9}),
 }
 PEDIATRIC_PRESETS = tuple(GROWING_BONES)
 
@@ -209,7 +232,7 @@ def pediatric_spec(preset: str, age: float, sex: str = "F", physis_position: flo
         far_cortex=None if a.far_cortex is None else far_c, muscle_far=a.muscle_far * s**1.2,
         fat_far=opt(a.fat_far, fat_k), skin_far=opt(a.skin_far, skin_k), trabecular=0.0, body="nino",
         periosteum=periosteum_thickness(age), physis=physis, mineralization=mineralization(age),
-        porosity_scale=porosity_scale(age), age=float(age), sex=sex, vessels=(),
+        porosity_scale=porosity_scale(age), age=float(age), sex=sex, vessels=(), medullary=marrow_tissue(age),
     )
 
 
@@ -321,6 +344,45 @@ def random_pediatric_fracture(rng: np.random.Generator, kind: str | None = None,
     raise ValueError(f"Tipo de fractura pediátrica desconocido '{kind}'; usa uno de {PEDIATRIC_FRACTURE_KINDS}")
 
 
+#: Fracturas pediátricas con versión en el corte transversal (``random_pediatric_ring_fracture``). Las de
+#: Salter-Harris no la tienen: el corte transversal es un plano perpendicular al eje del hueso y la fisis, un
+#: disco de 1-2.5 mm en ese mismo plano; el corte o no la toca o cae dentro del cartílago (sin cortical), y
+#: ninguno de los dos casos se puede dibujar con la sección de anillos de ``cross_section_limb``. La
+#: deformación plástica (un arco de 3-6 cm a lo largo del eje) no cambia nada local en una sección.
+RING_PEDIATRIC_KINDS = ("rodete", "tallo_verde", "nino_que_empieza_a_andar", "hematoma_subperiostico")
+
+
+def random_pediatric_ring_fracture(rng: np.random.Generator, kind: str | None = None,
+                                   kinds: Sequence[str] = RING_PEDIATRIC_KINDS, bone_index: int = 0) -> RingFracture:
+    """Fractura pediátrica del corte transversal (rangos de ``random_pediatric_fracture`` llevados a la sección).
+
+    - rodete: la cortical se abomba 0.5-2 mm hacia fuera en un arco de 60-180° (la sección pasa por el
+      abombamiento, que no siempre rodea todo el hueso); sin grieta.
+    - tallo_verde: grieta de 0.1-0.4 mm en la cortical convexa: la que mira a la sonda (±45°) la mitad de las
+      veces y la lejana (180 ± 45°) la otra mitad.
+    - nino_que_empieza_a_andar: la grieta espiroidea cortada de través, de 0.05-0.2 mm, a ±45°.
+    - hematoma_subperiostico: periostio elevado 1-4 mm en un arco de 60-150° sobre una fisura oculta
+      (0.05-0.15 mm, 20-50 % de la cortical).
+    """
+    kind = kind or str(rng.choice(kinds))
+    u = rng.uniform
+    base = RingFracture(kind=kind, angle_deg=float(u(-45, 45)), gap=float(u(0.1e-3, 0.4e-3)),
+                        roughness=float(u(0.03e-3, 0.1e-3)), hematoma_thickness=float(u(0.3e-3, 1.2e-3)),
+                        hematoma_length=float(u(4e-3, 10e-3)), edema_length=0.0, bone_index=bone_index,
+                        min_gap_cells=1.0)
+    if kind == "rodete":
+        return replace(base, gap=0.0, hematoma_thickness=0.0, buckle=float(u(0.5e-3, 2e-3)),
+                       arc_deg=float(u(60.0, 180.0)))
+    if kind == "tallo_verde":
+        return replace(base, angle_deg=base.angle_deg + (0.0 if rng.random() < 0.5 else 180.0))
+    if kind == "nino_que_empieza_a_andar":
+        return replace(base, gap=float(u(0.05e-3, 0.2e-3)), hematoma_thickness=float(u(0.2e-3, 0.8e-3)))
+    if kind == "hematoma_subperiostico":
+        return replace(base, span=(0.0, float(u(0.2, 0.5))), gap=float(u(0.05e-3, 0.15e-3)), hematoma_thickness=0.0,
+                       subperiosteal=float(u(1e-3, 4e-3)), arc_deg=float(u(60.0, 150.0)))
+    raise ValueError(f"'{kind}' no tiene versión transversal; usa uno de {RING_PEDIATRIC_KINDS}")
+
+
 def fracture_kinds_for(spec: LimbSpec, kinds: Sequence[str]) -> tuple[str, ...]:
     """Tipos de ``kinds`` posibles en ``spec``: sin fisis abierta no hay Salter-Harris, y la fractura del
     niño que empieza a andar es de la tibia distal de 9 meses a 4 años."""
@@ -338,6 +400,7 @@ def fracture_kinds_for(spec: LimbSpec, kinds: Sequence[str]) -> tuple[str, ...]:
 __all__ = [
     "GrowingBone", "GROWING_BONES", "PEDIATRIC_PRESETS", "PEDIATRIC_EQUIVALENT", "SALTER_HARRIS_KINDS",
     "PEDIATRIC_FRACTURE_KINDS", "PHYSIS_FRACTURE_KINDS", "size_factor", "periosteum_thickness", "physis_thickness",
-    "mineralization", "porosity_scale", "nucleus_size", "pediatric_spec", "random_pediatric_spec",
-    "random_pediatric_fracture", "fracture_kinds_for",
+    "mineralization", "porosity_scale", "red_marrow_fraction", "marrow_tissue", "nucleus_size", "pediatric_spec",
+    "random_pediatric_spec",
+    "random_pediatric_fracture", "fracture_kinds_for", "RING_PEDIATRIC_KINDS", "random_pediatric_ring_fracture",
 ]
