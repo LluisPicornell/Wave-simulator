@@ -47,8 +47,12 @@ UB_PIXEL_MM = 0.05392
 #: La marca vertical del borde derecho mide 5 mm: 93 px × 0.05392 mm = 5.0 mm (deducido, no documentado)
 UB_TICK_MM = 5.0
 OUT = ROOT / "outputs" / "sim_vs_real"
-#: Rangos del ecógrafo con los que ``--reprocesar`` rehace las imágenes guardadas con ``--raw``
-RANGE_PRESETS = {"defecto": {}, "real_like": REAL_LIKE_RANGES}
+#: Rangos del ecógrafo con los que ``--reprocesar`` rehace las imágenes guardadas con ``--raw``. ``real_like_v1`` es
+#: la primera versión de ``REAL_LIKE_RANGES`` (sólo ganancia, rango dinámico, ruido y realce; conjunto D del
+#: documento), para comparar
+RANGE_PRESETS = {"defecto": {}, "real_like": REAL_LIKE_RANGES,
+                 "real_like_v1": {"gain_db": (-14.0, 0.0), "dynamic_range_db": (50.0, 75.0),
+                                  "noise_margin_db": (-6.0, 6.0), "edge_gain": (0.1, 0.4)}}
 #: Métricas de la distancia de Fréchet sin el grano: el grano en mm lo fija sobre todo la frecuencia, y el de las
 #: reales varía tan poco (un solo equipo) que, estandarizado, domina la distancia
 FD_KEYS_NO_GRAIN = tuple(k for k in FD_KEYS if not k.startswith("grain"))

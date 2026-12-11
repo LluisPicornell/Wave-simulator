@@ -245,6 +245,6 @@ def test_scanner_ranges_override_only_their_field():
     from wavesim.datasets import REAL_LIKE_RANGES
 
     sp = sample_scanner(np.random.default_rng(0), ranges=REAL_LIKE_RANGES)
-    assert -14.0 <= sp.gain_db <= 0.0 and -6.0 <= sp.noise_margin_db <= 6.0
+    assert -20.0 <= sp.gain_db <= -6.0 and -6.0 <= sp.noise_margin_db <= 6.0 and 1.5 <= sp.speckle_sigma_px <= 2.5
     with pytest.raises(ValueError):
         generate_sample(np.random.default_rng(0), "ultrasound", scanner_ranges={"gain_db": (0.0, 1.0)})
