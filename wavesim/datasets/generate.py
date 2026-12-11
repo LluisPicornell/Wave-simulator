@@ -21,7 +21,8 @@ Formato (detalle y ejemplo de carga en ``docs/dataset.md``). Cada muestra es un 
     aguda; ``label`` sigue siendo la de fractura aguda) y ``hard_negative`` (``label = 0`` con un imitador o la
     fisis normal en la imagen); ``physis_in_view`` y ``age`` para los niños.
   - con ``save_raw`` (ecografía): ``iq`` (complex64, imagen beamformada sin TGC), ``rf`` (n_ondas, n_elementos,
-    nt; float32, ya con el ruido de canal), ``rf_dt``, ``element_x_mm``, ``angles_deg``.
+    nt; float32, ya con el ruido de canal), ``rf_dt``, ``element_x_mm``, ``angles_deg`` e ``iq_noise`` (con ruido
+    electrónico: la parte de ruido de ``iq``, para volver a sortear su nivel sin repetir la FDTD).
 
 ``index.json`` resume todas las muestras y se reconstruye con ``rebuild_index`` a partir de los ``.json``.
 Las anatomías se aleatorizan por paciente simulado (``images_per_patient`` imágenes comparten fantoma de
@@ -126,6 +127,8 @@ def _ultrasound(ph: Phantom, rng, scanner: ScannerParams | None = None, save_raw
         noisy = noisy_envelope(sc, sp, rng)
         env, iq, rf = noisy["envelope"], noisy["iq"], noisy["rf"]
         extras["scanner"]["channel_snr_db"] = noisy["channel_snr_db"]  # resultado de la calibración, para los metadatos
+        if save_raw:  # la parte de ruido de ``iq``: permite volver a sortear su nivel sin repetir la FDTD
+            extras["iq_noise"] = noisy["iq_noise"].astype(np.complex64)
     if save_raw:
         extras["iq"] = iq.astype(np.complex64)
         extras["rf"] = np.stack(rf).astype(np.float32)
@@ -614,7 +617,7 @@ def patient_split(seed: int, patient_id: int, splits: Sequence[float] = (0.8, 0.
     return SPLIT_NAMES[min(int(np.searchsorted(np.cumsum(splits), u, side="right")), 2)]
 
 
-_RAW_FIELDS = ("iq", "rf", "rf_dt", "element_x_mm", "angles_deg")
+_RAW_FIELDS = ("iq", "iq_noise", "rf", "rf_dt", "element_x_mm", "angles_deg")
 
 
 def _json_default(o):

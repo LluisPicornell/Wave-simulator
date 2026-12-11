@@ -191,6 +191,21 @@ def test_ultrasound_randomize_saves_scanner_and_raw(tmp_path):
     # las dos muestras sortean ecógrafos distintos
     s = [r["scanner"] for r in _records(out)]
     assert s[0]["gain_db"] != s[1]["gain_db"]
+    # La IQ y su parte de ruido rehacen la imagen de otro ecógrafo con la misma adquisición: la misma que da el
+    # generador con esos rangos y la misma semilla (sin repetir la FDTD; ``benchmarks/sim_vs_real.py``)
+    from wavesim.datasets import REAL_LIKE_RANGES, ScannerParams, reprocess_bmode
+
+    alt = generate_dataset(tmp_path / "alt", 2, "ultrasound", seed=2, verbose=False, randomize=True,
+                           scanner_ranges=REAL_LIKE_RANGES, fracture_prob=1.0, label_mode="present", **kw)
+    for r, ra in zip(_records(out), _records(alt)):
+        d, da = np.load(out / r["file"]), np.load(alt / ra["file"])
+        new = dict(ra["scanner"])
+        new.pop("dx"), new.pop("pixel"), new.pop("channel_snr_db")
+        new = ScannerParams(**{**new, "angles": tuple(new["angles"])})
+        depth = (d["z_mm"] - d["z_mm"][0]) * 1e-3 + 0.5e-3
+        img = reprocess_bmode(d["iq"], d["iq_noise"], depth, r["scanner"], new)
+        assert np.allclose(img, da["image"], atol=0.05)
+        assert not np.allclose(d["image"], da["image"], atol=0.05)
 
 
 def test_ultrasound_label_modes_and_only_visible():
@@ -221,9 +236,15 @@ def test_scanner_ranges_override_only_their_field():
         assert replace(alt, gain_db=base.gain_db) == base  # mismo flujo aleatorio: el resto no cambia
     with pytest.raises(ValueError):
         sample_scanner(np.random.default_rng(0), ranges={"ganancia": (0.0, 1.0)})
+    # Probabilidades del suavizado de speckle y del realce de bordes: el mismo flujo aleatorio
+    for seed in range(5):
+        base = sample_scanner(np.random.default_rng(seed))
+        on = sample_scanner(np.random.default_rng(seed), ranges={"speckle_prob": (1.0, 1.0), "edge_prob": (0.0, 0.0)})
+        assert on.speckle_sigma_px > 0 and on.edge_gain == 0.0
+        assert replace(on, speckle_sigma_px=base.speckle_sigma_px, edge_gain=base.edge_gain) == base
     from wavesim.datasets import REAL_LIKE_RANGES
 
     sp = sample_scanner(np.random.default_rng(0), ranges=REAL_LIKE_RANGES)
-    assert -14.0 <= sp.gain_db <= 0.0 and -6.0 <= sp.noise_margin_db <= 6.0
+    assert -20.0 <= sp.gain_db <= -6.0 and -6.0 <= sp.noise_margin_db <= 6.0 and 1.5 <= sp.speckle_sigma_px <= 2.5
     with pytest.raises(ValueError):
         generate_sample(np.random.default_rng(0), "ultrasound", scanner_ranges={"gain_db": (0.0, 1.0)})

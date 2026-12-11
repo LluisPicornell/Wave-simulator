@@ -61,18 +61,24 @@ class ScannerParams:
 
 #: Rangos uniformes de ``sample_scanner`` (los del dataset por defecto). ``tgc`` multiplica 3 dB/cm;
 #: ``gamma`` se sortea log-uniforme. ``sample_scanner(ranges=...)`` sustituye los que se pasen.
+#: ``speckle_prob`` y ``edge_prob`` son las probabilidades de que haya suavizado de speckle y realce de bordes: con
+#: un rango ``(a, b)`` se usa ``(a + b)/2``, que da la misma distribución que sortear la probabilidad uniforme en
+#: ``[a, b]`` y no gasta otro número aleatorio (con la misma semilla sólo cambia lo que cambia el rango).
 SCANNER_RANGES: dict[str, tuple[float, float]] = {
     "bf_c0_factor": (0.97, 1.03), "fill": (0.6, 0.95), "depth_extra": (0.0, 8e-3), "tgc": (0.2, 0.9),
     "gain_db": (-6.0, 12.0), "dynamic_range_db": (40.0, 70.0), "gamma": (0.7, 1.4), "noise_margin_db": (4.0, 20.0),
-    "noise_bandwidth": (0.5, 1.0), "speckle_sigma_px": (0.6, 1.8), "edge_gain": (0.3, 1.2),
-    "edge_sigma_px": (1.5, 3.0)}
+    "noise_bandwidth": (0.5, 1.0), "speckle_prob": (0.5, 0.5), "speckle_sigma_px": (0.6, 1.8), "edge_prob": (0.4, 0.4),
+    "edge_gain": (0.3, 1.2), "edge_sigma_px": (1.5, 3.0)}
 
-#: Rangos ajustados a ecografías reales de hueso (UltraBones100k, ``docs/validacion/sim_vs_real.md``): menos
-#: ganancia (el eco óseo no satura), rango dinámico algo mayor, ruido cerca del suelo del rango dinámico (sombras
-#: y fondo oscuros, como en las reales) y realce de bordes más suave. Opción (``scanner_ranges``), no el valor por
-#: defecto: viene de un solo equipo con cadáveres adultos.
+#: Rangos ajustados a ecografías reales de hueso (UltraBones100k, ``docs/validacion/sim_vs_real.md``): rango
+#: dinámico algo mayor y ruido cerca de su suelo (sombras y fondo oscuros, como en las reales); speckle siempre
+#: suavizado (σ = 1.5-2.5 píxeles, λ/2.7-λ/1.6: las reales tienen el speckle promediado, asimetría del gris
+#: +0.33 frente a −1.1 sin suavizar) y realce de bordes raro y suave; ganancia más baja (el suavizado baja el
+#: máximo de la envolvente y aclara la imagen) y curva que oscurece los ecos débiles. Opción
+#: (``scanner_ranges``), no el valor por defecto: viene de un solo equipo con cadáveres adultos.
 REAL_LIKE_RANGES: dict[str, tuple[float, float]] = {
-    "gain_db": (-14.0, 0.0), "dynamic_range_db": (50.0, 75.0), "noise_margin_db": (-6.0, 6.0), "edge_gain": (0.1, 0.4)}
+    "gain_db": (-20.0, -6.0), "dynamic_range_db": (50.0, 75.0), "noise_margin_db": (-6.0, 6.0), "gamma": (1.0, 1.6),
+    "speckle_prob": (1.0, 1.0), "speckle_sigma_px": (1.5, 2.5), "edge_prob": (0.2, 0.2), "edge_gain": (0.1, 0.4)}
 
 
 def sample_scanner(rng: np.random.Generator, f_range: tuple[float, float] = (2.5e6, 5e6),
@@ -93,20 +99,36 @@ def sample_scanner(rng: np.random.Generator, f_range: tuple[float, float] = (2.5
     n_ang = int(rng.choice([1, 3, 5, 7]))
     span = float(rng.uniform(6.0, 16.0))
     angles = tuple(float(a) for a in np.round(np.linspace(-span, span, n_ang), 1)) if n_ang > 1 else (0.0,)
-    smooth = bool(rng.random() < 0.5)
-    edges = bool(rng.random() < 0.4)
+    u_smooth, u_edges = float(rng.random()), float(rng.random())
     g0, g1 = r["gamma"]
+    f0 = float(rng.uniform(*f_range))
+    bf_c0 = float(1540.0 * rng.uniform(*r["bf_c0_factor"]))
+    fill = float(rng.uniform(*r["fill"]))
+    depth_extra = float(rng.uniform(*r["depth_extra"]))
+    tgc = float(rng.uniform(*r["tgc"]) * 3.0)
+    gain_db = float(rng.uniform(*r["gain_db"]))
+    dynamic_range_db = float(rng.uniform(*r["dynamic_range_db"]))
+    gamma = float(np.exp(rng.uniform(np.log(g0), np.log(g1))))
+    noise_margin_db = float(rng.uniform(*r["noise_margin_db"]))
+    noise_bandwidth = float(rng.uniform(*r["noise_bandwidth"]))
+    # El suavizado y el realce se sortean sólo si están activos; el número de valores que se gastan lo fijan siempre
+    # las probabilidades por defecto (0.5 y 0.4), para que con otras ``speckle_prob``/``edge_prob`` el resto del
+    # flujo aleatorio (anatomía, ruido) no cambie. Con otra probabilidad p el valor sale del mismo uniforme que
+    # decide si está activo: condicionado a u < p, u/p es uniforme en [0, 1).
+    sigma = float(rng.uniform(*r["speckle_sigma_px"])) if u_smooth < 0.5 else 0.0
+    edge_gain = float(rng.uniform(*r["edge_gain"])) if u_edges < 0.4 else 0.0
+    edge_sigma_px = float(rng.uniform(*r["edge_sigma_px"]))
+    p_smooth, p_edges = 0.5 * sum(r["speckle_prob"]), 0.5 * sum(r["edge_prob"])
+    if p_smooth != 0.5:
+        lo, hi = r["speckle_sigma_px"]
+        sigma = lo + (hi - lo) * u_smooth / p_smooth if u_smooth < p_smooth else 0.0
+    if p_edges != 0.4:
+        lo, hi = r["edge_gain"]
+        edge_gain = lo + (hi - lo) * u_edges / p_edges if u_edges < p_edges else 0.0
     return ScannerParams(
-        f0=float(rng.uniform(*f_range)), angles=angles, c0=1540.0,
-        bf_c0=float(1540.0 * rng.uniform(*r["bf_c0_factor"])), fill=float(rng.uniform(*r["fill"])),
-        depth_extra=float(rng.uniform(*r["depth_extra"])), tgc_db_per_cm=float(rng.uniform(*r["tgc"]) * 3.0),
-        gain_db=float(rng.uniform(*r["gain_db"])), dynamic_range_db=float(rng.uniform(*r["dynamic_range_db"])),
-        gamma=float(np.exp(rng.uniform(np.log(g0), np.log(g1)))),
-        noise_margin_db=float(rng.uniform(*r["noise_margin_db"])),
-        noise_bandwidth=float(rng.uniform(*r["noise_bandwidth"])),
-        speckle_sigma_px=float(rng.uniform(*r["speckle_sigma_px"])) if smooth else 0.0,
-        edge_gain=float(rng.uniform(*r["edge_gain"])) if edges else 0.0,
-        edge_sigma_px=float(rng.uniform(*r["edge_sigma_px"])))
+        f0=f0, angles=angles, c0=1540.0, bf_c0=bf_c0, fill=fill, depth_extra=depth_extra, tgc_db_per_cm=tgc,
+        gain_db=gain_db, dynamic_range_db=dynamic_range_db, gamma=gamma, noise_margin_db=noise_margin_db,
+        noise_bandwidth=noise_bandwidth, speckle_sigma_px=sigma, edge_gain=edge_gain, edge_sigma_px=edge_sigma_px)
 
 
 def _gauss_blur(a: np.ndarray, sigma: float) -> np.ndarray:
@@ -154,7 +176,9 @@ def noisy_envelope(scan, sp: ScannerParams, rng: np.random.Generator) -> dict:
     dejaba el ruido decenas de dB bajo el rango dinámico y el 40-64 % de la imagen en el suelo,
     un atajo para una red), sino para que en el 10 % más profundo de la imagen el ruido quede
     ``noise_margin_db`` por encima del suelo del rango dinámico, como en un escáner con la ganancia
-    ajustada. Devuelve ``envelope``, ``iq`` (sin TGC) y ``rf`` (por emisión) con el ruido, y
+    ajustada. Devuelve ``envelope``, ``iq`` (sin TGC) y ``rf`` (por emisión) con el ruido,
+    ``iq_noise`` (la parte de ruido de ``iq``: ``iq − iq_noise`` es el eco limpio, y como ``a`` es lineal
+    en ``10^((−DR + margen − ganancia)/20)`` se puede volver a escalar sin repetir la simulación) y
     ``channel_snr_db``: la SNR de canal equivalente (dB, frente al valor eficaz de las muestras no
     nulas del RF) para los metadatos.
     """
@@ -176,4 +200,41 @@ def noisy_envelope(scan, sp: ScannerParams, rng: np.random.Generator) -> dict:
     rms = float(np.sqrt(np.mean(live ** 2))) if live.size else 0.0
     snr = float(20.0 * np.log10(rms / a)) if rms > 0 else float("inf")
     return {"envelope": np.abs(iq) * gain, "iq": iq, "rf": [rf + a * n for rf, n in zip(scan.rf, noise)],
-            "channel_snr_db": snr}
+            "iq_noise": a * nimg.iq, "channel_snr_db": snr}
+
+
+#: Campos de ``ScannerParams`` que fijan la adquisición (la FDTD, el formador de haz, la TGC y la forma del ruido):
+#: ``reprocess_bmode`` sólo puede cambiar los demás.
+ACQUISITION_FIELDS = ("f0", "angles", "c0", "bf_c0", "fill", "depth_extra", "tgc_db_per_cm", "noise_bandwidth")
+
+
+def reprocess_bmode(iq: np.ndarray, iq_noise: np.ndarray, depth: np.ndarray, old: ScannerParams | dict,
+                    new: ScannerParams) -> np.ndarray:
+    """Imagen en dB de una muestra guardada con ``save_raw`` para otro posprocesado y otro nivel de ruido.
+
+    ``iq`` e ``iq_noise`` son los de la muestra (sin TGC; ``iq_noise`` es la parte de ruido), ``depth`` la
+    profundidad de cada fila bajo la sonda (m) y ``old`` el ecógrafo con el que se generó. ``new`` debe tener la
+    misma adquisición (``ACQUISITION_FIELDS``) y puede cambiar ganancia, rango dinámico, margen del ruido, curva y
+    posprocesado. El ruido se reescala sin volver a sortearlo: en ``noisy_envelope`` su amplitud es proporcional
+    a ``10^((−DR + margen − ganancia)/20)`` y lo demás (máximo del eco, ruido del fondo) no depende de ``new``.
+    Así se comparan varios ecógrafos sobre las mismas anatomías sin repetir la simulación
+    (``benchmarks/sim_vs_real.py``).
+    """
+    o = old if isinstance(old, dict) else old.to_dict()
+    n = new.to_dict()
+    for k in ACQUISITION_FIELDS:
+        a, b = o.get(k), n.get(k)
+        same = (np.allclose(a, b, rtol=1e-6) if a is not None and b is not None and np.size(a) == np.size(b)
+                else a == b)
+        if not same:
+            raise ValueError(f"Adquisición distinta en '{k}': {a} frente a {b}")
+    if o.get("noise_margin_db") is None or n.get("noise_margin_db") is None:
+        raise ValueError("reprocess_bmode necesita ruido electrónico (noise_margin_db) en los dos ecógrafos")
+    level = lambda d: -d["dynamic_range_db"] + d["noise_margin_db"] - d["gain_db"]  # noqa: E731
+    scale = 10.0 ** ((level(n) - level(o)) / 20.0)
+    iq = np.asarray(iq, complex)
+    noise = np.asarray(iq_noise, complex)
+    tgc = new.tgc_db_per_cm if new.tgc_db_per_cm is not None else 0.5 * new.f0 / 1e6
+    gain = 10.0 ** (tgc * np.maximum(np.asarray(depth, float), 0.0) * 100.0 / 20.0)
+    env = np.abs(iq - noise + scale * noise) * gain[:, None]
+    return postprocess_bmode(env, new)

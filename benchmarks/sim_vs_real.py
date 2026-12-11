@@ -47,10 +47,20 @@ UB_PIXEL_MM = 0.05392
 #: La marca vertical del borde derecho mide 5 mm: 93 px × 0.05392 mm = 5.0 mm (deducido, no documentado)
 UB_TICK_MM = 5.0
 OUT = ROOT / "outputs" / "sim_vs_real"
+#: Rangos del ecógrafo con los que ``--reprocesar`` rehace las imágenes guardadas con ``--raw``. ``real_like_v1`` es
+#: la primera versión de ``REAL_LIKE_RANGES`` (sólo ganancia, rango dinámico, ruido y realce; conjunto D del
+#: documento), para comparar
+RANGE_PRESETS = {"defecto": {}, "real_like": REAL_LIKE_RANGES,
+                 "real_like_v1": {"gain_db": (-14.0, 0.0), "dynamic_range_db": (50.0, 75.0),
+                                  "noise_margin_db": (-6.0, 6.0), "edge_gain": (0.1, 0.4)}}
+#: Métricas de la distancia de Fréchet sin el grano: el grano en mm lo fija sobre todo la frecuencia, y el de las
+#: reales varía tan poco (un solo equipo) que, estandarizado, domina la distancia
+FD_KEYS_NO_GRAIN = tuple(k for k in FD_KEYS if not k.startswith("grain"))
 FIG = ROOT / "docs" / "validacion" / "sim_vs_real.png"
 
 # (clave, etiqueta, unidad) de la tabla y la figura
 ROWS = [("speckle_gray_std", "Desv. del gris en tejido blando (parches de 2 mm)", ""),
+        ("speckle_gray_skew", "Asimetría del gris en tejido blando (−1.14 sin suavizar)", ""),
         ("speckle_log_std_db", "Desv. del log en tejido blando", "dB"),
         ("speckle_snr", "SNR de la envolvente", ""),
         ("nakagami_m", "m de Nakagami", ""),
@@ -117,12 +127,16 @@ def real_metrics(real_dir: Path, pixel_mm: float | None, dr: float, crop_right: 
 
 
 def generate(sim_dir: Path, n: int, workers: int, f_range: tuple[float, float], seed: int, preset: str = "tibia",
-             ranges: dict | None = None) -> None:
-    """Dataset de ecografía con ecógrafo aleatorio (como ``docs/dataset.md``); ``ranges`` = ``scanner_ranges``."""
+             ranges: dict | None = None, save_raw: bool = False) -> None:
+    """Dataset de ecografía con ecógrafo aleatorio (como ``docs/dataset.md``); ``ranges`` = ``scanner_ranges``.
+
+    ``save_raw`` guarda la IQ y su parte de ruido (``iq_noise``): con ellas ``--reprocesar`` rehace las imágenes con
+    otros rangos del posprocesado sin repetir la FDTD.
+    """
     from wavesim.datasets import generate_dataset
 
     generate_dataset(sim_dir, n, modality="ultrasound", preset=preset, seed=seed, randomize=True, workers=workers,
-                     f_range=f_range, scanner_ranges=ranges)
+                     f_range=f_range, scanner_ranges=ranges, save_raw=save_raw)
 
 
 def guided_surface(gray: np.ndarray, row: float, pixel_mm: float, tol_mm: float = 1.0) -> np.ndarray:
@@ -137,32 +151,81 @@ def guided_surface(gray: np.ndarray, row: float, pixel_mm: float, tol_mm: float 
     return (lo + np.argmax(g[lo:hi], axis=0)).astype(float)
 
 
-def sim_metrics(sim_dir: Path) -> tuple[list[dict], list[dict]]:
+def _sample_metrics(img_db: np.ndarray, sc: dict, meta: dict, z_mm: np.ndarray, pixel_mm, name: str):
+    """Métricas de una imagen simulada en dB (con el detector y con la superficie conocida del fantoma)."""
+    dr = float(sc["dynamic_range_db"])
+    pz, px = (float(v) for v in pixel_mm)
+    g = db_to_gray(img_db, dr)
+    lam = 1540.0 / sc["f0"] * 1e3
+    # Profundidad real de la superficie (para validar el detector): z de la imagen empieza en z_mm[0]
+    true_mm = float(meta["bone_top_depth"]) * 1e3 - float(z_mm[0])
+    extra = dict(file=name, f0_mhz=sc["f0"] / 1e6, dr=dr, noise_margin_db=sc.get("noise_margin_db"),
+                 gain_db=sc["gain_db"], speckle_sigma_px=sc.get("speckle_sigma_px"), edge_gain=sc.get("edge_gain"),
+                 true_surface_mm=true_mm, body=meta.get("body_type", ""))
+    r = image_metrics(g, (pz, px), dr, wavelength_mm=lam)
+    r.update(extra)
+    q = image_metrics(g, (pz, px), dr, surface=guided_surface(g, true_mm / pz, pz), wavelength_mm=lam)
+    q.update(extra)
+    return r, q
+
+
+def sim_metrics(sim_dir: Path, ranges: dict | None = None, f_range: tuple[float, float] = (2.5e6, 5e6),
+                seed: int | None = None, params=None) -> tuple[list[dict], list[dict]]:
     """Métricas de las muestras ``.npz`` (gris = dB con el rango dinámico sorteado).
 
     Devuelve dos listas: con el detector de superficie (como las reales) y con la superficie conocida del fantoma
     (``guided_surface``), que no descarta las imágenes en las que el hueso no se distingue.
+
+    Con ``ranges`` (o ``params``) las imágenes se rehacen desde la IQ guardada (``--raw``) con ``reprocess_bmode``:
+    ``ranges`` vuelve a sortear el ecógrafo de cada muestra con su semilla (``generate_sample`` gasta un número
+    aleatorio en la fractura y después sortea el ecógrafo), de modo que la imagen es la que daría
+    ``generate_dataset(..., scanner_ranges=ranges)`` sin repetir la FDTD; ``params(sp)`` devuelve un ecógrafo fijo
+    a partir del guardado (experimentos controlados).
     """
+    from wavesim.datasets.generate import _spawn
+    from wavesim.datasets.scanner import ScannerParams, reprocess_bmode, sample_scanner
+
     rows, guided = [], []
     for p in sorted(sim_dir.glob("ultrasound_*.npz")):
         with np.load(p, allow_pickle=False) as z:
             info = json.loads(str(z["meta_json"]))
             sc, meta = info["scanner"], info["meta"]
-            dr = float(sc["dynamic_range_db"])
-            pz, px = (float(v) for v in z["pixel_mm"])
-            g = db_to_gray(z["image"], dr)
-            lam = 1540.0 / sc["f0"] * 1e3
-            # Profundidad real de la superficie (para validar el detector): z de la imagen empieza en z_mm[0]
-            true_mm = float(meta["bone_top_depth"]) * 1e3 - float(z["z_mm"][0])
-            extra = dict(file=p.name, f0_mhz=sc["f0"] / 1e6, dr=dr, noise_margin_db=sc.get("noise_margin_db"),
-                         gain_db=sc["gain_db"], true_surface_mm=true_mm, body=meta.get("body_type", ""))
-            r = image_metrics(g, (pz, px), dr, wavelength_mm=lam)
-            r.update(extra)
-            q = image_metrics(g, (pz, px), dr, surface=guided_surface(g, true_mm / pz, pz), wavelength_mm=lam)
-            q.update(extra)
+            img = z["image"]
+            if ranges is not None or params is not None:
+                old = ScannerParams(**{k: (tuple(v) if k == "angles" else v) for k, v in sc.items()
+                                       if k in ScannerParams.__dataclass_fields__})
+                if params is not None:
+                    new = params(old)
+                else:
+                    rng = np.random.default_rng(_spawn(int(z["seed"]) if seed is None else seed, 1,
+                                                       int(z["sample_index"])))
+                    rng.random()  # la fractura
+                    new = sample_scanner(rng, f_range, ranges)
+                depth = (z["z_mm"] - z["z_mm"][0]) * 1e-3 + 0.5e-3
+                img = reprocess_bmode(z["iq"], z["iq_noise"], depth, old, new)
+                sc = new.to_dict()
+            r, q = _sample_metrics(img, sc, meta, z["z_mm"], z["pixel_mm"], p.name)
         rows.append(r)
         guided.append(q)
     return rows, guided
+
+
+def frechet_with_reference(real: list[dict], sim: list[dict], keys=FD_KEYS, n_ref: int = 50):
+    """Distancia de Fréchet sim-real con ``keys`` y su referencia real-real (mediana de ``n_ref`` sorteos).
+
+    Referencia: la misma distancia entre reales, con un subconjunto del tamaño de las simuladas frente al resto (con
+    pocas muestras la covarianza es ruidosa y la distancia crece aunque no haya diferencia de fondo). Devuelve
+    ``(fd, referencia, simuladas con todas las métricas)``.
+    """
+    fr, fs = feature_matrix(real, keys), feature_matrix(sim, keys)
+    fd = frechet_distance(fr, fs) if len(fr) > 2 and len(fs) > 2 else float("nan")
+    rng = np.random.default_rng(0)
+    refs = []
+    for _ in range(n_ref):
+        if len(fs) > 2 and len(fr) > len(fs) + 2:
+            idx = rng.permutation(len(fr))
+            refs.append(frechet_distance(fr[idx[:len(fs)]], fr[idx[len(fs):]]))
+    return fd, float(np.median(refs)) if refs else float("nan"), len(fs)
 
 
 def _fmt(s: dict) -> str:
@@ -237,6 +300,9 @@ def main() -> None:
     ap.add_argument("--preset", default="tibia", help="anatomía simulada (antebrazo: ~11 mm de tejido sobre el hueso)")
     ap.add_argument("--calibrado", action="store_true",
                     help="genera con REAL_LIKE_RANGES (rangos del ecógrafo ajustados a las reales)")
+    ap.add_argument("--raw", action="store_true", help="con --generar: guarda la IQ (para --reprocesar)")
+    ap.add_argument("--reprocesar", choices=sorted(RANGE_PRESETS),
+                    help="rehace las imágenes de --sim-dir (generadas con --raw) con esos rangos del ecógrafo")
     ap.add_argument("--figura", type=Path, default=FIG)
     args = ap.parse_args()
 
@@ -244,40 +310,37 @@ def main() -> None:
         print("Imágenes reales en", download())
     if args.generar:
         generate(args.sim_dir, args.generar, args.workers, (args.f_range[0] * 1e6, args.f_range[1] * 1e6), args.seed,
-                 args.preset, REAL_LIKE_RANGES if args.calibrado else None)
+                 args.preset, REAL_LIKE_RANGES if args.calibrado else None, args.raw)
     if not args.real_dir.is_dir():
         sys.exit(f"No hay imágenes reales en {args.real_dir}: usa --descargar o --real-dir")
     real = real_metrics(args.real_dir, args.real_pixel_mm, args.real_dr, args.real_crop_right, args.real_f0)
-    sim, guided = sim_metrics(args.sim_dir) if args.sim_dir.is_dir() else ([], [])
+    f_range = (args.f_range[0] * 1e6, args.f_range[1] * 1e6)
+    ranges = RANGE_PRESETS[args.reprocesar] if args.reprocesar else None
+    sim, guided = sim_metrics(args.sim_dir, ranges, f_range) if args.sim_dir.is_dir() else ([], [])
     print(f"reales: {len(real)}  simuladas: {len(sim)}")
     if not sim:
         for k, s in summarize(real, [k for k, _, _ in ROWS]).items():
             print(f"{k:28s} {_fmt(s)}")
         return
     print(table(real, sim, guided))
-    fr, fs = feature_matrix(real), feature_matrix(sim)
-    fd = frechet_distance(fr, fs) if len(fr) > 2 and len(fs) > 2 else float("nan")
-    # Referencia: la misma distancia entre reales, con un subconjunto del tamaño de las simuladas frente al resto
-    # (con pocas muestras la covarianza es ruidosa y la distancia crece aunque no haya diferencia de fondo)
-    rng = np.random.default_rng(0)
-    refs = []
-    for _ in range(50):
-        if len(fs) > 2 and len(fr) > len(fs) + 2:
-            idx = rng.permutation(len(fr))
-            refs.append(frechet_distance(fr[idx[:len(fs)]], fr[idx[len(fs):]]))
-    half = float(np.median(refs)) if refs else float("nan")
-    print(f"\nDistancia de Fréchet (métricas {', '.join(FD_KEYS)}; {len(fs)} simuladas completas): sim-real {fd:.2f}; "
-          f"real-real con {len(fs)} frente al resto {half:.2f} (mediana de 50 sorteos)")
+    fd, half, n_fd = frechet_with_reference(real, sim)
+    print(f"\nDistancia de Fréchet (métricas {', '.join(FD_KEYS)}; {n_fd} simuladas completas): sim-real {fd:.2f}; "
+          f"real-real con {n_fd} frente al resto {half:.2f} (mediana de 50 sorteos)")
+    fd_ng, half_ng, _ = frechet_with_reference(real, sim, FD_KEYS_NO_GRAIN)
+    print(f"Sin el grano (resolución en mm, que fija sobre todo la frecuencia): sim-real {fd_ng:.2f}; real-real "
+          f"{half_ng:.2f}")
     det = [(r["surface_depth_mm"], r["true_surface_mm"]) for r in sim if np.isfinite(r["surface_depth_mm"])]
     if det:
         err = np.array([a - b for a, b in det])
         print(f"Detector en las simuladas: hueso en {len(det)}/{len(sim)}; |error de profundidad| mediano "
               f"{np.median(np.abs(err)):.2f} mm")
     OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / f"metricas_{args.sim_dir.name}.json").write_text(
-        json.dumps({"real": real, "sim": sim, "sim_guided": guided, "fd": fd, "fd_real_halves": half}, default=float,
+    name = args.sim_dir.name + (f"_{args.reprocesar}" if args.reprocesar else "")
+    (OUT / f"metricas_{name}.json").write_text(
+        json.dumps({"real": real, "sim": sim, "sim_guided": guided, "fd": fd, "fd_real_halves": half,
+                    "fd_no_grain": fd_ng, "fd_no_grain_real_halves": half_ng}, default=float,
                    ensure_ascii=False, indent=1), encoding="utf-8")
-    figure(real, sim, args.figura, args.sim_dir.name)
+    figure(real, sim, args.figura, name)
     print("Figura:", args.figura)
 
 
