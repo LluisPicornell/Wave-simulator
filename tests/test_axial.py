@@ -131,6 +131,15 @@ def test_criterio_de_visibilidad():
     assert kind_detectable({"kind": "rodete", "buckle": 1.2e-3})
 
 
+def test_cortical_lejana_opcional_y_no_visible():
+    from wavesim.phantoms import random_fracture
+
+    fr = random_fracture(np.random.default_rng(0), kind="cortical_lejana")
+    assert not kind_detectable(fr)  # medido: 0/14 cambian el FAS frente a la gemela
+    with pytest.raises(ValueError):  # por defecto la malla no llega a la cortical lejana
+        generate_axial_sample(np.random.default_rng(1), fracture=True, device=_DEV, fracture_kinds=("cortical_lejana",))
+
+
 def test_referencia_interpolada():
     assert reference_amplitude(1e6) == pytest.approx(3.03)
     assert reference_amplitude(0.5e6) > reference_amplitude(0.7e6) > reference_amplitude(1e6)

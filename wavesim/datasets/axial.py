@@ -186,9 +186,10 @@ def place_probe(rng: np.random.Generator, device: AxialDevice,
 # Criterio de visibilidad (detectabilidad) de la técnica
 # --------------------------------------------------------------------------
 #: Tipos que la transmisión axial no detecta aunque estén en el camino del FAS: la contusión ósea está en la médula y
-#: no cambia la cortical por la que viaja la onda de cabeza. Medido frente al gemelo sano (0/4 dentro del tramo) en
+#: no cambia la cortical por la que viaja la onda de cabeza; la cortical lejana, tampoco (0/14 medidas con gemela,
+#: ρ < 0.002). Medido frente al gemelo sano (contusión 0/4 dentro del tramo) en
 #: ``docs/validacion/transmision_axial.md``, como los umbrales siguientes.
-AXIAL_UNDETECTABLE_KINDS = ("contusion_osea",)
+AXIAL_UNDETECTABLE_KINDS = ("contusion_osea", "cortical_lejana")
 #: Rodete: abombamiento mínimo (m) que cambia el FAS (1.2 mm sí; 0.6-0.7 mm no; n = 3, umbral aproximado).
 _AT_MIN_BUCKLE = 1.0e-3
 #: Hematoma subperióstico mínimo (m) que cambia el FAS (4.0 mm sí; 2.5-2.7 mm no; n = 3, umbral aproximado).
