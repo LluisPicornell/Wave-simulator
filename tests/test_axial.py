@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from wavesim.core.signals import gaussian_pulse, pulse_peak_time
-from wavesim.datasets.axial import (PLACEMENTS, AxialDevice, axial_visible, generate_axial_dataset,
+from wavesim.datasets.axial import (PLACEMENTS, AxialDevice, ReferenceProtocol, axial_visible, generate_axial_dataset,
                                     generate_axial_sample, in_path, kind_detectable, min_separable_offset, place_probe,
                                     reference_amplitude, sample_device)
 from wavesim.ultrasound.axial import axial_features, direct_wave_limit, first_arrival
@@ -189,3 +189,30 @@ def test_dataset_axial_indice_y_reanudacion(tmp_path):
     mtime = (out / "axial_00000.npz").stat().st_mtime_ns
     generate_axial_dataset(tmp_path, 2, seed=1, verbose=False, device_kw=_CHEAP, fracture_prob=0.5)
     assert (out / "axial_00000.npz").stat().st_mtime_ns == mtime  # reanudación: no se rehace
+
+
+def test_hash_de_configuracion_axial_sin_cambios(tmp_path):
+    # Calculado con el código anterior a los protocolos con referencia: por defecto, el mismo hash (y la reanudación)
+    out = generate_axial_dataset(tmp_path / "a", 0, seed=3, verbose=False)
+    assert json.loads((out / "index.json").read_text())["config_hash"] == "06d586b5a404"
+    out = generate_axial_dataset(tmp_path / "b", 0, seed=3, verbose=False, reference=ReferenceProtocol())
+    idx = json.loads((out / "index.json").read_text())
+    assert idx["config_hash"] != "06d586b5a404" and idx["reference"]["scan_refs"] == 2
+
+
+def test_protocolo_con_referencias():
+    kw = dict(fracture=True, device=_DEV, fracture_kinds=("transversal",), placement_probs=(1, 0, 0), body="normal")
+    a = generate_axial_sample(np.random.default_rng(3), **kw)
+    b = generate_axial_sample(np.random.default_rng(3), **kw, reference={"scan_refs": 1, "contralateral": True})
+    # La medida principal no cambia: las referencias usan su propio azar
+    assert np.array_equal(a["traces"], b["traces"]) and a["visible"] == b["visible"]
+    assert "ref_traces" not in a
+    assert b["ref_traces"].shape == (2,) + a["traces"].shape and b["ref_kind"] == "barrido,contralateral"
+    assert b["ref_fas_tof_us"].shape == (2, 1, 2) and b["ref_stack_tof_us"].shape == (2, 1)
+    # Barrido: la sonda se mueve su longitud más el hueco (la fractura nunca queda debajo); contralateral: ~mm
+    probe_mm = 43.0
+    assert abs(b["ref_move_mm"][0]) == pytest.approx(probe_mm + 20.0, abs=0.5)
+    assert abs(b["ref_move_mm"][1]) < 10.0
+    f = b["reference"]["factors"]
+    assert all(0.7 <= f[i][k] <= 1.3 for i in range(2) for k in ("skin", "fat", "cortex", "mineralization"))
+    assert np.isfinite(b["ref_stack_tof_us"]).all()
