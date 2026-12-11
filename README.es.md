@@ -56,7 +56,7 @@ muslo). Incluyen:
   según rangos publicados; los datasets los sortean;
 - **niños** (`wavesim.phantoms.pediatric`, 0.5-16 años): anatomía escalada con la edad, cortical más fina y
   porosa, matriz ósea menos mineralizada (parámetro nuevo `mineralization` del medio efectivo), periostio grueso,
-  la fisis (cartílago de crecimiento) y una epífisis cartilaginosa con un núcleo de osificación secundario que crece
+  médula roja en el niño pequeño, la fisis (cartílago de crecimiento) y una epífisis cartilaginosa con un núcleo de osificación secundario que crece
   con la edad; presets `radio_distal_pediatrico`, `tibia_distal_pediatrica` y `tibia_proximal_pediatrica`;
   fracturas pediátricas (rodete, tallo verde, deformación plástica, Salter-Harris I-V, fractura del niño que empieza
   a andar, hematoma subperióstico). Fuentes y qué está verificado:
@@ -280,7 +280,9 @@ para mezclar adultos y niños; cada muestra guarda `age` y `physis_in_view`, por
 fractura que también aparece en los negativos. Negativos difíciles: `mimic_fraction` añade un imitador de fractura
 (canal nutricio, callo remodelado o en consolidación, inserción tendinosa) a muestras con y sin fractura, con los
 campos `mask_mimic`, `mimic_kind`, `healing` y `hard_negative`; `transverse_fraction` añade vistas transversales (eje
-corto) del mismo paciente. Medido frente a gemelos sanos en
+corto) del mismo paciente, con sus propios imitadores y, en los niños, las fracturas pediátricas que tienen sección
+(rodete, tallo verde, niño que empieza a andar, hematoma subperióstico; no Salter-Harris). Medido frente a gemelos
+sanos, con y sin el ruido de canal calibrado, en
 [docs/validacion/negativos_dificiles.md](docs/validacion/negativos_dificiles.md).
 Distancia simulación-realidad: `benchmarks/sim_vs_real.py` calcula las mismas estadísticas de imagen (speckle,
 tamaño del grano, eco óseo, sombra, histograma; `wavesim.datasets.realism_metrics`) sobre imágenes simuladas y reales

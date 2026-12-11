@@ -56,8 +56,8 @@ thigh). They include:
   osteoporotic elderly) that scale skin, fat, muscle and bone within published
   ranges; the datasets draw them at random;
 - **children** (`wavesim.phantoms.pediatric`, 0.5-16 years): age-scaled anatomy, thinner and more porous cortex,
-  less mineralised bone matrix (new `mineralization` parameter of the effective medium), thick periosteum, the
-  growth plate (physis) and a cartilaginous epiphysis with a secondary ossification centre that grows with age;
+  less mineralised bone matrix (new `mineralization` parameter of the effective medium), thick periosteum, red
+  marrow in the young child, the growth plate (physis) and a cartilaginous epiphysis with a secondary ossification centre that grows with age;
   presets `radio_distal_pediatrico`, `tibia_distal_pediatrica` and `tibia_proximal_pediatrica`; paediatric
   fractures (torus/buckle, greenstick, plastic deformation, Salter-Harris I-V, toddler's fracture, subperiosteal
   haematoma). Sources and what is verified: [docs/validacion/pediatrico.md](docs/validacion/pediatrico.md);
@@ -282,7 +282,9 @@ preset) and `age_range`, or `child_fraction` to mix adults and children; each sa
 `physis_in_view`, because the normal growth plate is a fracture mimic that also appears in the negatives.
 Hard negatives: `mimic_fraction` adds a fracture mimic (nutrient canal, remodelled or healing callus, tendon
 insertion) to samples with and without fracture, with `mask_mimic`, `mimic_kind`, `healing` and `hard_negative`
-fields; `transverse_fraction` adds short-axis (transverse) views of the same patient. Measured against healthy twins
+fields; `transverse_fraction` adds short-axis (transverse) views of the same patient, with their own mimics and, in
+children, the paediatric fractures that have a cross-section (torus, greenstick, toddler's, subperiosteal haematoma;
+not Salter-Harris). Measured against healthy twins, with and without calibrated channel noise,
 in [docs/validacion/negativos_dificiles.md](docs/validacion/negativos_dificiles.md).
 Sim-to-real gap: `benchmarks/sim_vs_real.py` computes the same image statistics (speckle, grain size, bone echo,
 shadow, histogram; `wavesim.datasets.realism_metrics`) on simulated images and on real ones (by default the open
