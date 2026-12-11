@@ -139,8 +139,12 @@ def summarize(rows: list[dict], bloque: str) -> list[str]:
     rows = [r for r in rows if r["bloque"] == bloque]
     cases = list(dict.fromkeys(r["caso"] for r in rows))
     out = ["| caso | n | Δ ROI sin ruido | Δ ROI con ruido | Δ ventana sin ruido | Δ ventana con ruido | "
-           "suelo con ruido (ROI / ventana) | criterio (visibles) |",
-           "|---|---|---|---|---|---|---|---|"]
+           "suelo con ruido (ROI / ventana) | ≥ 4 dB (ROI / máx. sin ruido / máx. con ruido) | criterio (visibles) |",
+           "|---|---|---|---|---|---|---|---|---|"]
+
+    def count(rc, keys):
+        v = [max(r[q] if r[q] is not None and np.isfinite(r[q]) else -np.inf for q in keys) for r in rc]
+        return sum(x >= THRESHOLD_DB for x in v)
 
     def fmt(v):
         v = np.array([q for q in v if q is not None and np.isfinite(q)])
@@ -154,7 +158,9 @@ def summarize(rows: list[dict], bloque: str) -> list[str]:
         crit = "—" if all(v is None for v in vis) else f"{sum(bool(v) for v in vis)}/{len(vis)}"
         out.append(f"| {c} | {len(rc)} | {fmt(r['roi'] for r in rc)} | {fmt(r['roi_ruido'] for r in rc)} | "
                    f"{fmt(r['win'] for r in rc)} | {fmt(r['win_ruido'] for r in rc)} | "
-                   f"{fmt(r['null_roi'] for r in rc)} / {fmt(r['null_win'] for r in rc)} | {crit} |")
+                   f"{fmt(r['null_roi'] for r in rc)} / {fmt(r['null_win'] for r in rc)} | "
+                   f"{count(rc, ('roi',))} / {count(rc, ('roi', 'win'))} / {count(rc, ('roi_ruido', 'win_ruido'))} | "
+                   f"{crit} |")
     return out
 
 

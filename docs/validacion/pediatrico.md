@@ -152,6 +152,33 @@ de 1.5 mm cambia toda la epífisis, ver arriba).
 
 ![Salter-Harris II frente al gemelo sano](../img/pediatrico_salter_harris_2.png)
 
+## Eco de la cortical en la metáfisis: ¿físico?
+
+En las figuras el eco del hueso se apaga al subir por la metáfisis hacia la fisis. Medido con
+`benchmarks/metaphysis_echo.py` (3 MHz, ondas planas (-8, 0, 8)°, modo realista, sin ruido; eco = máximo de la
+envolvente en ±1.5 mm alrededor del periostio):
+
+| Inclinación del hueso (tibia de adulto, |x| < 3 mm) | 0° | 5° | 10° | 15° | 20° | 25° |
+|---|---|---|---|---|---|---|
+| eco (dB, relativo a 0°) | 0 | −4.2 | −6.6 | −8.4 | −11.3 | −12.3 |
+
+| Niña de 7 años, radio distal: tramo (distancia a la fisis) | pendiente del periostio | eco (dB, rel. a la diáfisis) | sin ensanchamiento (`flare = 0`) | sin adelgazar la cortical |
+|---|---|---|---|---|
+| 9-14 mm | 0° | 0 | +0.9 | +0.6 |
+| 6-9 mm | 0° | −3.4 | +0.6 | −3.4 |
+| 3-6 mm | 13° | −7.0 | +0.6 | −7.9 |
+| 1.5-3 mm | 5° | −4.4 | +1.2 | −3.3 |
+
+Sin el ensanchamiento el eco no cae; sin adelgazar la cortical cae igual: **lo que apaga el eco es la inclinación de
+la superficie, no la cortical fina**. Es físico: la superficie del hueso es casi especular a 3 MHz (rugosidad de
+decenas de µm frente a λ ≈ 0.5 mm), el eco de una superficie inclinada θ sale desviado 2θ y sólo una parte de la
+apertura lo recoge, y el formador de haz suma de forma coherente un frente que no viene de un punto. Que el eco
+óseo cae al alejarse de la incidencia normal («drop-off» de una reflexión especular) es la descripción habitual
+(patentes de guiado por ecografía y un preprint de imagen de muñeca, resúmenes); no se encontró una curva medida en
+dB por grado para compararla, así que la magnitud (−8 dB a 15°) es la del modelo, no una medida. La parte difusa
+de una superficie real más rugosa que la del fantoma haría la caída algo más lenta. El ecografista inclina la sonda
+para recuperar el eco; el dataset no lo hace (sonda paralela al eje del hueso).
+
 ## El adulto no cambia
 
 Con los valores por defecto (`physis=None`, `mineralization=1`, `periosteum=0`) todo es idéntico bit a bit: medido con
