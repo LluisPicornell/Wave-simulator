@@ -144,9 +144,7 @@ def report(rows: list[dict]) -> None:
     """Tabla por tipo (los sufijos ``#j`` se agrupan) y acuerdo del criterio con cada medida."""
     rows = [{**r, "caso": r["caso"].split("#")[0]} for r in rows]
     print("\n".join(_vis.summarize(rows, "pediatrico")))
-    for key in ("roi", "roi_ruido", "reg", "reg_ruido", ("roi", "reg"), ("roi_ruido", "reg_ruido")):
-        ok, tot = _vis.agreement(rows, "pediatrico", key)
-        print(f"Acuerdo del criterio con {key} ≥ {_vis.THRESHOLD_DB} dB: {ok}/{tot}")
+    print("\n".join(_vis.agreement_lines(rows, "pediatrico")))
 
 
 def figures() -> None:

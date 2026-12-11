@@ -231,10 +231,7 @@ def report(rows: list[dict]) -> None:
     for bloque in dict.fromkeys(r["bloque"] for r in rows):
         print(f"\n### {bloque}\n")
         print("\n".join(_vis.summarize(rows, bloque)))
-        for key in ("roi", "roi_ruido", "reg", "reg_ruido", ("roi", "reg"), ("roi_ruido", "reg_ruido")):
-            ok, tot = _vis.agreement(rows, bloque, key)
-            if tot:
-                print(f"Acuerdo del criterio con {key} ≥ {_vis.THRESHOLD_DB} dB: {ok}/{tot}")
+        print("\n".join(_vis.agreement_lines(rows, bloque)))
 
 
 def figures() -> None:

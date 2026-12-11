@@ -243,3 +243,30 @@ def agreement(rows: list[dict], bloque: str, key: str, threshold: float = THRESH
         tot += 1
         ok += bool(r["criterio"]) == (v >= threshold)
     return ok, tot
+
+
+def noise_threshold(rows: list[dict], bloque: str, key: str, q: float = 95.0) -> float:
+    """Umbral con ruido de la medida ``key`` (``roi_ruido``/``reg_ruido``): el percentil ``q`` de su suelo
+    (``null_roi``/``null_reg``, dos exploraciones del gemelo sano) en el bloque.
+
+    Con ruido, un umbral fijo de 4 dB no sirve: el suelo de ``reg`` con ruido va de ~1 a ~4.5 dB según el ecógrafo
+    sorteado (margen de ruido, suavizado). El percentil 95 del suelo da ~5 % de falsas detecciones en el gemelo sano.
+    """
+    null = np.array([r["null_" + key.split("_")[0]] for r in rows if r["bloque"] == bloque], float)
+    null = null[np.isfinite(null)]
+    return float(np.percentile(null, q)) if null.size else float("nan")
+
+
+def agreement_lines(rows: list[dict], bloque: str) -> list[str]:
+    """Acuerdo del criterio con cada medida: sin ruido con ``THRESHOLD_DB``; con ruido con ``noise_threshold``."""
+    out = []
+    for key in ("roi", "reg", ("roi", "reg")):
+        ok, tot = agreement(rows, bloque, key)
+        if tot:
+            out.append(f"Acuerdo del criterio con {key} ≥ {THRESHOLD_DB} dB (sin ruido): {ok}/{tot}")
+    for key in ("roi_ruido", "reg_ruido"):
+        thr = noise_threshold(rows, bloque, key)
+        ok, tot = agreement(rows, bloque, key, thr)
+        if tot:
+            out.append(f"Acuerdo del criterio con {key} ≥ {thr:.1f} dB (p95 del suelo con ruido): {ok}/{tot}")
+    return out
