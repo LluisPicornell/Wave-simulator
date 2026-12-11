@@ -52,7 +52,8 @@ from ..phantoms import (CORTICAL_FRACTURE_KINDS, FRACTURE_KINDS, HEALING_KINDS, 
                         LimbSpec, Mimic, RealismSpec, longitudinal_limb, random_fracture, random_limb_spec,
                         random_mimic)
 from ..phantoms.pediatric import (PEDIATRIC_EQUIVALENT, PEDIATRIC_FRACTURE_KINDS, PEDIATRIC_PRESETS,
-                                  fracture_kinds_for, random_pediatric_fracture, random_pediatric_spec)
+                                  fracture_kinds_for, random_pediatric_fracture, random_pediatric_spec,
+                                  size_factor)
 from ..phantoms.phantom import Phantom
 from ..ultrasound import simulate_bmode
 from ..ultrasound.scan import default_array
@@ -339,10 +340,12 @@ def make_transverse_phantom(rng: np.random.Generator, preset: str, fracture: boo
 
 #: Separación mínima (m) entre un imitador y la fractura (o la fisis) de la misma imagen.
 _MIMIC_CLEARANCE = 2e-3
+#: Imitadores cuyo tamaño se escala con la talla del niño (``draw_mimic(fit_view=True)``).
+_SCALED_MIMICS = ("callo_remodelado", "callo_en_consolidacion", "insercion")
 
 
 def draw_mimic(rng: np.random.Generator, spec: LimbSpec, fracture: Fracture | None, kinds: Sequence[str],
-               half_view: float, x_range: float) -> Mimic:
+               half_view: float, x_range: float, fit_view: bool = False) -> Mimic:
     """Imitador al azar entre ``kinds`` colocado en la imagen sin tocar la fractura ni la fisis.
 
     El centro se sortea de modo que al menos 2 mm del imitador (de su máscara) caigan en la imagen
@@ -352,13 +355,23 @@ def draw_mimic(rng: np.random.Generator, spec: LimbSpec, fracture: Fracture | No
     el imitador queda siempre del lado de la diáfisis, a ``_MIMIC_CLEARANCE`` de la fisis (aunque no entre en la
     imagen).
     Si en 50 intentos no hay sitio lejos de la fractura, se usa la posición más alejada de ella.
+    ``fit_view`` (lo usa ``generate_sample``): en un niño, la longitud y la altura de los callos y de la
+    inserción se escalan con su talla relativa (``size_factor``, como el diámetro del hueso: los rangos de
+    ``random_mimic`` son de adulto), y en la imagen tiene que caer al menos la mitad del tramo de la máscara
+    (no sólo 2 mm): sin esto, el callo de un niño (10-25 mm, siempre del lado de la diáfisis) quedaba casi
+    fuera de la imagen (``docs/validacion/negativos_dificiles.md``). Consume los mismos números aleatorios.
     """
     m = random_mimic(rng, kinds=kinds)
+    if fit_view and spec.age is not None and m.kind in _SCALED_MIMICS:
+        k = size_factor(spec.age, spec.sex or "F")
+        m = replace(m, length=m.length * k, height=m.height * k, endosteal=m.endosteal * k, tendon=m.tendon * k)
     ref = float(rng.uniform(-x_range, x_range))
     if fracture is not None:
         ref = fracture.position
     half = m.half_extent(spec.cortex)
-    span = max(half_view + m.half_extent(spec.cortex, core=True) - _MIMIC_CLEARANCE, 0.0)
+    core = m.half_extent(spec.cortex, core=True)
+    inside = min(max(_MIMIC_CLEARANCE, core), 2 * core) if fit_view else _MIMIC_CLEARANCE  # tramo mínimo visible
+    span = max(half_view + core - inside, 0.0)
     lo, hi = -span, span
     if spec.physis is not None:  # obligatorio: del lado de la diáfisis, sin tocar la fisis
         limit = spec.physis.position - spec.physis.side * (half + _MIMIC_CLEARANCE)
@@ -568,7 +581,7 @@ def generate_sample(rng: np.random.Generator, modality: str, preset: str = "tibi
         if mimic_fraction > 0 and mrng.random() < mimic_fraction:
 
             def mimic(spec, fr):
-                return (draw_mimic(mrng, spec, fr, mimic_kinds or MIMIC_KINDS, half_view, x_range),)
+                return (draw_mimic(mrng, spec, fr, mimic_kinds or MIMIC_KINDS, half_view, x_range, fit_view=True),)
         ph = make_phantom(rng, preset, fracture, dx, width, depth, body, fracture_kinds, realism, x_range=x_range,
                           mimic=mimic, **common)
     image, mask, x, z, extras = _RUNNERS[modality](ph, rng, **runner_kw)

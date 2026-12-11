@@ -77,6 +77,19 @@ def test_draw_mimic_lejos_de_la_fractura_y_de_la_fisis():
     for _ in range(20):
         m = draw_mimic(rng, child, None, ("foramen_nutricio",), 8e-3, 5e-3)
         assert (m.position - p.position) * p.side <= -m.half_extent(child.cortex) - _MIMIC_CLEARANCE + 1e-9
+    # fit_view (el del dataset): callo escalado con la talla del niño y con al menos la mitad en la imagen
+    from wavesim.phantoms.pediatric import size_factor
+
+    young = random_pediatric_spec(np.random.default_rng(2), "radio_distal_pediatrico", age_range=(3.0, 5.0))
+    k = size_factor(young.age, young.sex)
+    shown = []
+    for _ in range(40):
+        m = draw_mimic(rng, young, None, ("callo_en_consolidacion",), 8e-3, 5e-3, fit_view=True)
+        assert m.length <= 25e-3 * k + 1e-12 and m.height <= 4e-3 * k + 1e-12
+        assert (m.position - young.physis.position) * young.physis.side <= -m.half_extent() - _MIMIC_CLEARANCE + 1e-9
+        c = m.half_extent(core=True)
+        shown.append((min(m.position + c, 8e-3) - max(m.position - c, -8e-3)) / (2 * c))
+    assert np.mean(shown) > 0.5 and min(shown) > 0.3
 
 
 def test_dataset_con_imitadores_no_cambia_anatomia_ni_fractura(tmp_path):
