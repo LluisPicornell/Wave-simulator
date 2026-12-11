@@ -887,8 +887,9 @@ def report_diagnosis() -> None:
     """¿Por qué el estudio daba AUC 0.84-0.94? Aparato fijo y fractura entre emisor y receptor: tiempo apilado
     absoluto como estadística (sin clasificador) en el cuerpo normal y con los cuerpos sorteados."""
     print("\n### Diagnóstico: aparato fijo (1 MHz, 1 + 1 a 50 mm, 40 dB), desplazada/fisura «entre»\n")
-    print("| Población | n (+/−) | AUC tiempo apilado | IC 95 % | DT tof sanas (ns) | retraso mediano (ns) |")
-    print("|---|---|---|---|---|---|")
+    print("| Población | n (+/−) | AUC tiempo apilado | IC 95 % | DT tof sanas (ns) | retraso mediano (ns) | "
+          "AUC con el tejido blando conocido | DT residual sanas (ns) |")
+    print("|---|---|---|---|---|---|---|---|")
     for tag in ("normal", "mezcla"):
         recs = _load(f"diag_{tag}")
         if not recs:
@@ -904,7 +905,14 @@ def report_diagnosis() -> None:
         lo, hi = _boot_ci(sc, y)
         sd = np.nanstd(st[y == 0])
         dl = np.nanmedian(st[y == 1]) - np.nanmedian(st[y == 0])
-        print(f"| {tag} | {int(y.sum())}/{int((1 - y).sum())} | {a:.2f} | {lo:.2f}-{hi:.2f} | {sd:.0f} | {dl:.0f} |")
+        # Oráculo: el tiempo menos la recta frente al espesor de tejido blando (ajustada en las sanas, sin los
+        # saltos de detección > 5 µs sobre la mediana). Un aparato real no conoce ese espesor.
+        soft = np.array([r["soft_mm"] for r in recs])
+        ok = (y == 0) & np.isfinite(st) & (st < np.nanmedian(st[y == 0]) + 5e3)
+        res = st - np.polyval(np.polyfit(soft[ok], st[ok], 1), soft)
+        ao = _auc(np.where(np.isfinite(res), res, np.nanmax(res) + 1), y)
+        print(f"| {tag} | {int(y.sum())}/{int((1 - y).sum())} | {a:.2f} | {lo:.2f}-{hi:.2f} | {sd:.0f} | {dl:.0f} | "
+              f"{ao:.2f} | {np.std(res[ok]):.0f} |")
 
 
 def figure_protocols(res: dict, sets: list) -> None:
