@@ -61,11 +61,14 @@ class ScannerParams:
 
 #: Rangos uniformes de ``sample_scanner`` (los del dataset por defecto). ``tgc`` multiplica 3 dB/cm;
 #: ``gamma`` se sortea log-uniforme. ``sample_scanner(ranges=...)`` sustituye los que se pasen.
+#: ``speckle_prob`` y ``edge_prob`` son las probabilidades de que haya suavizado de speckle y realce de bordes: con
+#: un rango ``(a, b)`` se usa ``(a + b)/2``, que da la misma distribución que sortear la probabilidad uniforme en
+#: ``[a, b]`` y no gasta otro número aleatorio (con la misma semilla sólo cambia lo que cambia el rango).
 SCANNER_RANGES: dict[str, tuple[float, float]] = {
     "bf_c0_factor": (0.97, 1.03), "fill": (0.6, 0.95), "depth_extra": (0.0, 8e-3), "tgc": (0.2, 0.9),
     "gain_db": (-6.0, 12.0), "dynamic_range_db": (40.0, 70.0), "gamma": (0.7, 1.4), "noise_margin_db": (4.0, 20.0),
-    "noise_bandwidth": (0.5, 1.0), "speckle_sigma_px": (0.6, 1.8), "edge_gain": (0.3, 1.2),
-    "edge_sigma_px": (1.5, 3.0)}
+    "noise_bandwidth": (0.5, 1.0), "speckle_prob": (0.5, 0.5), "speckle_sigma_px": (0.6, 1.8), "edge_prob": (0.4, 0.4),
+    "edge_gain": (0.3, 1.2), "edge_sigma_px": (1.5, 3.0)}
 
 #: Rangos ajustados a ecografías reales de hueso (UltraBones100k, ``docs/validacion/sim_vs_real.md``): menos
 #: ganancia (el eco óseo no satura), rango dinámico algo mayor, ruido cerca del suelo del rango dinámico (sombras
@@ -93,20 +96,36 @@ def sample_scanner(rng: np.random.Generator, f_range: tuple[float, float] = (2.5
     n_ang = int(rng.choice([1, 3, 5, 7]))
     span = float(rng.uniform(6.0, 16.0))
     angles = tuple(float(a) for a in np.round(np.linspace(-span, span, n_ang), 1)) if n_ang > 1 else (0.0,)
-    smooth = bool(rng.random() < 0.5)
-    edges = bool(rng.random() < 0.4)
+    u_smooth, u_edges = float(rng.random()), float(rng.random())
     g0, g1 = r["gamma"]
+    f0 = float(rng.uniform(*f_range))
+    bf_c0 = float(1540.0 * rng.uniform(*r["bf_c0_factor"]))
+    fill = float(rng.uniform(*r["fill"]))
+    depth_extra = float(rng.uniform(*r["depth_extra"]))
+    tgc = float(rng.uniform(*r["tgc"]) * 3.0)
+    gain_db = float(rng.uniform(*r["gain_db"]))
+    dynamic_range_db = float(rng.uniform(*r["dynamic_range_db"]))
+    gamma = float(np.exp(rng.uniform(np.log(g0), np.log(g1))))
+    noise_margin_db = float(rng.uniform(*r["noise_margin_db"]))
+    noise_bandwidth = float(rng.uniform(*r["noise_bandwidth"]))
+    # El suavizado y el realce se sortean sólo si están activos; el número de valores que se gastan lo fijan siempre
+    # las probabilidades por defecto (0.5 y 0.4), para que con otras ``speckle_prob``/``edge_prob`` el resto del
+    # flujo aleatorio (anatomía, ruido) no cambie. Con otra probabilidad p el valor sale del mismo uniforme que
+    # decide si está activo: condicionado a u < p, u/p es uniforme en [0, 1).
+    sigma = float(rng.uniform(*r["speckle_sigma_px"])) if u_smooth < 0.5 else 0.0
+    edge_gain = float(rng.uniform(*r["edge_gain"])) if u_edges < 0.4 else 0.0
+    edge_sigma_px = float(rng.uniform(*r["edge_sigma_px"]))
+    p_smooth, p_edges = 0.5 * sum(r["speckle_prob"]), 0.5 * sum(r["edge_prob"])
+    if p_smooth != 0.5:
+        lo, hi = r["speckle_sigma_px"]
+        sigma = lo + (hi - lo) * u_smooth / p_smooth if u_smooth < p_smooth else 0.0
+    if p_edges != 0.4:
+        lo, hi = r["edge_gain"]
+        edge_gain = lo + (hi - lo) * u_edges / p_edges if u_edges < p_edges else 0.0
     return ScannerParams(
-        f0=float(rng.uniform(*f_range)), angles=angles, c0=1540.0,
-        bf_c0=float(1540.0 * rng.uniform(*r["bf_c0_factor"])), fill=float(rng.uniform(*r["fill"])),
-        depth_extra=float(rng.uniform(*r["depth_extra"])), tgc_db_per_cm=float(rng.uniform(*r["tgc"]) * 3.0),
-        gain_db=float(rng.uniform(*r["gain_db"])), dynamic_range_db=float(rng.uniform(*r["dynamic_range_db"])),
-        gamma=float(np.exp(rng.uniform(np.log(g0), np.log(g1)))),
-        noise_margin_db=float(rng.uniform(*r["noise_margin_db"])),
-        noise_bandwidth=float(rng.uniform(*r["noise_bandwidth"])),
-        speckle_sigma_px=float(rng.uniform(*r["speckle_sigma_px"])) if smooth else 0.0,
-        edge_gain=float(rng.uniform(*r["edge_gain"])) if edges else 0.0,
-        edge_sigma_px=float(rng.uniform(*r["edge_sigma_px"])))
+        f0=f0, angles=angles, c0=1540.0, bf_c0=bf_c0, fill=fill, depth_extra=depth_extra, tgc_db_per_cm=tgc,
+        gain_db=gain_db, dynamic_range_db=dynamic_range_db, gamma=gamma, noise_margin_db=noise_margin_db,
+        noise_bandwidth=noise_bandwidth, speckle_sigma_px=sigma, edge_gain=edge_gain, edge_sigma_px=edge_sigma_px)
 
 
 def _gauss_blur(a: np.ndarray, sigma: float) -> np.ndarray:

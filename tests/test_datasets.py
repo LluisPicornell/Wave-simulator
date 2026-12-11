@@ -236,6 +236,12 @@ def test_scanner_ranges_override_only_their_field():
         assert replace(alt, gain_db=base.gain_db) == base  # mismo flujo aleatorio: el resto no cambia
     with pytest.raises(ValueError):
         sample_scanner(np.random.default_rng(0), ranges={"ganancia": (0.0, 1.0)})
+    # Probabilidades del suavizado de speckle y del realce de bordes: el mismo flujo aleatorio
+    for seed in range(5):
+        base = sample_scanner(np.random.default_rng(seed))
+        on = sample_scanner(np.random.default_rng(seed), ranges={"speckle_prob": (1.0, 1.0), "edge_prob": (0.0, 0.0)})
+        assert on.speckle_sigma_px > 0 and on.edge_gain == 0.0
+        assert replace(on, speckle_sigma_px=base.speckle_sigma_px, edge_gain=base.edge_gain) == base
     from wavesim.datasets import REAL_LIKE_RANGES
 
     sp = sample_scanner(np.random.default_rng(0), ranges=REAL_LIKE_RANGES)
