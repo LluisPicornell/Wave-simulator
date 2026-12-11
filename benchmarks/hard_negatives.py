@@ -123,7 +123,8 @@ def measure_mimics(n: int, res) -> None:
                 twin = twin or sim(spec, None, seed)
                 _, sc, img, _, mm = sim(spec, None, seed, (m,))
                 x, z = sc.image.x, sc.image.z
-                meas = _vis.measures((sc, img), twin[1:3], mm, x, z, sp_noise, 50000 + 100 * k + case)
+                meas = _vis.measures((sc, img), twin[1:3], mm, x, z, sp_noise, 50000 + 100 * k + case,
+                                     _vis.cache_key(bloque, name, k))
                 res.add({"bloque": bloque, "caso": name, "k": k, "edad": spec.age, "params": _mimic_params(m),
                          "dentro": bool(mm.any()), "criterio": None, **meas})
             for j, kind in enumerate(("fisura", "transversal")):
@@ -135,7 +136,8 @@ def measure_mimics(n: int, res) -> None:
                 twin = twin or sim(spec, None, seed)
                 _, sc, img, mask, _ = sim(spec, fr, seed)
                 x, z = sc.image.x, sc.image.z
-                meas = _vis.measures((sc, img), twin[1:3], mask, x, z, sp_noise, 50000 + 100 * k + 20 + j)
+                meas = _vis.measures((sc, img), twin[1:3], mask, x, z, sp_noise, 50000 + 100 * k + 20 + j,
+                                     _vis.cache_key(bloque, name, k))
                 res.add({"bloque": bloque, "caso": name, "k": k, "edad": spec.age,
                          "params": {"grieta_mm": fr.gap * 1e3},
                          "dentro": bool(mask.any()), "criterio": bool(fracture_visible(fr) and mask.any()), **meas})
@@ -184,7 +186,8 @@ def _transverse_block(res, bloque: str, k: int, spec, seed: int, cases, mimic_ca
         twin = twin or sim(spec, None, seed, view="transverse")
         _, sc, img, mask, _ = sim(spec, fr, seed, view="transverse")
         x, z = sc.image.x, sc.image.z
-        meas = _vis.measures((sc, img), twin[1:3], mask, x, z, sp_noise, salt * 10 + 100 * k + j)
+        meas = _vis.measures((sc, img), twin[1:3], mask, x, z, sp_noise, salt * 10 + 100 * k + j,
+                             _vis.cache_key(bloque, name, k))
         res.add({"bloque": bloque, "caso": name, "k": k, "edad": spec.age, "params": _ring_params(fr),
                  "dentro": bool(mask.any()), "criterio": bool(fracture_visible(fr) and mask.any()), **meas})
     scale = size_factor(spec.age, spec.sex) if spec.age is not None else 1.0
@@ -197,7 +200,8 @@ def _transverse_block(res, bloque: str, k: int, spec, seed: int, cases, mimic_ca
         twin = twin or sim(spec, None, seed, view="transverse")
         _, sc, img, _, mm = sim(spec, None, seed, (m,), view="transverse")
         x, z = sc.image.x, sc.image.z
-        meas = _vis.measures((sc, img), twin[1:3], mm, x, z, sp_noise, salt * 10 + 100 * k + 50 + j)
+        meas = _vis.measures((sc, img), twin[1:3], mm, x, z, sp_noise, salt * 10 + 100 * k + 50 + j,
+                             _vis.cache_key(bloque, f"imitador: {name}", k))
         res.add({"bloque": bloque, "caso": f"imitador: {name}", "k": k, "edad": spec.age,
                  "params": _mimic_params(m), "dentro": bool(mm.any()), "criterio": None, **meas})
 
@@ -227,7 +231,7 @@ def report(rows: list[dict]) -> None:
     for bloque in dict.fromkeys(r["bloque"] for r in rows):
         print(f"\n### {bloque}\n")
         print("\n".join(_vis.summarize(rows, bloque)))
-        for key in ("roi", "roi_ruido", ("roi", "win"), ("roi_ruido", "win_ruido")):
+        for key in ("roi", "roi_ruido", "reg", "reg_ruido", ("roi", "reg"), ("roi_ruido", "reg_ruido")):
             ok, tot = _vis.agreement(rows, bloque, key)
             if tot:
                 print(f"Acuerdo del criterio con {key} ≥ {_vis.THRESHOLD_DB} dB: {ok}/{tot}")
@@ -330,17 +334,20 @@ def main() -> None:
                     help="resultados (JSONL, reanudable)")
     ap.add_argument("--figuras", action="store_true", help="sólo las figuras de docs/img/")
     ap.add_argument("--informe", action="store_true", help="sólo las tablas de los resultados ya medidos")
+    ap.add_argument("--cache", type=Path, default=None,
+                    help="carpeta donde guardar las imágenes de cada caso (y de donde recalcular las medidas)")
     args = ap.parse_args()
     if args.figuras:
         figures()
         return
+    _vis.CACHE = args.cache
     res = _vis.Results(args.salida)
     if not args.informe:
         if args.parte in ("imitadores", "todo"):
             measure_mimics(args.n, res)
         if args.parte in ("transversal", "todo"):
             measure_transverse(args.n, res)
-    report(res.rows)
+    report(_vis.recompute(res.rows))
 
 
 if __name__ == "__main__":

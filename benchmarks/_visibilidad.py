@@ -17,6 +17,11 @@ Medidas (dB, sobre imágenes en dB):
   ventana menos el RMS fuera. No usa la máscara: encuentra el cambio local más fuerte esté donde esté (p. ej. la
   epífisis desplazada de un Salter-Harris, que cambia la imagen lejos del trazo). Un cambio global (todo el hueso
   arqueado) sigue dando poco.
+- ``reg``: medida por ventanas **compensando desplazamientos**: en cada ventana de 4 × 3 mm, el menor RMS de
+  |a − b| desplazando el gemelo hasta ±1 mm en x y ±2 mm en z; la medida es el máximo de ese residuo menos su
+  mediana sobre las ventanas. Un desplazamiento rígido (el arco de una deformación plástica, una epífisis que se
+  mueve entera) se compensa y no cuenta; lo que no se explica con un desplazamiento (el escalón entre metáfisis y
+  epífisis de un Salter-Harris, una grieta, un bulto) sí.
 - ``null_*``: las mismas medidas entre dos imágenes con ruido del gemelo sano (sólo cambia el ruido): el suelo
   de las medidas con ruido.
 
@@ -99,15 +104,77 @@ def delta_win(a: np.ndarray, b: np.ndarray, x: np.ndarray, z: np.ndarray) -> tup
     return float(val[j, i]), float(x[i + nx // 2]), float(z[j + nz // 2])
 
 
-def measures(case, twin, mask, x, z, sp_noise: ScannerParams, seed: int) -> dict:
-    """Medidas sin ruido y con ruido de un caso frente a su gemelo (``case``/``twin`` = (scan, imagen))."""
+SHIFT_MM = (1.0, 2.0)  # (x, z) máximos de ``delta_reg``
+
+
+def _box(d2: np.ndarray, nz: int, nx: int) -> np.ndarray:
+    c = np.zeros((d2.shape[0] + 1, d2.shape[1] + 1))
+    c[1:, 1:] = d2.cumsum(0).cumsum(1)
+    return np.maximum(c[nz:, nx:] - c[:-nz, nx:] - c[nz:, :-nx] + c[:-nz, :-nx], 0.0) / (nz * nx)
+
+
+def delta_reg(a: np.ndarray, b: np.ndarray, x: np.ndarray, z: np.ndarray) -> tuple[float, float, float]:
+    """Residuo por ventanas con el gemelo desplazado (ver el docstring del módulo); y el centro (x, z) en m."""
+    px, pz = x[1] - x[0], z[1] - z[0]
+    sx, sz = int(round(SHIFT_MM[0] * 1e-3 / px)), int(round(SHIFT_MM[1] * 1e-3 / pz))
+    nx = max(int(round(WIN_MM[0] * 1e-3 / px)), 1)
+    nz = max(int(round(WIN_MM[1] * 1e-3 / pz)), 1)
+    core = a[sz:a.shape[0] - sz, sx:a.shape[1] - sx]
+    best = None
+    for dz in range(-sz, sz + 1):
+        for dx in range(-sx, sx + 1):
+            sh = b[sz + dz:b.shape[0] - sz + dz, sx + dx:b.shape[1] - sx + dx]
+            m = _box((core - sh) ** 2, nz, nx)
+            best = m if best is None else np.minimum(best, m)
+    r = np.sqrt(best)
+    j, i = np.unravel_index(int(np.argmax(r)), r.shape)
+    return float(r[j, i] - np.median(r)), float(x[sx + i + nx // 2]), float(z[sz + j + nz // 2])
+
+
+def metrics(img_c, img_t, nc, nt, nt2, mask, x, z) -> dict:
+    """Todas las medidas a partir de las imágenes (sin ruido: ``img_*``; con ruido: ``nc``, ``nt``, ``nt2``)."""
+    return {"roi": delta_roi(img_c, img_t, mask, x, z), "win": delta_win(img_c, img_t, x, z)[0],
+            "reg": delta_reg(img_c, img_t, x, z)[0],
+            "roi_ruido": delta_roi(nc, nt, mask, x, z), "win_ruido": delta_win(nc, nt, x, z)[0],
+            "reg_ruido": delta_reg(nc, nt, x, z)[0],
+            "null_roi": delta_roi(nt2, nt, mask, x, z), "null_win": delta_win(nt2, nt, x, z)[0],
+            "null_reg": delta_reg(nt2, nt, x, z)[0]}
+
+
+#: Carpeta de las imágenes de cada caso (para recalcular las medidas sin simular); ``None`` = no se guardan.
+CACHE: Path | None = None
+
+
+def measures(case, twin, mask, x, z, sp_noise: ScannerParams, seed: int, key: str | None = None) -> dict:
+    """Medidas sin ruido y con ruido de un caso frente a su gemelo (``case``/``twin`` = (scan, imagen)).
+
+    Con ``CACHE`` y ``key``, guarda las imágenes en ``CACHE/<key>.npz``.
+    """
     sc_c, img_c = case
     sc_t, img_t = twin
-    out = {"roi": delta_roi(img_c, img_t, mask, x, z), "win": delta_win(img_c, img_t, x, z)[0]}
     nc, nt, nt2 = noisy(sc_c, sp_noise, seed), noisy(sc_t, sp_noise, seed + 1), noisy(sc_t, sp_noise, seed + 2)
-    out.update(roi_ruido=delta_roi(nc, nt, mask, x, z), win_ruido=delta_win(nc, nt, x, z)[0],
-               null_roi=delta_roi(nt2, nt, mask, x, z), null_win=delta_win(nt2, nt, x, z)[0],
-               margen_ruido_db=sp_noise.noise_margin_db, rango_db=sp_noise.dynamic_range_db)
+    if CACHE is not None and key is not None:
+        CACHE.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(CACHE / f"{key}.npz", img_c=img_c.astype(np.float32), img_t=img_t.astype(np.float32),
+                            nc=nc.astype(np.float32), nt=nt.astype(np.float32), nt2=nt2.astype(np.float32),
+                            mask=mask, x=x, z=z)
+    return {**metrics(img_c, img_t, nc, nt, nt2, mask, x, z), "margen_ruido_db": sp_noise.noise_margin_db,
+            "rango_db": sp_noise.dynamic_range_db}
+
+
+def cache_key(bloque: str, caso: str, k: int) -> str:
+    return "".join(c if c.isalnum() else "_" for c in f"{bloque}_{caso}_{k}")
+
+
+def recompute(rows: list[dict]) -> list[dict]:
+    """Recalcula las medidas de las filas cuyas imágenes están en ``CACHE`` (sin simular)."""
+    out = []
+    for r in rows:
+        f = CACHE / f"{cache_key(r['bloque'], r['caso'], r['k'])}.npz" if CACHE is not None else None
+        if f is not None and f.exists():
+            with np.load(f) as d:
+                r = {**r, **metrics(d["img_c"], d["img_t"], d["nc"], d["nt"], d["nt2"], d["mask"], d["x"], d["z"])}
+        out.append(r)
     return out
 
 
@@ -138,9 +205,10 @@ def summarize(rows: list[dict], bloque: str) -> list[str]:
     """Tabla Markdown por caso: medias y rangos de las medidas y acuerdo del criterio con Δ ≥ 4 dB."""
     rows = [r for r in rows if r["bloque"] == bloque]
     cases = list(dict.fromkeys(r["caso"] for r in rows))
-    out = ["| caso | n | Δ ROI sin ruido | Δ ROI con ruido | Δ ventana sin ruido | Δ ventana con ruido | "
-           "suelo con ruido (ROI / ventana) | ≥ 4 dB (ROI / máx. sin ruido / máx. con ruido) | criterio (visibles) |",
-           "|---|---|---|---|---|---|---|---|---|"]
+    out = ["| caso | n | Δ ROI sin ruido | Δ ROI con ruido | Δ ventana sin ruido | Δ registrado sin ruido | "
+           "Δ registrado con ruido | suelo con ruido (ROI / registrado) | ≥ 4 dB (ROI / reg. sin ruido / "
+           "reg. con ruido) | criterio (visibles) |",
+           "|---|---|---|---|---|---|---|---|---|---|"]
 
     def count(rc, keys):
         v = [max(r[q] if r[q] is not None and np.isfinite(r[q]) else -np.inf for q in keys) for r in rc]
@@ -157,10 +225,9 @@ def summarize(rows: list[dict], bloque: str) -> list[str]:
         vis = [r.get("criterio") for r in rc]
         crit = "—" if all(v is None for v in vis) else f"{sum(bool(v) for v in vis)}/{len(vis)}"
         out.append(f"| {c} | {len(rc)} | {fmt(r['roi'] for r in rc)} | {fmt(r['roi_ruido'] for r in rc)} | "
-                   f"{fmt(r['win'] for r in rc)} | {fmt(r['win_ruido'] for r in rc)} | "
-                   f"{fmt(r['null_roi'] for r in rc)} / {fmt(r['null_win'] for r in rc)} | "
-                   f"{count(rc, ('roi',))} / {count(rc, ('roi', 'win'))} / {count(rc, ('roi_ruido', 'win_ruido'))} | "
-                   f"{crit} |")
+                   f"{fmt(r['win'] for r in rc)} | {fmt(r['reg'] for r in rc)} | {fmt(r['reg_ruido'] for r in rc)} | "
+                   f"{fmt(r['null_roi'] for r in rc)} / {fmt(r['null_reg'] for r in rc)} | "
+                   f"{count(rc, ('roi',))} / {count(rc, ('reg',))} / {count(rc, ('reg_ruido',))} | {crit} |")
     return out
 
 
