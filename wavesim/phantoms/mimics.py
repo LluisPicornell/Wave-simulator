@@ -8,8 +8,10 @@ tiene que aprender la diferencia.
 - ``foramen_nutricio``: canal vascular que atraviesa la cortical cercana en oblicuo, lleno de sangre (arteria y
   venas nutricias). Liso, sin escalón ni hematoma: en ecografía, una línea hipoecoica oblicua que interrumpe la
   cortical. Diámetro 0.4-1.2 mm e inclinación 45-70° respecto a la perpendicular a la cortical (el canal recorre
-  varios milímetros a lo largo del hueso). **Valores sin verificar** (orden de magnitud de los estudios de
-  forámenes en hueso seco, de 0.5-1.5 mm; la inclinación es una estimación).
+  varios milímetros a lo largo del hueso). Diámetro: compatible con los estudios de tibias secas (0.6-0.7 mm de
+  media en uno, mediana 1.65 mm en otro; resúmenes). La inclinación es una estimación **sin verificar**, quizá
+  corta: en fémur y húmero el canal mide > 20 mm, ≥ 70° con una cortical de 4-7 mm
+  (``docs/validacion/negativos_dificiles.md``).
 - ``callo_remodelado``: fractura antigua ya consolidada y remodelada: engrosamiento fusiforme de la cortical
   (cortical lamelar, con su porosidad) de 0.5-2 mm en 10-25 mm, con algo de irregularidad. Etiqueta 0.
 - ``callo_en_consolidacion``: fractura de semanas en reparación: collar de hueso nuevo inmaduro (*woven bone*,

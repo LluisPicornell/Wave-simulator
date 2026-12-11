@@ -49,15 +49,22 @@ _HEIGHT = {
     "F": (49.1, 65.7, 74.0, 85.7, 102.7, 115.1, 126.6, 138.6, 151.2, 159.8, 162.5, 163.1, 163.3),
 }
 
-#: Grosor del periostio (mm) por edad: "grueso en el niño y más fino con la edad" (revisiones
-#: de imagen pediátrica; sin tablas numéricas encontradas). El encargo da 0.5-2 mm; el adulto,
-#: 0.1-0.3 mm. Interpolación lineal: ESTIMACIÓN.
+#: Grosor del periostio (mm) por edad: "grueso en el niño y más fino con la edad" (Dumitriu et al.,
+#: Pediatr Radiol 52:1392, 2022; Moraux et al., J Ultrasound Med 2019; cualitativo, sin cifras). Adulto:
+#: ~0.1 mm en total (capa cambial de 23-29 µm) en fémur y tibia de donantes de 68-99 años (Moore, Milz y
+#: Knothe Tate, J Anat 224:142, 2014; resumen). Ninguna cifra pediátrica encontrada (la neoformación ósea
+#: subperióstica fisiológica del lactante, ≤ 1.8 mm en radiografías, no es el periostio). Interpolación
+#: lineal entre 2 mm y 0.2 mm: ESTIMACIÓN.
 _PERIOSTEUM_AGE = (0.5, 2.0, 6.0, 10.0, 14.0, 18.0)
 _PERIOSTEUM_MM = (2.0, 1.6, 1.1, 0.8, 0.5, 0.2)
 
-#: Grosor de la fisis (mm) por edad: ~1-3 mm en ecografía y RM pediátrica; no se encontró una
-#: tabla por edad (el área y el volumen crecen con la edad; el grosor depende de la maduración):
-#: ESTIMACIÓN que adelgaza hacia el cierre.
+#: Grosor de la fisis (mm) por edad: ESTIMACIÓN que adelgaza hacia el cierre. Contraste: la anchura
+#: ecográfica de la fisis (hueco entre metáfisis y epífisis osificadas, es decir, fisis más el cartílago
+#: hasta el núcleo) en niños sanos es de 2.7 mm en el radio distal (IC 95 % 2.4-3.0; 0-12 años;
+#: Ng, Martin y Lewiss, Crit Ultrasound J 4(S1):A17, 2012) y 3.2 ± 0.9 mm en el radio y 3.9 ± 0.9 en
+#: la tibia distal (95 niños, sin diferencias por edad ni sexo; Pediatr Emerg Care 30:871, 2014), ambos
+#: verificados (resumen). En el fantoma, fisis + ``nucleus_gap`` = 3.7 mm a los 2 años, 3.0 a los 6 y
+#: 2.1 a los 12: del orden medido, con una tendencia con la edad que esos estudios no ven.
 _PHYSIS_AGE = (0.5, 5.0, 10.0, 13.0, 16.0)
 _PHYSIS_MM = (2.5, 2.0, 1.6, 1.2, 1.0)
 
@@ -77,7 +84,7 @@ _POROSITY = (2.5, 2.2, 2.0, 1.0)
 
 #: Médula de la diáfisis: roja (hematopoyética) en el lactante y amarilla (grasa) en el adulto. La conversión
 #: empieza en la diáfisis: grasa visible en la RM del fémur desde los 3 meses y habitual (heterogénea) a los
-#: 12 (estudio de RM de 81 niños; resumen vía búsqueda, Radiology 1990), amarilla homogénea hacia los 10 años
+#: 12 (estudio de RM del fémur de 81 niños; resumen vía búsqueda, Radiology 1993), amarilla homogénea hacia los 10 años
 #: según los datos anteriores que ese estudio cita. La metáfisis conserva médula roja más tiempo (aquí es
 #: trabecular y no cambia). Fracción roja de la diáfisis: 1 hasta 1 año, 0 a los 10 (interpolación lineal,
 #: ESTIMACIÓN); el fantoma pinta la médula de un solo tejido, roja mientras la fracción supera 0.5.

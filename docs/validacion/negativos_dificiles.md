@@ -55,12 +55,19 @@ quien prefiera etiquetarlo como positivo (`label | healing`). `hard_negative = 1
 `label = 0` y un imitador o la fisis normal en la imagen. Los imitadores aparecen también en muestras con fractura
 (con la misma distribución de posiciones), para que su presencia no sea un atajo.
 
-### Valores sin verificar
+### Valores de la literatura
 
-Diámetro del foramen (0.4-1.2 mm), su inclinación (45-70° respecto a la perpendicular a la cortical), alturas y
-longitudes del callo (0.5-2 mm / 1-4 mm en 10-25 mm) y de las espículas de la inserción (0.3-1 mm) son órdenes de
-magnitud estimados (los estudios de forámenes en hueso seco hablan de 0.5-1.5 mm; no se ha comprobado la fuente). El
-hueso inmaduro del callo se modela como trabecular (igual que la reacción perióstica de las fracturas por estrés) y
+Fuentes consultadas sólo a través de los resúmenes de un buscador web (dic. 2026; PubMed, PMC, Springer, Europe PMC,
+OpenAlex y Semantic Scholar bloqueados desde esta red). Modelo frente a lo encontrado:
+
+| Parámetro | Modelo | Literatura | Estado |
+|---|---|---|---|
+| Diámetro del foramen nutricio | 0.4-1.2 mm | tibia: diámetro máximo medio 0.6 mm (izq.) y 0.7 mm (dcha.) en 60 tibias (artículo no identificado); 72 % de los forámenes admiten agujas de 18-20 G (0.9-1.3 mm de diámetro exterior); mediana 1.65 mm en 105 tibias secas (estudio turco, 2026); perro: 0.75-1.25 mm | rango compatible; verificado (resumen) sólo el orden de magnitud |
+| Inclinación del canal | 45-70° respecto a la perpendicular a la cortical | el canal tibial corre en la cortical hacia distal (TAC de 56 tibias); en fémur y húmero humanos el canal mide > 20 mm (Johnson, Beckett y Márquez-Grant, Int J Legal Med 131:1757, 2017, TAC), lo que con una cortical de 4-7 mm supone ≥ 70-80°; no se obtuvieron los ángulos medidos | **posiblemente demasiado poco oblicuo**; no verificado (se mantiene el rango para no invalidar las medidas; un canal más tumbado es aún más parecido a una grieta oblicua) |
+| Altura del callo | remodelado 0.5-2 mm; en consolidación 1-4 mm | la ecografía detecta el callo desde ~6 semanas y se mide en mm (ensayos en curso, sin valores publicados); un modelo de elementos finitos usa callos de 3-6 mm de grosor (arXiv:1808.04458, modelo, no medida) | no verificado |
+| Espículas de la entesis | 0.3-1 mm | los entesofitos son frecuentes en sanos (10-87 % según la entesis y la definición) pero no se encontró su tamaño | no verificado |
+
+El hueso inmaduro del callo se modela como trabecular (igual que la reacción perióstica de las fracturas por estrés) y
 el fibrocartílago de la línea residual como el cartílago epifisario (fluido); el tendón, como la fascia (colágeno
 denso, fluido): el cartílago y el tendón del atlas tienen onda S de 400-500 m/s que la malla del ecógrafo no resuelve.
 
