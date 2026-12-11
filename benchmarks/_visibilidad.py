@@ -91,7 +91,8 @@ def delta_win(a: np.ndarray, b: np.ndarray, x: np.ndarray, z: np.ndarray) -> tup
     nz = max(int(round(WIN_MM[1] * 1e-3 / (z[1] - z[0]))), 1)
     c = np.zeros((d2.shape[0] + 1, d2.shape[1] + 1))
     c[1:, 1:] = d2.cumsum(0).cumsum(1)
-    s = c[nz:, nx:] - c[:-nz, nx:] - c[nz:, :-nx] + c[:-nz, :-nx]
+    # max(·, 0): la resta de sumas acumuladas deja ceros como −1e-12 donde las imágenes son iguales
+    s = np.maximum(c[nz:, nx:] - c[:-nz, nx:] - c[nz:, :-nx] + c[:-nz, :-nx], 0.0)
     n_in, n_all, total = nz * nx, d2.size, c[-1, -1]
     val = np.sqrt(s / n_in) - np.sqrt(np.maximum(total - s, 0.0) / (n_all - n_in))
     j, i = np.unravel_index(int(np.argmax(val)), val.shape)
