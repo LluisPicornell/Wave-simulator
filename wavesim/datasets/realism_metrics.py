@@ -40,6 +40,8 @@ FD_KEYS = ("speckle_gray_std", "speckle_log_std_db", "speckle_snr", "nakagami_m"
 RAYLEIGH_LOG_STD_DB = 5.57
 #: SNR media/desviación de una envolvente de Rayleigh.
 RAYLEIGH_SNR = 1.91
+#: Asimetría de log(I) con I exponencial (speckle totalmente desarrollado): −2·ζ(3)/ζ(2)^1.5 ≈ −1.14.
+RAYLEIGH_LOG_SKEW = -1.1395
 
 
 def db_to_gray(img_db: np.ndarray, dynamic_range_db: float) -> np.ndarray:
@@ -185,14 +187,19 @@ def speckle_stats(gray: np.ndarray, mask: np.ndarray, pixel_mm: tuple[float, flo
     estadística). Devuelve medianas sobre parches: ``speckle_gray_std`` (desviación del gris, no depende del
     rango dinámico supuesto), ``speckle_log_std_db`` (desviación del log), ``speckle_snr``
     (media/desviación de la envolvente ``10^(dB/20)``), ``nakagami_m`` (estimador de momentos sobre la
-    intensidad ``A²``) y ``grain_axial_mm`` / ``grain_lateral_mm`` (FWHM de la autocovarianza de la
-    envolvente), más ``n_patches``.
+    intensidad ``A²``), ``grain_axial_mm`` / ``grain_lateral_mm`` (FWHM de la autocovarianza de la
+    envolvente) y ``speckle_gray_skew`` (asimetría del gris en el parche), más ``n_patches``.
+
+    La asimetría separa las dos explicaciones de un speckle poco rugoso: no depende del rango dinámico ni de la
+    ganancia (el gris es lineal en dB), y en speckle sin suavizar es la del log de una intensidad exponencial,
+    ``RAYLEIGH_LOG_SKEW`` (−1.14); promediar el speckle (suavizado, composición) la lleva hacia 0 o la vuelve
+    positiva. Con un rango dinámico mayor y sin suavizar, la desviación baja pero la asimetría sigue en −1.1.
     """
     pz, px = pixel_mm
     size = (max(int(round(patch_mm / pz)), 8), max(int(round(patch_mm / px)), 8))
     db = gray_to_db(gray, dynamic_range_db)
     res = {k: [] for k in ("speckle_gray_std", "speckle_log_std_db", "speckle_snr", "nakagami_m", "grain_axial_mm",
-                           "grain_lateral_mm")}
+                           "grain_lateral_mm", "speckle_gray_skew")}
     for i, j in _patches(mask, size):
         g = gray[i:i + size[0], j:j + size[1]]
         if np.mean((g <= floor) | (g >= ceil)) > 0.05:
@@ -201,6 +208,7 @@ def speckle_stats(gray: np.ndarray, mask: np.ndarray, pixel_mm: tuple[float, flo
         amp = 10.0 ** (d / 20.0)
         inten = amp ** 2
         res["speckle_gray_std"].append(float(g.std()))
+        res["speckle_gray_skew"].append(float(np.mean((g - g.mean()) ** 3) / (g.std() ** 3 + 1e-30)))
         res["speckle_log_std_db"].append(float(d.std()))
         res["speckle_snr"].append(float(amp.mean() / (amp.std() + 1e-30)))
         res["nakagami_m"].append(float(inten.mean() ** 2 / (inten.var() + 1e-30)))

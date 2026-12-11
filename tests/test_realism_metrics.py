@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 
 from wavesim.datasets.realism_metrics import (
-    RAYLEIGH_LOG_STD_DB, RAYLEIGH_SNR, db_to_gray, detect_bone_surface, feature_matrix, frechet_distance,
-    gray_to_db, image_metrics, load_gray, speckle_stats,
+    RAYLEIGH_LOG_SKEW, RAYLEIGH_LOG_STD_DB, RAYLEIGH_SNR, db_to_gray, detect_bone_surface, feature_matrix,
+    frechet_distance, gray_to_db, image_metrics, load_gray, speckle_stats,
 )
 
 PX = (0.1, 0.1)  # mm
@@ -35,6 +35,24 @@ def test_rayleigh_speckle_statistics_and_grain():
     assert st["nakagami_m"] == pytest.approx(1.0, abs=0.15)
     # PSF el doble de ancha en lateral → grano lateral ~2x el axial
     assert 1.6 < st["grain_lateral_mm"] / st["grain_axial_mm"] < 2.4
+
+
+def test_speckle_skew_separates_smoothing_from_dynamic_range():
+    """Un rango dinámico mayor baja la desviación del gris pero no la asimetría; suavizar la envolvente, las dos."""
+    from wavesim.datasets.scanner import _gauss_blur
+
+    env = _speckle((300, 300), 1.5, 3.0)
+    db = 20 * np.log10(env / env.max())
+    stats = {}
+    for name, d, dr in (("60", db, 60.0), ("110", db, 110.0),
+                        ("suave", 20 * np.log10(_gauss_blur(env, 2.0) / env.max()), 60.0)):
+        g = db_to_gray(d, dr)
+        stats[name] = speckle_stats(g, np.ones(g.shape, bool), PX, dr, patch_mm=3.0)
+    assert stats["60"]["speckle_gray_skew"] == pytest.approx(RAYLEIGH_LOG_SKEW, abs=0.25)
+    assert stats["110"]["speckle_gray_skew"] == pytest.approx(stats["60"]["speckle_gray_skew"], abs=1e-6)
+    assert stats["110"]["speckle_gray_std"] < 0.6 * stats["60"]["speckle_gray_std"]
+    assert stats["suave"]["speckle_gray_std"] < 0.7 * stats["60"]["speckle_gray_std"]
+    assert stats["suave"]["speckle_gray_skew"] > RAYLEIGH_LOG_SKEW + 0.4
 
 
 def _bone_image(depth_px=60, nz=200, nx=150, seed=1):
