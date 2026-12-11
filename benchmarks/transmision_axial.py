@@ -561,6 +561,12 @@ def report_classifier() -> None:
         sets = [("todos", np.ones(len(y), bool))]
         sets += [(f"cuerpo {b}", body == b) for b in sorted(set(body))]
         if tname.startswith("visible"):
+            snr = np.array([r["snr_db"] for r in recs])
+            sep = np.array([r["fas_separable"] for r in recs]) == 1
+            ent = np.array([r["placement"] == "entre" for r in recs])
+            sets += [("SNR >= 30 dB", snr >= 30), ("FAS separable", sep),
+                     ("negativos + positivos «entre»", (y == 0) | ent),
+                     ("SNR >= 30 dB, FAS separable, sin negativos difíciles", (snr >= 30) & sep & (hard == 0))]
             sets += [("sin negativos difíciles", hard == 0),
                      ("sólo negativos difíciles + positivos", (hard == 1) | (y == 1))]
         for name, m in sets:
@@ -581,6 +587,20 @@ def report_classifier() -> None:
         mm = m | neg
         yy = m[mm].astype(int)
         print(f"| {k} | {int(m.sum())} | {int(visible[m].sum())} | {_auc(sc[mm], yy):.2f} |")
+    # Con el espesor de tejido blando (no lo conoce un aparato real): ¿es la variación entre personas lo que tapa
+    # el retraso? Se añaden el espesor y el tiempo apilado menos el esperado por geometría (offset/3000 + 2·soft/1500).
+    soft = np.array([r["soft_mm"] for r in recs])
+    xo = np.c_[x, soft, x[:, 4] - (x[:, 11] / 3.0 + 2 * soft / 1.5) * 1e-3 * 1e3 / 1e3]
+    sco = _oof_scores(xo, visible, groups, seed=3)
+    print("\nCon el espesor de tejido blando como rasgo (referencia; un aparato real no lo conoce), objetivo "
+          "«visible»:\n")
+    print("| Conjunto | n (+/−) | AUC | IC 95 % |")
+    print("|---|---|---|---|")
+    for name, m in [("todos", np.ones(len(recs), bool))] + [(f"cuerpo {b}", body == b) for b in sorted(set(body))]:
+        a = _auc(sco[m], visible[m])
+        if np.isfinite(a):
+            lo, hi = _boot_ci(sco[m], visible[m])
+            print(f"| {name} | {int(visible[m].sum())}/{int((1 - visible[m]).sum())} | {a:.2f} | {lo:.2f}-{hi:.2f} |")
     # importancia: AUC univariable de cada rasgo (signo libre)
     print("\nAUC univariable por rasgo (objetivo «visible», todos los cuerpos; máx(a, 1−a)):\n")
     print("| Rasgo | AUC |")
