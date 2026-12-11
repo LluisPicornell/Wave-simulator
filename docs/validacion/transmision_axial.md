@@ -84,7 +84,7 @@ Resumen:
 - **Tipos.** A diferencia de la ecografía de reflexión, la AT ve la fractura por estrés (perióstica o endóstica:
   9/10), la deformación plástica (3/3, una de ellas fuera de la sonda) y los Salter-Harris (7/10). La intracortical depende de si se abre a la médula (abierta
   5/5, cerrada 1/5). La contusión ósea, nunca (0/5). Rodete (1.2 mm sí; 0.6-0.7 mm no) y hematoma subperióstico
-  (4.0 mm sí; 2.5-2.7 mm no): n = 3 cada uno, umbrales aproximados.
+  (4.0 mm sí; 2.5-2.7 mm no): n = 3 cada uno en esta primera tanda; con n = 14 cada uno ver «Riesgos y su medida».
 - **Desacuerdos «criterio sí, medida no»** (6): 5 con d' ≤ 1, en los que la ventana del FAS apenas tiene señal
   frente al ruido (FAS débil o tardío: niño con la fisis en el camino, obeso): la información no está en la señal
   registrada aunque la fractura esté en el camino. El otro tiene ρ = 0.17, justo bajo el umbral. «Criterio no,
@@ -151,11 +151,146 @@ Unos 18 s de núcleo por disparo (malla de ~250 × 1000 celdas). El coste crece 
 sonda y con f0³; el ruido, el remuestreo a 20 MHz y los rasgos son despreciables. En 3D el ancho lateral de la malla
 multiplicaría el coste por cientos: no se ofrece.
 
+## Riesgos y su medida
+
+Los riesgos de la versión anterior se midieron con `benchmarks/transmision_axial.py` (fases `sensibilidad`, `pediatricos`,
+`lejana`, `clasificador`, `informe_riesgos`; 2 procesos). Las cifras de literatura (ganancia de acoplamiento, inclinación,
+error de posición de aparatos reales) **no se han podido verificar**: no hubo acceso a PubMed ni a otros buscadores en
+esta sesión, así que los valores del generador siguen siendo supuestos y lo que sigue acota cuánto importan.
+
+### 1. Sensibilidad al aparato supuesto
+
+24 fracturas con gemela (semilla 21; 1 emisor, 2-4 receptores, 0.5-0.8 MHz, sonda entre/bajo la fractura; 25 % niños),
+repetidas con la misma anatomía, fractura y aparato salvo el parámetro que cambia (comparación pareada: los sorteos
+normales se reescalan). La ganancia se aplica a las trazas limpias guardadas (sin simular de nuevo). «Δ» son
+diferencias con la base (la ganancia, con su 0 dB) en la pierna **sana**: lo que el parámetro mueve los rasgos sin
+fractura, frente a lo que mueve la fractura (|Δt apilado| mediana 323 ns, d' mediana 85, ρ mediana 0.91 dentro del tramo).
+
+| Variante | Visible (medida) | Acuerdo con el criterio | d' mediana | ρ mediana | Δ amp. FAS (dB) | Δ velocidad (m/s) | Δ t apilado (ns) |
+|---|---|---|---|---|---|---|---|
+| Ganancia σ = 0 dB | 71 % | 79 % | 86 | 0.90 | 0 | 0 | 0 |
+| Ganancia σ = 2 dB (base) | 71 % | 79 % | 85 | 0.91 | 1.4 | 0 | 10 |
+| Ganancia σ = 4 dB | 71 % | 79 % | 79 | 0.91 | 2.8 | 0 | 22 |
+| Ganancia σ = 6 dB | 71 % | 79 % | 70 | 0.91 | 4.2 | 0 | 61 |
+| Inclinación σ = 0° | 71 % | 79 % | 81 | 0.92 | 0.07 | 56 | 8 |
+| Inclinación σ = 0.3° (base) | 71 % | 79 % | 85 | 0.91 | - | - | - |
+| Inclinación σ = 3° | 71 % | 79 % | 82 | 0.89 | 0.14 | 65 | 27 |
+| Posición σ = 0 mm | 71 % | 79 % | 73 | 0.91 | 0.69 | 90 | 184 |
+| Posición σ = 0.05 mm (base) | 71 % | 79 % | 85 | 0.91 | - | - | - |
+| Posición σ = 1 mm | 67 % | 75 % | 105 | 1.01 | 2.8 | 842 | 504 |
+
+(Las filas de inclinación y de posición con «-» son la propia base. El Δ de 56-184 ns en las filas de 0° y 0 mm es
+la diferencia con la base, que sí tiene 0.3° y 0.05 mm.) La visibilidad medida cambia en 0 de 24 muestras con la
+ganancia (0, 4 o 6 dB), la inclinación y la posición 0, y en 1 de 24 con la posición de 1 mm.
+
+**Conclusión: robusta para la visibilidad, no para rasgos absolutos.** El acuerdo criterio-medida (79 % en este
+subconjunto) y la visible medida no se mueven con ganancia 0-6 dB, inclinación 0-3° ni errores de posición hasta
+0.05 mm, y sólo 1 de 24 cambia con 1 mm. Ese resultado es el esperado porque la visibilidad se mide contra la
+gemela con el mismo aparato: los errores del aparato son comunes a las dos trazas. Lo que sí mueven es el valor
+absoluto de los rasgos de una pierna sin fractura: el error de posición de 1 mm cambia la velocidad en 842 m/s y el
+tiempo apilado en 504 ns (el aparato supone las posiciones nominales), el mismo orden que el retraso por la fractura
+(323 ns); la ganancia de 6 dB mueve la amplitud 4 dB y no la velocidad ni, apenas, el tiempo (61 ns). Un detector sin
+gemela tendría que conocer la posición de los elementos mejor que ~0.3 mm. n = 24 es poco para afirmar nada fino: el
+resultado «0 de 24» tiene un intervalo de confianza al 95 % que llega al ~12 % (regla de tres).
+
+El hueco de gel (altura del elemento sobre la piel) no se pudo barrer: la malla lo fija a mitad entre la PML y la
+piel (el elemento más cerca de la piel que deja la PML); la inclinación de 3° (3-5 mm de desnivel en 60-100 mm) es la
+variación de altura que se ha podido probar.
+
+### 2. Umbrales pediátricos con n = 14 por tipo
+
+Fracturas con gemela, sólo niños, la sonda entre o bajo la fractura (todas dentro del tramo). Medida visible = d' ≥ 5
+y ρ ≥ 0.2.
+
+| Tipo | n | Visible (medida) | Visible (criterio) | Acuerdo |
+|---|---|---|---|---|
+| Rodete (0.6-2.0 mm) | 14 | 79 % | 79 % | 71 % (10/14) |
+| Hematoma subperióstico (1.2-3.9 mm) | 14 | 36 % | 43 % | 50 % (7/14) |
+| Deformación plástica | 14 | 93 % | 100 % | 93 % (13/14) |
+| Tallo verde | 14 | 100 % | 100 % | 100 % |
+
+Rodete, por tamaño del abombamiento (mm → visible): 0.6 sí/no, 0.8 sí, 1.0 no, 1.1 sí, 1.2 no, 1.3-2.0 sí (las 8
+muestras). El umbral de 1.0 mm del criterio **no se confirma**: dos rodetes de 0.6-0.8 mm sí cambian el FAS (ρ 0.45-0.60)
+y dos de 1.0-1.2 mm no (ρ 0.17-0.23, d' 3-17); lo que decide es la anatomía (edad, espesor del hueso, f0 y SNR del
+aparato), no el tamaño. El criterio acierta 10/14; sin umbral (todo rodete visible) acertaría 11/14, una diferencia de una muestra. Se deja el
+criterio como está y se declara aproximado.
+
+Hematoma subperióstico: visibles 2.2, 2.3, 2.6, 3.2 y 3.5 mm; no visibles 1.2-2.3 (5 muestras) y 3.1, 3.2, 3.3 y
+3.9 mm. Casi todas las muestras tienen ρ 0.17-0.37, justo en el umbral de 0.2: el efecto de un hematoma delgado es
+marginal y su visibilidad depende del ruido y de la anatomía más que de su grosor. El umbral de 3 mm no tiene
+apoyo (acierta 7 de 14 = azar); ningún otro umbral por tamaño lo hace mejor (sin umbral, 5 de 14 visibles: 9
+errores). No se cambia (sin una variable que lo explique, mover el umbral sería ajustar al ruido): queda como
+**no fiable por debajo de 4 mm; la etiqueta «visible» del hematoma subperióstico es incierta**.
+
+La deformación plástica (13/14) y el tallo verde (14/14) se confirman con n = 14: sólo falla una deformación de un
+niño de 3.4 años (d' 0.9: sin señal).
+
+### 3. Clasificador sin gemela: AUC real frente a «visible»
+
+200 muestras (semilla 51; fracturas 50 %, imitadores 40 %, 25 % niños, aparato y colocación sorteados; 96 con
+fractura, 63 visibles, 73 negativos difíciles). Regresión logística en numpy (L2, rasgos estandarizados, NaN
+imputado con la mediana del entrenamiento) sobre rasgos derivados de las trazas que ve el aparato: velocidad,
+atenuación, amplitud y tiempo del FAS (apilado, normalizado por el offset), residuos del ajuste tiempo-distancia y
+amplitud-distancia, asimetría entre emisores, FAS hallado, fracción de FAS detectado, f0, offset, SNR, n_rx y n_tx.
+Validación cruzada de 5 particiones por paciente (1 muestra por paciente), 20 repeticiones, media de la puntuación
+fuera de muestra; IC por bootstrap.
+
+| Objetivo | Conjunto | n (+/−) | AUC | IC 95 % |
+|---|---|---|---|---|
+| fractura presente | todos | 96/104 | 0.53 | 0.45-0.61 |
+| visible | todos | 63/137 | 0.55 | 0.46-0.63 |
+| visible | cuerpo normal | 9/11 | 0.74 | 0.48-0.93 |
+| visible | niño | 18/36 | 0.63 | 0.47-0.81 |
+| visible | sobrepeso | 5/12 | 0.65 | 0.32-0.93 |
+| visible | musculoso | 7/21 | 0.51 | 0.22-0.80 |
+| visible | delgado | 8/21 | 0.45 | 0.19-0.70 |
+| visible | anciano osteoporótico | 9/18 | 0.38 | 0.17-0.62 |
+| visible | obeso | 7/18 | 0.34 | 0.12-0.58 |
+| visible | SNR ≥ 30 dB | 33/55 | 0.47 | 0.36-0.59 |
+| visible | FAS separable | 57/112 | 0.57 | 0.48-0.66 |
+| visible | positivos «entre» frente a todos los negativos | 47/137 | 0.55 | 0.45-0.65 |
+| visible | SNR ≥ 30 dB, FAS separable, sin negativos difíciles | 29/24 | 0.48 | 0.33-0.65 |
+| visible | sin negativos difíciles | 63/64 | 0.52 | 0.43-0.63 |
+| visible | sólo negativos difíciles + positivos | 63/73 | 0.57 | 0.47-0.67 |
+
+Por tipo (positivos frente a todos los negativos «visible»): AUC 0.34-0.68 en todos (oblicua 0.65, transversal 0.65,
+conminuta 0.46, desplazada 0.34, fisura 0.37, intracortical 0.38; n = 5-15). El mejor rasgo suelto es la SNR del aparato
+(0.60), es decir, el sesgo de cómo se sortean las muestras, no la fractura; los rasgos del FAS dan 0.51-0.57. Con el
+espesor de tejido blando añadido como rasgo (un aparato real no lo conoce) tampoco mejora (0.54 en total).
+
+**Conclusión: con estos rasgos y esta población, la AT sin gemela no detecta (AUC 0.5-0.55 global, IC que incluye
+0.5; sólo el cuerpo normal sube a 0.74 con n = 9/11, IC 0.48-0.93).** Es mucho peor que el 0.84-0.94 del estudio
+(1 emisor + 1 receptor, 40 dB, fracturas superficiales, cuerpo normal, una sola f0 y un solo offset, fractura siempre
+entre emisor y receptor, AUC dentro de cada tipo de cuerpo, con las estadísticas de tiempo entre 6 y 6 piernas de
+**una anatomía**) y concuerda con el resultado negativo en el cuerpo obeso. Lo que el estudio no tenía y aquí sí: la
+variación entre personas de anatomía y calidad ósea, f0, offset, SNR y número de canales sorteados por muestra, la
+colocación variable de la sonda y los negativos difíciles (imitadores, fisis). Un retraso de ~300 ns por la fractura
+queda bajo la variación entre personas del tiempo del FAS. No se descarta que un modelo mejor (no lineal, con
+normalizaciones por aparato, o entrenado con muchas más muestras que 200) obtenga más; esta cifra es un suelo con un
+clasificador simple, no un techo. Así, la etiqueta `visible` (frente a la gemela) es una cota superior de información, y
+para entrenar un detector hace falta bastante más que estos 200 ejemplos y un aparato o protocolo que controle el
+tipo de cuerpo y el aparato.
+
+### 4. Cortical lejana
+
+`generate_axial_sample(..., far_cortex=True)` (`generate_axial_dataset(..., far_cortex=True)`) la admite y profundiza la
+malla hasta el periostio lejano. 14 fracturas (semilla 41, cuerpos de adulto, con gemela, sonda entre/bajo): **0/14
+visibles, ρ ≤ 0.001, d' ≤ 0.1** (en las 14, también con la fractura dentro del tramo): la onda de cabeza
+viaja por la cortical cercana y la lejana queda fuera de la ventana del FAS. `cortical_lejana` está ahora en
+`AXIAL_UNDETECTABLE_KINDS`, de modo que con la opción activada la fractura se etiqueta presente y no visible
+(`visible = 0`). Cuesta más (malla ~2-3 veces más profunda). No se sortea por defecto: no cambia ningún dataset.
+El 2D sigue siendo la limitación mayor: la lejana sólo se ha medido en 2D; en 3D, una fractura que no atraviesa la
+cortical cercana podría perturbar el FAS por difracción lateral, lo que no se puede medir aquí.
+
 ## Limitaciones
 
 - 2D: el haz no se abre lateralmente y la onda de cabeza viaja por una cortical infinita en y; la amplitud absoluta
   y la caída con la distancia no son las de un aparato real (la referencia es relativa).
 - Ganancia de acoplamiento (2 dB), inclinación (0.3°) y error de posición de los elementos (0.05 mm): valores
-  supuestos, no medidos. Los elementos quedan en el gel a ~0.4 mm de la piel (la PML no deja más sitio).
-- Sin fracturas de la cortical lejana (la malla de la AT no llega).
-- Umbrales del criterio con n pequeño en los tipos pediátricos (2-4 por tipo).
+  supuestos, no verificados con literatura (sin acceso). La sensibilidad mide que la visibilidad frente a la gemela es
+  robusta a ellos, no que sean realistas; el error de posición de 1 mm sí sacaría los rasgos absolutos de su rango.
+  Los elementos quedan en el gel a ~0.4 mm de la piel (la PML no deja más sitio).
+- Sin gemela, el detector simple da AUC ~0.5: la etiqueta `visible` es una cota de información, no una dificultad real.
+- Umbrales del criterio pediátrico: rodete < 1 mm no se confirma (n = 14: lo decide la anatomía), hematoma
+  subperióstico < 3 mm es un azar (7/14); deformación plástica y tallo verde sí (13/14 y 14/14).
+- Cortical lejana: opcional (`far_cortex`), medida 0/14 visibles, sólo en 2D.

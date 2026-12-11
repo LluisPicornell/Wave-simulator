@@ -271,8 +271,9 @@ corte longitudinal (como el estudio); el 3D costaría ~500 veces más y no se of
 | colocación | `entre` (fractura entre un emisor y su receptor más cercano, ≥ 3 mm de ambos) 50 %, `bajo` (bajo los receptores ±2 mm) 25 %, `fuera` (3-15 mm más allá de la sonda) 25 % | `placement_probs` |
 
 La sonda se coloca respecto a una fractura sorteada **también en las muestras sanas** (que no se añade al fantoma): la
-geometría y el tamaño de la malla no delatan la etiqueta. Las fracturas de la cortical lejana no se sortean (la malla
-de la AT llega 8-12 mm bajo el endostio cercano).
+geometría y el tamaño de la malla no delatan la etiqueta. Las fracturas de la cortical lejana no se sortean por defecto (la malla
+de la AT llega 8-12 mm bajo el endostio cercano); `far_cortex=True` las añade con una malla más profunda y se etiquetan
+presentes y no visibles (medido 0/14).
 
 **Ruido.** Las trazas se dividen por `REFERENCE_FAS(f0)`, la amplitud del FAS a 50 mm en una tibia sana de referencia
 (cuerpo normal sin variación individual, hueso sin inclinar, medida con `reference_fas_amplitude`: 14.0 / 6.97 / 3.03 /
@@ -308,7 +309,8 @@ ventana fija) y pasar una máscara de canales.
 holgura (`in_path`) y su tipo cambia el FAS (`kind_detectable`): todas las que cortan o deforman la cortical cercana
 o la fisis, también la deformación plástica, el estrés endóstico y los Salter-Harris (a diferencia de la ecografía
 de reflexión), y la intracortical sólo si se abre a la médula. No: contusión ósea, intracortical cerrada, rodete
-< 1 mm y hematoma subperióstico < 3 mm.
+< 1 mm y hematoma subperióstico < 3 mm (umbrales aproximados: con n = 14 por tipo el tamaño no los confirma,
+7/14 de acierto en el hematoma, 10/14 en el rodete; ver el documento de validación).
 
 Medida (`twin_check=True`, `measure_against_twin`): la misma pierna sin la fractura, con el mismo aparato. En la
 ventana del FAS de cada par (hasta el límite de la onda directa) se mide d' (filtro adaptado de la diferencia frente al
@@ -330,6 +332,10 @@ esta técnica son negativos muy difíciles. El FAS con ruido se detecta en el 10
 musculosas y con sobrepeso, el 80 % de los niños, el 65 % de las obesas y el 62 % de las osteoporóticas.
 
 Detalle, desacuerdos, imitadores y figuras en [validacion/transmision_axial.md](validacion/transmision_axial.md).
+Un clasificador logístico simple sin gemela (200 muestras, CV por paciente) da AUC 0.55 [0.46-0.63] frente a
+«visible» (0.74 en cuerpo normal con n = 9/11): la visibilidad es una cota, no la dificultad real. La visibilidad
+frente a la gemela no cambia con ganancia 0-6 dB, inclinación 0-3° ni error de posición ≤ 0.05 mm (0 de 24; 1 de 24
+con 1 mm). Las fracturas de la cortical lejana (opción `far_cortex=True`) miden 0/14 visibles.
 La «visibilidad» es frente a la gemela: dice que la información está en la señal, no que un detector sin gemela la
 encuentre (el estudio midió AUC 0.84-0.94 con 1 emisor + 1 receptor y 40 dB en las fracturas superficiales, y casi
 nada en el cuerpo obeso).
