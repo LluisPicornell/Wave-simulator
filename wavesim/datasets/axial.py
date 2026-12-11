@@ -354,7 +354,7 @@ def generate_axial_sample(rng: np.random.Generator, preset: str = "tibia", fract
                           device_kw: dict | None = None, placement_probs: Sequence[float] = DEFAULT_PLACEMENT_PROBS,
                           age_range: tuple[float, float] = DEFAULT_AGE_RANGE, mimic_fraction: float = 0.0,
                           mimic_kinds: Sequence[str] | None = None, mimic_rng: np.random.Generator | None = None,
-                          twin_check: bool = False, save_clean: bool = False) -> dict:
+                          twin_check: bool = False, save_clean: bool = False, far_cortex: bool = False) -> dict:
     """Una muestra de transmisión axial (trazas, rasgos y etiquetas; ver el docstring del módulo).
 
     ``device``: aparato fijo; si no, se sortea con ``sample_device(device_rng or rng, **device_kw)``.
@@ -362,7 +362,9 @@ def generate_axial_sample(rng: np.random.Generator, preset: str = "tibia", fract
     también en las muestras sin fractura (que no se añade al fantoma): la geometría no delata la etiqueta.
     ``twin_check``: simula también la gemela sana (mismo fantoma sin la fractura; el doble de coste) y mide
     ``visible_measured`` con ``measure_against_twin``. El resto, como ``generate.generate_sample``. Las fracturas de
-    la cortical lejana no se sortean: la malla de la AT sólo llega 8-12 mm bajo el endostio cercano.
+    la cortical lejana no se sortean por defecto: la malla de la AT sólo llega 8-12 mm bajo el endostio cercano.
+    ``far_cortex=True`` las admite y profundiza la malla hasta el periostio lejano (más celdas, más coste);
+    ``axial_visible`` las da por no visibles (``kind_detectable``: la onda de cabeza no pasa por esa cortical).
     """
     if label_mode not in LABEL_MODES:
         raise ValueError(f"label_mode '{label_mode}' no válido; usa uno de {LABEL_MODES}")
@@ -379,7 +381,8 @@ def generate_axial_sample(rng: np.random.Generator, preset: str = "tibia", fract
     kinds = fracture_kinds or (CHILD_FRACTURE_KINDS if child else FRACTURE_KINDS)
     if child or any(k in PEDIATRIC_FRACTURE_KINDS for k in kinds):
         kinds = fracture_kinds_for(spec, kinds)
-    kinds = tuple(k for k in kinds if k not in _FAR_KINDS)
+    if not far_cortex:
+        kinds = tuple(k for k in kinds if k not in _FAR_KINDS)
     if not kinds:
         raise ValueError(f"Ningún tipo de {fracture_kinds} es posible en la transmisión axial (cortical cercana)")
     tx_u, rx_u = dev.layout()
@@ -403,6 +406,9 @@ def generate_axial_sample(rng: np.random.Generator, preset: str = "tibia", fract
         tilt = abs(np.tan(np.radians(spec.bone_tilt_deg)))
         depth = (_near_endosteum(spec) + (12e-3 if spec.trabecular else 8e-3) + tilt * width / 2
                  + (_NPML + 3) * dx)
+        if far_cortex:  # hasta pasada la cortical lejana, que es donde caen esas fracturas
+            depth = max(depth, spec.standoff + sum(t for _, t in spec.layers()[:6]) + 3e-3 + tilt * width / 2
+                        + (_NPML + 3) * dx)
         mimics = ()
         if use_mimic:
             half_view = 0.5 * (hi - lo)
@@ -526,7 +532,7 @@ def _make_axial(task: tuple) -> dict:
                               device_rng=np.random.default_rng(_spawn(cfg["seed"], 6, k)),
                               device_kw=cfg["device_kw"], placement_probs=cfg["placement_probs"],
                               age_range=cfg.get("age_range", DEFAULT_AGE_RANGE), twin_check=cfg["twin_check"],
-                              save_clean=cfg["save_clean"], **extra)
+                              save_clean=cfg["save_clean"], far_cortex=cfg.get("far_cortex", False), **extra)
     split = patient_split(cfg["seed"], pid, cfg["splits"]) if cfg["splits"] else ""
     rec = {"file": name, "sample_index": k, "patient_id": pid, "split": split, "seed": cfg["seed"],
            "config_hash": chash, **{q: s[q] for q in _RECORD_KEYS if q in s}, "meta": s["meta"]}
@@ -557,7 +563,8 @@ def generate_axial_dataset(out_dir: str | Path, n: int, preset: str = "tibia", s
                            age_range: tuple[float, float] = DEFAULT_AGE_RANGE, mimic_fraction: float = 0.0,
                            mimic_kinds: Sequence[str] | None = None,
                            placement_probs: Sequence[float] = DEFAULT_PLACEMENT_PROBS, twin_check: bool = False,
-                           save_clean: bool = False, device_kw: dict | None = None) -> Path:
+                           save_clean: bool = False, device_kw: dict | None = None,
+                           far_cortex: bool = False) -> Path:
     """Escribe ``n`` muestras de transmisión axial en ``out_dir`` más ``index.json``/``index.jsonl``.
 
     Como ``generate.generate_dataset`` (semillas por muestra, pacientes, particiones por paciente, reanudación,
@@ -573,6 +580,8 @@ def generate_axial_dataset(out_dir: str | Path, n: int, preset: str = "tibia", s
            "label_mode": label_mode, "images_per_patient": max(int(samples_per_patient), 1),
            "splits": tuple(splits) if splits else None, "resume": resume, "device_kw": dkw,
            "placement_probs": tuple(placement_probs), "twin_check": twin_check, "save_clean": save_clean}
+    if far_cortex:  # sólo si se pide: no cambia el hash (ni la reanudación) de los datasets de siempre
+        cfg["far_cortex"] = True
     if child_fraction > 0 or is_pediatric(preset, body):
         cfg.update(child_fraction=float(child_fraction), age_range=tuple(age_range))
     if mimic_fraction > 0:
