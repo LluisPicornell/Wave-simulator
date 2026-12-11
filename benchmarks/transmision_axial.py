@@ -58,9 +58,10 @@ N_LEJANA = 14
 SEED_LEJANA = 41
 N_CLF = 200
 SEED_CLF = 51
-#: Protocolos con referencia del propio paciente: la misma población y semilla que el clasificador (la medida
-#: principal de cada muestra es la misma), más 2 secciones del mismo hueso y el contralateral.
+#: Protocolos con referencia del propio paciente: la misma población y semilla que el clasificador, con 1 emisor
+#: (por coste: cada muestra son 4 disparos), más 2 secciones del mismo hueso y el contralateral.
 N_PROTO = 200
+PROTO_KW = dict(n_tx_choices=(1,))
 #: Diagnóstico «como el estudio»: aparato fijo (1 emisor + 1 receptor a 50 mm, 1 MHz, 40 dB, sin errores de
 #: colocación), fractura que abre la cortical entre emisor y receptor; cuerpo normal o sorteado.
 N_DIAG = 40
@@ -125,7 +126,7 @@ def run_classifier(procesos: int) -> None:
 def run_protocols(procesos: int) -> None:
     generate_axial_dataset(OUT / "protocolos", N_PROTO, seed=SEED_CLF, fracture_prob=0.5, mimic_fraction=0.4,
                            child_fraction=CHILD_FRACTION, workers=procesos, splits=(0.7, 0.15, 0.15),
-                           reference=ReferenceProtocol())
+                           device_kw=PROTO_KW, reference=ReferenceProtocol())
 
 
 def run_diagnosis(procesos: int) -> None:
