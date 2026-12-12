@@ -93,4 +93,24 @@ c_p del lado contrario difiere con DT ≈ 1.5 %, y con 1.5 % ≈ 2.2 %.
 
 ## Medidas
 
-(se completan abajo)
+### Inclinación del canal nutricio (45-70° → 70-85°)
+
+Mismo protocolo que `benchmarks/hard_negatives.py --parte imitadores` (3 MHz, modo realista, gemelo sano, mismas semillas
+de paciente y de imitador: con el sorteo nuevo cambian el ángulo y, por la mayor extensión del canal, la posición),
+sólo el foramen, n = 3 pacientes por población (los 3 primeros de la tabla de [negativos_dificiles.md](negativos_dificiles.md);
+CPU compartida). Resultados en `benchmarks/data/visibilidad/foramen_70_85.jsonl`. Δ en dB, mediana (mín. a máx.):
+
+| Población | Medida | 45-70° (antes) | 70-85° (ahora) | Δ pareado mediano |
+|---|---|---|---|---|
+| adulto (tibia) | ROI | 3.3 (2.8 a 4.7) | 4.1 (3.4 a 5.0) | +0.6 |
+| adulto | registrada | 5.7 (4.6 a 6.6) | 6.6 (5.5 a 6.6) | +0.9 |
+| adulto | registrada con ruido | 3.3 (1.9 a 5.8) | 4.5 (2.4 a 7.1) | +1.1 |
+| niño (radio distal) | ROI | 3.7 (3.5 a 4.4) | 4.1 (4.1 a 4.9) | +0.5 |
+| niño | registrada | 5.1 (5.1 a 5.5) | 6.0 (5.5 a 6.9) | +0.9 |
+| niño | registrada con ruido | 2.9 (2.4 a 6.1) | 3.1 (2.7 a 6.3) | +0.2 |
+
+El canal más tumbado recorre más cortical en el plano de la imagen y cambia algo más la imagen frente al gemelo
+(+0.5 a +0.9 dB sin ruido): el foramen pasa a ser un negativo **algo más difícil**, del orden de una fractura transversal
+(5.2-7.7 dB registrada). Con n = 3 la diferencia es una tendencia, no una cifra firme. Tests: `tests/test_negativos.py`
+28 pasan. Sólo cambia el sorteo de `random_mimic`/`random_ring_mimic` (los imitadores son opcionales): el dataset por
+defecto, sin imitadores, no cambia.

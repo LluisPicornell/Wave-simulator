@@ -33,6 +33,9 @@ desplazado), sin ruido y con el ruido de canal calibrado. Mediana (mín. a máx.
 
 Suelo con ruido de la registrada (dos exploraciones del gemelo sano): 0.9-3.7 dB en el adulto, 1.5-4.7 dB en el niño.
 
+La fila del foramen se midió con la inclinación anterior (45-70°). Con la corregida (70-85°, dic. 2026) el foramen
+cambia la imagen +0.5 a +0.9 dB más (n = 3 por población): ver [verificacion_valores.md](verificacion_valores.md#medidas).
+
 - Los imitadores cambian la imagen **tanto o más que las fracturas reales**: adulto, imitadores 4.2-9.6 dB
   registrada (30/30 ≥ 4 dB) frente a 4.1-9.7 dB las fracturas; niño, 3.0-7.6 dB (28/30 ≥ 4 dB) frente a 2.4-7.7
   dB. Un detector no puede separarlos por «cuánto cambia la cortical»: tiene que aprender la forma (canal liso y
