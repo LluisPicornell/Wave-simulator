@@ -323,7 +323,8 @@ las medidas que haría el clínico para comparar con el propio paciente:
 
 Cada sección tiene su propia microestructura (otra semilla). Los imitadores locales no se repiten en las secciones; en
 el contralateral sólo los bilaterales (`BILATERAL_MIMICS`: foramen nutricio, inserción), no el callo. Las sigmas son
-supuestas (sin literatura verificada). Las referencias se sortean con su propio flujo `(7, k)`: la medida principal
+supuestas salvo la de calidad ósea, que se contrastó con el SOS bilateral del radio (~2.1 % publicado frente a ~1.5 % del
+modelo; con 1.5 % el AUC del contralateral baja de 0.64 a 0.52: [verificacion_valores.md](validacion/verificacion_valores.md)). Las referencias se sortean con su propio flujo `(7, k)`: la medida principal
 es bit a bit la de siempre, y sin `reference` el hash de configuración no cambia. Cuesta (1 + `scan_refs` + 1) veces
 la muestra. Campos añadidos al `.npz`:
 

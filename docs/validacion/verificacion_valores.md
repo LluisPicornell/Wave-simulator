@@ -114,3 +114,45 @@ El canal más tumbado recorre más cortical en el plano de la imagen y cambia al
 (5.2-7.7 dB registrada). Con n = 3 la diferencia es una tendencia, no una cifra firme. Tests: `tests/test_negativos.py`
 28 pasan. Sólo cambia el sorteo de `random_mimic`/`random_ring_mimic` (los imitadores son opcionales): el dataset por
 defecto, sin imitadores, no cambia.
+
+### Asimetría bilateral en la transmisión axial (1 % → 1.5 % de calidad ósea)
+
+`benchmarks/asimetria_bilateral.py` (resultados en `benchmarks/data/transmision_axial/asimetria_bilateral.json`):
+50 tibias de adulto con cuerpos sorteados (semilla 51, fracturas 50 %, 1 emisor, 0.5-1 MHz), sólo el protocolo
+contralateral (`ReferenceProtocol(scan_refs=0)`), con `asym_quality_sigma` = 1 % (valor por defecto) y 1.5 % (lleva la
+asimetría de la c_p del modelo de ~1.5 % a ~2.2 %, la publicada para el radio). La medida principal es la misma en las dos
+variantes (comparación pareada); regresión logística con validación cruzada por paciente como en
+`transmision_axial.py`, IC por bootstrap pareado. n = 50: 24 fracturas, 11 visibles.
+
+| Medida | 1 % | 1.5 % | Δ (IC 95 %) |
+|---|---|---|---|
+| DT robusta de Δ tiempo apilado (principal − contralateral) en las 26 sanas | 383 ns | 630 ns | +65 % |
+| AUC «visible», protocolo contralateral completo | 0.64 | 0.52 | −0.12 (−0.26 a 0.00) |
+| AUC «visible», 4 rasgos relativos (Δ tof por receptor, retraso, decorrelación, Δ energía) | 0.61 | 0.52 | −0.08 (−0.28 a +0.04) |
+| AUC «visible», sólo Δ tof por receptor (sin ajustar) | 0.74 | 0.64 | — |
+| AUC «presente», 4 rasgos relativos | 0.71 | 0.60 | −0.10 (−0.22 a −0.01) |
+
+Con la asimetría del radio publicada, la ventaja del contralateral se reduce a la mitad o desaparece: el retraso que
+mide el protocolo (0.4-0.45 µs de mediana en las fracturas visibles, [transmision_axial.md](transmision_axial.md)) queda
+por debajo de la dispersión entre lados sanos (0.63 µs). Las cifras absolutas de AUC con 11 positivos visibles son
+ruidosas (IC de ±0.15); lo robusto es el sentido y el tamaño del cambio en la dispersión de las sanas.
+
+**No se cambia el valor por defecto** (1 %): el dato publicado es del radio de mujeres diestras de 60 años, donde la
+dominancia pesa; en la tibia las diferencias medias entre lados por HR-pQCT son menores (−0.8 a −1.5 %, Hildebrandt et al.
+2016) y no se encontró la dispersión individual del SOS tibial. Para el radio (niños con `child_fraction`) el 1 % se
+queda corto. Quien entrene con `reference=ReferenceProtocol()` debería probar también `asym_quality_sigma=0.015`.
+
+## Resumen
+
+- 37 filas revisadas: 8 con alguna fuente leída en **texto completo** (cortical radial/axial, densidad y onda S de la
+  cortical, médula, músculo in vivo, canal nutricio, SOS pediátrico, cierre de la fisis tibial), 12 sólo en **resumen de
+  PubMed**, 9 sólo en tablas **secundarias** (IT'IS, Duck, Mast citados por otros artículos) y 8 **sin verificar** (fisis,
+  fascia y periostio, edema y c del hematoma, grosor del periostio infantil, callo y entesis, sigmas del aparato y de la
+  colocación en la transmisión axial, B/A).
+- Corregido: inclinación del canal nutricio 45-70° → 70-85° (efecto medido arriba).
+- Fuera de rango pero no cambiado, con motivo: cortical isótropa 3500 m/s frente a 3022-3374 radial (cambiaría todo el
+  2D adulto; la opción anisótropa la reproduce); atenuación de la piel a 3 MHz (~3 veces la de Moran 1995, < 1 dB en
+  total); asimetría bilateral del radio (1.5 % frente a ~2.1 %; sensibilidad medida).
+- Referencias de imagen comprobadas en PubMed: Matrone 2015, Lediju 2011, Rodriguez-Molares 2020 (Mallart-Fink 1994,
+  no).
+

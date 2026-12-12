@@ -1,0 +1,43 @@
+{
+ "n": 50,
+ "label": {
+  "positivos": 11,
+  "AUC base contralateral": 0.643,
+  "AUC base 4 rasgos relativos": 0.606,
+  "AUC base univariable Δtof por receptor": 0.738,
+  "AUC lit contralateral": 0.52,
+  "AUC lit 4 rasgos relativos": 0.515,
+  "AUC lit univariable Δtof por receptor": 0.636,
+  "ΔAUC lit−base contralateral": [
+   -0.116,
+   -0.263,
+   0.003
+  ],
+  "ΔAUC lit−base 4 rasgos relativos": [
+   -0.084,
+   -0.282,
+   0.038
+  ]
+ },
+ "present": {
+  "positivos": 24,
+  "AUC base contralateral": 0.455,
+  "AUC base 4 rasgos relativos": 0.712,
+  "AUC base univariable Δtof por receptor": 0.687,
+  "AUC lit contralateral": 0.497,
+  "AUC lit 4 rasgos relativos": 0.604,
+  "AUC lit univariable Δtof por receptor": 0.679,
+  "ΔAUC lit−base contralateral": [
+   0.039,
+   -0.054,
+   0.139
+  ],
+  "ΔAUC lit−base 4 rasgos relativos": [
+   -0.104,
+   -0.218,
+   -0.008
+  ]
+ },
+ "DT robusta Δtof apilado sanas base (ns)": 382.7,
+ "DT robusta Δtof apilado sanas lit (ns)": 630.1
+}
