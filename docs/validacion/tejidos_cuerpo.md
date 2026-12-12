@@ -278,6 +278,12 @@ Cambios aplicados en `materials/mri.py`; test `test_mri_stanisz_bazelaire` (3 %)
 
 `itis.swiss` está bloqueado: **ningún valor se pudo contrastar con IT'IS ni con Duck 1990**. Sólo fragmentos de tablas secundarias (PMC4521448/PMC3233242, apuntes de Stanford rad225): cerebro 1560 m/s, 1040 kg/m³, Z 1.62 MRayl (código gris: 1560, 1045, 1.63 → ✓); riñón 1560, 1040 (código 1558, 1050 ✓); bazo 1566 (código 1567 ✓); hígado 1570, Z 1.62 (código 1595, 1.72: +1.6 % en c, +6 % en Z, dentro del rango publicado 1555-1635 m/s); corazón sólo rango 1526-1623 m/s (código 1576 dentro); atenuación hígado 0.45 dB/(cm·MHz) (código 0.5, +11 %, mismo orden). Estado de todo el bloque: **N** (coherente con fuentes secundarias a ±5 %, no verificado contra la primaria; se mantienen las marcas R/E/S). No se cambió ningún valor acústico.
 
+Revisión de dic. 2026 (PubMed, PMC y arXiv accesibles; IT'IS y editoriales, no): los tejidos de la extremidad
+(piel, grasa, músculo, sangre, coágulo, médula, cortical, trabecular, cartílago) caen dentro de los intervalos publicados;
+la cortical isótropa (3500 m/s) es un 6-9 % más rápida que la velocidad radial medida (3022-3374 m/s ex vivo, 3200 in vivo)
+y la anisótropa la reproduce. Tabla, fuentes y estado en [verificacion_valores.md](verificacion_valores.md). Los órganos
+del cuerpo entero no se revisaron.
+
 ### Resumen de la verificación
 
 - Confirmados: dieléctrica 14 tejidos con fila de Gabriel + 4 sustitutos coherentes; rayos X 11; RM 8 (cerebro, hígado, bazo, corazón T1, riñón 3 T, nervio T1, cartílago); óptica 8 (como orden de magnitud).

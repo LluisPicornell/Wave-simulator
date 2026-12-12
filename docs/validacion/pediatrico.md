@@ -12,13 +12,16 @@ consultaron **sólo a través de los resúmenes y fragmentos que devuelve un bus
 original. Se marca "verificado (resumen)" lo que aparece con cifras en esos resúmenes; "no verificado" lo recordado
 de libros de texto o tablas sin poder comprobarlo; "estimación" lo que no tiene fuente y se eligió por plausibilidad.
 Ninguna cifra de esta página se ha medido contra datos pediátricos reales de ecografía.
+En dic. 2026 se pudo llegar a PubMed, PMC y arXiv: las cifras revisadas entonces (mineralización, Öhman, cierre de
+la fisis tibial, cartílago, SOS pediátrico) están en [verificacion_valores.md](verificacion_valores.md) con su estado
+(texto completo o resumen de PubMed); lo demás de esta página sigue como estaba.
 
 ## Qué se modela
 
 | Aspecto | Modelo | Fuente / fiabilidad |
 |---|---|---|
 | Tamaño | talla relativa al adulto `s` (percentil 50 OMS/CDC) escala el diámetro del hueso, la epífisis y la metáfisis (∝ s), la cortical (∝ s^1.5), el músculo (∝ s^1.2), la piel (∝ 0.6 + 0.4 s) y la grasa (∝ 0.8 s^0.5: menos grasa) | tallas: no verificado (±2 cm); exponentes: estimación |
-| Mineralización de la matriz | `mineralization` 0.92 (lactante) → 0.944 (2-12 años) → 1 (18 años) | −5.6 % de calcio medio de la matriz en niños sanos de 1.5-23 años, sin dependencia de la edad: Fratzl-Zelman et al., Bone (2009), PMID 19268565, verificado (resumen). Lactante y subida puberal: estimación |
+| Mineralización de la matriz | `mineralization` 0.92 (lactante) → 0.944 (2-12 años) → 1 (18 años) | −5.6 % de calcio medio de la matriz en niños sanos de 1.5-23 años, sin dependencia de la edad: Fratzl-Zelman et al., Bone 44:1043 (2009), PMID 19268565, verificado (resumen de PubMed; la cortical, otro −3.1 % respecto a la trabecular). Lactante y subida puberal: estimación |
 | Matriz → acústica | `porous.mineralization_factors`: el mineral que falta lo ocupa agua; módulos ∝ (fracción de volumen de mineral)^2.2 | exponente de Öhman et al., Bone 49:769 (2011): cortical infantil con módulo de Young −34 % y densidad de ceniza −17 % frente al adulto, verificado (resumen); aplicarlo a la matriz sin poros es una suposición |
 | Porosidad cortical (modo realista) | ×2.5 (0.5 años) → ×2.0 (13 años) → ×1 (18 años) sobre el 5 % del adulto joven | «Pore network microarchitecture influences human cortical bone elasticity during growth and aging» (peroné; HAL hal-01468858, resumen): la fracción de poros de niños de 13 ± 4 años no difiere de la de adultos de 75 ± 13; valores concretos: estimación |
 | Periostio | explícito, 2.0 mm (0.5 años) → 0.5 mm (14 años) → 0.2 mm (18 años) | "grueso y celular en el niño, fino y fibroso en el adulto" (Dumitriu et al., Pediatr Radiol 52:1392, 2022; Moraux et al., J Ultrasound Med 2019; resumen, sin cifras). Adulto: ~0.1 mm en total, capa cambial de 29 ± 3 µm (tibia) y 23 ± 3 µm (fémur), donantes de 68-99 años (Moore, Milz y Knothe Tate, J Anat 224:142, 2014): verificado (resumen). Grosor infantil: **no verificado** (estimación dentro del 0.5-2 mm del encargo; la neoformación ósea subperióstica fisiológica del lactante, ≤ 1.8 mm y 0.7-0.9 mm de media en radiografías post mortem de 101 lactantes, es otra cosa) |
@@ -53,11 +56,14 @@ realista (porosidad media = 5 % × factor, poros de sangre) a 3 MHz con `porous.
 | 16 | 1.00 | 1.3 | 2.0 | 1.99 | 13.9 | 0.35 | cerrada | — | 0.981 | 7.0 % | 3344 | 1867 |
 
 La cortical infantil sale un 12-17 % más lenta que la adulta. Es coherente con Öhman et al. (−34 % de módulo y una
-densidad algo menor dan c ≈ √(0.66/0.95) ≈ 0.83, −17 %), pero **no** se ha comparado con la velocidad axial del
-QUS pediátrico (Omnisense en el radio: Zadik et al., Osteoporos Int 14:857, 2003, 1085 sujetos de 0-18 años, subida
-rápida en los primeros 5 años, meseta de 6 a 11 y otra subida en la pubertad; Scherrer et al. 2014, ecuaciones de
-referencia de 6 a 16 años; las cifras en m/s no estaban en los resúmenes accesibles). La onda axial del QUS no es la
-velocidad de volumen del modelo, así que la comparación tampoco sería directa.
+densidad algo menor dan c ≈ √(0.66/0.95) ≈ 0.83, −17 %; resumen de PubMed, PMID 21763479). **Comparación con el QUS
+pediátrico (dic. 2026, [verificacion_valores.md](verificacion_valores.md))**: el SOS axial del radio en 104 niños sanos de
+~8 años es 3588 ± 128 m/s (Roberts et al., PLoS One 2022, PMC9576091, texto completo) frente a 4161-4169 m/s de pico
+adulto (Weiss et al. 2000; Drake et al. 2001; resúmenes): 0.86 del adulto, frente a 0.877 del modelo a 8 años. En la
+tibia al nacer, 2968 ± 100 m/s (Chen et al., PLoS One 2016, PMC5104474) frente a 3928-3939: 0.75, por debajo del 0.835
+del modelo a 0.5 años, como se espera de una onda guiada en una cortical de 0.5 mm, más fina que la longitud de onda.
+La onda axial del QUS no es la velocidad de volumen del modelo: la comparación es sólo de orden (Zadik et al. 2003 y
+Scherrer et al. 2014 no dan cifras en m/s en el resumen).
 
 En el modo básico (sin mapa de porosidad) la cortical y el trabecular del niño toman el medio efectivo en la
 porosidad (5 %) y la BV/TV (20 %) de referencia de la tabla: sólo cambia la matriz.
@@ -68,7 +74,7 @@ porosidad (5 %) y la BV/TV (20 %) de referencia de la tabla: sólo cambia la mat
 |---|---|---|---|
 | radio distal (`radio_distal_pediatrico`) | 0.9 / 1.2 | 15 / 17 | núcleo a los 5-17 meses (niñas) y 6-22 (niños); cierre ~15 y ~17 (POSNA; RM de 22 mujeres: 15-18 años): verificado (resumen) |
 | tibia distal (`tibia_distal_pediatrica`) | 0.5 / 0.6 | 14.5 / 16.5 | núcleo ~6 meses ("durante el primer año"); cierre a los 12-17 (niñas) y 15-20 (niños), "completo a los 14-15": verificado (resumen, rangos) |
-| tibia proximal (`tibia_proximal_pediatrica`) | 0 / 0 | 15.9 / 16.9 | núcleo presente al nacer: no verificado (textos de anatomía). Cierre: 15.9 (niñas) y 16.9 años (niños) de media en una serie de RM de rodilla de 99 niños de 4-18 años («How to predict the dimensions of anterior cruciate ligament in children based on MRI?», Medicine 2023; PMC10637532), con la niña más joven cerrada a los 12; un estudio sueco de RM (Kvist et al., Acta Paediatr 2021, 958 sujetos de 14-21.5 años) ve el cierre ~2 años antes en mujeres y la tibia proximal después de la distal: verificado (resumen). Antes 15.5 / 17.5, de memoria |
+| tibia proximal (`tibia_proximal_pediatrica`) | 0 / 0 | 15.9 / 16.9 | núcleo presente al nacer: no verificado (textos de anatomía). Cierre: 15.9 (niñas) y 16.9 años (niños) de media en una serie de RM de rodilla de 99 niños de 4-18 años («How to predict the dimensions of anterior cruciate ligament in children based on MRI?», Xiao et al., Medicine 2023; PMC10637532, texto completo), con la niña más joven cerrada a los 12; un estudio sueco de RM (Kvist et al., Acta Paediatr 2021, 958 sujetos de 14-21.5 años) ve el cierre ~2 años antes en mujeres y la tibia proximal después de la distal: verificado (resumen). Antes 15.5 / 17.5, de memoria |
 
 Los grosores del adulto equivalente de cada preset (dorso del radio distal con los tendones extensores como
 "músculo"; cara anteromedial de la tibia) son estimaciones de anatomía ecográfica.
