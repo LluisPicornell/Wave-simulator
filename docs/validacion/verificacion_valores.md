@@ -1,0 +1,93 @@
+# Verificación de valores frente a fuentes (ultrasonido)
+
+Revisión de dic. 2026 de los valores que el código y la documentación marcaban como «sin verificar», «supuesto» o
+«sólo por resúmenes», con prioridad en lo que usa el dataset de ecografía y de transmisión axial (adulto y
+pediátrico). Rayos X, EIT y RM no se revisaron en esta pasada.
+
+## Cómo se buscó y qué significa cada estado
+
+Esta vez la red llegaba a PubMed (E-utilities), PMC/Europe PMC (texto completo de los artículos de acceso abierto),
+arXiv y Zenodo. **No** llegaba a la base de datos de IT'IS (`itis.swiss`), a las editoriales (ScienceDirect,
+pubs.aip.org) ni a HAL, así que Duck (1990), IT'IS v4.1, ICRU 44/46 y Mast (ARLO 2000) siguen sin leerse en el
+original. Los ficheros descargados quedan en `outputs/fuentes/` (no versionados).
+
+| Estado | Significado |
+|---|---|
+| **texto completo** | cifra leída en el artículo original (PMC o arXiv) |
+| **resumen** | cifra leída en el resumen de PubMed del artículo original (no en un buscador) |
+| **secundaria** | cifra leída en texto completo, pero en una tabla que recopila otras fuentes (IT'IS, Duck, Mast, Culjat); no es la medida original |
+| **sin verificar** | no se encontró fuente accesible; estimación o valor recordado |
+
+«Compatible» quiere decir que el valor del código cae dentro del intervalo publicado (o a menos de 1 DT de la media).
+
+## Tejidos del ultrasonido (`wavesim/materials/acoustic.py`)
+
+ρ en kg/m³, c en m/s, α en dB/(cm·MHz^y) (y = 1 salvo indicación).
+
+| Valor | Código | Publicado | Fuente | Estado |
+|---|---|---|---|---|
+| piel, c | 1615 | epidermis 1645, dermis 1595 (ex vivo, 24 °C, 20-30 MHz) | Moran, Bush y Bamber, Ultrasound Med Biol 21:1177 (1995), PMID 8849832 | resumen; compatible |
+| piel, c | 1615 | 1537-1720 | tabla 1 de Fernandez et al., Adv Sci 11:e2400271 (2024), PMC11165531, que cita IT'IS | secundaria; compatible |
+| piel, ρ | 1109 | 1100-1130 | ídem (IT'IS) | secundaria; compatible |
+| piel, α | 1.8 | 0.44-1.84 (recopilación); Moran 1995: epidermis α1 = 0.44 ± 0.26 dB/cm con n = 1.55, dermis 0.264 ± 0.17 con n = 1.69 (medido a 20-30 MHz) | PMC11165531; PMID 8849832 | secundaria + resumen; en el borde alto. A 3 MHz el código da 5.4 dB/cm y la ley de Moran extrapolada 1.7-2.4: ~3 veces más, pero en 1-2 mm de piel es < 1 dB de ida y vuelta. **No se cambia** |
+| grasa, c | 1450 | 1450-1478 (recopilación); 1478 (grasa abdominal, Mast et al. 1998); «valor nominal 1440» | PMC11165531; tabla 1 de Gray et al., Int J Hyperthermia 39:918 (2022), PMC9612938; Ruby et al., Medicine 100:e23576 (2021), PMC7982197 | secundaria; compatible (borde bajo, a 37 °C) |
+| grasa, ρ | 911 | 810-960 | PMC11165531 (IT'IS) | secundaria; compatible |
+| grasa, α | 0.6 | 0.29-0.48 (Culjat 2010, Mast 2000); 0.59 (Mast 1998); 7 Np/(m·MHz) = 0.61 (Szabo 2004 / NCRP 74) | PMC11165531; PMC9612938; tabla 3 de Kyriakou et al., J Ther Ultrasound 3 (2015), PMC4521448 | secundaria; compatible con la dispersión entre recopilaciones (0.29-0.61), en el borde alto |
+| músculo, c | 1580 | 1547-1616 (recopilación); in vivo, pantorrilla entera (grasa + músculo) 1560-1571 ± 5 en 2 voluntarios sanos | PMC11165531; Ruby et al. 2021, PMC7982197 | secundaria + texto completo; compatible |
+| músculo, ρ | 1090 | 1040-1180 | PMC11165531 (IT'IS) | secundaria; compatible |
+| músculo, α | 1.09 | 0.23-1.09 | PMC11165531 (Culjat, Keshavarzi) | secundaria; compatible (borde alto) |
+| sangre, c / α | 1578 / 0.2 (y = 1.2) | 1575 m/s y 1.7 Np/(m·MHz) = 0.15 dB/(cm·MHz); 1570-1584 m/s | Kyriakou et al. 2015, PMC4521448 (Szabo/NCRP); Moyano et al., Healthcare 10:423 (2022), PMC8954895 | secundaria; compatible |
+| hematoma (coágulo), α | 0.3 (y = 1.2) | pendiente 0.43 dB/(cm·MHz) en trombos de 12 h, 3-8 MHz | Shung, Fei y Ballard, J Clin Ultrasound 14:269 (1986), PMID 3084583 | resumen; compatible (el código da 1.12 dB/cm a 3 MHz y 3.6 a 8 MHz; la pendiente publicada, 1.29 y 3.4) |
+| hematoma, c y ρ; edema | 1580, 1060; 1500, 1010 | — | — | sin verificar (estimación) |
+| médula amarilla, c | 1450 | 1430 (capa de médula del modelo in vivo de la tibia); médula bovina 1372 a 37 °C (750 kHz) | Laloy-Borgna et al., IEEE TMI 45:2443 (2026), arXiv 2512.18793; El-Sariti et al., Ultrasound Med Biol 32:985 (2006), PMID 16785020 | texto completo + resumen; compatible con el humano in vivo (+1.4 %); la bovina es un 5 % más lenta |
+| cortical isótropa, c_p | 3500 | **radial**: 3022-3374 (fémur de ancianos ex vivo, 2.5 MHz, imagen intracortical); 3300 con 5 % de porosidad → 2900 con 20 % (velocidad medida por espectroscopía de resonancia, Peralta et al., Ultrasound Med Biol 47:799, 2021, según lo cita el anterior); 3200 en el modelo in vivo de la tibia. **Axial**: 3950 (ídem); pico del SOS axial Omnisense en tibia 3928-3939 y en radio 4161-4169 | Dia et al., arXiv 2502.08824 (2025); Laloy-Borgna et al. 2026 (arXiv 2512.18793); Weiss et al., Osteoporos Int 11:688 (2000), PMID 11095172; Drake et al., J Clin Densitom 4:239 (2001), PMID 11740066 | texto completo + resumen. Compatible como valor isótropo intermedio (3200-3950), pero un 6-9 % más rápido que la velocidad **radial**, que es la que recorre el haz de la ecografía. No se cambia (cambiaría todo el 2D adulto); para la ecografía es más fiel `anisotropic_bone` |
+| cortical anisótropa (`CORTICAL_STIFFNESS`), c radial / axial | 3221 / 4024 | 3200 / 3950 in vivo (tibia); 3300 radial con 5 % de porosidad | Laloy-Borgna et al. 2026; Dia et al. 2025 (Peralta) | texto completo; compatible (+0.7 % y +1.9 %) |
+| cortical, α | 5.0 | 6.7 ± 2.2 dB/(MHz·cm) in vivo (radio, 1/3 distal, eco de impulsos a 3.5 MHz, 5 sujetos, «aparente») | Minonzio et al., Phys Med Biol 66 (2021), PMID 34192679 | resumen; compatible (−25 %, dentro de 1 DT) |
+| cortical, ρ y c_s | 1908; 1800 | — (ICRU/IT'IS no accesibles) | — | sin verificar |
+| trabecular, c | 2100 | 1961 ± 239 (fémur proximal humano, 15 muestras, toneburst de 300 kHz) | Pollintine, Haddaway y Davie, Phys Med Biol 45:1941 (2000), PMID 10943930 | resumen; compatible (+7 %, dentro de 1 DT). ρ = 1178 y α = 15: sin verificar |
+| cartílago epifisario, c | 1630 | «típicamente 1630 m/s» en cartílago articular normal; atenuación 1-147 dB/mm a 5-100 MHz | Nieminen et al., Crit Rev Biomed Eng 37:461 (2009), PMID 20565380 | resumen (antes, sólo buscador); compatible |
+| fisis, c, ρ, α | 1600, 1080, 1.0 | — | — | sin verificar (no hay medida del cartílago de crecimiento) |
+| fascia y periostio | 1120, 1650, 2.5 | — | — | sin verificar (estimación entre piel y tendón) |
+| B/A (no linealidad) | tabla `B_OVER_A` | — | — | no revisado en esta pasada |
+
+## Pediátrico (`wavesim/phantoms/pediatric.py`, [pediatrico.md](pediatrico.md))
+
+| Valor | Código | Publicado | Fuente | Estado |
+|---|---|---|---|---|
+| mineralización de la matriz | 0.944 (2-12 años) | CaMean −5.6 % (trabecular, 54 sujetos de 1.5-23 años, sin dependencia de la edad); la cortical, otro −3.1 % respecto a la trabecular del mismo niño | Fratzl-Zelman et al., Bone 44:1043 (2009), PMID 19268565 | resumen (antes, buscador). Compatible con la trabecular; la cortical infantil podría estar algo menos mineralizada que el 0.944 del modelo (la comparación con la cortical adulta no está en el resumen) |
+| cortical infantil frente a adulta | módulo ∝ (fracción mineral)^2.2 | módulo de Young −34 %, densidad de ceniza −17 % (12 niños de 4-15 años frente a 12 adultos, compresión) | Öhman et al., Bone 49:769 (2011), PMID 21763479 | resumen; compatible |
+| velocidad cortical relativa al adulto | 0.877 a 8 años, 0.835 a 0.5 años (c_p de volumen) | SOS axial del radio a ~8 años: 3588 ± 128 m/s (104 controles, Sudáfrica, Mini-Omnisense) frente a 4161-4169 de pico adulto → 0.86; tibia al nacer 2968 ± 100 m/s (65 a término, Omnisense 7000S) frente a 3928-3939 → 0.75 | Roberts et al., PLoS One 17:e0276290 (2022), PMC9576091; Chen et al., PLoS One 11:e0166434 (2016), PMC5104474; Weiss 2000; Drake 2001 | texto completo + resumen. A 8 años, compatible (−2 %). En el lactante el SOS axial cae más que la c_p del modelo, como se espera de una onda guiada en una cortical de 0.5 mm (más fina que la longitud de onda); no se comparan directamente |
+| cierre de la fisis tibial proximal | 15.9 (F) / 16.9 (M) | 15.9 y 16.9 años; la niña más joven cerrada, 12 años | Xiao et al., Medicine 102:e35028 (2023), PMC10637532 | texto completo (antes, resumen) |
+| grosor del periostio infantil | 2.0 → 0.5 mm | — (J Anat 224:142, 2014 no es de acceso abierto; no se encontró medida infantil) | — | sin verificar |
+
+## Imitadores ([negativos_dificiles.md](negativos_dificiles.md))
+
+| Valor | Código | Publicado | Fuente | Estado |
+|---|---|---|---|---|
+| inclinación del canal nutricio | **70-85°** (antes 45-70°) | longitud del canal tibial entre sus dos orificios 37 ± 12 mm (hombres, dcha.) y 31 ± 13 (mujeres), 106 pacientes; 51 ± 9 mm a lo largo del eje (tibias con un foramen), 41 ± 10 y 26 ± 11 (principal y accesorio con dos) | Almansour et al., J Clin Med 9:1135 (2020), PMC7230153; Li et al., Biomed Res Int 2015:171672, PMC4692976 | texto completo. Con una cortical de 4-7 mm (grosor supuesto: ninguno de los dos lo mide) da atan(20-50 / 4-7) ≈ 70-85°. **Corregido** |
+| diámetro del foramen | 0.4-1.2 mm | Li et al. no lo miden (bordes poco definidos en TAC) | — | sin cambios (orden de magnitud, resúmenes) |
+| callo, espículas de la entesis | — | — | — | sin verificar |
+
+Efecto medido del cambio de inclinación: ver «Medidas» abajo.
+
+## Transmisión axial: asimetría bilateral ([transmision_axial.md](transmision_axial.md))
+
+| Valor | Código | Publicado | Fuente | Estado |
+|---|---|---|---|---|
+| asimetría bilateral del SOS axial | `asym_quality_sigma` = 1 % (calidad) y `asym_sigma` = 3 % (grosores) | SOS del radio derecho 4047.5 ± 121.0 frente a izquierdo 4026.3 ± 113.4 m/s (p < 0.001); diferencia absoluta media entre lados 1.94 % (IC 95 % 1.73-2.15), 260 mujeres sanas diestras de 60 ± 7 años | Vrahoriti et al., Eur Radiol 14:953 (2004), PMID 14605842 | resumen |
+| precisión a corto plazo del SOS (mismo observador) | — | radio 0.76 %, tibia 0.47 %; entre observadores 0.77-2.39 % | Damilakis et al., Invest Radiol 38:207 (2003), PMID 12649644 | resumen |
+| ganancia, inclinación y posición de los elementos | 2 dB, 0.3°, 0.05 mm | — | — | sin verificar |
+| tendencia y variación a lo largo del hueso, recolocación | 5 %/100 mm, 1.5 %, 2 mm | — | — | sin verificar |
+
+Una diferencia absoluta media de 1.94 % con una media de +0.53 % corresponde a una diferencia entre lados con
+desviación típica ≈ 2.3-2.4 % (para una normal, E|d| ≈ σ·√(2/π) si la media es pequeña). Quitando el error de medida
+de los dos lados (√2 · 0.76 % ≈ 1.1 %) queda una asimetría propia del hueso de ≈ 2.1 %. Es el radio de mujeres
+mayores diestras (el brazo dominante pesa); para la tibia no se encontró dato.
+
+En el modelo, 1 % de mineralización cambia la c_p cortical un 1.46 % (`porous.acoustic_effective`, 5 % de
+porosidad) y la porosidad (2.5 × la sigma) apenas la mueve (−0.12 % por +2.5 %): con `asym_quality_sigma` = 1 % la
+c_p del lado contrario difiere con DT ≈ 1.5 %, y con 1.5 % ≈ 2.2 %.
+
+## Medidas
+
+(se completan abajo)
