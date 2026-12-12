@@ -40,7 +40,7 @@ las da el resumen de Hoffmeister et al. (Med Biol Eng Comput 38:333, 2000):
 | c23 | 12.5 | C_TA = 12.5 | verificado |
 | c13 | — | se supone = c23 | **no verificado** (no está en el resumen) |
 | c12 | — | C_T − 2·G_T = 11.7 | derivado (isotropía transversa) |
-| densidad | — | 1908 kg/m³ (tabla) | **no verificada** |
+| densidad | — | 1908 kg/m³ (tabla) | la de las muestras de Rho no se pudo leer; en fémur humano, 1900 ± 70 kg/m³ (Espinoza Orías et al. 2009, PMC2702870, texto completo; ver [verificacion_valores.md](verificacion_valores.md)): compatible |
 
 Comprobación: este tensor da módulos de Young de 21.0 GPa a lo largo del eje y
 11.8 GPa perpendicular; el resumen da 20.9 y 11.8 GPa. No se usaron otros
