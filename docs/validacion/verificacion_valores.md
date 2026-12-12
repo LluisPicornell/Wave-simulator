@@ -74,7 +74,8 @@ Efecto medido del cambio de inclinación: ver «Medidas» abajo.
 
 | Valor | Código | Publicado | Fuente | Estado |
 |---|---|---|---|---|
-| asimetría bilateral del SOS axial | `asym_quality_sigma` = 1 % (calidad) y `asym_sigma` = 3 % (grosores) | SOS del radio derecho 4047.5 ± 121.0 frente a izquierdo 4026.3 ± 113.4 m/s (p < 0.001); diferencia absoluta media entre lados 1.94 % (IC 95 % 1.73-2.15), 260 mujeres sanas diestras de 60 ± 7 años | Vrahoriti et al., Eur Radiol 14:953 (2004), PMID 14605842 | resumen |
+| asimetría bilateral del SOS del radio (QUS de transmisión axial; el resumen no nombra el aparato) | `asym_quality_sigma` = 1 % (calidad) y `asym_sigma` = 3 % (grosores) | SOS del radio derecho 4047.5 ± 121.0 frente a izquierdo 4026.3 ± 113.4 m/s (p < 0.001); diferencia absoluta media entre lados 1.94 % (IC 95 % 1.73-2.15), 260 mujeres sanas diestras de 60 ± 7 años | Vrahoriti et al., Eur Radiol 14:953 (2004), PMID 14605842 | resumen |
+| asimetría bilateral de la cortical (HR-pQCT) | `asym_sigma` = 3 % | diferencias **medias** dominante − no dominante: tibia −1.51 % de grosor cortical, −1.05 % de área, −0.77 % de densidad; radio +2.11 % de área cortical (100 sanos de 31 ± 12 años); la dispersión individual no está en el resumen | Hildebrandt et al., J Clin Densitom 19:250 (2016), PMID 25863722 | resumen; orden compatible, sigma no verificable |
 | precisión a corto plazo del SOS (mismo observador) | — | radio 0.76 %, tibia 0.47 %; entre observadores 0.77-2.39 % | Damilakis et al., Invest Radiol 38:207 (2003), PMID 12649644 | resumen |
 | ganancia, inclinación y posición de los elementos | 2 dB, 0.3°, 0.05 mm | — | — | sin verificar |
 | tendencia y variación a lo largo del hueso, recolocación | 5 %/100 mm, 1.5 %, 2 mm | — | — | sin verificar |
