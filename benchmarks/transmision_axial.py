@@ -765,7 +765,8 @@ def _protocol_features(rec: dict, folder: str = "protocolos") -> dict:
         "stack": 1e3 * _nanmean(d["stack_tof_us"]),
         "ref_stack": [1e3 * _nanmean(d["ref_stack_tof_us"][i]) for i in range(len(kinds))], "kinds": kinds,
         "moves": d["ref_move_mm"].tolist()}
-    return {"base": base, "grad": grad, "scan": sc, "contra": co, "raw": healthy_spread}
+    compact = np.r_[sc[list(COMPACT)], co[list(COMPACT)]]
+    return {"base": base, "grad": grad, "scan": sc, "contra": co, "compact": compact, "raw": healthy_spread}
 
 
 #: Conjuntos de rasgos de cada protocolo (el aparato no conoce el cuerpo ni la etiqueta)
@@ -776,7 +777,12 @@ PROTOCOLS = {
     "contralateral": ("base", "grad", "contra"),
     "barrido + contralateral": ("base", "grad", "scan", "contra"),
     "sólo relativos (barrido + contralateral)": ("scan", "contra"),
+    "compacto (8 rasgos relativos)": ("compact",),
 }
+#: Rasgos relativos de la forma de onda, elegidos por la física (retraso y pérdida del FAS por la fractura): Δ tof
+#: por receptor, retraso por correlación, decorrelación y Δ energía, frente al barrido y frente al contralateral.
+#: Con 200 muestras, 38 rasgos sobreajustan; 8 no tanto.
+COMPACT = (1, 6, 7, 8)
 
 
 def _protocol_table(rows: list[dict], recs: list[dict], y: np.ndarray, sets: list[tuple[str, np.ndarray]],
