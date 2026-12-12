@@ -3,10 +3,12 @@
 Uso (desde la raíz del repositorio):
 
     python benchmarks/sim_vs_real.py --descargar             # baja las imágenes reales de ejemplo (UltraBones100k)
-    python benchmarks/sim_vs_real.py --generar 16 --workers 4    # A: dataset por defecto (tibia), ~18 min
-    python benchmarks/sim_vs_real.py --generar 12 --workers 4 --preset antebrazo --sim-dir outputs/sim_vs_real/antebrazo
-    python benchmarks/sim_vs_real.py --generar 12 --workers 4 --preset antebrazo --calibrado \
-        --sim-dir outputs/sim_vs_real/antebrazo_calibrado2        # D: con REAL_LIKE_RANGES (figura del documento)
+    python benchmarks/sim_vs_real.py --generar 40 --workers 2 --preset antebrazo --calibrado --raw \
+        --sim-dir outputs/sim_vs_real/antebrazo_raw              # FDTD una vez, guardando la IQ (~2 h)
+    python benchmarks/sim_vs_real.py --sim-dir outputs/sim_vs_real/antebrazo_raw --reprocesar defecto   # B
+    python benchmarks/sim_vs_real.py --sim-dir outputs/sim_vs_real/antebrazo_raw --reprocesar real_like_v1  # D
+    python benchmarks/sim_vs_real.py --sim-dir outputs/sim_vs_real/antebrazo_raw --reprocesar real_like  # E (figura)
+    python benchmarks/sim_vs_real.py --generar 40 --workers 2 --raw --sim-dir outputs/sim_vs_real/tibia_raw  # A
     python benchmarks/sim_vs_real.py                         # sólo compara (imágenes ya generadas)
     python benchmarks/sim_vs_real.py --real-dir mis_png --real-pixel-mm 0.08 --real-dr 60   # imágenes propias
 
@@ -14,7 +16,8 @@ Reales por defecto: los 135 fotogramas de ejemplo del repositorio de UltraBones1
 ecografía ex vivo de tibia, peroné y pie de 14 piernas de cadáver adulto. Se descargan a
 ``outputs/real_us/ultrabones100k`` (ignorado por git) desde el repositorio original; aquí sólo se guardan
 estadísticas. Simuladas: el dataset de ecografía con ecógrafo aleatorio (``randomize=True``, cuerpos y fracturas
-sorteados; ``--calibrado`` = ``scanner_ranges=REAL_LIKE_RANGES``), en ``outputs/sim_vs_real/<nombre>``.
+sorteados; ``--calibrado`` = ``scanner_ranges=REAL_LIKE_RANGES``), en ``outputs/sim_vs_real/<nombre>``. Con ``--raw``
+se guarda la IQ y ``--reprocesar`` rehace las imágenes con otros rangos del ecógrafo sin repetir la FDTD.
 
 Las métricas (``wavesim.datasets.realism_metrics``) son las mismas para las dos fuentes y se calculan sobre el gris
 mostrado; ver ``docs/validacion/sim_vs_real.md``. Escribe ``outputs/sim_vs_real/metricas_<nombre>.json`` y la figura
