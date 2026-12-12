@@ -284,13 +284,15 @@ corto) del mismo paciente, con sus propios imitadores y, en los niños, las frac
 (rodete, tallo verde, niño que empieza a andar, hematoma subperióstico; no Salter-Harris). Medido frente a gemelos
 sanos, con y sin el ruido de canal calibrado, en
 [docs/validacion/negativos_dificiles.md](docs/validacion/negativos_dificiles.md).
-Distancia simulación-realidad: `benchmarks/sim_vs_real.py` calcula las mismas estadísticas de imagen (speckle,
-tamaño del grano, eco óseo, sombra, histograma; `wavesim.datasets.realism_metrics`) sobre imágenes simuladas y reales
-(por defecto los fotogramas abiertos de UltraBones100k, CC BY 4.0, descargados al ejecutar; o PNG propios). Frente a
-ellas el ecógrafo por defecto satura el eco óseo, llena de ruido las sombras y tiene un speckle 2 veces más rugoso
-(las reales tienen el speckle promediado); `scanner_ranges=REAL_LIKE_RANGES` corrige las tres cosas a costa de un grano
-axial más grueso, y lo que queda es sobre todo el tamaño del grano en mm, que fija la frecuencia simulada, más baja:
-[docs/validacion/sim_vs_real.md](docs/validacion/sim_vs_real.md).
+Distancia simulación-realidad: `benchmarks/sim_vs_real.py` calcula las mismas estadísticas de imagen (speckle, tamaño
+del grano, eco óseo, sombra, histograma; `wavesim.datasets.realism_metrics`) sobre imágenes simuladas y reales: los
+fotogramas abiertos de cadáver de UltraBones100k (CC BY 4.0; Aixplorer con SL18-5, 62 dB y composición espacial,
+verificados en el artículo), cortes de hombro in vivo (Zenodo 20283247, CC BY 4.0, `--referencia hombro`), los dos
+descargados al ejecutar, o PNG propios. Las dos fuentes reales se diferencian entre sí casi tanto como la simulación
+ajustada de cada una (Fréchet 13 frente a 12-17): UltraBones100k tiene el speckle promediado y el ecógrafo del hombro
+no. `scanner_ranges=REAL_LIKE_RANGES` (composición incoherente de las ondas planas, `ScannerParams.compound`) se acerca
+a la primera y `UNSMOOTHED_REAL_RANGES` a la segunda; lo que queda es sobre todo el tamaño del grano en mm, que fija la
+frecuencia simulada, más baja: [docs/validacion/sim_vs_real.md](docs/validacion/sim_vs_real.md).
 
 Transmisión axial (`--modalidad axial`, `wavesim.datasets.axial.generate_axial_dataset`): trazas multicanal
 `(n_tx, n_rx, nt)` de un aparato portátil de cribado sin imagen (1-2 emisores y 1-8 receptores sobre la piel a lo
