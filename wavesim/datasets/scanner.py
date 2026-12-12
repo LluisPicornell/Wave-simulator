@@ -78,15 +78,28 @@ SCANNER_RANGES: dict[str, tuple[float, float]] = {
 #: Modos de composición de las ondas planas (``ScannerParams.compound``)
 COMPOUND_MODES = ("coherent", "incoherent")
 
-#: Rangos ajustados a ecografías reales de hueso (UltraBones100k, ``docs/validacion/sim_vs_real.md``): rango
-#: dinámico algo mayor y ruido cerca de su suelo (sombras y fondo oscuros, como en las reales); speckle siempre
-#: suavizado (σ = 1.5-2.5 píxeles, λ/2.7-λ/1.6: las reales tienen el speckle promediado, asimetría del gris
-#: +0.33 frente a −1.1 sin suavizar) y realce de bordes raro y suave; ganancia más baja (el suavizado baja el
-#: máximo de la envolvente y aclara la imagen) y curva que oscurece los ecos débiles. Opción
-#: (``scanner_ranges``), no el valor por defecto: viene de un solo equipo con cadáveres adultos.
+#: Rangos ajustados a ecografías reales de hueso de UltraBones100k (Aixplorer Ultimate con SL18-5, cadáver;
+#: ``docs/validacion/sim_vs_real.md``). Del equipo (tabla 1 del artículo, verificado): rango dinámico 62 dB
+#: (60-64) y composición espacial «SuperCompound» activada (``incoherent_prob = 1``: media de las envolventes de
+#: cada ángulo, que da a la vez el speckle promediado de las reales, asimetría del gris positiva, sin ensanchar el
+#: grano axial ni el eco cortical como lo hace sólo el suavizado). Ajustado con la imagen (no verificado): un
+#: suavizado de speckle moderado (σ = 1-2 píxeles; la composición de ±6-16° no basta para la m de Nakagami de las
+#: reales), realce de bordes raro y suave, ganancia baja, TGC baja (0-0.9 dB/cm: las reales se oscurecen con la
+#: profundidad, como corresponde a la atenuación en la banda de la sonda, ≥ 5 MHz, mayor que la simulada) y curva que
+#: oscurece los ecos débiles (la curva de gris del equipo no se conoce). Opción (``scanner_ranges``), no el valor
+#: por defecto: viene de un solo equipo con cadáveres adultos.
 REAL_LIKE_RANGES: dict[str, tuple[float, float]] = {
-    "gain_db": (-20.0, -6.0), "dynamic_range_db": (50.0, 75.0), "noise_margin_db": (-6.0, 6.0), "gamma": (1.0, 1.6),
-    "speckle_prob": (1.0, 1.0), "speckle_sigma_px": (1.5, 2.5), "edge_prob": (0.2, 0.2), "edge_gain": (0.1, 0.4)}
+    "gain_db": (-20.0, -6.0), "dynamic_range_db": (60.0, 64.0), "noise_margin_db": (-6.0, 6.0), "gamma": (1.2, 1.9),
+    "tgc": (0.0, 0.3), "speckle_prob": (1.0, 1.0), "speckle_sigma_px": (1.0, 2.0), "edge_prob": (0.2, 0.2),
+    "edge_gain": (0.1, 0.4), "incoherent_prob": (1.0, 1.0)}
+
+#: Rangos para un ecógrafo sin reducción de speckle visible, como el de los volúmenes de hombro in vivo de la segunda
+#: referencia (Zenodo 20283247; equipo y ajustes no documentados): sin suavizado forzado, composición coherente,
+#: ganancia baja con el ruido cerca del suelo, TGC baja y curva oscura. No se ajustó con esas imágenes (es la primera
+#: versión de ``REAL_LIKE_RANGES`` con la TGC y la curva de la actual); ver ``docs/validacion/sim_vs_real.md``.
+UNSMOOTHED_REAL_RANGES: dict[str, tuple[float, float]] = {
+    "gain_db": (-14.0, 0.0), "dynamic_range_db": (60.0, 64.0), "noise_margin_db": (-6.0, 6.0), "gamma": (1.0, 1.6),
+    "tgc": (0.0, 0.3), "edge_gain": (0.1, 0.4)}
 
 
 def sample_scanner(rng: np.random.Generator, f_range: tuple[float, float] = (2.5e6, 5e6),

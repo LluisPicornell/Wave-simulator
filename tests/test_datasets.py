@@ -195,8 +195,10 @@ def test_ultrasound_randomize_saves_scanner_and_raw(tmp_path):
     # generador con esos rangos y la misma semilla (sin repetir la FDTD; ``benchmarks/sim_vs_real.py``)
     from wavesim.datasets import REAL_LIKE_RANGES, ScannerParams, reprocess_bmode
 
+    # (sin la composición incoherente: una imagen coherente no se puede volver a componer de forma incoherente)
+    coherent = {k: v for k, v in REAL_LIKE_RANGES.items() if k != "incoherent_prob"}
     alt = generate_dataset(tmp_path / "alt", 2, "ultrasound", seed=2, verbose=False, randomize=True,
-                           scanner_ranges=REAL_LIKE_RANGES, fracture_prob=1.0, label_mode="present", **kw)
+                           scanner_ranges=coherent, fracture_prob=1.0, label_mode="present", **kw)
     for r, ra in zip(_records(out), _records(alt)):
         d, da = np.load(out / r["file"]), np.load(alt / ra["file"])
         new = dict(ra["scanner"])
@@ -245,7 +247,12 @@ def test_scanner_ranges_override_only_their_field():
     from wavesim.datasets import REAL_LIKE_RANGES
 
     sp = sample_scanner(np.random.default_rng(0), ranges=REAL_LIKE_RANGES)
-    assert -20.0 <= sp.gain_db <= -6.0 and -6.0 <= sp.noise_margin_db <= 6.0 and 1.5 <= sp.speckle_sigma_px <= 2.5
+    assert -20.0 <= sp.gain_db <= -6.0 and -6.0 <= sp.noise_margin_db <= 6.0 and 1.0 <= sp.speckle_sigma_px <= 2.0
+    assert 60.0 <= sp.dynamic_range_db <= 64.0 and sp.compound == "incoherent" and 0.0 <= sp.tgc_db_per_cm <= 0.9
+    from wavesim.datasets import UNSMOOTHED_REAL_RANGES
+
+    sp = sample_scanner(np.random.default_rng(0), ranges=UNSMOOTHED_REAL_RANGES)
+    assert sp.compound == "coherent" and 60.0 <= sp.dynamic_range_db <= 64.0
     with pytest.raises(ValueError):
         generate_sample(np.random.default_rng(0), "ultrasound", scanner_ranges={"gain_db": (0.0, 1.0)})
 

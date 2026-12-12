@@ -38,7 +38,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from wavesim.datasets.scanner import REAL_LIKE_RANGES  # noqa: E402
+from wavesim.datasets.scanner import REAL_LIKE_RANGES, UNSMOOTHED_REAL_RANGES  # noqa: E402
 from wavesim.datasets.realism_metrics import (  # noqa: E402
     FD_KEYS, db_to_gray, feature_matrix, frechet_distance, image_metrics, load_gray, summarize,
 )
@@ -55,10 +55,14 @@ OUT = ROOT / "outputs" / "sim_vs_real"
 SH_ZIP = "https://zenodo.org/api/records/20283247/files/shoulder_3d_us_mosaicking_dataset.zip/content"
 SH_PREFIX = "De-identified US Trials/"
 SH_DIR = ROOT / "outputs" / "real_us" / "hombro"
-#: Rangos del ecógrafo con los que ``--reprocesar`` rehace las imágenes guardadas con ``--raw``. ``real_like_v1`` es
-#: la primera versión de ``REAL_LIKE_RANGES`` (sólo ganancia, rango dinámico, ruido y realce; conjunto D del
-#: documento), para comparar
-RANGE_PRESETS = {"defecto": {}, "real_like": REAL_LIKE_RANGES,
+#: Rangos del ecógrafo con los que ``--reprocesar`` rehace las imágenes guardadas con ``--raw``: ``real_like`` es la
+#: versión actual de ``REAL_LIKE_RANGES`` (F en el documento), ``real_like_e`` la anterior (E: suavizado σ 1.5-2.5,
+#: rango dinámico 50-75 dB, composición coherente), ``real_like_v1`` la primera (D) y ``sin_suavizar`` es
+#: ``UNSMOOTHED_REAL_RANGES`` (G), para comparar
+RANGE_PRESETS = {"defecto": {}, "real_like": REAL_LIKE_RANGES, "sin_suavizar": UNSMOOTHED_REAL_RANGES,
+                 "real_like_e": {"gain_db": (-20.0, -6.0), "dynamic_range_db": (50.0, 75.0),
+                                 "noise_margin_db": (-6.0, 6.0), "gamma": (1.0, 1.6), "speckle_prob": (1.0, 1.0),
+                                 "speckle_sigma_px": (1.5, 2.5), "edge_prob": (0.2, 0.2), "edge_gain": (0.1, 0.4)},
                  "real_like_v1": {"gain_db": (-14.0, 0.0), "dynamic_range_db": (50.0, 75.0),
                                   "noise_margin_db": (-6.0, 6.0), "edge_gain": (0.1, 0.4)}}
 #: Métricas de la distancia de Fréchet sin el grano: el grano en mm lo fija sobre todo la frecuencia, y el de las
