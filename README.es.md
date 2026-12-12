@@ -449,6 +449,11 @@ riesgos). Resumen de lo medido:
   la adulta (coherente con el −34 % de módulo de Öhman et al. 2011); la fisis normal cambia la imagen 9-10 dB
   frente al mismo niño sin ella, más que casi cualquier fractura; el criterio de visibilidad de las fracturas
   pediátricas coincide con la medida en 16/20 casos. El adulto no cambia bit a bit.
+- **Valores de los tejidos frente a fuentes** ([verificacion_valores](docs/validacion/verificacion_valores.md)):
+  valores del ultrasonido contrastados en PubMed, PMC y arXiv (texto completo, resumen, tabla secundaria o sin
+  verificar, por valor); los tejidos de la extremidad caen en los intervalos publicados; la cortical isótropa
+  (3500 m/s) es un 6-9 % más rápida que la velocidad radial medida; inclinación del canal nutricio corregida a
+  70-85°; el AUC del contralateral en transmisión axial baja de 0.64 a 0.52 con la asimetría bilateral publicada del radio.
 - **3D** (un documento por modalidad, enlazados en la tabla de "3D y
   aplicación de cuerpo entero"): cada solver se comprueba frente a
   soluciones analíticas y, en un caso extruido, frente al 2D; el atlas,
