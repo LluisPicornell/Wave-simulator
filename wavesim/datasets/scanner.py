@@ -40,6 +40,11 @@ class ScannerParams:
     speckle_sigma_px: float = 0.0  # suavizado gaussiano de la envolvente
     edge_gain: float = 0.0  # realce de bordes (máscara de desenfoque)
     edge_sigma_px: float = 2.0
+    # Composición de las ondas planas: "coherent" (suma de la señal compleja: enfoca en emisión, el speckle sigue
+    # siendo de Rayleigh) o "incoherent" (media de las envolventes de cada ángulo: composición espacial, como la
+    # «SuperCompound» del equipo de UltraBones100k; promedia speckle parcialmente decorrelado sin ensanchar el grano
+    # axial, ver ``compound_envelope``)
+    compound: str = "coherent"
 
     @property
     def dx(self) -> float:
@@ -68,7 +73,10 @@ SCANNER_RANGES: dict[str, tuple[float, float]] = {
     "bf_c0_factor": (0.97, 1.03), "fill": (0.6, 0.95), "depth_extra": (0.0, 8e-3), "tgc": (0.2, 0.9),
     "gain_db": (-6.0, 12.0), "dynamic_range_db": (40.0, 70.0), "gamma": (0.7, 1.4), "noise_margin_db": (4.0, 20.0),
     "noise_bandwidth": (0.5, 1.0), "speckle_prob": (0.5, 0.5), "speckle_sigma_px": (0.6, 1.8), "edge_prob": (0.4, 0.4),
-    "edge_gain": (0.3, 1.2), "edge_sigma_px": (1.5, 3.0)}
+    "edge_gain": (0.3, 1.2), "edge_sigma_px": (1.5, 3.0), "incoherent_prob": (0.0, 0.0)}
+
+#: Modos de composición de las ondas planas (``ScannerParams.compound``)
+COMPOUND_MODES = ("coherent", "incoherent")
 
 #: Rangos ajustados a ecografías reales de hueso (UltraBones100k, ``docs/validacion/sim_vs_real.md``): rango
 #: dinámico algo mayor y ruido cerca de su suelo (sombras y fondo oscuros, como en las reales); speckle siempre
@@ -125,10 +133,17 @@ def sample_scanner(rng: np.random.Generator, f_range: tuple[float, float] = (2.5
     if p_edges != 0.4:
         lo, hi = r["edge_gain"]
         edge_gain = lo + (hi - lo) * u_edges / p_edges if u_edges < p_edges else 0.0
+    # Composición incoherente: sólo se gasta un número aleatorio más con probabilidades intermedias (con 0, el valor
+    # por defecto, o 1 el flujo aleatorio no cambia). Una sola onda no se puede componer: se usan tres
+    p_inc = 0.5 * sum(r["incoherent_prob"])
+    incoherent = p_inc >= 1.0 or (p_inc > 0.0 and float(rng.random()) < p_inc)
+    if incoherent and n_ang == 1:
+        angles = tuple(float(a) for a in np.round(np.linspace(-span, span, 3), 1))
     return ScannerParams(
         f0=f0, angles=angles, c0=1540.0, bf_c0=bf_c0, fill=fill, depth_extra=depth_extra, tgc_db_per_cm=tgc,
         gain_db=gain_db, dynamic_range_db=dynamic_range_db, gamma=gamma, noise_margin_db=noise_margin_db,
-        noise_bandwidth=noise_bandwidth, speckle_sigma_px=sigma, edge_gain=edge_gain, edge_sigma_px=edge_sigma_px)
+        noise_bandwidth=noise_bandwidth, speckle_sigma_px=sigma, edge_gain=edge_gain, edge_sigma_px=edge_sigma_px,
+        compound="incoherent" if incoherent else "coherent")
 
 
 def _gauss_blur(a: np.ndarray, sigma: float) -> np.ndarray:
@@ -166,6 +181,42 @@ def postprocess_bmode(envelope: np.ndarray, sp: ScannerParams) -> np.ndarray:
     return db
 
 
+def _tgc_gain(scan, sp: ScannerParams) -> np.ndarray:
+    """Ganancia de la TGC por fila (la misma que aplica ``bmode``)."""
+    tgc = sp.tgc_db_per_cm if sp.tgc_db_per_cm is not None else 0.5 * sp.f0 / 1e6
+    depth_cm = np.maximum(scan.image.z - scan.array.z, 0.0) * 100.0
+    return 10.0 ** (tgc * depth_cm / 20.0)
+
+
+def angle_images(scan, sp: ScannerParams, rf_list) -> np.ndarray:
+    """Imagen compleja (sin TGC) de cada onda plana por separado, con el mismo DAS que la imagen coherente.
+
+    La suma de las imágenes es ``scan.image.iq`` (con ``rf_list = scan.rf``); ``(n_ondas, nz, nx)``.
+    """
+    from ..ultrasound.beamforming import das_plane_wave
+
+    img = scan.image
+    return np.stack([das_plane_wave(np.asarray(rf, float), scan.t, scan.array.element_x, scan.array.z, a, img.x,
+                                    img.z, sp.bf_c0, scan.array.pulse_peak_time)
+                     for rf, a in zip(rf_list, scan.angles, strict=True)])
+
+
+def compound_envelope(iq_angles: np.ndarray) -> np.ndarray:
+    """Composición espacial incoherente: media de las envolventes de las imágenes de cada ángulo (sin TGC).
+
+    Frente a la suma coherente (que enfoca en emisión y deja speckle de Rayleigh), promediar envolventes de speckle
+    parcialmente decorrelado entre ángulos lo suaviza (asimetría del gris positiva, como en las reales) sin
+    ensanchar el grano axial, que es lo que hace un suavizado gaussiano (``docs/validacion/sim_vs_real.md``). A
+    cambio, cada ángulo por separado no tiene enfoque de emisión: el grano lateral crece.
+    """
+    return np.mean(np.abs(np.asarray(iq_angles)), axis=0)
+
+
+def incoherent_envelope(scan, sp: ScannerParams) -> np.ndarray:
+    """Envolvente con TGC de la composición incoherente de ``scan`` (sin ruido electrónico)."""
+    return compound_envelope(angle_images(scan, sp, scan.rf)) * _tgc_gain(scan, sp)[:, None]
+
+
 def noisy_envelope(scan, sp: ScannerParams, rng: np.random.Generator) -> dict:
     """Envolvente con ruido electrónico de canal calibrado para que se vea en el fondo de la imagen.
 
@@ -181,6 +232,10 @@ def noisy_envelope(scan, sp: ScannerParams, rng: np.random.Generator) -> dict:
     en ``10^((−DR + margen − ganancia)/20)`` se puede volver a escalar sin repetir la simulación) y
     ``channel_snr_db``: la SNR de canal equivalente (dB, frente al valor eficaz de las muestras no
     nulas del RF) para los metadatos.
+
+    Con ``sp.compound == "incoherent"`` la envolvente es la composición incoherente (``compound_envelope``) de las
+    imágenes de cada ángulo, cada una con su ruido, y la calibración de ``a`` se hace sobre ella; se devuelven
+    además ``iq_angles`` e ``iq_noise_angles`` (por ángulo, sin TGC). El ruido sorteado es el mismo en los dos modos.
     """
     from ..ultrasound.beamforming import bmode
     from ..ultrasound.fmc import band_noise
@@ -188,24 +243,36 @@ def noisy_envelope(scan, sp: ScannerParams, rng: np.random.Generator) -> dict:
     img = scan.image
     dt = float(scan.t[1] - scan.t[0])
     noise = [band_noise(rf.shape, dt, sp.f0, sp.noise_bandwidth, rng) for rf in scan.rf]
-    tgc = sp.tgc_db_per_cm if sp.tgc_db_per_cm is not None else 0.5 * sp.f0 / 1e6
-    nimg = bmode(noise, list(scan.angles), scan.t, scan.array.element_x, scan.array.z, img.x, img.z, c0=sp.bf_c0,
-                 t_peak=scan.array.pulse_peak_time, tgc_db_per_cm=tgc)
-    gain = nimg.envelope / np.maximum(np.abs(nimg.iq), 1e-30)  # G(z), el mismo para el eco
-    deep = nimg.envelope[-max(1, img.z.size // 10):]
     target = 10.0 ** ((-sp.dynamic_range_db + sp.noise_margin_db - sp.gain_db) / 20.0)
-    a = target * img.envelope.max() / (np.sqrt(np.mean(deep ** 2)) + 1e-30)
-    iq = img.iq + a * nimg.iq
     live = np.concatenate([rf[rf != 0] for rf in scan.rf])
     rms = float(np.sqrt(np.mean(live ** 2))) if live.size else 0.0
+    out = {}
+    if sp.compound == "incoherent":
+        gain = _tgc_gain(scan, sp)[:, None]
+        echo, nk = angle_images(scan, sp, scan.rf), angle_images(scan, sp, noise)
+        deep = (compound_envelope(nk) * gain)[-max(1, img.z.size // 10):]
+        a = target * (compound_envelope(echo) * gain).max() / (np.sqrt(np.mean(deep ** 2)) + 1e-30)
+        iq_k = echo + a * nk
+        out.update(envelope=compound_envelope(iq_k) * gain, iq_angles=iq_k, iq_noise_angles=a * nk)
+        iq, iq_noise = iq_k.sum(axis=0), a * nk.sum(axis=0)
+    else:
+        tgc = sp.tgc_db_per_cm if sp.tgc_db_per_cm is not None else 0.5 * sp.f0 / 1e6
+        nimg = bmode(noise, list(scan.angles), scan.t, scan.array.element_x, scan.array.z, img.x, img.z,
+                     c0=sp.bf_c0, t_peak=scan.array.pulse_peak_time, tgc_db_per_cm=tgc)
+        gain = nimg.envelope / np.maximum(np.abs(nimg.iq), 1e-30)  # G(z), el mismo para el eco
+        deep = nimg.envelope[-max(1, img.z.size // 10):]
+        a = target * img.envelope.max() / (np.sqrt(np.mean(deep ** 2)) + 1e-30)
+        iq, iq_noise = img.iq + a * nimg.iq, a * nimg.iq
+        out.update(envelope=np.abs(iq) * gain)
     snr = float(20.0 * np.log10(rms / a)) if rms > 0 else float("inf")
-    return {"envelope": np.abs(iq) * gain, "iq": iq, "rf": [rf + a * n for rf, n in zip(scan.rf, noise)],
-            "iq_noise": a * nimg.iq, "channel_snr_db": snr}
+    out.update(iq=iq, rf=[rf + a * n for rf, n in zip(scan.rf, noise)], iq_noise=iq_noise, channel_snr_db=snr)
+    return out
 
 
 #: Campos de ``ScannerParams`` que fijan la adquisición (la FDTD, el formador de haz, la TGC y la forma del ruido):
 #: ``reprocess_bmode`` sólo puede cambiar los demás.
-ACQUISITION_FIELDS = ("f0", "angles", "c0", "bf_c0", "fill", "depth_extra", "tgc_db_per_cm", "noise_bandwidth")
+ACQUISITION_FIELDS = ("f0", "angles", "c0", "bf_c0", "fill", "depth_extra", "tgc_db_per_cm", "noise_bandwidth",
+                      "compound")
 
 
 def reprocess_bmode(iq: np.ndarray, iq_noise: np.ndarray, depth: np.ndarray, old: ScannerParams | dict,
@@ -219,13 +286,17 @@ def reprocess_bmode(iq: np.ndarray, iq_noise: np.ndarray, depth: np.ndarray, old
     a ``10^((−DR + margen − ganancia)/20)`` y lo demás (máximo del eco, ruido del fondo) no depende de ``new``.
     Así se comparan varios ecógrafos sobre las mismas anatomías sin repetir la simulación
     (``benchmarks/sim_vs_real.py``).
+
+    Con composición incoherente (``compound="incoherent"``), ``iq`` e ``iq_noise`` son los de cada ángulo
+    (``iq_angles`` e ``iq_noise_angles`` de la muestra, ``(n_ondas, nz, nx)``).
     """
     o = old if isinstance(old, dict) else old.to_dict()
     n = new.to_dict()
     for k in ACQUISITION_FIELDS:
-        a, b = o.get(k), n.get(k)
-        same = (np.allclose(a, b, rtol=1e-6) if a is not None and b is not None and np.size(a) == np.size(b)
-                else a == b)
+        a, b = o.get(k, "coherent" if k == "compound" else None), n.get(k)
+        numeric = not isinstance(a, str) and not isinstance(b, str)
+        same = (np.allclose(a, b, rtol=1e-6) if numeric and a is not None and b is not None
+                and np.size(a) == np.size(b) else a == b)
         if not same:
             raise ValueError(f"Adquisición distinta en '{k}': {a} frente a {b}")
     if o.get("noise_margin_db") is None or n.get("noise_margin_db") is None:
@@ -236,5 +307,11 @@ def reprocess_bmode(iq: np.ndarray, iq_noise: np.ndarray, depth: np.ndarray, old
     noise = np.asarray(iq_noise, complex)
     tgc = new.tgc_db_per_cm if new.tgc_db_per_cm is not None else 0.5 * new.f0 / 1e6
     gain = 10.0 ** (tgc * np.maximum(np.asarray(depth, float), 0.0) * 100.0 / 20.0)
-    env = np.abs(iq - noise + scale * noise) * gain[:, None]
+    iq = iq - noise + scale * noise
+    if new.compound == "incoherent":
+        if iq.ndim != 3:
+            raise ValueError("Con composición incoherente hacen falta la IQ y el ruido de cada ángulo (n, nz, nx)")
+        env = compound_envelope(iq) * gain[:, None]
+    else:
+        env = np.abs(iq) * gain[:, None]
     return postprocess_bmode(env, new)

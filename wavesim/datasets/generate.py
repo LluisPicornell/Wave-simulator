@@ -22,7 +22,8 @@ Formato (detalle y ejemplo de carga en ``docs/dataset.md``). Cada muestra es un 
     fisis normal en la imagen); ``physis_in_view`` y ``age`` para los niños.
   - con ``save_raw`` (ecografía): ``iq`` (complex64, imagen beamformada sin TGC), ``rf`` (n_ondas, n_elementos,
     nt; float32, ya con el ruido de canal), ``rf_dt``, ``element_x_mm``, ``angles_deg`` e ``iq_noise`` (con ruido
-    electrónico: la parte de ruido de ``iq``, para volver a sortear su nivel sin repetir la FDTD).
+    electrónico: la parte de ruido de ``iq``, para volver a sortear su nivel sin repetir la FDTD); con composición
+    incoherente, también ``iq_angles`` e ``iq_noise_angles`` (lo mismo para cada onda plana, ``(n_ondas, nz, nx)``).
 
 ``index.json`` resume todas las muestras y se reconstruye con ``rebuild_index`` a partir de los ``.json``.
 Las anatomías se aleatorizan por paciente simulado (``images_per_patient`` imágenes comparten fantoma de
@@ -58,7 +59,7 @@ from ..phantoms.pediatric import (PEDIATRIC_EQUIVALENT, PEDIATRIC_FRACTURE_KINDS
 from ..phantoms.phantom import Phantom
 from ..ultrasound import simulate_bmode
 from ..ultrasound.scan import default_array
-from .scanner import ScannerParams, noisy_envelope, postprocess_bmode, sample_scanner
+from .scanner import ScannerParams, incoherent_envelope, noisy_envelope, postprocess_bmode, sample_scanner
 from .transverse import VIEWS, draw_ring_fracture, draw_ring_mimic, transverse_kinds, transverse_phantom
 
 #: Tipo de cuerpo pedido: ninguno (todos), un nombre, varios nombres o un ``BodyType``.
@@ -130,6 +131,11 @@ def _ultrasound(ph: Phantom, rng, scanner: ScannerParams | None = None, save_raw
         extras["scanner"]["channel_snr_db"] = noisy["channel_snr_db"]  # resultado de la calibración, para los metadatos
         if save_raw:  # la parte de ruido de ``iq``: permite volver a sortear su nivel sin repetir la FDTD
             extras["iq_noise"] = noisy["iq_noise"].astype(np.complex64)
+            if "iq_angles" in noisy:  # composición incoherente: lo mismo por ángulo (``reprocess_bmode``)
+                extras["iq_angles"] = noisy["iq_angles"].astype(np.complex64)
+                extras["iq_noise_angles"] = noisy["iq_noise_angles"].astype(np.complex64)
+    elif sp.compound == "incoherent":
+        env = incoherent_envelope(sc, sp)
     if save_raw:
         extras["iq"] = iq.astype(np.complex64)
         extras["rf"] = np.stack(rf).astype(np.float32)
@@ -650,7 +656,7 @@ def patient_split(seed: int, patient_id: int, splits: Sequence[float] = (0.8, 0.
     return SPLIT_NAMES[min(int(np.searchsorted(np.cumsum(splits), u, side="right")), 2)]
 
 
-_RAW_FIELDS = ("iq", "iq_noise", "rf", "rf_dt", "element_x_mm", "angles_deg")
+_RAW_FIELDS = ("iq", "iq_noise", "rf", "rf_dt", "element_x_mm", "angles_deg", "iq_angles", "iq_noise_angles")
 
 
 def _json_default(o):
