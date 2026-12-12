@@ -219,3 +219,11 @@ Con los valores por defecto (`physis=None`, `mineralization=1`, `periosteum=0`) 
 88 fantomas adultos (4 presets × 2 modos × 11 casos) y sus medios elásticos frente al código anterior, y con muestras
 del generador (4 de TAC, 4 de RM y 1 de ecografía con `randomize`). `tests/test_pediatric.py` lo comprueba en cada
 ejecución.
+
+Cambios de esta revisión que tocan las etiquetas o los fantomas, todos fuera del adulto por defecto: la médula roja
+(sólo niños de menos de 5.5 años), el umbral del hematoma subperióstico (1.5 → 1.0 mm, medido; sólo la etiqueta
+`visible` pediátrica) y las fracturas pediátricas e imitadores del corte transversal (sólo con `age` o
+`mimic_fraction > 0`). La colocación de los imitadores (`draw_mimic(..., fit_view=True)`) sí cambia las muestras
+**con imitador** también en el adulto: es una corrección medida (fracción de la máscara en la imagen 0.38 → 0.60).
+Huella del adulto (fantomas longitudinales con imitadores dados, transversales de todos los tipos y muestras del
+generador de TAC, RM y ecografía) idéntica antes y después: `41a50369…`.

@@ -164,11 +164,12 @@ puede usar `label | healing`. La máscara del imitador nunca entra en `mask` ni 
   antes (comprobado frente al commit anterior: imagen, máscaras y registro; sólo se añaden los campos nuevos) y el
   hash de configuración no cambia (test).
 
-Medido frente al gemelo sano (mismo método que arriba, `benchmarks/hard_negatives.py`, n = 2 por caso, 3 MHz,
-sin ruido; tablas y figuras en [validacion/negativos_dificiles.md](validacion/negativos_dificiles.md)): los
-imitadores cambian la imagen tanto como las fracturas reales (adulto: imitadores 2.9-7.0 dB, media 4.8, frente a
-fisuras y fracturas transversales 3.8-7.1 dB, media 5.0; niño: imitadores −0.1-8.0 dB, fisis normal 8.7-10.3 dB).
-El callo en consolidación sin línea residual es el más discreto (0.9-3.2 dB); con línea, 3.7-6.2 dB.
+Medido frente al gemelo sano (`benchmarks/hard_negatives.py --n 6`, 3 MHz, sin ruido y con el ruido de canal
+calibrado; tablas y figuras en [validacion/negativos_dificiles.md](validacion/negativos_dificiles.md)): los imitadores
+cambian la imagen tanto o más que las fracturas reales (medida registrada: adulto, imitadores 4.2-9.6 dB frente a
+fisuras y fracturas transversales 4.1-9.7 dB; niño, imitadores 3.0-7.6 dB frente a 2.4-7.7 dB; fisis normal 5.7-8.5
+dB). Con la colocación `fit_view` el callo en consolidación sin línea ya no queda fuera de la imagen (registrada
+3.5-8.4 dB).
 
 ## Vista transversal (eje corto)
 
@@ -198,9 +199,11 @@ piel. Peroné o cúbito aparecen si caben en la ventana.
 - Coste: la sección se genera entera a la `dx` de la ecografía y se recorta (pierna ~7 s, antebrazo ~2.5 s, muslo
   ~18 s con el modo realista); la simulación es la misma que en el longitudinal.
 
-Medido frente al gemelo sano (tibia, n = 2 por caso): grieta radial a 0-30° → 4.3-8.8 dB; 45° → 3.8 / 4.8 dB;
-60° → 2.4 / 3.2 dB; 75° → 0.9 / 1.1 dB; intracortical 2.3-2.9, contusión 0.4-0.5, estrés endóstico 0.5 y estrés
-perióstico 4.9 dB. El criterio coincide en 15/16 con Δ ≥ 4 dB. Detalle y figuras en
+Medido frente al gemelo sano (`benchmarks/hard_negatives.py --n 6 --parte transversal`, medida registrada, sin
+ruido): adulto, grieta radial a 0-45° → 4.6-7.8 dB, 60° → 3.0-3.9, 75° → 0.7-1.5; intracortical 3.0-5.1, contusión
+0.4-0.5 dB; el criterio coincide en 45/48. Niño: rodete 4.7-7.7 dB, hematoma subperióstico 3.4-13.6, tallo verde con
+la grieta cercana 2.7-5.1 y lejana 0.6-4.4; el criterio coincide en 27/36. Imitadores del corte transversal 2.7-8.2
+dB. Con ruido sólo las grietas a 0° quedan claramente sobre el suelo. Detalle y figuras en
 [validacion/negativos_dificiles.md](validacion/negativos_dificiles.md).
 
 ## Coste medido (4 núcleos, 1 imagen = 1 muestra)
