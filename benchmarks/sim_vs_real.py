@@ -172,6 +172,59 @@ def _sample_metrics(img_db: np.ndarray, sc: dict, meta: dict, z_mm: np.ndarray, 
     return r, q
 
 
+def angle_raw(path: Path, z, sc: dict) -> tuple[np.ndarray, np.ndarray]:
+    """IQ de cada onda plana de una muestra coherente guardada con ``--raw`` y una plantilla de su ruido.
+
+    Para reprocesar con composición incoherente un conjunto generado con composición coherente: se vuelve a formar la
+    imagen de cada ángulo desde el RF guardado (que ya lleva el ruido de canal; la suma reproduce la IQ guardada con
+    correlación > 0.999) y se sortea ruido nuevo con la misma estadística (banda, nivel), porque el ruido de cada
+    ángulo no se guardó. Devuelve ``(iq_angles, plantilla)``, con la plantilla al nivel del ruido que ya llevan
+    (estimado con ``iq_noise``). Se guarda en ``<sim-dir>/angulos/`` para no repetirlo.
+    """
+    from wavesim.core.signals import pulse_peak_time
+    from wavesim.ultrasound.beamforming import das_plane_wave
+    from wavesim.ultrasound.fmc import band_noise
+
+    cache = path.parent / "angulos" / path.name
+    if cache.exists():
+        with np.load(cache) as c:
+            return c["iq_angles"], c["noise_angles"]
+    rf, dt = z["rf"], float(z["rf_dt"])
+    t = np.arange(rf.shape[-1]) * dt
+    ex = z["element_x_mm"].astype(float) * 1e-3
+    x, zz = z["x_mm"] * 1e-3, z["z_mm"] * 1e-3
+    bf = lambda r, a: das_plane_wave(np.asarray(r, float), t, ex, zz[0] - 0.5e-3, float(a), x, zz,  # noqa: E731
+                                     sc["bf_c0"], pulse_peak_time(sc["f0"]))
+    iq_k = np.stack([bf(r, a) for r, a in zip(rf, z["angles_deg"])])
+    rng = np.random.default_rng([int(z["seed"]), int(z["sample_index"]), 77])
+    nk = np.stack([bf(band_noise(r.shape, dt, sc["f0"], sc["noise_bandwidth"], rng), a)
+                   for r, a in zip(rf, z["angles_deg"])])
+    a_old = np.sqrt(np.mean(np.abs(z["iq_noise"]) ** 2) / np.mean(np.abs(nk.sum(axis=0)) ** 2))
+    cache.parent.mkdir(exist_ok=True)
+    np.savez(cache, iq_angles=iq_k.astype(np.complex64), noise_angles=(a_old * nk).astype(np.complex64))
+    return iq_k, a_old * nk
+
+
+def incoherent_from_coherent(path: Path, z, old, new, depth: np.ndarray) -> np.ndarray:
+    """Imagen en dB con composición incoherente (``new``) de una muestra coherente (``old``) guardada con ``--raw``.
+
+    Aproximación de ``reprocess_bmode`` (que necesita el ruido de cada ángulo): el nivel del ruido se calibra como
+    en ``noisy_envelope`` con la plantilla de ``angle_raw``; si pide más ruido del que ya lleva el RF se añade la
+    diferencia (las varianzas se suman), y si pide menos se deja el que hay (no se puede quitar).
+    """
+    from wavesim.datasets.scanner import compound_envelope, postprocess_bmode
+
+    iq_k, tmpl = angle_raw(path, z, old.to_dict())
+    tgc = new.tgc_db_per_cm if new.tgc_db_per_cm is not None else 0.5 * new.f0 / 1e6
+    gain = (10.0 ** (tgc * np.maximum(depth, 0.0) * 100.0 / 20.0))[:, None]
+    target = 10.0 ** ((-new.dynamic_range_db + new.noise_margin_db - new.gain_db) / 20.0)
+    deep = (compound_envelope(tmpl) * gain)[-max(1, depth.size // 10):]
+    want = target * (compound_envelope(iq_k) * gain).max() / (np.sqrt(np.mean(deep ** 2)) + 1e-30)
+    if want > 1.0:
+        iq_k = iq_k + np.sqrt(want ** 2 - 1.0) * tmpl
+    return postprocess_bmode(compound_envelope(iq_k) * gain, new)
+
+
 def sim_metrics(sim_dir: Path, ranges: dict | None = None, f_range: tuple[float, float] = (2.5e6, 5e6),
                 seed: int | None = None, params=None) -> tuple[list[dict], list[dict]]:
     """Métricas de las muestras ``.npz`` (gris = dB con el rango dinámico sorteado).
@@ -205,7 +258,16 @@ def sim_metrics(sim_dir: Path, ranges: dict | None = None, f_range: tuple[float,
                     rng.random()  # la fractura
                     new = sample_scanner(rng, f_range, ranges)
                 depth = (z["z_mm"] - z["z_mm"][0]) * 1e-3 + 0.5e-3
-                img = reprocess_bmode(z["iq"], z["iq_noise"], depth, old, new)
+                if new.compound == "incoherent" and "iq_angles" in z.files:
+                    img = reprocess_bmode(z["iq_angles"], z["iq_noise_angles"], depth, old, new)
+                elif new.compound == "incoherent":  # conjunto coherente: imágenes por ángulo desde el RF
+                    from dataclasses import replace
+
+                    img = incoherent_from_coherent(p, z, old, new, depth)
+                    # una sola onda no se compone (en el generador serían tres: haría falta otra FDTD)
+                    new = replace(new, angles=old.angles)
+                else:
+                    img = reprocess_bmode(z["iq"], z["iq_noise"], depth, old, new)
                 sc = new.to_dict()
             r, q = _sample_metrics(img, sc, meta, z["z_mm"], z["pixel_mm"], p.name)
         rows.append(r)

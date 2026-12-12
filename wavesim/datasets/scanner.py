@@ -269,10 +269,10 @@ def noisy_envelope(scan, sp: ScannerParams, rng: np.random.Generator) -> dict:
     return out
 
 
-#: Campos de ``ScannerParams`` que fijan la adquisición (la FDTD, el formador de haz, la TGC y la forma del ruido):
-#: ``reprocess_bmode`` sólo puede cambiar los demás.
-ACQUISITION_FIELDS = ("f0", "angles", "c0", "bf_c0", "fill", "depth_extra", "tgc_db_per_cm", "noise_bandwidth",
-                      "compound")
+#: Campos de ``ScannerParams`` que fijan la adquisición (la FDTD, el formador de haz, la composición y la forma del
+#: ruido): ``reprocess_bmode`` sólo puede cambiar los demás. La TGC no está: es una ganancia por profundidad que se
+#: aplica después del formador de haz, y el nivel del ruido se vuelve a calibrar con la nueva.
+ACQUISITION_FIELDS = ("f0", "angles", "c0", "bf_c0", "fill", "depth_extra", "noise_bandwidth", "compound")
 
 
 def reprocess_bmode(iq: np.ndarray, iq_noise: np.ndarray, depth: np.ndarray, old: ScannerParams | dict,
@@ -281,11 +281,12 @@ def reprocess_bmode(iq: np.ndarray, iq_noise: np.ndarray, depth: np.ndarray, old
 
     ``iq`` e ``iq_noise`` son los de la muestra (sin TGC; ``iq_noise`` es la parte de ruido), ``depth`` la
     profundidad de cada fila bajo la sonda (m) y ``old`` el ecógrafo con el que se generó. ``new`` debe tener la
-    misma adquisición (``ACQUISITION_FIELDS``) y puede cambiar ganancia, rango dinámico, margen del ruido, curva y
-    posprocesado. El ruido se reescala sin volver a sortearlo: en ``noisy_envelope`` su amplitud es proporcional
-    a ``10^((−DR + margen − ganancia)/20)`` y lo demás (máximo del eco, ruido del fondo) no depende de ``new``.
-    Así se comparan varios ecógrafos sobre las mismas anatomías sin repetir la simulación
-    (``benchmarks/sim_vs_real.py``).
+    misma adquisición (``ACQUISITION_FIELDS``) y puede cambiar TGC, ganancia, rango dinámico, margen del ruido, curva
+    y posprocesado. El ruido no se vuelve a sortear: se reescala con la misma calibración que ``noisy_envelope``
+    (su nivel eficaz en el 10 % más profundo, ya con la TGC nueva, ``noise_margin_db`` por encima del suelo del
+    rango dinámico respecto al máximo del eco limpio), que es lineal en la amplitud del ruido. Con la misma semilla,
+    la imagen es la que daría el generador con ``new``. Así se comparan varios ecógrafos sobre las mismas anatomías
+    sin repetir la simulación (``benchmarks/sim_vs_real.py``).
 
     Con composición incoherente (``compound="incoherent"``), ``iq`` e ``iq_noise`` son los de cada ángulo
     (``iq_angles`` e ``iq_noise_angles`` de la muestra, ``(n_ondas, nz, nx)``).
@@ -301,17 +302,15 @@ def reprocess_bmode(iq: np.ndarray, iq_noise: np.ndarray, depth: np.ndarray, old
             raise ValueError(f"Adquisición distinta en '{k}': {a} frente a {b}")
     if o.get("noise_margin_db") is None or n.get("noise_margin_db") is None:
         raise ValueError("reprocess_bmode necesita ruido electrónico (noise_margin_db) en los dos ecógrafos")
-    level = lambda d: -d["dynamic_range_db"] + d["noise_margin_db"] - d["gain_db"]  # noqa: E731
-    scale = 10.0 ** ((level(n) - level(o)) / 20.0)
-    iq = np.asarray(iq, complex)
     noise = np.asarray(iq_noise, complex)
+    echo = np.asarray(iq, complex) - noise
+    incoherent = new.compound == "incoherent"
+    if incoherent and echo.ndim != 3:
+        raise ValueError("Con composición incoherente hacen falta la IQ y el ruido de cada ángulo (n, nz, nx)")
+    envelope = compound_envelope if incoherent else np.abs
     tgc = new.tgc_db_per_cm if new.tgc_db_per_cm is not None else 0.5 * new.f0 / 1e6
-    gain = 10.0 ** (tgc * np.maximum(np.asarray(depth, float), 0.0) * 100.0 / 20.0)
-    iq = iq - noise + scale * noise
-    if new.compound == "incoherent":
-        if iq.ndim != 3:
-            raise ValueError("Con composición incoherente hacen falta la IQ y el ruido de cada ángulo (n, nz, nx)")
-        env = compound_envelope(iq) * gain[:, None]
-    else:
-        env = np.abs(iq) * gain[:, None]
-    return postprocess_bmode(env, new)
+    gain = (10.0 ** (tgc * np.maximum(np.asarray(depth, float), 0.0) * 100.0 / 20.0))[:, None]
+    deep = (envelope(noise) * gain)[-max(1, gain.shape[0] // 10):]
+    target = 10.0 ** ((-new.dynamic_range_db + new.noise_margin_db - new.gain_db) / 20.0)
+    a = target * (envelope(echo) * gain).max() / (np.sqrt(np.mean(deep ** 2)) + 1e-30)
+    return postprocess_bmode(envelope(echo + a * noise) * gain, new)
