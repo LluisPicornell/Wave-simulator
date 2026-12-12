@@ -318,6 +318,40 @@ vale 1 y el ruido de canal (gaussiano filtrado a la banda, `band_noise` con anch
 `nt` y `n_rx` cambian de una muestra a otra: para un lote, rellenar con ceros hasta el máximo (o recortar a una
 ventana fija) y pasar una máscara de canales.
 
+### Protocolo con referencias del propio paciente (`reference`)
+
+Una sola medida absoluta no basta: el retraso de una fractura (cientos de ns) es menor que lo que cambia el tiempo del
+FAS de una persona a otra (µs: grosor del tejido blando, inclinación del hueso, calidad ósea), y un detector sin
+referencia da AUC ~0.5 ([validación](validacion/transmision_axial.md#5-protocolos-con-referencia-del-propio-paciente)).
+`generate_axial_dataset(..., reference=ReferenceProtocol())` (o un dict con sus campos) añade, con el mismo aparato,
+las medidas que haría el clínico para comparar con el propio paciente:
+
+| Campo de `ReferenceProtocol` | Por defecto | Qué es |
+|---|---|---|
+| `scan_refs`, `scan_gap` | 2, 20 mm | secciones del mismo hueso a una longitud de sonda + 20 mm del punto doloroso (barrido): la fractura, a ≤ 15 mm de la sonda, nunca queda debajo. Adulto: una a cada lado; niño: las dos hacia la diáfisis, lejos de la fisis |
+| `along_gradient`, `along_sigma`, `along_quality_sigma` | 5 %/100 mm, 1.5 %, 1 % | tendencia lineal de los grosores de cada capa a lo largo del hueso (propia del paciente) + variación de cada sección; calidad ósea (mineralización, y porosidad ×2.5) |
+| `contralateral` | sí | la misma posición en el otro miembro |
+| `asym_sigma`, `asym_quality_sigma`, `asym_tilt_deg`, `reposition_sigma` | 3 %, 1 %, 0.5°, 2 mm | asimetría bilateral de grosores, de calidad y de inclinación del hueso; error al recolocar la sonda con las marcas anatómicas |
+| `gain_sigma_db`, `tilt_sigma_deg` | 2 dB, 0.3° | en cada colocación se sortean de nuevo el acoplamiento de cada elemento y la inclinación de la sonda |
+
+Cada sección tiene su propia microestructura (otra semilla). Los imitadores locales no se repiten en las secciones; en
+el contralateral sólo los bilaterales (`BILATERAL_MIMICS`: foramen nutricio, inserción), no el callo. Las sigmas son
+supuestas (sin literatura verificada). Las referencias se sortean con su propio flujo `(7, k)`: la medida principal
+es bit a bit la de siempre, y sin `reference` el hash de configuración no cambia. Cuesta (1 + `scan_refs` + 1) veces
+la muestra. Campos añadidos al `.npz`:
+
+| Campo | Contenido |
+|---|---|
+| `ref_traces` | float32 (n_ref, n_tx, n_rx, nt), como `traces` (`ref_traces_clean` con `save_clean`) |
+| `ref_kind` | `"barrido,barrido,contralateral"`: tipo de cada referencia |
+| `ref_move_mm` | desplazamiento de la sonda sobre el hueso (barrido) o error de recolocación (contralateral) |
+| `ref_fas_tof_us`, `ref_fas_amp_db`, `ref_stack_tof_us`, `ref_stack_n`, `ref_velocity_ms`, `ref_atten_db_cm` | rasgos de cada referencia, como los de la principal |
+| `ref_soft_mm` | tejido blando bajo cada referencia (no usar como entrada) |
+
+Para entrenar, usar la principal *relativa* a las referencias (diferencias de tiempo y de amplitud, retraso y
+decorrelación de la forma de onda en la ventana del FAS: `benchmarks/transmision_axial.py`, `_compare`); en las
+secciones del barrido, la recta frente a `ref_move_mm` evaluada en 0 quita la tendencia del hueso.
+
 ### Visibilidad para la AT: criterio medido frente a la gemela sana
 
 `visible = axial_visible(...)` (sin simular): la fractura cae en el tramo de algún par emisor-receptor con 3 mm de

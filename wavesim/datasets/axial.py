@@ -183,6 +183,86 @@ def place_probe(rng: np.random.Generator, device: AxialDevice,
 
 
 # --------------------------------------------------------------------------
+# Protocolo con referencia del propio paciente
+# --------------------------------------------------------------------------
+@dataclass(frozen=True)
+class ReferenceProtocol:
+    """Medidas de referencia del mismo paciente con el mismo aparato (opcional; ver ``generate_axial_sample``).
+
+    Sin gemela, el valor absoluto del FAS no separa una fractura de la variación entre personas (AUC ~0.5,
+    ``docs/validacion/transmision_axial.md``): el retraso de una fractura (~300 ns) es menor que lo que cambian el
+    tiempo del FAS el grosor de los tejidos y la calidad del hueso de una persona a otra. Un aparato de cribado se
+    usaría como se usa la exploración clínica, comparando con el propio paciente:
+
+    - ``scan_refs``: posiciones de referencia a lo largo del mismo hueso, lejos del punto doloroso (barrido). La
+      sonda se desplaza su propia longitud más ``scan_gap``, de modo que la fractura (a ≤ 15 mm de la sonda en la
+      colocación «fuera») nunca queda bajo una referencia. En el adulto alternan hacia un lado y el otro; en el
+      niño se alejan de la fisis (hacia la diáfisis). A lo largo del hueso los grosores de cada capa siguen una
+      tendencia lineal propia del paciente (pendiente relativa ~N(0, ``along_gradient``) por cada 100 mm) más
+      una variación de cada sección (``along_sigma``, relativa, por capa); la calidad ósea cambia
+      ``along_quality_sigma`` entre secciones.
+    - ``contralateral``: la misma posición en el miembro sano del otro lado: los grosores cambian
+      ``asym_sigma`` y la calidad ``asym_quality_sigma`` (asimetría bilateral), la inclinación del hueso
+      ``asym_tilt_deg`` y la sonda se recoloca con un error ``reposition_sigma`` respecto a las marcas
+      anatómicas (la fisis del niño, simétrica, se mueve ese error). Los imitadores bilaterales
+      (``BILATERAL_MIMICS``) aparecen también en el otro lado; el callo de una fractura antigua, no.
+
+    En cada colocación se sortean de nuevo la ganancia de acoplamiento de cada elemento (``gain_sigma_db``) y la
+    inclinación de la sonda (``tilt_sigma_deg``); el error de posición de los elementos es del aparato y se
+    conserva. Cada sección tiene su propia microestructura (otra semilla de rugosidad y porosidad). Ninguna
+    referencia lleva la fractura. Todas las sigmas son supuestas (no verificadas con literatura): ver
+    ``docs/validacion/transmision_axial.md``.
+    """
+
+    scan_refs: int = 2
+    scan_gap: float = 20e-3
+    contralateral: bool = True
+    along_gradient: float = 0.05
+    along_sigma: float = 0.015
+    along_quality_sigma: float = 0.01
+    asym_sigma: float = 0.03
+    asym_quality_sigma: float = 0.01
+    asym_tilt_deg: float = 0.5
+    reposition_sigma: float = 2e-3
+    gain_sigma_db: float = 2.0
+    tilt_sigma_deg: float = 0.3
+
+
+#: Imitadores que existen en los dos lados (anatomía normal): el foramen nutricio y la inserción tendinosa.
+BILATERAL_MIMICS = ("foramen_nutricio", "insercion")
+
+
+_LAYERS = ("skin", "fat", "muscle", "cortex")
+
+
+def _perturb_spec(spec: LimbSpec, rng: np.random.Generator, thick_sigma: float, quality_sigma: float,
+                  tilt_sigma_deg: float = 0.0, trend: dict | None = None) -> tuple[LimbSpec, dict]:
+    """Otra sección del mismo hueso u otro lado: grosores y calidad ósea con un cambio relativo pequeño.
+
+    ``trend``: cambio relativo determinista de cada capa (la tendencia a lo largo del hueso), que se suma al
+    aleatorio.
+    """
+    def fac(s, base=0.0):
+        return float(np.clip(1.0 + base + (rng.normal(0.0, s) if s > 0 else 0.0), 0.7, 1.3))
+
+    f = {k: fac(thick_sigma, (trend or {}).get(k, 0.0)) for k in _LAYERS}
+    f["mineralization"] = fac(quality_sigma)
+    f["porosity_scale"] = fac(2.5 * quality_sigma)  # la porosidad varía más que la mineralización (supuesto)
+    tilt = float(rng.normal(0.0, tilt_sigma_deg)) if tilt_sigma_deg > 0 else 0.0
+    new = replace(spec, skin=spec.skin * f["skin"], fat=spec.fat * f["fat"], muscle=spec.muscle * f["muscle"],
+                  cortex=spec.cortex * f["cortex"], mineralization=spec.mineralization * f["mineralization"],
+                  porosity_scale=spec.porosity_scale * f["porosity_scale"], bone_tilt_deg=spec.bone_tilt_deg + tilt)
+    return new, f | {"bone_tilt_deg": tilt}
+
+
+def _move_anatomy(spec: LimbSpec, mimics: tuple, dx_shift: float) -> tuple[LimbSpec, tuple]:
+    """Traslada la fisis y los imitadores ``dx_shift`` en x (la sonda se mueve ``-dx_shift`` sobre el hueso)."""
+    if spec.physis is not None:
+        spec = replace(spec, physis=replace(spec.physis, position=spec.physis.position + dx_shift))
+    return spec, tuple(replace(m, position=m.position + dx_shift) for m in mimics)
+
+
+# --------------------------------------------------------------------------
 # Criterio de visibilidad (detectabilidad) de la técnica
 # --------------------------------------------------------------------------
 #: Tipos que la transmisión axial no detecta aunque estén en el camino del FAS: la contusión ósea está en la médula y
@@ -355,7 +435,9 @@ def generate_axial_sample(rng: np.random.Generator, preset: str = "tibia", fract
                           device_kw: dict | None = None, placement_probs: Sequence[float] = DEFAULT_PLACEMENT_PROBS,
                           age_range: tuple[float, float] = DEFAULT_AGE_RANGE, mimic_fraction: float = 0.0,
                           mimic_kinds: Sequence[str] | None = None, mimic_rng: np.random.Generator | None = None,
-                          twin_check: bool = False, save_clean: bool = False, far_cortex: bool = False) -> dict:
+                          twin_check: bool = False, save_clean: bool = False, far_cortex: bool = False,
+                          reference: ReferenceProtocol | dict | None = None,
+                          reference_rng: np.random.Generator | None = None) -> dict:
     """Una muestra de transmisión axial (trazas, rasgos y etiquetas; ver el docstring del módulo).
 
     ``device``: aparato fijo; si no, se sortea con ``sample_device(device_rng or rng, **device_kw)``.
@@ -366,6 +448,10 @@ def generate_axial_sample(rng: np.random.Generator, preset: str = "tibia", fract
     la cortical lejana no se sortean por defecto: la malla de la AT sólo llega 8-12 mm bajo el endostio cercano.
     ``far_cortex=True`` las admite y profundiza la malla hasta el periostio lejano (más celdas, más coste);
     ``axial_visible`` las da por no visibles (``kind_detectable``: la onda de cabeza no pasa por esa cortical).
+    ``reference``: medidas de referencia del mismo paciente (``ReferenceProtocol`` o sus campos en un dict),
+    sorteadas con ``reference_rng`` (por defecto, uno derivado de ``rng`` *después* de la muestra), de modo que la
+    medida principal es la misma que sin ``reference``. Añade ``ref_traces`` (n_ref, n_tx, n_rx, nt), sus rasgos
+    ``ref_*`` y ``ref_kind`` (``barrido``/``contralateral``); ver ``_reference_measurements``.
     """
     if label_mode not in LABEL_MODES:
         raise ValueError(f"label_mode '{label_mode}' no válido; usa uno de {LABEL_MODES}")
@@ -492,6 +578,73 @@ def generate_axial_sample(rng: np.random.Generator, preset: str = "tibia", fract
                    twin_dprime=m["dprime"], twin_rho=m["rho"],
                    visible_measured=int(present and m["detectable"]),
                    mimic_measured=int(target == "imitador" and m["detectable"]))
+    if reference is not None:
+        proto = reference if isinstance(reference, ReferenceProtocol) else ReferenceProtocol(**reference)
+        rrng = reference_rng or np.random.default_rng(int(rng.integers(0, 2**63 - 1)))
+        geo = dict(width=width, depth=depth, dx=dx, realism=realism, tx_x=tx_x, rx_x=rx_x, z_lo=z_lo, z_hi=z_hi,
+                   zc=zc, xc=xc, duration=duration, t_out=t_out, offsets=offsets)
+        out.update(_reference_measurements(rrng, proto, dev, spec_s, mimics, geo, save_clean))
+    return out
+
+
+def _reference_measurements(rng: np.random.Generator, proto: ReferenceProtocol, dev: AxialDevice, spec: LimbSpec,
+                            mimics: tuple, geo: dict, save_clean: bool = False) -> dict:
+    """Disparos de referencia del protocolo ``proto`` (barrido y contralateral) con el aparato ``dev``.
+
+    ``spec`` y ``mimics`` son los de la muestra ya centrada en la malla; la sonda queda en la misma posición de la
+    malla y lo que se mueve es la anatomía bajo ella (``_move_anatomy``). Ninguna referencia lleva la fractura.
+    """
+    tx_x, rx_x = geo["tx_x"], geo["rx_x"]
+    probe_len = float(max(tx_x.max(), rx_x.max()) - min(tx_x.min(), rx_x.min()))
+    step = probe_len + proto.scan_gap
+    plans = []  # (tipo, desplazamiento de la sonda sobre el hueso en x, spec, imitadores, factores)
+    grad = {k: float(rng.normal(0.0, proto.along_gradient)) for k in _LAYERS} if proto.scan_refs else {}
+    for j in range(proto.scan_refs):
+        m = j // 2 + 1
+        if spec.physis is not None:  # niño: hacia la diáfisis, lejos de la fisis (epífisis hacia side)
+            move = -spec.physis.side * step * (j + 1)
+        else:
+            move = step * m * (1 if j % 2 == 0 else -1)
+        sp, mm = _move_anatomy(spec, (), -move)  # imitadores: locales, no se repiten en otra sección
+        sp, fac = _perturb_spec(sp, rng, proto.along_sigma, proto.along_quality_sigma,
+                                trend={k: g * move / 0.1 for k, g in grad.items()})
+        plans.append(("barrido", move, sp, mm, fac))
+    if proto.contralateral:
+        move = float(rng.normal(0.0, proto.reposition_sigma))
+        bil = tuple(mi for mi in mimics if mi.kind in BILATERAL_MIMICS)
+        sp, mm = _move_anatomy(spec, bil, -move)
+        sp, fac = _perturb_spec(sp, rng, proto.asym_sigma, proto.asym_quality_sigma, proto.asym_tilt_deg)
+        plans.append(("contralateral", move, sp, mm, fac))
+    traces, clean_all, feats, softs = [], [], [], []
+    sigma = 10 ** (-dev.snr_db / 20)
+    slope_c = np.tan(np.radians(dev.tilt_deg))
+    for _, _, sp, mm, _ in plans:
+        ph = longitudinal_limb(sp, None, width=geo["width"], depth=geo["depth"], dx=geo["dx"],
+                               seed=int(rng.integers(0, 2**31 - 1)), realism=geo["realism"], mimics=mm)
+        # Nueva colocación: otra inclinación de la sonda y otro acoplamiento de cada elemento
+        slope = np.tan(np.radians(float(rng.normal(0.0, proto.tilt_sigma_deg)))) if proto.tilt_sigma_deg else slope_c
+        z_tx = np.clip(geo["zc"] + slope * (tx_x - geo["xc"]), geo["z_lo"], geo["z_hi"])
+        z_rx = np.clip(geo["zc"] + slope * (rx_x - geo["xc"]), geo["z_lo"], geo["z_hi"])
+        d = replace(dev, gain_tx_db=tuple(float(v) for v in rng.normal(0.0, proto.gain_sigma_db, dev.n_tx)),
+                    gain_rx_db=tuple(float(v) for v in rng.normal(0.0, proto.gain_sigma_db, dev.n_rx)))
+        clean = _shots(ph, d, tx_x, rx_x, z_tx, z_rx, geo["duration"], geo["t_out"])
+        noise = band_noise(clean.shape, 1 / dev.fs, dev.f0, dev.bandwidth, rng)
+        tr = (d.gains()[:, :, None] * clean + sigma * noise).astype(np.float32)
+        traces.append(tr)
+        clean_all.append(clean.astype(np.float32))
+        feats.append(axial_features(tr.astype(float), geo["t_out"], geo["offsets"], dev.f0, sigma))
+        softs.append((ph.meta["bone_top_depth"] - geo["zc"]) * 1e3)
+    out = {"ref_traces": np.stack(traces), "ref_kind": ",".join(p[0] for p in plans),
+           "ref_move_mm": np.array([p[1] * 1e3 for p in plans]), "ref_soft_mm": np.array(softs),
+           "ref_fas_tof_us": np.stack([f["tof"] for f in feats]) * 1e6,
+           "ref_fas_amp_db": np.stack([f["amp_db"] for f in feats]),
+           "ref_stack_tof_us": np.stack([f["stack_tof"] for f in feats]) * 1e6,
+           "ref_stack_n": np.stack([f["stack_n"] for f in feats]),
+           "ref_velocity_ms": np.stack([f["velocity"] for f in feats]),
+           "ref_atten_db_cm": np.stack([f["atten_db_m"] for f in feats]) / 100,
+           "reference": {"protocol": asdict(proto), "factors": [p[4] for p in plans]}}
+    if save_clean:
+        out["ref_traces_clean"] = np.stack(clean_all)
     return out
 
 
@@ -503,12 +656,14 @@ _ARRAY_KEYS = ("traces", "fs", "tx_u_mm", "rx_u_mm", "offsets_mm", "fas_tof_us",
                "angle_deg", "depth_fraction", "fracture_u_mm", "fracture_u_mm_virtual", "in_path", "fas_separable",
                "soft_mm", "snr_db", "f0_hz", "n_tx", "n_rx", "age", "mimic_in_path", "physis_in_path", "hard_negative")
 _OPTIONAL_KEYS = ("traces_clean", "traces_twin_clean", "twin_dtof_ns", "twin_damp_db", "twin_dprime", "twin_rho",
-                  "visible_measured", "mimic_measured")
+                  "visible_measured", "mimic_measured", "ref_traces", "ref_traces_clean", "ref_move_mm", "ref_soft_mm",
+                  "ref_fas_tof_us", "ref_fas_amp_db", "ref_stack_tof_us", "ref_stack_n", "ref_velocity_ms",
+                  "ref_atten_db_cm")
 _RECORD_KEYS = ("label", "present", "visible", "fracture_kind", "body_type", "gap_mm", "displacement_mm", "angle_deg",
                 "depth_fraction", "placement", "fracture_u_mm", "in_path", "fas_separable", "soft_mm", "snr_db",
                 "f0_hz", "n_tx", "n_rx", "age", "mimic_kind", "mimic_in_path", "physis_in_path", "hard_negative",
                 "device", "geometry", "visible_measured", "mimic_measured", "twin_target", "twin_dtof_ns",
-                "twin_dprime", "twin_rho", "twin_damp_db")
+                "twin_dprime", "twin_rho", "twin_damp_db", "ref_kind", "reference")
 
 
 def _make_axial(task: tuple) -> dict:
@@ -527,6 +682,8 @@ def _make_axial(task: tuple) -> dict:
     if cfg.get("mimic_fraction", 0.0) > 0.0:
         extra = dict(mimic_fraction=cfg["mimic_fraction"], mimic_kinds=cfg.get("mimic_kinds"),
                      mimic_rng=np.random.default_rng(_spawn(cfg["seed"], 4, k)))
+    if cfg.get("reference"):  # flujo propio (7): la medida principal es la misma que sin referencias
+        extra.update(reference=cfg["reference"], reference_rng=np.random.default_rng(_spawn(cfg["seed"], 7, k)))
     s = generate_axial_sample(rng, cfg["preset"], fracture_prob=cfg["fracture_prob"], body=cfg["body"],
                               fracture_kinds=cfg["fracture_kinds"], realism=cfg["realism"],
                               label_mode=cfg["label_mode"], patient=patient,
@@ -542,6 +699,7 @@ def _make_axial(task: tuple) -> dict:
     arrays = {q: s[q] for q in _ARRAY_KEYS + _OPTIONAL_KEYS if q in s}
     arrays.update(fracture_kind=np.str_(s["fracture_kind"]), body_type=np.str_(s["body_type"]),
                   placement=np.str_(s["placement"]), mimic_kind=np.str_(s["mimic_kind"]), modality=np.str_("axial"),
+                  ref_kind=np.str_(s.get("ref_kind", "")),
                   split=np.str_(split), seed=cfg["seed"], sample_index=k, patient_id=pid,
                   meta_json=np.str_(json.dumps({"meta": s["meta"], "device": s["device"], "geometry": s["geometry"]},
                                                default=_json_default)))
@@ -565,13 +723,14 @@ def generate_axial_dataset(out_dir: str | Path, n: int, preset: str = "tibia", s
                            mimic_kinds: Sequence[str] | None = None,
                            placement_probs: Sequence[float] = DEFAULT_PLACEMENT_PROBS, twin_check: bool = False,
                            save_clean: bool = False, device_kw: dict | None = None,
-                           far_cortex: bool = False) -> Path:
+                           far_cortex: bool = False, reference: ReferenceProtocol | dict | None = None) -> Path:
     """Escribe ``n`` muestras de transmisión axial en ``out_dir`` más ``index.json``/``index.jsonl``.
 
     Como ``generate.generate_dataset`` (semillas por muestra, pacientes, particiones por paciente, reanudación,
     procesos, niños, imitadores). ``samples_per_patient``: medidas que comparten anatomía. ``f_range`` y
     ``device_kw`` (resto de argumentos de ``sample_device``): el aparato de cada muestra; ``placement_probs``,
-    ``twin_check`` y ``save_clean``: ver ``generate_axial_sample``.
+    ``twin_check``, ``save_clean`` y ``reference`` (protocolo con referencias del propio paciente): ver
+    ``generate_axial_sample``.
     """
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -583,6 +742,9 @@ def generate_axial_dataset(out_dir: str | Path, n: int, preset: str = "tibia", s
            "placement_probs": tuple(placement_probs), "twin_check": twin_check, "save_clean": save_clean}
     if far_cortex:  # sólo si se pide: no cambia el hash (ni la reanudación) de los datasets de siempre
         cfg["far_cortex"] = True
+    if reference is not None:  # ídem
+        proto = reference if isinstance(reference, ReferenceProtocol) else ReferenceProtocol(**reference)
+        cfg["reference"] = asdict(proto)
     if child_fraction > 0 or is_pediatric(preset, body):
         cfg.update(child_fraction=float(child_fraction), age_range=tuple(age_range))
     if mimic_fraction > 0:
@@ -625,6 +787,7 @@ def reference_fas_amplitude(f0: float, offset: float = REFERENCE_OFFSET, seed: i
     return float(10 ** (first_arrival(r["traces"][0], r["t"], direct_wave_limit(f0, offset), 0.0, f0)[1] / 20))
 
 
-__all__ = ["AXIAL_UNDETECTABLE_KINDS", "PATH_MARGIN", "PLACEMENTS", "REFERENCE_FAS", "AxialDevice", "axial_visible",
+__all__ = ["AXIAL_UNDETECTABLE_KINDS", "BILATERAL_MIMICS", "PATH_MARGIN", "PLACEMENTS", "REFERENCE_FAS", "AxialDevice",
+           "ReferenceProtocol", "axial_visible",
            "generate_axial_dataset", "generate_axial_sample", "in_path", "kind_detectable", "measure_against_twin",
            "place_probe", "reference_fas_amplitude", "sample_device"]

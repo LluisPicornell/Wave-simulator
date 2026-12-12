@@ -26,8 +26,8 @@ from pathlib import Path
 import numpy as np
 
 from wavesim.datasets.axial import (PATH_MARGIN, PLACEMENTS, REFERENCE_FAS, TWIN_RHO_MIN, AxialDevice, axial_visible,
-                                    generate_axial_dataset, generate_axial_sample, kind_detectable,
-                                    reference_fas_amplitude)
+                                    ReferenceProtocol, generate_axial_dataset, generate_axial_sample,
+                                    kind_detectable, reference_fas_amplitude)
 from wavesim.ultrasound.axial import direct_wave_limit
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -58,6 +58,16 @@ N_LEJANA = 14
 SEED_LEJANA = 41
 N_CLF = 200
 SEED_CLF = 51
+#: Protocolos con referencia del propio paciente: la misma población y semilla que el clasificador, con 1 emisor
+#: (por coste: cada muestra son 4 disparos), más 2 secciones del mismo hueso y el contralateral.
+N_PROTO = 200
+PROTO_KW = dict(n_tx_choices=(1,))
+#: Diagnóstico «como el estudio»: aparato fijo (1 emisor + 1 receptor a 50 mm, 1 MHz, 40 dB, sin errores de
+#: colocación), fractura que abre la cortical entre emisor y receptor; cuerpo normal o sorteado.
+N_DIAG = 40
+SEED_DIAG = 61
+DIAG_KW = dict(n_tx_choices=(1,), n_rx_choices=(1,), offset_range=(50e-3, 50e-3), snr_range_db=(40.0, 40.0),
+               gain_sigma_db=0.0, tilt_sigma_deg=0.0, jitter_sigma=0.0)
 
 
 def calibrate() -> None:
@@ -113,6 +123,19 @@ def run_classifier(procesos: int) -> None:
                            child_fraction=CHILD_FRACTION, workers=procesos, splits=(0.7, 0.15, 0.15))
 
 
+def run_protocols(procesos: int) -> None:
+    generate_axial_dataset(OUT / "protocolos", N_PROTO, seed=SEED_CLF, fracture_prob=0.5, mimic_fraction=0.4,
+                           child_fraction=CHILD_FRACTION, workers=procesos, splits=(0.7, 0.15, 0.15),
+                           device_kw=PROTO_KW, reference=ReferenceProtocol())
+
+
+def run_diagnosis(procesos: int) -> None:
+    for tag, body in (("normal", "normal"), ("mezcla", None)):
+        generate_axial_dataset(OUT / f"diag_{tag}", N_DIAG, seed=SEED_DIAG, fracture_prob=0.5, body=body,
+                               fracture_kinds=("desplazada", "fisura"), workers=procesos, f_range=(1e6, 1e6),
+                               placement_probs=(1.0, 0.0, 0.0), device_kw=DIAG_KW)
+
+
 def cost(n: int = 6) -> None:
     """Segundos por muestra (sin gemela) en un núcleo, como en un proceso del pool."""
     warnings.filterwarnings("ignore", message="Sólo .* puntos por longitud de onda")
@@ -132,7 +155,10 @@ def cost(n: int = 6) -> None:
 
 def _load(name: str) -> list[dict]:
     path = OUT / name / "index.jsonl"
-    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    if path.exists():
+        return [json.loads(line) for line in path.read_text().splitlines()]
+    # generación en curso (sin índice todavía): los registros de las muestras ya terminadas
+    return [json.loads(p.read_text()) for p in sorted((OUT / name).glob("axial_*.json"))]
 
 
 def _pct(a) -> str:
@@ -452,9 +478,9 @@ def report_far() -> None:
 
 
 # --- clasificador ---------------------------------------------------------
-def _features(rec: dict) -> np.ndarray:
+def _features(rec: dict, folder: str = "clasificador") -> np.ndarray:
     """Rasgos de un aparato (sin gemela ni etiquetas) a partir de los derivados guardados de la muestra."""
-    with np.load(OUT / "clasificador" / rec["file"]) as d:
+    with np.load(OUT / folder / rec["file"]) as d:
         tof, amp = d["fas_tof_us"], d["fas_amp_db"]
         st, vel, att, off = d["stack_tof_us"], d["velocity_ms"], d["atten_db_cm"], d["offsets_mm"]
     def nm(a):
@@ -611,6 +637,315 @@ def report_classifier() -> None:
         print(f"| {nme} | {max(a, 1 - a):.2f} |")
 
 
+# --------------------------------------------------------------------------
+# Protocolos con referencia del propio paciente
+# --------------------------------------------------------------------------
+def _nanmean(a) -> float:
+    a = np.asarray(a, dtype=float)
+    return float(np.nanmean(a)) if np.isfinite(a).any() else np.nan
+
+
+def _nanmax(a) -> float:
+    a = np.asarray(a, dtype=float)
+    return float(np.nanmax(a)) if np.isfinite(a).any() else np.nan
+
+
+def _gradient_features(tof: np.ndarray, amp: np.ndarray, off: np.ndarray) -> np.ndarray:
+    """Anomalía local a lo largo de los receptores de un disparo (sin referencia): máximo residuo de la recta
+    tiempo-distancia, salto de tiempo entre receptores vecinos menos su mediana (un escalón como el de una fractura
+    bajo el tramo) y lo mismo en amplitud. NaN con menos de 3 receptores con FAS."""
+    rows = []
+    for a in range(tof.shape[0]):
+        ok = np.isfinite(tof[a]) & np.isfinite(amp[a])
+        if ok.sum() < 3:
+            continue
+        o, t, m = off[a][ok], tof[a][ok], amp[a][ok]
+        order = np.argsort(o)
+        o, t, m = o[order], t[order], m[order]
+        rt = t - np.polyval(np.polyfit(o, t, 1), o)
+        ra = m - np.polyval(np.polyfit(o, m, 1), o)
+        jt, ja = np.diff(t), np.diff(m)
+        rows.append([np.abs(rt).max(), np.abs(jt - np.median(jt)).max(), np.abs(ra).max(),
+                     np.abs(ja - np.median(ja)).max()])
+    return np.nanmax(np.array(rows), axis=0) if rows else np.full(4, np.nan)
+
+
+GRAD_NAMES = ("máx. resid. tof", "salto tof", "máx. resid. amp", "salto amp")
+
+
+def _xcorr(p: np.ndarray, r: np.ndarray, max_lag: int) -> tuple[float, float]:
+    """Retraso (muestras, positivo si ``p`` llega tarde) y correlación normalizada máxima entre ``p`` y ``r``."""
+    n = np.sqrt(np.sum(p * p) * np.sum(r * r))
+    if n <= 0:
+        return np.nan, np.nan
+    lags = np.arange(-max_lag, max_lag + 1)
+    c = np.array([np.sum(p[max(k, 0):len(p) + min(k, 0)] * r[max(-k, 0):len(r) + min(-k, 0)]) for k in lags]) / n
+    i = int(np.argmax(c))
+    frac = 0.0
+    if 0 < i < len(c) - 1:  # pico parabólico: retraso por debajo de una muestra
+        den = c[i - 1] - 2 * c[i] + c[i + 1]
+        frac = 0.5 * (c[i - 1] - c[i + 1]) / den if den != 0 else 0.0
+    return float(lags[i] + frac), float(c[i])
+
+
+def _compare(d: dict, k: int) -> np.ndarray:
+    """Rasgos de la medida principal frente a la referencia ``k`` del mismo paciente con el mismo aparato.
+
+    Diferencias (principal − referencia) de los rasgos del FAS y, en la ventana del FAS de cada par
+    emisor-receptor (antes de la onda directa), el retraso por correlación cruzada (dentro de ±½ periodo, para no
+    saltar de ciclo), la decorrelación de la forma de onda (1 − correlación máxima) y la razón de energía (dB).
+    """
+    f0, fs = float(d["f0_hz"]), float(d["fs"])
+    tr, rt = d["traces"].astype(float), d["ref_traces"][k].astype(float)
+    off = d["offsets_mm"] / 1e3
+    t = np.arange(1, tr.shape[-1] + 1) / fs
+    max_lag = int(round(0.5 / f0 * fs))
+    lag, dec, de = [], [], []
+    for a in range(tr.shape[0]):
+        lim = direct_wave_limit(f0, off[a])
+        for r in range(tr.shape[1]):
+            w = t < lim[r]
+            lg, c = _xcorr(tr[a, r][w], rt[a, r][w], max_lag)
+            lag.append(lg / fs * 1e9)
+            dec.append(1 - c)
+            de.append(10 * np.log10(np.sum(tr[a, r][w] ** 2) / max(np.sum(rt[a, r][w] ** 2), 1e-30)))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        return np.array([
+            1e3 * _nanmean(d["stack_tof_us"] - d["ref_stack_tof_us"][k]),
+            1e3 * _nanmean(d["fas_tof_us"] - d["ref_fas_tof_us"][k]),
+            _nanmean(d["fas_amp_db"] - d["ref_fas_amp_db"][k]),
+            _nanmean(d["velocity_ms"] - d["ref_velocity_ms"][k]),
+            _nanmean(d["atten_db_cm"] - d["ref_atten_db_cm"][k]),
+            float(np.isfinite(d["stack_tof_us"]).mean() - np.isfinite(d["ref_stack_tof_us"][k]).mean()),
+            _nanmean(lag), _nanmean(dec), _nanmean(de)])
+
+
+CMP_NAMES = ("Δ tof apilado (ns)", "Δ tof por receptor (ns)", "Δ amp. FAS (dB)", "Δ velocidad", "Δ atenuación",
+             "Δ FAS hallado", "retraso xcorr (ns)", "decorrelación", "Δ energía (dB)")
+
+
+def _scan_combine(c: np.ndarray, moves: np.ndarray) -> np.ndarray:
+    """Combina las comparaciones con las secciones del barrido: la recta de cada diferencia frente al
+    desplazamiento evaluada en 0 (con referencias a los dos lados es su media: cancela la tendencia lineal del hueso;
+    en el niño, a un solo lado, extrapola) salvo la decorrelación, que es la mínima (la referencia más parecida)."""
+    out = np.full(c.shape[1] + 1, np.nan)
+    for j in range(c.shape[1]):
+        ok = np.isfinite(c[:, j])
+        if ok.sum() == 0:
+            continue
+        if CMP_NAMES[j] == "decorrelación":
+            out[j] = c[ok, j].min()
+        elif ok.sum() >= 2 and np.ptp(moves[ok]) > 0:
+            out[j] = np.polyval(np.polyfit(moves[ok], c[ok, j], 1), 0.0)
+        else:
+            out[j] = c[ok, j].mean()
+    # dispersión entre las secciones (tiempo apilado): cuánto varía el paciente sin fractura
+    out[-1] = np.ptp(c[np.isfinite(c[:, 0]), 0]) if np.isfinite(c[:, 0]).sum() >= 2 else np.nan
+    return out
+
+
+SCAN_NAMES = tuple(f"barrido {n}" for n in CMP_NAMES) + ("barrido dispersión tof (ns)",)
+CONTRA_NAMES = tuple(f"contralateral {n}" for n in CMP_NAMES)
+
+
+def _protocol_features(rec: dict, folder: str = "protocolos") -> dict:
+    """Rasgos de cada protocolo de la muestra ``rec`` (sólo lo que mide el aparato)."""
+    base = _features(rec, folder)
+    with np.load(OUT / folder / rec["file"]) as z:
+        d = {k: z[k] for k in z.files if k not in ("meta_json",)}
+    kinds = str(d["ref_kind"]).split(",")
+    grad = _gradient_features(d["fas_tof_us"], d["fas_amp_db"], d["offsets_mm"])
+    cmps = np.array([_compare(d, k) for k in range(len(kinds))])
+    scan = [i for i, k in enumerate(kinds) if k == "barrido"]
+    contra = [i for i, k in enumerate(kinds) if k == "contralateral"]
+    sc = _scan_combine(cmps[scan], d["ref_move_mm"][scan]) if scan else np.full(len(SCAN_NAMES), np.nan)
+    co = cmps[contra[0]] if contra else np.full(len(CONTRA_NAMES), np.nan)
+    healthy_spread = {  # para la descomposición de la varianza (sin etiquetas: tiempos apilados absolutos)
+        "stack": 1e3 * _nanmean(d["stack_tof_us"]),
+        "ref_stack": [1e3 * _nanmean(d["ref_stack_tof_us"][i]) for i in range(len(kinds))], "kinds": kinds,
+        "moves": d["ref_move_mm"].tolist()}
+    return {"base": base, "grad": grad, "scan": sc, "contra": co, "raw": healthy_spread}
+
+
+#: Conjuntos de rasgos de cada protocolo (el aparato no conoce el cuerpo ni la etiqueta)
+PROTOCOLS = {
+    "único (línea base)": ("base",),
+    "gradiente entre receptores": ("base", "grad"),
+    "barrido (2 secciones del hueso)": ("base", "grad", "scan"),
+    "contralateral": ("base", "grad", "contra"),
+    "barrido + contralateral": ("base", "grad", "scan", "contra"),
+    "sólo relativos (barrido + contralateral)": ("scan", "contra"),
+}
+
+
+def _protocol_table(rows: list[dict], recs: list[dict], y: np.ndarray, sets: list[tuple[str, np.ndarray]],
+                    groups: np.ndarray, title: str) -> dict:
+    aucs = {}
+    print(f"\n{title}\n")
+    print("| Protocolo | " + " | ".join(f"{n} ({int(y[m].sum())}/{int((1 - y[m]).sum())})" for n, m in sets) + " |")
+    print("|---|" + "---|" * len(sets))
+    for pname, parts in PROTOCOLS.items():
+        x = np.array([np.concatenate([r[p] for p in parts]) for r in rows])
+        sc = _oof_scores(x, y, groups, seed=3)
+        cells = []
+        for name, m in sets:
+            a = _auc(sc[m], y[m])
+            lo, hi = _boot_ci(sc[m], y[m]) if np.isfinite(a) else (np.nan, np.nan)
+            aucs[(pname, name)] = (a, lo, hi)
+            cells.append(f"{a:.2f} ({lo:.2f}-{hi:.2f})" if np.isfinite(a) else "-")
+        print(f"| {pname} | " + " | ".join(cells) + " |")
+    return aucs
+
+
+def report_protocols() -> None:
+    recs = _load("protocolos")
+    if not recs:
+        return
+    warnings.filterwarnings("ignore", category=RuntimeWarning)
+    rows = [_protocol_features(r) for r in recs]
+    groups = np.array([r["patient_id"] for r in recs])
+    present = np.array([r["present"] for r in recs])
+    visible = np.array([r["label"] or 0 for r in recs])
+    body = np.array([r["body_type"] for r in recs])
+    kind = np.array([r["fracture_kind"] or "" for r in recs])
+    hard = np.array([r["hard_negative"] for r in recs])
+    placement = np.array([r["placement"] or "" for r in recs])
+    print(f"\n## Protocolos (n = {len(recs)}: {int(present.sum())} fracturas, {int(visible.sum())} visibles, "
+          f"{int(hard.sum())} negativos difíciles; regresión logística, VC por paciente 5×20, IC bootstrap)")
+    # 1. Descomposición de la varianza del tiempo apilado en las muestras sin fractura
+    neg = present == 0
+    st = np.array([r["raw"]["stack"] for r in rows])
+    dev = np.array([[r["f0_hz"] / 1e6, max(r["geometry"]["rx_x_mm"]) - min(r["geometry"]["tx_x_mm"]),
+                     r["n_rx"], r["n_tx"], r["snr_db"]] for r in recs])
+    ok = neg & np.isfinite(st)
+    a = np.c_[np.ones(ok.sum()), dev[ok]]
+    resid = st[ok] - a @ np.linalg.lstsq(a, st[ok], rcond=None)[0]
+    d_scan = np.array([r["scan"][0] for r in rows])
+    d_con = np.array([r["contra"][0] for r in rows])
+    print("\nVariación del tiempo apilado (ns, desviación típica robusta = 1.4826·MAD) en las muestras sin fractura:\n")
+    print("| Fuente | n | DT (ns) |")
+    print("|---|---|---|")
+
+    def rsd(v):
+        v = v[np.isfinite(v)]
+        return 1.4826 * np.median(np.abs(v - np.median(v))), v.size
+
+    for name, v in (("entre pacientes, tras quitar f0, offset, n_rx, n_tx y SNR (regresión)", resid),
+                    ("mismo paciente, principal − barrido (2 secciones)", d_scan[neg]),
+                    ("mismo paciente, principal − contralateral", d_con[neg])):
+        sdv, n = rsd(v)
+        print(f"| {name} | {n} | {sdv:.0f} |")
+    for name, m in (("fractura visible, principal − barrido", visible == 1), ("ídem, contralateral", visible == 1)):
+        v = d_scan[m] if "barrido" in name else d_con[m]
+        v = v[np.isfinite(v)]
+        print(f"| {name} (mediana) | {v.size} | {np.median(v):.0f} |")
+    for b in sorted(set(body)):
+        m = ok & (body == b)
+        print(f"| entre pacientes, {b} (sin quitar el aparato) | {m.sum()} | {rsd(st[m])[0]:.0f} |")
+    # 2. AUC por protocolo
+    sets = [("todos", np.ones(len(recs), bool))] + [(b, body == b) for b in sorted(set(body))]
+    res = {"visible": _protocol_table(rows, recs, visible, sets, groups, "### Objetivo «visible» por cuerpo")}
+    res["present"] = _protocol_table(rows, recs, present, sets[:1], groups, "### Objetivo «fractura presente»")
+    sub = [("sin negativos difíciles", hard == 0),
+           ("sólo negativos difíciles + positivos", (hard == 1) | (visible == 1)),
+           ("positivos «entre» + negativos", (visible == 0) | (placement == "entre")),
+           ("positivos «bajo» + negativos", (visible == 0) | (placement == "bajo"))]
+    res["sub"] = _protocol_table(rows, recs, visible, sub, groups, "### Objetivo «visible», subconjuntos")
+    # 3. Por tipo, con el mejor protocolo y con la línea base
+    print("\n### Por tipo de fractura (positivos del tipo frente a todos los negativos de «visible»)\n")
+    print("| Tipo | n | visibles | AUC único | AUC barrido + contralateral |")
+    print("|---|---|---|---|---|")
+    scs = {}
+    for pname in ("único (línea base)", "barrido + contralateral"):
+        x = np.array([np.concatenate([r[p] for p in PROTOCOLS[pname]]) for r in rows])
+        scs[pname] = _oof_scores(x, visible, groups, seed=3)
+    negm = visible == 0
+    for k in sorted(set(kind) - {""}):
+        m = (kind == k) & (present == 1)
+        if m.sum() < 3:
+            continue
+        mm = m | negm
+        yy = m[mm].astype(int)
+        print(f"| {k} | {int(m.sum())} | {int(visible[m].sum())} | {_auc(scs['único (línea base)'][mm], yy):.2f} | "
+              f"{_auc(scs['barrido + contralateral'][mm], yy):.2f} |")
+    # 4. AUC univariable de los rasgos nuevos
+    print("\n### AUC univariable (objetivo «visible», máx(a, 1−a); signo entre paréntesis: + si sube con la "
+          "fractura)\n")
+    print("| Rasgo | AUC |")
+    print("|---|---|")
+    for part, names in (("grad", GRAD_NAMES), ("scan", SCAN_NAMES), ("contra", CONTRA_NAMES)):
+        x = np.array([r[part] for r in rows])
+        for j, nme in enumerate(names):
+            col = x[:, j]
+            col = np.where(np.isfinite(col), col, np.nanmedian(col))
+            a = _auc(col, visible)
+            print(f"| {nme} | {max(a, 1 - a):.2f} ({'+' if a >= 0.5 else '−'}) |")
+    figure_protocols(res, sets)
+
+
+def report_diagnosis() -> None:
+    """¿Por qué el estudio daba AUC 0.84-0.94? Aparato fijo y fractura entre emisor y receptor: tiempo apilado
+    absoluto como estadística (sin clasificador) en el cuerpo normal y con los cuerpos sorteados."""
+    print("\n### Diagnóstico: aparato fijo (1 MHz, 1 + 1 a 50 mm, 40 dB), desplazada/fisura «entre»\n")
+    print("| Población | n (+/−) | AUC tiempo apilado | IC 95 % | DT tof sanas (ns) | retraso mediano (ns) | "
+          "AUC con el tejido blando conocido | DT residual sanas (ns) |")
+    print("|---|---|---|---|---|---|---|---|")
+    for tag in ("normal", "mezcla"):
+        recs = _load(f"diag_{tag}")
+        if not recs:
+            continue
+        st = []
+        for r in recs:
+            with np.load(OUT / f"diag_{tag}" / r["file"]) as d:
+                st.append(1e3 * _nanmean(d["stack_tof_us"]))
+        st = np.array(st)
+        y = np.array([r["present"] for r in recs])
+        sc = np.where(np.isfinite(st), st, np.nanmax(st) + 1)  # sin FAS = sospechoso (no medible)
+        a = _auc(sc, y)
+        lo, hi = _boot_ci(sc, y)
+        sd = np.nanstd(st[y == 0])
+        dl = np.nanmedian(st[y == 1]) - np.nanmedian(st[y == 0])
+        # Oráculo: el tiempo menos la recta frente al espesor de tejido blando (ajustada en las sanas, sin los
+        # saltos de detección > 5 µs sobre la mediana). Un aparato real no conoce ese espesor.
+        soft = np.array([r["soft_mm"] for r in recs])
+        ok = (y == 0) & np.isfinite(st) & (st < np.nanmedian(st[y == 0]) + 5e3)
+        res = st - np.polyval(np.polyfit(soft[ok], st[ok], 1), soft)
+        ao = _auc(np.where(np.isfinite(res), res, np.nanmax(res) + 1), y)
+        print(f"| {tag} | {int(y.sum())}/{int((1 - y).sum())} | {a:.2f} | {lo:.2f}-{hi:.2f} | {sd:.0f} | {dl:.0f} | "
+              f"{ao:.2f} | {np.std(res[ok]):.0f} |")
+
+
+def figure_protocols(res: dict, sets: list) -> None:
+    """AUC (objetivo «visible») de cada protocolo, con su IC 95 %, en todos y en cada tipo de cuerpo."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    names = list(PROTOCOLS)
+    fig, axes = plt.subplots(1, len(sets), figsize=(2.0 * len(sets) + 2.2, 3.4), sharey=True)
+    for ax, (sname, _) in zip(axes, sets):
+        for i, p in enumerate(names):
+            a, lo, hi = res["visible"][(p, sname)]
+            col = "#666666" if i == 0 else "#257de0"  # la línea base en gris, los protocolos en azul
+            ax.plot([lo, hi], [i, i], color=col, lw=2, solid_capstyle="round")
+            ax.plot(a, i, "o", color=col, ms=6, mec="white", mew=1.5)
+        ax.axvline(0.5, color="#bbbbbb", lw=1, ls="--", zorder=0)
+        ax.set_xlim(0.1, 1.0)
+        ax.set_title(sname, fontsize=9, color="#191919")
+        ax.tick_params(labelsize=8, colors="#666666")
+        for sp in ("top", "right"):
+            ax.spines[sp].set_visible(False)
+        ax.grid(axis="x", color="#eeeeee", lw=0.8)
+        ax.set_axisbelow(True)
+    axes[0].set_yticks(range(len(names)), names, fontsize=8, color="#191919")
+    axes[0].invert_yaxis()
+    fig.supxlabel("AUC (objetivo «visible», VC por paciente) e IC 95 %", fontsize=9, color="#191919")
+    fig.tight_layout()
+    fig.savefig(IMG / "axial_protocolos.png", dpi=130)
+    plt.close(fig)
+
+
 def report_risks() -> None:
     report_sensitivity()
     report_pediatric()
@@ -622,7 +957,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--fase", choices=("todo", "calibrar", "gemelos", "sanas", "imitadores", "coste",
                                                        "informe", "sensibilidad", "pediatricos", "lejana",
-                                                       "clasificador", "informe_riesgos"), default="todo")
+                                                       "clasificador", "informe_riesgos", "diagnostico", "protocolos",
+                                                       "informe_protocolos"), default="todo")
     parser.add_argument("--procesos", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     args = parser.parse_args()
     if args.fase in ("todo", "calibrar"):
@@ -645,6 +981,13 @@ def main():
         run_classifier(args.procesos)
     if args.fase == "informe_riesgos":
         report_risks()
+    if args.fase == "diagnostico":
+        run_diagnosis(args.procesos)
+    if args.fase == "protocolos":
+        run_protocols(args.procesos)
+    if args.fase == "informe_protocolos":
+        report_diagnosis()
+        report_protocols()
     if args.fase in ("todo", "informe"):
         report()
 
