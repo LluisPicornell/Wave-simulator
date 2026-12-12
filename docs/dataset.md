@@ -135,13 +135,14 @@ transversal), **haya o no fractura**, para que su presencia no sea un atajo haci
 
 | Tipo | Qué es | Modelo | Etiqueta |
 |---|---|---|---|
-| `foramen_nutricio` | canal de la arteria nutricia | canal oblicuo liso de 0.4-1.2 mm, a 45-70° de la perpendicular, lleno de sangre, sin escalón ni hematoma | 0 |
+| `foramen_nutricio` | canal de la arteria nutricia | canal oblicuo liso de 0.4-1.2 mm, a 70-85° de la perpendicular, lleno de sangre, sin escalón ni hematoma | 0 |
 | `callo_remodelado` | fractura antigua consolidada | engrosamiento fusiforme de la cortical de 0.5-2 mm en 10-25 mm (más 0-1 mm endóstico) | 0 |
 | `callo_en_consolidacion` | fractura de semanas en reparación | collar irregular de hueso inmaduro (trabecular) de 1-4 mm; la mitad, con la línea de fractura residual (0.1-0.4 mm, fibrocartílago) | 0, `healing=1` |
 | `insercion` | entesis / cresta | 4-12 mm de cortical con espículas y muescas de 0.3-1 mm y un tendón oblicuo | 0 |
 | fisis normal (niños) | cartílago de crecimiento | ya en los fantomas pediátricos (`physis_in_view`) | 0 |
 
-Rangos de diámetro, inclinación y alturas **sin verificar** (orden de magnitud; ver el docstring del módulo).
+Rangos de diámetro y alturas **sin verificar** (orden de magnitud; ver el docstring del módulo); la inclinación del
+canal nutricio (70-85°) sale de la longitud del canal medida en TAC de tibias ([verificacion_valores.md](validacion/verificacion_valores.md)).
 `label` sigue siendo «fractura aguda»: un callo en consolidación no lo es, y quien quiera tratarlo como positivo
 puede usar `label | healing`. La máscara del imitador nunca entra en `mask` ni en `mask_present`.
 
@@ -322,7 +323,8 @@ las medidas que haría el clínico para comparar con el propio paciente:
 
 Cada sección tiene su propia microestructura (otra semilla). Los imitadores locales no se repiten en las secciones; en
 el contralateral sólo los bilaterales (`BILATERAL_MIMICS`: foramen nutricio, inserción), no el callo. Las sigmas son
-supuestas (sin literatura verificada). Las referencias se sortean con su propio flujo `(7, k)`: la medida principal
+supuestas salvo la de calidad ósea, que se contrastó con el SOS bilateral del radio (~2.1 % publicado frente a ~1.5 % del
+modelo; con 1.5 % el AUC del contralateral baja de 0.64 a 0.52: [verificacion_valores.md](validacion/verificacion_valores.md)). Las referencias se sortean con su propio flujo `(7, k)`: la medida principal
 es bit a bit la de siempre, y sin `reference` el hash de configuración no cambia. Cuesta (1 + `scan_refs` + 1) veces
 la muestra. Campos añadidos al `.npz`:
 

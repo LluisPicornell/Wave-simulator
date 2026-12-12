@@ -286,7 +286,8 @@ cortical cercana podría perturbar el FAS por difracción lateral, lo que no se 
 
 `benchmarks/transmision_axial.py --fase diagnostico`, `--fase protocolos` y `--fase informe_protocolos` (2 procesos,
 ~2 h la de protocolos con la CPU compartida). Cifras de esta sección: medidas; las sigmas de asimetría y de variación a lo
-largo del hueso son **supuestas** (sin literatura verificada).
+largo del hueso son **supuestas** (sin literatura verificada; la de calidad ósea se contrastó después con el SOS
+bilateral del radio, ver el final de esta sección).
 
 **Diagnóstico: por qué el estudio daba 0.84-0.94 y aquí no.** Se repitió lo más parecido al estudio: aparato fijo
 (1 MHz, 1 emisor + 1 receptor a 50 mm, 40 dB, sin errores de acoplamiento, inclinación ni posición), fracturas
@@ -365,7 +366,13 @@ ruido, y la fisis y los tipos pediátricos (rodete, hematoma) cambian poco el FA
 el barrido de 2 secciones solo apenas mejora el global (0.53) porque la microestructura de otra sección varía tanto
 como el lado contrario y la tendencia del hueso se resta con ruido. Las cifras dependen de las sigmas supuestas (3 % de
 asimetría de grosores, 5 %/100 mm de tendencia, 2 mm de recolocación, 2 dB de acoplamiento): con menos asimetría
-mejorarían, con más empeorarían; no se ha medido esa sensibilidad (cada punto cuesta ~2 h).
+mejorarían, con más empeorarían. **Medido después (dic. 2026)**: la asimetría bilateral publicada del SOS del radio es
+~2.1 % propia del hueso (diferencia absoluta media 1.94 % en 260 mujeres; Vrahoriti et al., Eur Radiol 2004; resumen),
+frente al ~1.5 % de la c_p que da `asym_quality_sigma` = 1 %. Subirla a 1.5 % (≈ 2.2 %) en 50 tibias de adulto con
+sólo el contralateral (`benchmarks/asimetria_bilateral.py`) sube la DT de Δ tiempo entre lados sanos de 383 a 630 ns y
+baja el AUC «visible» del contralateral de 0.64 a 0.52 (ΔAUC −0.12, IC −0.26 a 0.00). El valor por defecto no se cambió
+(en la tibia no hay dato y las diferencias medias entre lados son menores); detalle en
+[verificacion_valores.md](verificacion_valores.md).
 
 **Recomendación para el aparato portátil.** (1) Medir siempre el punto doloroso **y el mismo punto del miembro
 contralateral** con el mismo aparato y marcas anatómicas, y decidir con diferencias (tiempo por receptor, energía,
@@ -386,7 +393,9 @@ cualquier cifra por subgrupo necesita bastantes más.
   Los elementos quedan en el gel a ~0.4 mm de la piel (la PML no deja más sitio).
 - Sin gemela, el detector simple da AUC ~0.5: la etiqueta `visible` es una cota de información, no una dificultad real.
   Con referencia del propio paciente (contralateral y barrido) sube a 0.62-0.63 global y 0.77-0.92 en adultos de
-  tejido normal o fino, pero no en obesos, osteoporóticos ni niños (sección 5; sigmas de asimetría supuestas).
+  tejido normal o fino, pero no en obesos, osteoporóticos ni niños (sección 5). La asimetría de calidad ósea (1 %) es
+  menor que la publicada para el radio (~2.1 % de SOS); con la del radio la ventaja del contralateral cae a la mitad o
+  desaparece (medido; las demás sigmas de asimetría y colocación siguen supuestas).
 - Umbrales del criterio pediátrico: rodete < 1 mm no se confirma (n = 14: lo decide la anatomía), hematoma
   subperióstico < 3 mm es un azar (7/14); deformación plástica y tallo verde sí (13/14 y 14/14).
 - Cortical lejana: opcional (`far_cortex`), medida 0/14 visibles, sólo en 2D.

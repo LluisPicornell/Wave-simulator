@@ -21,7 +21,8 @@ y permite otros formadores de haz:
 - ``slsc``: coherencia espacial de lag corto de Lediju et al. (IEEE TUFFC 58, 1377,
   2011): imagen de coherencia, no de amplitud.
 
-Las referencias se citan de memoria y no se han verificado en línea.
+Matrone (PMID 25420256) y Lediju (PMID 21768022) están comprobadas en PubMed (dic. 2026); Mallart y Fink, que no
+está en PubMed, sigue citada de memoria.
 """
 
 from __future__ import annotations

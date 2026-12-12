@@ -33,6 +33,9 @@ desplazado), sin ruido y con el ruido de canal calibrado. Mediana (mín. a máx.
 
 Suelo con ruido de la registrada (dos exploraciones del gemelo sano): 0.9-3.7 dB en el adulto, 1.5-4.7 dB en el niño.
 
+La fila del foramen se midió con la inclinación anterior (45-70°). Con la corregida (70-85°, dic. 2026) el foramen
+cambia la imagen +0.5 a +0.9 dB más (n = 3 por población): ver [verificacion_valores.md](verificacion_valores.md).
+
 - Los imitadores cambian la imagen **tanto o más que las fracturas reales**: adulto, imitadores 4.2-9.6 dB
   registrada (30/30 ≥ 4 dB) frente a 4.1-9.7 dB las fracturas; niño, 3.0-7.6 dB (28/30 ≥ 4 dB) frente a 2.4-7.7
   dB. Un detector no puede separarlos por «cuánto cambia la cortical»: tiene que aprender la forma (canal liso y
@@ -76,7 +79,7 @@ OpenAlex y Semantic Scholar bloqueados desde esta red). Modelo frente a lo encon
 | Parámetro | Modelo | Literatura | Estado |
 |---|---|---|---|
 | Diámetro del foramen nutricio | 0.4-1.2 mm | tibia: diámetro máximo medio 0.6 mm (izq.) y 0.7 mm (dcha.) en 60 tibias (artículo no identificado); 72 % de los forámenes admiten agujas de 18-20 G (0.9-1.3 mm de diámetro exterior); mediana 1.65 mm en 105 tibias secas (estudio turco, 2026); perro: 0.75-1.25 mm | rango compatible; verificado (resumen) sólo el orden de magnitud |
-| Inclinación del canal | 45-70° respecto a la perpendicular a la cortical | el canal tibial corre en la cortical hacia distal (TAC de 56 tibias); en fémur y húmero humanos el canal mide > 20 mm (Johnson, Beckett y Márquez-Grant, Int J Legal Med 131:1757, 2017, TAC), lo que con una cortical de 4-7 mm supone ≥ 70-80°; no se obtuvieron los ángulos medidos | **posiblemente demasiado poco oblicuo**; no verificado (se mantiene el rango para no invalidar las medidas; un canal más tumbado es aún más parecido a una grieta oblicua) |
+| Inclinación del canal | **70-85°** respecto a la perpendicular a la cortical (hasta dic. 2026: 45-70°) | canal tibial de 37 ± 12 mm (hombres) y 31 ± 13 mm (mujeres) entre sus dos orificios en 106 pacientes (Almansour et al., J Clin Med 9:1135, 2020, PMC7230153) y de 51 ± 9 mm a lo largo del eje en tibias con un foramen (Li et al., Biomed Res Int 2015:171672, PMC4692976); con una cortical de 4-7 mm (supuesta) da 70-85° | **verificado (texto completo)**; corregido, efecto medido en [verificacion_valores.md](verificacion_valores.md) |
 | Altura del callo | remodelado 0.5-2 mm; en consolidación 1-4 mm | la ecografía detecta el callo desde ~6 semanas y se mide en mm (ensayos en curso, sin valores publicados); un modelo de elementos finitos usa callos de 3-6 mm de grosor (arXiv:1808.04458, modelo, no medida) | no verificado |
 | Espículas de la entesis | 0.3-1 mm | los entesofitos son frecuentes en sanos (10-87 % según la entesis y la definición) pero no se encontró su tamaño | no verificado |
 

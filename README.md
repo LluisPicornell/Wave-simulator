@@ -449,6 +449,11 @@ risks). Summary of what was measured:
   (consistent with −34 % modulus in Öhman et al. 2011); the normal growth plate changes the image by 9-10 dB
   against the same child without it, more than most fractures; the visibility criterion of the paediatric
   fractures agrees with the measurement in 16/20 cases. Adults are unchanged bit for bit.
+- **Tissue values against sources** ([verificacion_valores](docs/validacion/verificacion_valores.md)): ultrasound
+  values checked in PubMed, PMC and arXiv (full text, abstract, secondary table or unverified, per value); limb
+  tissues fall within published ranges; the isotropic cortex (3500 m/s) is 6-9 % faster than the measured radial
+  speed; nutrient canal tilt corrected to 70-85°; contralateral axial-transmission AUC drops from 0.64 to 0.52 with
+  the published bilateral asymmetry of the radius.
 - **3D** (one document per modality, linked in the table of "3D and whole-body
   app"): each solver is checked against analytic solutions and, on an
   extruded case, against the 2D; the atlas against the volumes of known

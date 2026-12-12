@@ -25,6 +25,14 @@ Duck 1990), que es como la cruza el haz de una ecografía. La atenuación
 ecogénicas en la imagen es el salto de impedancia con la grasa
 (R ≈ 0.17) y su textura fibrosa (``SCATTER_STRENGTH``).
 
+Verificación (dic. 2026, ``docs/validacion/verificacion_valores.md``): piel, grasa, músculo, sangre, médula,
+cortical (atenuación), trabecular y cartílago caen dentro de los intervalos publicados (texto completo, resumen o
+tablas secundarias). La cortical isótropa (3500 m/s) queda entre la velocidad radial medida (3022-3374 m/s ex vivo,
+3200 in vivo) y la axial (~3950): un 6-9 % más rápida que la radial que recorre el haz de la ecografía; el tensor
+``CORTICAL_STIFFNESS`` da 3221 / 4024 m/s, compatible con ambas. La densidad (1908) y la onda S (1800) de la cortical
+coinciden con el fémur humano (1900 ± 70 kg/m³; S de 1717-1806 m/s; Espinoza Orías et al. 2009). Fascia, periostio,
+edema, hematoma (salvo su atenuación) y fisis siguen sin verificar.
+
 Los tejidos blandos tienen módulos de cizalla de kPa (ondas S de pocos m/s que
 se atenúan en micras a frecuencias de MHz), así que se tratan como fluidos
 (``c_s = 0``).
@@ -140,7 +148,8 @@ ACOUSTIC.update({
 # Cartílago del hueso en crecimiento (fantomas pediátricos)
 # ---------------------------------------------------------------------------
 # Cartílago hialino articular: velocidad "típicamente 1630 m/s" en tejido normal y atenuación de 1-147 dB/mm
-# entre 5 y 100 MHz (revisión de Nieminen et al., citada en búsqueda web, nov. 2026; no se leyó el original).
+# entre 5 y 100 MHz (revisión de Nieminen et al., Crit Rev Biomed Eng 37:461, 2009; comprobado en el resumen de
+# PubMed, PMID 20565380, dic. 2026).
 # A 5 MHz, ~1 dB/mm = 10 dB/cm, es decir, ~2 dB/(cm·MHz). Cartílago bovino a 30 MHz: 1758 ± 107 m/s
 # perpendicular a la superficie y 1617 ± 55 m/s paralelo (también vía búsqueda). La densidad (1100 kg/m³)
 # es la del cartílago de ICRU 44 que ya usa la tabla de rayos X.

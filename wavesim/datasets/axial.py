@@ -210,8 +210,9 @@ class ReferenceProtocol:
     En cada colocación se sortean de nuevo la ganancia de acoplamiento de cada elemento (``gain_sigma_db``) y la
     inclinación de la sonda (``tilt_sigma_deg``); el error de posición de los elementos es del aparato y se
     conserva. Cada sección tiene su propia microestructura (otra semilla de rugosidad y porosidad). Ninguna
-    referencia lleva la fractura. Todas las sigmas son supuestas (no verificadas con literatura): ver
-    ``docs/validacion/transmision_axial.md``.
+    referencia lleva la fractura. Las sigmas son supuestas salvo ``asym_quality_sigma``, contrastada con el SOS
+    bilateral publicado del radio (~2.1 % propio del hueso frente a ~1.5 % de c_p con 1 %; en la tibia no hay dato):
+    ver ``docs/validacion/verificacion_valores.md``.
     """
 
     scan_refs: int = 2

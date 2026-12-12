@@ -7,11 +7,13 @@ tiene que aprender la diferencia.
 
 - ``foramen_nutricio``: canal vascular que atraviesa la cortical cercana en oblicuo, lleno de sangre (arteria y
   venas nutricias). Liso, sin escalón ni hematoma: en ecografía, una línea hipoecoica oblicua que interrumpe la
-  cortical. Diámetro 0.4-1.2 mm e inclinación 45-70° respecto a la perpendicular a la cortical (el canal recorre
-  varios milímetros a lo largo del hueso). Diámetro: compatible con los estudios de tibias secas (0.6-0.7 mm de
-  media en uno, mediana 1.65 mm en otro; resúmenes). La inclinación es una estimación **sin verificar**, quizá
-  corta: en fémur y húmero el canal mide > 20 mm, ≥ 70° con una cortical de 4-7 mm
-  (``docs/validacion/negativos_dificiles.md``).
+  cortical. Diámetro 0.4-1.2 mm e inclinación 70-85° respecto a la perpendicular a la cortical (el canal recorre
+  varios centímetros a lo largo del hueso). Diámetro: compatible con los estudios de tibias secas (0.6-0.7 mm de
+  media en uno, mediana 1.65 mm en otro; resúmenes). Inclinación: el canal tibial mide 31-37 ± 12 mm entre
+  sus dos orificios en 106 pacientes (TAC multidetector; Almansour et al., J Clin Med 9:1135, 2020) y 41-51 ± 10
+  mm a lo largo del eje (TAC; Li et al., Biomed Res Int 2015:171672), ambos leídos en texto completo; con una
+  cortical de 4-7 mm (grosor supuesto, no medido en esos estudios) da atan(20-50 / 4-7) ≈ 70-85°. Hasta dic. 2026
+  se usaba 45-70°, demasiado poco oblicuo (``docs/validacion/verificacion_valores.md``).
 - ``callo_remodelado``: fractura antigua ya consolidada y remodelada: engrosamiento fusiforme de la cortical
   (cortical lamelar, con su porosidad) de 0.5-2 mm en 10-25 mm, con algo de irregularidad. Etiqueta 0.
 - ``callo_en_consolidacion``: fractura de semanas en reparación: collar de hueso nuevo inmaduro (*woven bone*,
@@ -107,7 +109,7 @@ def random_mimic(rng: np.random.Generator, kind: str | None = None, kinds: Seque
     sign = float(rng.choice([-1.0, 1.0]))
     seed = int(rng.integers(0, 2**31 - 1))
     if kind == "foramen_nutricio":
-        return Mimic(kind, position, width=float(u(0.4e-3, 1.2e-3)), angle_deg=sign * float(u(45.0, 70.0)),
+        return Mimic(kind, position, width=float(u(0.4e-3, 1.2e-3)), angle_deg=sign * float(u(70.0, 85.0)),
                      seed=seed)
     if kind == "callo_remodelado":
         return Mimic(kind, position, length=float(u(10e-3, 25e-3)), height=float(u(0.5e-3, 2e-3)),
@@ -332,7 +334,7 @@ def random_ring_mimic(rng: np.random.Generator, kind: str | None = None, kinds: 
 
     if kind == "foramen_nutricio":
         return RingMimic(kind, angle_deg, width=float(u(0.4e-3, 1.2e-3)), depth=float(u(0.15, 0.85)),
-                         obliquity_deg=float(u(45.0, 70.0)), bone_index=bone_index, seed=seed)
+                         obliquity_deg=float(u(70.0, 85.0)), bone_index=bone_index, seed=seed)
     if kind == "callo_remodelado":
         return RingMimic(kind, angle_deg, arc(10e-3, 25e-3), height=float(u(0.5e-3, 2e-3)),
                          endosteal=float(u(0.0, 1e-3)), irregularity=float(u(0.02e-3, 0.1e-3)),
