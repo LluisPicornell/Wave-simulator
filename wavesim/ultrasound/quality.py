@@ -262,7 +262,7 @@ def contrast_db(envelope: np.ndarray, inside: np.ndarray, background: np.ndarray
 def gcnr(envelope: np.ndarray, inside: np.ndarray, background: np.ndarray, bins: int = 100) -> float:
     """gCNR = 1 − solape de los histogramas de la envolvente dentro y fuera (0 = indistinguibles, 1 = separables).
 
-    Definición de Rodriguez-Molares et al. (IEEE TUFFC 67, 2020; cita no verificada en línea). A diferencia del
+    Definición de Rodriguez-Molares et al. (IEEE TUFFC 67:745, 2020; cita comprobada en PubMed, PMID 31796398). A diferencia del
     CNR no cambia con las transformaciones no lineales (p. ej. la compresión logarítmica).
     """
     a, b = np.asarray(envelope, float)[inside], np.asarray(envelope, float)[background]

@@ -10,7 +10,9 @@ Código: `wavesim/ultrasound/{transducer,beamforming,scan,quality}.py`. Tests r�
 - `simulate_scan`: onda plana, emisión focalizada línea a línea (foco fijo) y STA (un FDTD por emisión).
 - Formadores de haz sobre datos de canal: DAS, factor de coherencia (CF), DMAS complejo, SLSC; `TwoLayerSpeed` (Snell/Fermat) para plano y STA.
 - Métricas (`quality.py`): FWHM, teoría de apertura y de pulso, SNR de speckle, grano, CNR, contraste, gCNR.
-- Referencias (Mallart-Fink 1994, Matrone 2015, Lediju 2011, Rodriguez-Molares 2020) citadas de memoria, **no verificadas en línea**.
+- Referencias: Matrone et al. 2015 (IEEE TMI 34:940, PMID 25420256), Lediju et al. 2011 (IEEE TUFFC 58:1377,
+  PMID 21768022) y Rodriguez-Molares et al. 2020 (IEEE TUFFC 67:745, PMID 31796398) comprobadas en PubMed (dic. 2026,
+  datos bibliográficos); Mallart-Fink 1994 (JASA) no está en PubMed y sigue **sin verificar**.
 
 ## Método
 
