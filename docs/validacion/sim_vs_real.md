@@ -298,8 +298,14 @@ supuesto en 60 dB):
   a 0.7 (formando de nuevo la imagen desde el RF guardado, 4 imágenes) sólo lo reduce un 3-15 %. En λ (con los 10 MHz
   supuestos para las reales), la simulación suavizada queda en 1.3 λ axial y 3.0 λ lateral frente a 1.9 y 4.1: un
   equipo real a ~6-7 MHz efectivos con el mismo suavizado lo explicaría igual de bien; la frecuencia real no se
-  conoce. Simular directamente a 7 y a 10 MHz (2 anatomías) no se pudo completar: el contenedor se reinició dos
-  veces durante la FDTD; queda pendiente comprobar la extrapolación.
+  conoce.
+- **Comprobación a 7 MHz** (una anatomía, la 0 de antebrazo, misma semilla, simulada a 7 MHz frente a sus 4.72 MHz;
+  coherente, 62 dB, sin curva): grano axial sin suavizar 0.263 → **0.178 mm** (el ajuste en 1/f daba 0.19) y lateral
+  1.22 → **0.95 mm** (el ajuste daba 0.90); con σ = 2 px, 0.47 → 0.36 mm y 1.62 → 1.20 mm; eco cortical 0.29 →
+  0.27 mm. La extrapolación se confirma, también la parte del grano lateral que no baja con la frecuencia: a 7 MHz
+  sigue en 0.95 mm frente a 0.64 en las reales. Una sola anatomía (la segunda sigue en curso: con la máquina
+  compartida, ~1 h por imagen a 7 MHz): orientativo. `python benchmarks/sim_vs_real.py --generar 2 --workers 1
+  --preset antebrazo --raw --f-range 7 7 --sim-dir outputs/sim_vs_real/antebrazo_7mhz`.
 
 Conclusión: con 2.5-5 MHz no se pueden igualar a la vez la suavidad del speckle y el tamaño del grano en mm. E iguala
 la primera (es lo que más pesa en la distancia sin grano) y empeora el grano axial; igualar las dos pide simular a
@@ -358,7 +364,7 @@ frecuencias de imagen más altas (coste ∝ f³: 7 MHz cuesta ~13 veces 3 MHz, `
   distancia de forma significativa (sí varias medianas). G se probó una sola vez frente al hombro. Las imágenes de una
   sola onda plana de los conjuntos guardados no se componen (en el generador, sí).
 - Simulación a 2.5-5 MHz frente a una sonda de 5-18 MHz: el grano y el espesor del eco se comparan en mm; la
-  extrapolación a 10 MHz es un ajuste lineal en 1/f, no una simulación.
+  extrapolación en 1/f se ha comprobado a 7 MHz con una sola anatomía, no a 10 MHz.
 - 40 imágenes por conjunto de antebrazo y 20 de 40 en la tibia (de ellas, 8-12 con todas las métricas): los
   percentiles y la distancia de la tibia son orientativos; los conjuntos de antebrazo comparten anatomías (las
   diferencias entre ellos son sólo del ecógrafo).
