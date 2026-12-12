@@ -107,7 +107,8 @@ def measure(n: int, out: Path) -> None:
             twin = twin or sim(spec, None, seed)
             t0 = time.time()
             _, sc, img, mask, x, z = sim(spec, fr, seed)
-            m = _vis.measures((sc, img), twin[1:3], mask, x, z, sp_noise, 40000 + 100 * k + j)
+            m = _vis.measures((sc, img), twin[1:3], mask, x, z, sp_noise, 40000 + 100 * k + j,
+                              _vis.cache_key("pediatrico", f"{name}#{j}", k))
             res.add({"bloque": "pediatrico", "caso": f"{name}#{j}", "k": k, "edad": spec.age,
                      "params": _params(fr), "dentro": bool(mask.any()),
                      "criterio": bool(fracture_visible(fr) and mask.any()), **m, "s": round(time.time() - t0)})
@@ -119,7 +120,8 @@ def measure(n: int, out: Path) -> None:
             col = np.argmin(np.abs(x - spec.physis.position))
             top = np.argmin(np.abs(z - ph.meta["bone_top_depth"]))
             roi[top:top + 3, col] = True
-            m = _vis.measures((sc_w, with_physis), (sc_n, without), roi, x, z, sp_noise, 40000 + 100 * k + 90)
+            m = _vis.measures((sc_w, with_physis), (sc_n, without), roi, x, z, sp_noise, 40000 + 100 * k + 90,
+                              _vis.cache_key("pediatrico", "fisis normal", k))
             res.add({"bloque": "pediatrico", "caso": "fisis normal", "k": k, "edad": spec.age, "criterio": None,
                      **m})
         if not res.has("pediatrico", "nino_que_empieza_a_andar", k):
@@ -130,20 +132,19 @@ def measure(n: int, out: Path) -> None:
                          min_gap_cells=1.0)
             _, sc, img, mask, x, z = sim(tspec, fr, tseed)
             ttwin = sim(tspec, None, tseed)
-            m = _vis.measures((sc, img), ttwin[1:3], mask, x, z, sp_noise, 40000 + 100 * k + 95)
+            m = _vis.measures((sc, img), ttwin[1:3], mask, x, z, sp_noise, 40000 + 100 * k + 95,
+                              _vis.cache_key("pediatrico", "nino_que_empieza_a_andar", k))
             res.add({"bloque": "pediatrico", "caso": "nino_que_empieza_a_andar", "k": k, "edad": tspec.age,
                      "params": _params(fr), "dentro": bool(mask.any()),
                      "criterio": bool(fracture_visible(fr) and mask.any()), **m})
-    report(res.rows)
+    report(_vis.recompute(res.rows))
 
 
 def report(rows: list[dict]) -> None:
     """Tabla por tipo (los sufijos ``#j`` se agrupan) y acuerdo del criterio con cada medida."""
     rows = [{**r, "caso": r["caso"].split("#")[0]} for r in rows]
     print("\n".join(_vis.summarize(rows, "pediatrico")))
-    for key in ("roi", "roi_ruido", ("roi", "win"), ("roi_ruido", "win_ruido")):
-        ok, tot = _vis.agreement(rows, "pediatrico", key)
-        print(f"Acuerdo del criterio con {key} ≥ {_vis.THRESHOLD_DB} dB: {ok}/{tot}")
+    print("\n".join(_vis.agreement_lines(rows, "pediatrico")))
 
 
 def figures() -> None:
@@ -211,11 +212,14 @@ def main() -> None:
                     help="resultados (JSONL, reanudable)")
     ap.add_argument("--figuras", action="store_true", help="sólo las figuras de docs/img/pediatrico_*.png")
     ap.add_argument("--informe", action="store_true", help="sólo la tabla de los resultados ya medidos")
+    ap.add_argument("--cache", type=Path, default=None,
+                    help="carpeta donde guardar las imágenes de cada caso (y de donde recalcular las medidas)")
     args = ap.parse_args()
+    _vis.CACHE = args.cache
     if args.figuras:
         figures()
     elif args.informe:
-        report(_vis.Results(args.salida).rows)
+        report(_vis.recompute(_vis.Results(args.salida).rows))
     else:
         measure(args.n, args.salida)
 
