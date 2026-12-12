@@ -426,11 +426,12 @@ def fracture_visible(fr: Fracture | dict | None, modality: str = "ultrasound") -
 
 #: Umbrales de visibilidad de las fracturas pediátricas en ecografía (m), medidos frente a un gemelo
 #: sano en ``benchmarks/pediatric_visibility.py`` (tablas en ``docs/dataset.md`` y docs/validacion/pediatrico.md):
-#: rodete de 0.6-0.7 mm → Δ 4.2-4.3 dB; hematoma subperióstico de 2.3 mm → 5.9 dB y de 1.2 mm → 3.4 dB;
-#: fractura del niño que empieza a andar de 0.10 mm → 3.3 dB (como las fisuras finas del adulto).
+#: rodete de 0.6-0.7 mm → Δ 4.2-4.3 dB; fractura del niño que empieza a andar de 0.10 mm → 3.3 dB (como las fisuras
+#: finas del adulto). Hematoma subperióstico: con n = 6 y la medida registrada, los de 1.1-1.4 mm dan 5.6-8.6 dB (ROI
+#: 3.4-7.7 dB) en 4/4 niños; el umbral baja de 1.5 a 1.0 mm (antes, con n = 2 y la ROI, 1.2 mm → 3.4 dB).
 _MIN_BUCKLE = 0.5e-3
 _MIN_PHYSIS_CHANGE = 0.5e-3
-_MIN_SUBPERIOSTEAL = 1.5e-3
+_MIN_SUBPERIOSTEAL = 1.0e-3
 _MIN_TODDLER_GAP = 0.15e-3
 
 
@@ -439,7 +440,7 @@ def _pediatric_visible(d: dict) -> bool:
 
     Visible: abombamiento del rodete (≥ 0.5 mm), grieta del tallo verde que abre la cortical cercana (convexidad
     hacia la sonda), ensanchamiento o desplazamiento de la fisis ≥ 0.5 mm (Salter-Harris I), trazo de
-    Salter-Harris II-IV, grieta del niño que empieza a andar ≥ 0.15 mm o hematoma subperióstico ≥ 1.5 mm (en
+    Salter-Harris II-IV, grieta del niño que empieza a andar ≥ 0.15 mm o hematoma subperióstico ≥ 1 mm (en
     cualquier tipo). Invisibles (medido): la deformación plástica (todo el hueso se arquea 1-3 mm en 3-6 cm; sin
     el lado contralateral no hay nada local que ver), el tallo verde con la grieta en la cortical lejana y
     Salter-Harris V (compresión sin desplazamiento).
@@ -477,7 +478,7 @@ def _ring_visible(d: dict) -> bool:
     Como en el longitudinal: visible si la grieta atraviesa toda la cortical (``span=None`` con ``gap > 0``) o
     es la de estrés perióstica (``span`` desde 0, reacción ≥ 0.5 mm), y además sale por la cara del hueso que
     mira a la sonda (``|angle_deg|`` ≤ ``_MAX_RING_ANGLE``). Las internas y la cortical lejana, invisibles.
-    Pediátricas (con el mismo límite de ángulo): rodete ≥ 0.5 mm, hematoma subperióstico ≥ 1.5 mm, grieta del
+    Pediátricas (con el mismo límite de ángulo): rodete ≥ 0.5 mm, hematoma subperióstico ≥ 1 mm, grieta del
     niño que empieza a andar ≥ 0.15 mm y la del tallo verde, como las del longitudinal.
     """
     angle = abs((float(d.get("angle_deg") or 0.0) + 180.0) % 360.0 - 180.0)

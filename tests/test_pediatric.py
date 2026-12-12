@@ -174,7 +174,7 @@ def test_criterio_de_visibilidad_pediatrico():
         return fracture_visible(replace(random_pediatric_fracture(rng, kind, physis=spec.physis), **kw))
 
     assert vis("rodete") and vis("salter_harris_2") and vis("hematoma_subperiostico", subperiosteal=2e-3)
-    assert not vis("hematoma_subperiostico", subperiosteal=1e-3)
+    assert not vis("hematoma_subperiostico", subperiosteal=0.8e-3)  # umbral medido: 1 mm
     assert vis("nino_que_empieza_a_andar", gap=0.2e-3) and not vis("nino_que_empieza_a_andar", gap=0.1e-3,
                                                                     subperiosteal=0.0)
     assert not vis("salter_harris_5", subperiosteal=0.0)

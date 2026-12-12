@@ -107,31 +107,65 @@ fisis sana no se etiqueta nunca. Las máscaras `hematoma` y `edema` siguen el mi
 
 ## Visibilidad en ecografía medida
 
-Medido con `benchmarks/pediatric_visibility.py --n 2` (25.7 min con 4 núcleos): para cada tipo, dos niños al azar (radio distal de 2-13 años; tibia distal de 0.75-4 años para la fractura del niño que empieza a andar), ecografía del generador (3 MHz, ondas planas (-8, 0, 8)°, modo realista, sin ruido) del fantoma fracturado y de su gemelo sano. Δ = RMS de |dB(fractura) − dB(sano)| en la ROI de la máscara (±2 mm, ±1.5 mm) menos el RMS fuera, como en [dataset.md](../dataset.md).
+Medido con `benchmarks/pediatric_visibility.py --n 6` (resultados en `benchmarks/data/visibilidad/pediatrico.jsonl`):
+seis niños al azar (radio distal de 2-13 años; tibia distal de 0.75-4 años para la fractura del niño que empieza a
+andar), cada uno con todos los tipos y un gemelo sano. Ecografía del generador (3 MHz, ondas planas (-8, 0, 8)°,
+modo realista). Cada imagen se mide **sin ruido** y **con el ruido de canal calibrado** y el posprocesado de un
+ecógrafo aleatorio (realizaciones independientes en el caso y en el gemelo; `benchmarks/_visibilidad.py`). Medidas:
 
-| Tipo | edad (años) | parámetros | Δ (dB) | criterio final |
-|---|---|---|---|---|
-| rodete | 7.7 / 5.5 | abombamiento 0.7 / 0.6 mm | 4.2 / 4.3 | visible |
-| tallo verde, grieta en la cortical lejana | 8.7 / 5.6 | arco −1.0 / −1.9 mm | −2.9 / −2.8 | invisible |
-| tallo verde, grieta en la cortical cercana (figura) | 7 | arco 1.5 mm | 4.4 | visible |
-| deformación plástica | 6.2 / 11.6 | arco −2.5 / −0.9 mm | −3.1 / −5.7 | invisible |
-| Salter-Harris I | 4.1 / 11.1 | ensanch. 2.0 / 1.5 mm, desplaz. 1.1 / 0.2 mm | 4.6 / 3.8 | visible |
-| Salter-Harris II | 2.0 / 11.9 | desplaz. 1.6 / 2.6 mm | 2.2 / 4.7 | visible |
-| Salter-Harris III | 2.9 / 5.9 | desplaz. 1.0 / 1.7 mm | 6.1 / 0.2 | visible |
-| Salter-Harris IV | 5.7 / 3.8 | desplaz. 0.4 / 0.6 mm | 5.0 / 2.8 | visible |
-| Salter-Harris V | 2.8 / 2.1 | compresión 1.2 mm | 3.2 / 3.5 | invisible |
-| niño que empieza a andar | 1.3 / 3.5 | grieta 0.10 / 0.06 mm | 3.3 / fuera de la imagen | invisible (< 0.15 mm) |
-| hematoma subperióstico | 2.6 / 3.0 | elevación 2.3 / 1.2 mm | 5.9 / 3.4 | visible ≥ 1.5 mm |
-| **fisis normal** (sin fractura, frente al mismo niño sin fisis) | 2.6 / 4.5 | — | **10.3 / 8.7** | imitador |
+- **ROI**: RMS de |dB(fractura) − dB(sano)| en la ROI de la máscara (±2 mm, ±1.5 mm) menos el RMS fuera (la de
+  siempre).
+- **registrada** (nueva): en cada ventana de 4 × 3 mm, el menor RMS de la diferencia desplazando el gemelo hasta
+  ±1 mm en x y ±2 mm en z; máximo menos mediana sobre las ventanas. No usa la máscara (encuentra el escalón de un
+  Salter-Harris desplazado lejos del trazo) y descuenta los desplazamientos rígidos.
+- **suelo**: la misma medida entre dos exploraciones con ruido del gemelo sano. Con ruido, el umbral es el
+  percentil 95 del suelo (2.6 dB para la ROI, 4.2 dB para la registrada; un 4 dB fijo cae dentro del suelo).
 
-Con el criterio final (umbrales ajustados a esta medida y recalculado sobre las mismas fracturas y semillas)
-coinciden 16/20 con Δ ≥ 4 dB; fallan cuatro Salter-Harris (I de 3.8 dB, II, III y IV desplazados). La medida
-ROI − fuera infravalora los desplazamientos: la epífisis entera se mueve y cambia la imagen también fuera de la ROI
-(el Salter-Harris III de 0.2 dB es el caso extremo); por eso los tipos II-IV se mantienen visibles. Las
-deformaciones globales (arcos) dan Δ negativo por lo mismo: todo el hueso se mueve; sin el lado contralateral no
-queda nada local que ver y se etiquetan invisibles. **La fisis normal cambia la imagen más (9-10 dB) que casi
-cualquier fractura**: es el imitador que el dataset pone en los negativos. Muestra pequeña (2 por tipo), 3 MHz, sin
-ruido: el criterio es una guía, como el del adulto.
+Mediana (mín. a máx.) en dB; n = 6 salvo el tallo verde (3 con la grieta cercana y 3 con la lejana):
+
+| Tipo | ROI | ROI con ruido | registrada | registrada con ruido | ≥ umbral (ROI / reg. / reg. con ruido) | criterio |
+|---|---|---|---|---|---|---|
+| rodete (abombamiento 0.55-1.4 mm) | 2.9 (1.8 a 3.8) | 1.9 (1.0 a 4.4) | 5.1 (3.9 a 5.9) | 3.6 (2.3 a 6.5) | 0 / 5 / 2 | visible |
+| tallo verde, grieta cercana | 4.6 (3.8 a 5.4) | 2.2 (0.4 a 3.1) | 5.0 (4.4 a 5.5) | 2.9 (2.1 a 4.3) | 2 / 3 / 1 | visible |
+| tallo verde, grieta lejana | −3.3 (−4.4 a −2.2) | 0.5 (−1.2 a 2.1) | 5.7 (5.0 a 6.3) | 4.6 (3.8 a 5.3) | 0 / 3 / 2 | invisible |
+| deformación plástica | −3.2 (−6.4 a 6.3) | −1.3 (−3.4 a 0.8) | 6.4 (5.2 a 7.9) | 5.4 (2.4 a 7.1) | 1 / 6 / 4 | invisible |
+| Salter-Harris I | 2.7 (1.9 a 4.8) | 2.0 (1.1 a 4.6) | 5.0 (2.2 a 9.4) | 4.1 (1.9 a 9.7) | 1 / 3 / 2 | visible |
+| Salter-Harris II | 0.8 (−2.0 a 3.3) | 1.3 (−0.4 a 4.3) | 8.7 (5.4 a 12.0) | 5.9 (3.6 a 8.1) | 0 / 6 / 5 | visible |
+| Salter-Harris III | 2.1 (−2.5 a 6.8) | 1.5 (−1.4 a 6.5) | 11.2 (7.0 a 14.6) | 7.8 (2.1 a 12.8) | 3 / 6 / 5 | visible |
+| Salter-Harris IV | 3.7 (1.3 a 4.7) | 2.3 (1.4 a 4.8) | 7.2 (4.9 a 11.2) | 5.8 (2.8 a 9.9) | 3 / 6 / 4 | visible |
+| Salter-Harris V | 2.3 (1.8 a 2.7) | 1.6 (0.5 a 2.8) | 2.8 (2.1 a 3.4) | 2.4 (1.3 a 3.4) | 0 / 0 / 0 | invisible |
+| niño que empieza a andar (grieta 0.12-0.20 mm) | 1.0 (−2.3 a 2.7) | −0.3 (−0.8 a 0.0) | 4.8 (2.9 a 8.6) | 2.7 (1.3 a 6.8) | 0 / 3 / 1 | visible ≥ 0.15 mm |
+| hematoma subperióstico (1.1-2.5 mm) | 5.6 (3.4 a 9.3) | 2.5 (−0.2 a 5.6) | 10.1 (5.6 a 18.4) | 5.6 (1.2 a 10.2) | 5 / 6 / 5 | visible ≥ 1 mm |
+| **fisis normal** (frente al mismo niño sin fisis) | 9.8 (6.8 a 12.6) | 6.3 (4.6 a 10.0) | 7.1 (5.7 a 8.5) | 6.1 (5.0 a 7.2) | 6 / 6 / 6 | imitador |
+
+Acuerdo del criterio con cada medida (casos con la máscara dentro de la imagen; criterio final):
+
+| medida | sin ruido (≥ 4 dB) | con ruido (≥ p95 del suelo) |
+|---|---|---|
+| ROI | 30/57 | 29/57 |
+| registrada | **45/60** | 38/60 |
+
+- **Salter-Harris desplazados**: la ROI los infravaloraba (0-3 de 6 con ≥ 4 dB); la registrada los ve todos (6/6
+  en II, III y IV; 4-5/6 con ruido). Salter-Harris V queda por debajo en las dos (2.1-3.4 dB): invisible,
+  confirmado.
+- **Criterio ajustado (medido)**: el hematoma subperióstico de 1.1-1.4 mm da 5.6-8.6 dB registrada (ROI 3.4-7.7
+  dB) en los 4 niños que lo tienen; el umbral baja de 1.5 a 1.0 mm (sólo afecta a la etiqueta `visible` de las
+  muestras pediátricas). Con ese cambio el acuerdo de la registrada pasa de 41/60 a 45/60. Los demás umbrales no
+  cambian.
+- **Desacuerdos que quedan, y por qué no se tocan**: la deformación plástica y el tallo verde con la grieta lejana
+  dan 5-8 dB registrada: el arco cambia la inclinación de la cortical y con ella el eco especular (−4 dB a 5°, ver
+  abajo), lo que ninguna ventana desplazada compensa. Es un cambio que sólo se ve **comparando** con el gemelo (en
+  clínica, con el lado contralateral); en una imagen sola no hay nada local, y se mantienen invisibles. El
+  Salter-Harris I sin hematoma (ensanchamiento 0.8-1.5 mm) da 2.2-3.3 dB registrada porque la fisis ensanchada
+  mueve la epífisis entera en x, que la registrada descuenta; la medida por ventanas sin registrar sí lo ve
+  (4.2-11.8 dB). Se mantiene visible (ensanchamiento ≥ 0.5 mm), con esa salvedad.
+- **Con ruido** casi todo baja 1-3 dB y el suelo de la registrada varía mucho con el ecógrafo sorteado (0.9-4.6
+  dB): las fracturas finas (rodete, tallo verde cercano, niño que empieza a andar) quedan en el límite. El criterio
+  describe la imagen limpia; el ruido es una dificultad añadida del dataset, no un cambio de etiqueta.
+- **La fisis normal cambia la imagen más (6.8-12.6 dB ROI) que casi cualquier fractura**: es el imitador que el
+  dataset pone en los negativos.
+
+Muestra de 6 niños por tipo, 3 MHz, un solo corte: el criterio es una guía, como el del adulto.
 
 ## Figuras
 
