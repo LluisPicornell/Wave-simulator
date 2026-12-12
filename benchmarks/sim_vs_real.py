@@ -27,6 +27,7 @@ mostrado; ver ``docs/validacion/sim_vs_real.md``. Escribe ``outputs/sim_vs_real/
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import subprocess
 import sys
@@ -37,7 +38,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from wavesim.datasets.scanner import REAL_LIKE_RANGES  # noqa: E402
+from wavesim.datasets.scanner import REAL_LIKE_RANGES, UNSMOOTHED_REAL_RANGES  # noqa: E402
 from wavesim.datasets.realism_metrics import (  # noqa: E402
     FD_KEYS, db_to_gray, feature_matrix, frechet_distance, image_metrics, load_gray, summarize,
 )
@@ -50,10 +51,18 @@ UB_PIXEL_MM = 0.05392
 #: La marca vertical del borde derecho mide 5 mm: 93 px × 0.05392 mm = 5.0 mm (deducido, no documentado)
 UB_TICK_MM = 5.0
 OUT = ROOT / "outputs" / "sim_vs_real"
-#: Rangos del ecógrafo con los que ``--reprocesar`` rehace las imágenes guardadas con ``--raw``. ``real_like_v1`` es
-#: la primera versión de ``REAL_LIKE_RANGES`` (sólo ganancia, rango dinámico, ruido y realce; conjunto D del
-#: documento), para comparar
-RANGE_PRESETS = {"defecto": {}, "real_like": REAL_LIKE_RANGES,
+#: Segunda referencia: volúmenes 3D de hombro in vivo (Sewify et al., Zenodo 10.5281/zenodo.20283247, CC BY 4.0)
+SH_ZIP = "https://zenodo.org/api/records/20283247/files/shoulder_3d_us_mosaicking_dataset.zip/content"
+SH_PREFIX = "De-identified US Trials/"
+SH_DIR = ROOT / "outputs" / "real_us" / "hombro"
+#: Rangos del ecógrafo con los que ``--reprocesar`` rehace las imágenes guardadas con ``--raw``: ``real_like`` es la
+#: versión actual de ``REAL_LIKE_RANGES`` (F en el documento), ``real_like_e`` la anterior (E: suavizado σ 1.5-2.5,
+#: rango dinámico 50-75 dB, composición coherente), ``real_like_v1`` la primera (D) y ``sin_suavizar`` es
+#: ``UNSMOOTHED_REAL_RANGES`` (G), para comparar
+RANGE_PRESETS = {"defecto": {}, "real_like": REAL_LIKE_RANGES, "sin_suavizar": UNSMOOTHED_REAL_RANGES,
+                 "real_like_e": {"gain_db": (-20.0, -6.0), "dynamic_range_db": (50.0, 75.0),
+                                 "noise_margin_db": (-6.0, 6.0), "gamma": (1.0, 1.6), "speckle_prob": (1.0, 1.0),
+                                 "speckle_sigma_px": (1.5, 2.5), "edge_prob": (0.2, 0.2), "edge_gain": (0.1, 0.4)},
                  "real_like_v1": {"gain_db": (-14.0, 0.0), "dynamic_range_db": (50.0, 75.0),
                                   "noise_margin_db": (-6.0, 6.0), "edge_gain": (0.1, 0.4)}}
 #: Métricas de la distancia de Fréchet sin el grano: el grano en mm lo fija sobre todo la frecuencia, y el de las
@@ -100,6 +109,127 @@ def download(dest: Path = UB_DIR) -> Path:
     return dest / UB_SUBDIR
 
 
+class _HttpRangeFile(io.RawIOBase):
+    """Fichero remoto de sólo lectura con peticiones HTTP Range (para leer miembros de un ZIP sin bajarlo entero)."""
+
+    def __init__(self, url: str):
+        import urllib.request
+
+        self._urlopen, self._req = urllib.request.urlopen, urllib.request.Request
+        with self._urlopen(self._req(url, method="HEAD"), timeout=60) as r:
+            self.size, self.url = int(r.headers["Content-Length"]), r.geturl()
+        self.pos = 0
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return self.pos
+
+    def seek(self, off: int, whence: int = 0) -> int:
+        self.pos = off if whence == 0 else (self.pos + off if whence == 1 else self.size + off)
+        return self.pos
+
+    def readinto(self, b) -> int:
+        n = min(len(b), self.size - self.pos)
+        if n <= 0:
+            return 0
+        req = self._req(self.url, headers={"Range": f"bytes={self.pos}-{self.pos + n - 1}"})
+        with self._urlopen(req, timeout=120) as r:
+            data = r.read()
+        b[:len(data)] = data
+        self.pos += len(data)
+        return len(data)
+
+
+def download_shoulder(dest: Path = SH_DIR, per_trial: int = 2) -> Path:
+    """Baja ``per_trial`` volúmenes con húmero segmentado de cada uno de los 7 ensayos del conjunto de hombro.
+
+    Sólo se leen del ZIP de Zenodo (8.5 GB) los miembros necesarios (~53 MB por volumen), con peticiones HTTP Range.
+    Los datos son no fiables: sólo se leen como bytes (cabecera MetaImage en texto y vóxeles ``uint8``).
+    """
+    import csv
+    import zipfile
+
+    vol = dest / "volumenes"
+    vol.mkdir(parents=True, exist_ok=True)
+    zf = zipfile.ZipFile(io.BufferedReader(_HttpRangeFile(SH_ZIP), buffer_size=1 << 20))
+    rows = list(csv.DictReader(io.TextIOWrapper(zf.open(SH_PREFIX + "metadata/humerus_segmentations.csv"),
+                                                encoding="utf-8")))
+    by_trial: dict[str, list[dict]] = {}
+    for r in rows:
+        by_trial.setdefault(r["trial_label"], []).append(r)
+    for trial, rs in sorted(by_trial.items()):
+        for r in np.array(rs)[np.linspace(1, len(rs) - 2, per_trial).astype(int)]:
+            vid = r["matching_volume_id"]
+            base = f"{SH_PREFIX}data/participants/{r['participant_id']}/trials/{r['trial_id']}/ultrasound/volumes/" \
+                   f"{vid}/{vid}_frame1"
+            for ext in (".mhd", ".raw"):
+                out = vol / f"{trial}_{vid}{ext}"
+                if not out.exists():
+                    with zf.open(base + ext) as src, open(out.with_suffix(".tmp"), "wb") as dst:
+                        dst.write(src.read())
+                    out.with_suffix(".tmp").rename(out)
+    return vol
+
+
+def _read_mhd(path: Path) -> tuple[np.ndarray, tuple[float, float, float]]:
+    """Volumen MetaImage ``uint8`` sin comprimir: ``(nz, ny, nx)`` y paso ``(dz, dy, dx)`` en mm (sólo se aceptan
+    los campos numéricos necesarios)."""
+    hdr = {}
+    for line in path.read_text(encoding="ascii", errors="replace").splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            hdr[k.strip()] = v.strip()
+    if hdr.get("ElementType") != "MET_UCHAR" or hdr.get("CompressedData", "False") != "False":
+        raise ValueError(f"{path.name}: sólo MET_UCHAR sin comprimir")
+    nx, ny, nz = (int(v) for v in hdr["DimSize"].split())
+    sx, sy, sz = (float(v) for v in hdr["ElementSpacing"].split())
+    raw = path.with_suffix(".raw")
+    if raw.stat().st_size != nx * ny * nz:
+        raise ValueError(f"{raw.name}: tamaño inesperado")
+    return np.fromfile(raw, np.uint8).reshape(nz, ny, nx), (sz, sy, sx)
+
+
+def shoulder_frames(vol_dir: Path, out_dir: Path, step: int = 16) -> Path:
+    """Cortes de los volúmenes de hombro como imágenes B en gris (PNG de 8 bits, en ``outputs/``, nunca versionadas).
+
+    Cada volumen es un barrido de una sonda lineal: el corte de índice fijo en el eje lento (paso 0.24 mm) es una
+    imagen B con profundidad en filas (0.107 mm) y lateral en columnas (0.110 mm). Se toma uno de cada ``step``
+    cortes de la mitad central y se recorta el mayor rectángulo sin el relleno negro del barrido (fuera del campo de
+    la sonda), para que el fondo negro del volumen no cuente como imagen.
+    """
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for mhd in sorted(vol_dir.glob("*.mhd")):
+        v, (_, sy, sx) = _read_mhd(mhd)
+        # sólo la mitad central del barrido: en los extremos el campo útil se estrecha
+        for k in range(v.shape[0] // 4, 3 * v.shape[0] // 4 + 1, step):
+            f = v[k]
+            # extensión del campo en cada fila (los ceros interiores, p. ej. una sombra negra, no cuentan)
+            nz = f > 0
+            any_row = nz.any(axis=1)
+            left = np.where(any_row, nz.argmax(axis=1), f.shape[1])
+            right = np.where(any_row, f.shape[1] - nz[:, ::-1].argmax(axis=1), 0)
+            rows = np.nonzero(right - left > 0.5 * f.shape[1])[0]
+            if rows.size < 50:
+                continue
+            r0, r1 = rows[0] + 3, rows[-1] + 1
+            c0, c1 = int(left[r0:r1].max()) + 2, int(right[r0:r1].min()) - 2
+            if c1 - c0 < 100:
+                continue
+            plt.imsave(out_dir / f"{mhd.stem}_{k:03d}.png", f[r0:r1, c0:c1], cmap="gray", vmin=0, vmax=255)
+    (out_dir / "pixel_mm.txt").write_text(f"{sy} {sx}\n", encoding="utf-8")
+    return out_dir
+
+
 def tick_pixel_mm(gray: np.ndarray, tick_mm: float = UB_TICK_MM, margin: int = 40) -> float | None:
     """mm/píxel a partir de la marca vertical del borde derecho (imágenes de UltraBones100k); ``None`` si no hay."""
     best = None
@@ -117,13 +247,18 @@ def real_metrics(real_dir: Path, pixel_mm: float | None, dr: float, crop_right: 
     files = sorted(p for p in real_dir.iterdir() if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".tif", ".tiff",
                                                                          ".npy"))
     lam = c0 / (f0_mhz * 1e6) * 1e3 if f0_mhz else None
+    # píxel (axial, lateral) de la carpeta, si lo trae (cortes de hombro: ``shoulder_frames``)
+    fixed = real_dir / "pixel_mm.txt"
+    pix_dir = tuple(float(v) for v in fixed.read_text().split()[:2]) if fixed.exists() and not pixel_mm else None
     rows = []
     for p in files:
         g = load_gray(p)
-        px = pixel_mm or tick_pixel_mm(g) or UB_PIXEL_MM
+        pz = px = pixel_mm or tick_pixel_mm(g) or UB_PIXEL_MM
+        if pix_dir:
+            pz, px = pix_dir
         if crop_right:
             g = g[:, :-crop_right]
-        r = image_metrics(g, (px, px), dr, wavelength_mm=lam)
+        r = image_metrics(g, (pz, px), dr, wavelength_mm=lam)
         r.update(file=p.name, pixel_mm=px)
         rows.append(r)
     return rows
@@ -172,6 +307,59 @@ def _sample_metrics(img_db: np.ndarray, sc: dict, meta: dict, z_mm: np.ndarray, 
     return r, q
 
 
+def angle_raw(path: Path, z, sc: dict) -> tuple[np.ndarray, np.ndarray]:
+    """IQ de cada onda plana de una muestra coherente guardada con ``--raw`` y una plantilla de su ruido.
+
+    Para reprocesar con composición incoherente un conjunto generado con composición coherente: se vuelve a formar la
+    imagen de cada ángulo desde el RF guardado (que ya lleva el ruido de canal; la suma reproduce la IQ guardada con
+    correlación > 0.999) y se sortea ruido nuevo con la misma estadística (banda, nivel), porque el ruido de cada
+    ángulo no se guardó. Devuelve ``(iq_angles, plantilla)``, con la plantilla al nivel del ruido que ya llevan
+    (estimado con ``iq_noise``). Se guarda en ``<sim-dir>/angulos/`` para no repetirlo.
+    """
+    from wavesim.core.signals import pulse_peak_time
+    from wavesim.ultrasound.beamforming import das_plane_wave
+    from wavesim.ultrasound.fmc import band_noise
+
+    cache = path.parent / "angulos" / path.name
+    if cache.exists():
+        with np.load(cache) as c:
+            return c["iq_angles"], c["noise_angles"]
+    rf, dt = z["rf"], float(z["rf_dt"])
+    t = np.arange(rf.shape[-1]) * dt
+    ex = z["element_x_mm"].astype(float) * 1e-3
+    x, zz = z["x_mm"] * 1e-3, z["z_mm"] * 1e-3
+    bf = lambda r, a: das_plane_wave(np.asarray(r, float), t, ex, zz[0] - 0.5e-3, float(a), x, zz,  # noqa: E731
+                                     sc["bf_c0"], pulse_peak_time(sc["f0"]))
+    iq_k = np.stack([bf(r, a) for r, a in zip(rf, z["angles_deg"])])
+    rng = np.random.default_rng([int(z["seed"]), int(z["sample_index"]), 77])
+    nk = np.stack([bf(band_noise(r.shape, dt, sc["f0"], sc["noise_bandwidth"], rng), a)
+                   for r, a in zip(rf, z["angles_deg"])])
+    a_old = np.sqrt(np.mean(np.abs(z["iq_noise"]) ** 2) / np.mean(np.abs(nk.sum(axis=0)) ** 2))
+    cache.parent.mkdir(exist_ok=True)
+    np.savez(cache, iq_angles=iq_k.astype(np.complex64), noise_angles=(a_old * nk).astype(np.complex64))
+    return iq_k, a_old * nk
+
+
+def incoherent_from_coherent(path: Path, z, old, new, depth: np.ndarray) -> np.ndarray:
+    """Imagen en dB con composición incoherente (``new``) de una muestra coherente (``old``) guardada con ``--raw``.
+
+    Aproximación de ``reprocess_bmode`` (que necesita el ruido de cada ángulo): el nivel del ruido se calibra como
+    en ``noisy_envelope`` con la plantilla de ``angle_raw``; si pide más ruido del que ya lleva el RF se añade la
+    diferencia (las varianzas se suman), y si pide menos se deja el que hay (no se puede quitar).
+    """
+    from wavesim.datasets.scanner import compound_envelope, postprocess_bmode
+
+    iq_k, tmpl = angle_raw(path, z, old.to_dict())
+    tgc = new.tgc_db_per_cm if new.tgc_db_per_cm is not None else 0.5 * new.f0 / 1e6
+    gain = (10.0 ** (tgc * np.maximum(depth, 0.0) * 100.0 / 20.0))[:, None]
+    target = 10.0 ** ((-new.dynamic_range_db + new.noise_margin_db - new.gain_db) / 20.0)
+    deep = (compound_envelope(tmpl) * gain)[-max(1, depth.size // 10):]
+    want = target * (compound_envelope(iq_k) * gain).max() / (np.sqrt(np.mean(deep ** 2)) + 1e-30)
+    if want > 1.0:
+        iq_k = iq_k + np.sqrt(want ** 2 - 1.0) * tmpl
+    return postprocess_bmode(compound_envelope(iq_k) * gain, new)
+
+
 def sim_metrics(sim_dir: Path, ranges: dict | None = None, f_range: tuple[float, float] = (2.5e6, 5e6),
                 seed: int | None = None, params=None) -> tuple[list[dict], list[dict]]:
     """Métricas de las muestras ``.npz`` (gris = dB con el rango dinámico sorteado).
@@ -205,7 +393,16 @@ def sim_metrics(sim_dir: Path, ranges: dict | None = None, f_range: tuple[float,
                     rng.random()  # la fractura
                     new = sample_scanner(rng, f_range, ranges)
                 depth = (z["z_mm"] - z["z_mm"][0]) * 1e-3 + 0.5e-3
-                img = reprocess_bmode(z["iq"], z["iq_noise"], depth, old, new)
+                if new.compound == "incoherent" and "iq_angles" in z.files:
+                    img = reprocess_bmode(z["iq_angles"], z["iq_noise_angles"], depth, old, new)
+                elif new.compound == "incoherent":  # conjunto coherente: imágenes por ángulo desde el RF
+                    from dataclasses import replace
+
+                    img = incoherent_from_coherent(p, z, old, new, depth)
+                    # una sola onda no se compone (en el generador serían tres: haría falta otra FDTD)
+                    new = replace(new, angles=old.angles)
+                else:
+                    img = reprocess_bmode(z["iq"], z["iq_noise"], depth, old, new)
                 sc = new.to_dict()
             r, q = _sample_metrics(img, sc, meta, z["z_mm"], z["pixel_mm"], p.name)
         rows.append(r)
@@ -278,7 +475,8 @@ def figure(real: list[dict], sim: list[dict], path: Path, name: str = "") -> Non
         ax.tick_params(labelsize=8)
         ax.set_yticks([])
     axes[0, 0].legend(fontsize=8)
-    fig.suptitle(f"Ecografía de hueso, métricas de imagen: real (UltraBones100k) frente a simulada ({name})",
+    ref = "hombro in vivo" if name.endswith("_hombro") else "UltraBones100k"
+    fig.suptitle(f"Ecografía de hueso, métricas de imagen: real ({ref}) frente a simulada ({name})",
                  fontsize=10)
     fig.tight_layout()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -289,12 +487,18 @@ def figure(real: list[dict], sim: list[dict], path: Path, name: str = "") -> Non
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--descargar", action="store_true", help="descarga las imágenes de ejemplo de UltraBones100k")
-    ap.add_argument("--real-dir", type=Path, default=UB_DIR / UB_SUBDIR, help="carpeta de imágenes reales")
+    ap.add_argument("--real-dir", type=Path, default=None, help="carpeta de imágenes reales (sustituye a --referencia)")
+    ap.add_argument("--referencia", choices=("ultrabones", "hombro"), default="ultrabones",
+                    help="reales: UltraBones100k (cadáver, tibia/peroné/pie) o hombro in vivo (Zenodo 20283247)")
+    ap.add_argument("--descargar-hombro", action="store_true",
+                    help="baja 14 volúmenes del conjunto de hombro (~750 MB) y extrae los cortes")
     ap.add_argument("--real-pixel-mm", type=float, default=None,
                     help="mm/píxel de las reales (por defecto: la marca de 5 mm de UltraBones100k, o 0.05392)")
-    ap.add_argument("--real-dr", type=float, default=60.0, help="rango dinámico supuesto de las reales (dB)")
+    ap.add_argument("--real-dr", type=float, default=62.0,
+                    help="rango dinámico de las reales (dB; 62 en UltraBones100k, tabla 1 del artículo)")
     ap.add_argument("--real-f0", type=float, default=10.0, help="frecuencia central supuesta de las reales (MHz)")
-    ap.add_argument("--real-crop-right", type=int, default=20, help="columnas a quitar a la derecha (marca de escala)")
+    ap.add_argument("--real-crop-right", type=int, default=None,
+                    help="columnas a quitar a la derecha (marca de escala; 20 en UltraBones100k, 0 en el resto)")
     ap.add_argument("--sim-dir", type=Path, default=OUT / "aleatorio")
     ap.add_argument("--generar", type=int, default=0, help="genera (o completa) N imágenes simuladas")
     ap.add_argument("--workers", type=int, default=1)
@@ -311,6 +515,12 @@ def main() -> None:
 
     if args.descargar:
         print("Imágenes reales en", download())
+    if args.descargar_hombro:
+        print("Cortes de hombro en", shoulder_frames(download_shoulder(), SH_DIR / "cortes"))
+    if args.real_dir is None:
+        args.real_dir = UB_DIR / UB_SUBDIR if args.referencia == "ultrabones" else SH_DIR / "cortes"
+    if args.real_crop_right is None:
+        args.real_crop_right = 20 if args.real_dir == UB_DIR / UB_SUBDIR else 0
     if args.generar:
         generate(args.sim_dir, args.generar, args.workers, (args.f_range[0] * 1e6, args.f_range[1] * 1e6), args.seed,
                  args.preset, REAL_LIKE_RANGES if args.calibrado else None, args.raw)
@@ -339,6 +549,8 @@ def main() -> None:
               f"{np.median(np.abs(err)):.2f} mm")
     OUT.mkdir(parents=True, exist_ok=True)
     name = args.sim_dir.name + (f"_{args.reprocesar}" if args.reprocesar else "")
+    if args.real_dir == SH_DIR / "cortes":
+        name += "_hombro"
     (OUT / f"metricas_{name}.json").write_text(
         json.dumps({"real": real, "sim": sim, "sim_guided": guided, "fd": fd, "fd_real_halves": half,
                     "fd_no_grain": fd_ng, "fd_no_grain_real_halves": half_ng}, default=float,

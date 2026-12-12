@@ -195,8 +195,10 @@ def test_ultrasound_randomize_saves_scanner_and_raw(tmp_path):
     # generador con esos rangos y la misma semilla (sin repetir la FDTD; ``benchmarks/sim_vs_real.py``)
     from wavesim.datasets import REAL_LIKE_RANGES, ScannerParams, reprocess_bmode
 
+    # (sin la composición incoherente: una imagen coherente no se puede volver a componer de forma incoherente)
+    coherent = {k: v for k, v in REAL_LIKE_RANGES.items() if k != "incoherent_prob"}
     alt = generate_dataset(tmp_path / "alt", 2, "ultrasound", seed=2, verbose=False, randomize=True,
-                           scanner_ranges=REAL_LIKE_RANGES, fracture_prob=1.0, label_mode="present", **kw)
+                           scanner_ranges=coherent, fracture_prob=1.0, label_mode="present", **kw)
     for r, ra in zip(_records(out), _records(alt)):
         d, da = np.load(out / r["file"]), np.load(alt / ra["file"])
         new = dict(ra["scanner"])
@@ -245,7 +247,12 @@ def test_scanner_ranges_override_only_their_field():
     from wavesim.datasets import REAL_LIKE_RANGES
 
     sp = sample_scanner(np.random.default_rng(0), ranges=REAL_LIKE_RANGES)
-    assert -20.0 <= sp.gain_db <= -6.0 and -6.0 <= sp.noise_margin_db <= 6.0 and 1.5 <= sp.speckle_sigma_px <= 2.5
+    assert -20.0 <= sp.gain_db <= -6.0 and -6.0 <= sp.noise_margin_db <= 6.0 and 1.0 <= sp.speckle_sigma_px <= 2.0
+    assert 60.0 <= sp.dynamic_range_db <= 64.0 and sp.compound == "incoherent" and 0.0 <= sp.tgc_db_per_cm <= 0.9
+    from wavesim.datasets import UNSMOOTHED_REAL_RANGES
+
+    sp = sample_scanner(np.random.default_rng(0), ranges=UNSMOOTHED_REAL_RANGES)
+    assert sp.compound == "coherent" and 60.0 <= sp.dynamic_range_db <= 64.0
     with pytest.raises(ValueError):
         generate_sample(np.random.default_rng(0), "ultrasound", scanner_ranges={"gain_db": (0.0, 1.0)})
 
@@ -282,3 +289,43 @@ def test_reanudar_muestras_de_un_formato_anterior(tmp_path):
         "view": "longitudinal", "mimic_kind": "", "mimic_in_view": 0, "healing": 0,
         "hard_negative": int(rec["label"] == 0)}
     assert _late_defaults(rec, {**cfg, "child_fraction": 0.0, "mimic_fraction": 0.5}) is None
+
+
+def test_composicion_incoherente(tmp_path):
+    """Composición espacial incoherente: mismo flujo aleatorio, IQ por ángulo guardada y reprocesable."""
+    from dataclasses import replace
+
+    from wavesim.datasets import ScannerParams, reprocess_bmode, sample_scanner
+    from wavesim.datasets.scanner import compound_envelope
+
+    for seed in range(6):
+        base = sample_scanner(np.random.default_rng(seed))
+        inc = sample_scanner(np.random.default_rng(seed), ranges={"incoherent_prob": (1.0, 1.0)})
+        assert base.compound == "coherent" and inc.compound == "incoherent" and len(inc.angles) >= 3
+        if len(base.angles) > 1:  # una sola onda no se compone: se pasa a tres; el resto, igual
+            assert replace(inc, compound="coherent") == base
+    kw = {"width": 16e-3, "f_range": (1.5e6, 1.5e6)}
+    rng_kw = dict(seed=3, verbose=False, randomize=True, save_raw=True, fracture_prob=0.0)
+    out = generate_dataset(tmp_path, 1, "ultrasound", scanner_ranges={"incoherent_prob": (1.0, 1.0)}, **rng_kw, **kw)
+    coh = generate_dataset(tmp_path / "coh", 1, "ultrasound", **rng_kw, **kw)
+    r, rc = _records(out)[0], _records(coh)[0]
+    d, dc = np.load(out / r["file"]), np.load(coh / rc["file"])
+    assert r["scanner"]["compound"] == "incoherent" and rc["scanner"]["compound"] == "coherent"
+    n = len(r["scanner"]["angles"])
+    assert d["iq_angles"].shape == (n, *d["image"].shape) == d["iq_noise_angles"].shape
+    assert np.allclose(d["iq_angles"].sum(axis=0), d["iq"], atol=1e-4 * np.abs(d["iq"]).max())
+    # El mismo eco y el mismo ruido sorteado que la imagen coherente; sólo cambia la composición
+    if len(rc["scanner"]["angles"]) == n:
+        assert np.allclose(d["iq"] - d["iq_noise"], dc["iq"] - dc["iq_noise"], atol=1e-4 * np.abs(dc["iq"]).max())
+    sp = dict(r["scanner"])
+    for k in ("dx", "pixel", "channel_snr_db"):
+        sp.pop(k)
+    sp = ScannerParams(**{**sp, "angles": tuple(sp["angles"])})
+    depth = (d["z_mm"] - d["z_mm"][0]) * 1e-3 + 0.5e-3
+    assert np.allclose(reprocess_bmode(d["iq_angles"], d["iq_noise_angles"], depth, sp, sp), d["image"], atol=1e-3)
+    with pytest.raises(ValueError):  # la imagen coherente no se puede componer de forma incoherente
+        reprocess_bmode(d["iq"], d["iq_noise"], depth, sp, sp)
+    # Promediar envolventes de speckle decorrelado lo suaviza: menos dispersión relativa que un solo ángulo
+    a = np.random.default_rng(0).normal(size=(5, 64, 64)) + 1j * np.random.default_rng(1).normal(size=(5, 64, 64))
+    e1, e5 = np.abs(a[0]), compound_envelope(a)
+    assert e5.std() / e5.mean() < 0.6 * e1.std() / e1.mean()

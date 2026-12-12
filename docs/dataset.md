@@ -27,6 +27,7 @@ Por muestra `<modalidad>_<k:05d>.npz` y un `<...>.json` de una línea (su regist
 | `mask_mimic`, `mimic_kind`, `mimic_in_view`, `healing`, `hard_negative` | imitador de fractura (ver [Negativos difíciles](#negativos-difíciles-imitadores-de-fractura)) |
 | `age`, `physis_in_view` | niños (ver [Niños](#niños)) |
 | `iq`, `iq_noise`, `rf`, `rf_dt`, `element_x_mm`, `angles_deg` | con `save_raw` (ecografía): IQ complejo sin TGC y RF de canal (n_ondas, n_elementos, nt) con el mismo ruido que la imagen; `iq_noise` es la parte de ruido de `iq` (con ruido electrónico activo) |
+| `iq_angles`, `iq_noise_angles` | con `save_raw` y composición incoherente: lo mismo para cada onda plana, (n_ondas, nz, nx) |
 
 `label_mode="visible"` (por defecto): `label = visible`; las fracturas que la ecografía no ve quedan con `label=0`,
 `present=1`. `"present"`: `label = present`. `only_visible=True` no sortea fracturas invisibles.
@@ -55,7 +56,18 @@ suavizado de speckle, realce de bordes y velocidad del formador de haz ±3 % (la
 λ/8 a la velocidad más lenta. Todo se guarda en `meta_json` y en el registro (`scanner`). Por defecto (sin `randomize`):
 3 MHz, ángulos (-8, 0, 8), igual que antes. `scanner_ranges` (en `generate_sample` y `generate_dataset`) sustituye
 rangos del sorteo (`scanner.SCANNER_RANGES`) sin cambiar el resto con la misma semilla; los ajustados a ecografías
-reales de hueso y la comparación con ellas están en [validacion/sim_vs_real.md](validacion/sim_vs_real.md).
+reales de hueso y la comparación con ellas están en [validacion/sim_vs_real.md](validacion/sim_vs_real.md):
+`REAL_LIKE_RANGES` (ajustado a UltraBones100k, Aixplorer con SL18-5: rango dinámico 62 dB y composición espacial
+verificados en el artículo) y `UNSMOOTHED_REAL_RANGES` (ecógrafo sin reducción de speckle, como el de los volúmenes
+de hombro in vivo de la segunda referencia). Ninguno es el valor por defecto.
+
+**Composición de las ondas planas** (`ScannerParams.compound`). Por defecto, `"coherent"`: se suma la señal
+compleja de cada ángulo (enfoque sintético en emisión; speckle de Rayleigh). `"incoherent"` promedia las envolventes
+de cada ángulo, como la composición espacial de los ecógrafos («SuperCompound» en el de UltraBones100k): suaviza el
+speckle sin ensanchar el grano axial, a cambio de un grano lateral algo mayor. Se activa con el rango
+`incoherent_prob` (probabilidad; 0 por defecto, sin cambiar el flujo aleatorio); con una sola onda plana se usan
+tres. Con `save_raw` se guardan además `iq_angles` e `iq_noise_angles`. `reprocess_bmode` puede cambiar también la
+TGC (vuelve a calibrar el ruido con ella).
 
 **Nivel del ruido.** La primera versión fijaba la SNR de canal (15-45 dB) frente al valor eficaz de todo el RF,
 dominado por el eco de la superficie del hueso: el ruido quedaba decenas de dB bajo el rango dinámico y el

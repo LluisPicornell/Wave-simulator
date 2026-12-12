@@ -286,12 +286,14 @@ fields; `transverse_fraction` adds short-axis (transverse) views of the same pat
 children, the paediatric fractures that have a cross-section (torus, greenstick, toddler's, subperiosteal haematoma;
 not Salter-Harris). Measured against healthy twins, with and without calibrated channel noise,
 in [docs/validacion/negativos_dificiles.md](docs/validacion/negativos_dificiles.md).
-Sim-to-real gap: `benchmarks/sim_vs_real.py` computes the same image statistics (speckle, grain size, bone echo,
-shadow, histogram; `wavesim.datasets.realism_metrics`) on simulated images and on real ones (by default the open
-UltraBones100k frames, CC BY 4.0, downloaded at run time; or your own PNGs). Against them the default scanner saturates
-the bone echo, fills shadows with noise and has 2x rougher speckle (the real frames have averaged speckle);
-`scanner_ranges=REAL_LIKE_RANGES` fixes all three at the cost of a coarser axial grain, and what remains is mostly the
-grain size in mm, set by the lower simulated frequency: [docs/validacion/sim_vs_real.md](docs/validacion/sim_vs_real.md).
+Sim-to-real gap: `benchmarks/sim_vs_real.py` computes the same image statistics (speckle, grain size, bone echo, shadow,
+histogram; `wavesim.datasets.realism_metrics`) on simulated images and on real ones: the open UltraBones100k cadaver
+frames (CC BY 4.0; Aixplorer + SL18-5, 62 dB, spatial compounding, as verified in the paper), in vivo shoulder slices
+(Zenodo 20283247, CC BY 4.0, `--referencia hombro`), both downloaded at run time, or your own PNGs. The two real sources
+differ from each other about as much as the tuned simulation does from either (Fréchet 13 vs 12-17): UltraBones100k has
+averaged speckle, the shoulder scanner does not. `scanner_ranges=REAL_LIKE_RANGES` (incoherent plane-wave compounding,
+`ScannerParams.compound`) targets the first and `UNSMOOTHED_REAL_RANGES` the second; what remains is mostly the grain
+size in mm, set by the lower simulated frequency: [docs/validacion/sim_vs_real.md](docs/validacion/sim_vs_real.md).
 
 Axial transmission (`--modalidad axial`, `wavesim.datasets.axial.generate_axial_dataset`): raw multichannel traces
 `(n_tx, n_rx, nt)` of a portable screening device without imaging (1-2 emitters and 1-8 receivers on the skin along
