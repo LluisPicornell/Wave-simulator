@@ -2,8 +2,9 @@
 
 Cuánto se parecen las ecografías del dataset (`wavesim/datasets`) a ecografías reales de hueso largo, medido con
 estadísticas de imagen objetivas e iguales para las dos fuentes (`wavesim/datasets/realism_metrics.py`,
-`benchmarks/sim_vs_real.py`). No hay imágenes clínicas del usuario todavía: la referencia real son imágenes abiertas
-de cadáver adulto, **sin fracturas y sin niños**. Mide la distancia de aspecto general (speckle, eco óseo, sombra,
+`benchmarks/sim_vs_real.py`). No hay imágenes clínicas del usuario todavía: las referencias reales son imágenes
+abiertas de cadáver adulto (UltraBones100k) y de hombro in vivo de voluntarios sanos, **sin fracturas y sin niños**.
+Mide la distancia de aspecto general (speckle, eco óseo, sombra,
 brillo), no la de las fracturas.
 
 ## Datos reales
@@ -40,22 +41,44 @@ dataset») y listando el árbol de los candidatos con `git clone --filter=blob:n
 - sin datos: `XwK-P/MFG-CNN`, `prash-p/shadow-peak-us-bone-seg`, `Liuruhan/NHBS-Net`, `suni88/HongKong-PolyU-Ultrasound-spine-dataset`,
   `Viknesh-23/MSK-US-Research-Studio`, `GuiBerm/msk-ultrasound-cv`; el resto de resultados eran fetales, de mama o
   no eran ecografía.
-- Hugging Face, arXiv, Zenodo, figshare, Mendeley Data, OSF, Kaggle, Dryad y PhysioNet: no accesibles desde este
-  entorno (bloqueados por el proxy o sin resolución DNS), así que no se pudo buscar en ellos.
+- Zenodo (API de búsqueda, diciembre de 2026: «bone ultrasound», «fracture ultrasound», «ultrasound bone
+  segmentation», «musculoskeletal ultrasound», «wrist ultrasound», «radius ultrasound», «tibia ultrasound», «bone
+  surface ultrasound», «spine ultrasound dataset», «rib fracture ultrasound»): el único con ecografías de hueso reales
+  y licencia abierta es el de **hombro in vivo** (abajo). `4323048` es RF de materiales que imitan hueso (fantoma, no
+  tejido); `23558392` (M2-US, CC BY 4.0) reúne 67 620 imágenes de 30 regiones sin hueso largo en su descripción (no
+  se ha bajado); RibFrac y los demás son TAC o no son ecografía.
+- PubMed Central: no se encontró ningún conjunto de imágenes de hueso descargable; tampoco la frecuencia central del
+  modo Res de la SL18-5 (búsquedas «SL18-5 center frequency», «SuperCompound»).
+- Hugging Face: sólo UltraBones100k y UltraBonesHip (CC BY-NC 4.0), los dos con los ZIP en el CDN bloqueado.
 
-No hay, pues, ecografías abiertas de fracturas ni de muñeca pediátrica con las que comparar: sigue habiendo **una sola
-fuente real**.
+No hay ecografías abiertas de fracturas ni de muñeca pediátrica con las que comparar.
 
-Descarga (sólo la carpeta de ejemplos, ~100 MB con el historial de git, medido; a `outputs/real_us/ultrabones100k`,
-ignorado por git):
+### Segunda referencia: hombro in vivo
 
-    python benchmarks/sim_vs_real.py --descargar
+| | |
+|---|---|
+| Fuente | Sewify A., Steffens M., Perrier N., Antico M., Lavaill M., Edwards C., Pivonka P., Fontanarosa D. *Shoulder 3D Ultrasound Mosaicking Dataset.* Zenodo, 2026, doi:10.5281/zenodo.20283247 |
+| Licencia | CC BY 4.0 (ficha de Zenodo y README del ZIP, **verificado**) |
+| Imágenes usadas | 14 volúmenes (2 por cada uno de los 7 ensayos de 5 voluntarios sanos, los que tienen el húmero segmentado), leídos del ZIP de 8.5 GB con peticiones HTTP Range (~53 MB por volumen). Cada volumen (512 × 403 × 256, `uint8`) es un barrido de una sonda lineal: el corte de índice fijo en el eje lento (paso 0.24 mm) es una imagen B, profundidad en filas (0.107 mm) y lateral en columnas (0.110 mm). Se toman 9 cortes de la mitad central de cada barrido, recortados al campo de la sonda: **126 imágenes**, 124 con hueso detectado (cabeza humeral, acromion). |
+| Equipo y ajustes | **no documentados** en el conjunto (ni sonda, ni frecuencia, ni rango dinámico). La imagen se ha reconstruido en 3D (posible interpolación en el plano), así que el grano medido puede diferir algo del de la imagen original. |
+
+Es una fuente independiente de la primera en todo: tejido vivo, otra región (hombro, con más tejido sobre el hueso,
+6.9 mm de mediana), otro equipo, y **speckle sin promediar** (m de Nakagami 0.40, desviación del gris 0.104 frente a
+1.16 y 0.053 en UltraBones100k). Entre las dos fuentes reales, la distancia de Fréchet es **13.2** con las 12 métricas
+y 11.8 sin el grano (134 frente a 124 imágenes): la «distancia a lo real» depende mucho del equipo, y la referencia
+real-real de cada fuente (~2) mide sólo la variabilidad dentro de ella.
+
+Descarga (a `outputs/real_us/`, ignorado por git; nada se versiona salvo estadísticas):
+
+    python benchmarks/sim_vs_real.py --descargar            # UltraBones100k (~100 MB)
+    python benchmarks/sim_vs_real.py --descargar-hombro     # hombro (~750 MB) y extracción de los cortes
 
 ## Método
 
 Todas las métricas se calculan sobre el gris mostrado `g ∈ [0, 1]` (lo que recibe una red) con el tamaño del píxel
 en mm. Simuladas: `g = (dB + DR)/DR` con el rango dinámico sorteado de cada muestra (el mapa lineal de un escáner).
-Reales: el PNG tal cual, sin las 20 columnas de la derecha (marca de escala).
+Reales: el PNG tal cual, sin las 20 columnas de la derecha (marca de escala) en UltraBones100k; las métricas en dB
+usan su rango dinámico verificado, 62 dB (antes se suponían 60).
 
 - **Superficie ósea**: detector sin etiquetas de «pico con sombra» (`detect_bone_surface`): en cada columna, la fila
   que maximiza `g(z) − media(g[z+1 mm, z+6 mm])`, aceptada si el contraste pasa de 0.15, el pico está en el 10 % más
@@ -85,104 +108,161 @@ semilla (`reprocess_bmode`): con la misma semilla, la imagen es la que daría `g
 (comprobado en un test y, sobre las 40 muestras, con diferencias < 1e-8 en las métricas). Así todos los conjuntos de
 antebrazo comparten anatomías, frecuencia, ángulos y apertura, y sólo cambia el posprocesado.
 
+Las imágenes con composición incoherente (F) se rehacen formando de nuevo la imagen de cada onda plana desde el RF
+guardado (la suma reproduce la IQ guardada con correlación 0.9996); como el ruido de cada ángulo no se guardó, se
+sortea una plantilla con la misma estadística y sólo se añade ruido si el nivel pedido es mayor que el que ya lleva el
+RF (`angle_raw` e `incoherent_from_coherent` del benchmark; los conjuntos generados con `incoherent_prob` guardan la
+IQ de cada ángulo y se rehacen de forma exacta). Las muestras con una sola onda plana (10 de 40) quedan con una: en el
+generador serían tres (otra FDTD). `reprocess_bmode` puede cambiar ahora también la TGC: el nivel del ruido se vuelve
+a calibrar con ella (comprobado: con el mismo ecógrafo la imagen guardada sale con error < 1e-5 dB).
+
 - **A** — dataset por defecto, `--preset tibia` (ecógrafo aleatorio, `randomize=True`, 2.5-5 MHz, cuerpos y
-  fracturas sorteados). La tabla da todavía las 16 imágenes de la versión anterior: el conjunto de 40 se interrumpió
-  (4 hechas; la máquina compartida no daba para más) y se completa con la orden de abajo, que reanuda lo ya hecho. La
-  tibia anteromedial tiene sólo piel y grasa sobre el hueso (4-8 mm): hay poco tejido homogéneo donde medir speckle.
+  fracturas sorteados), con `--raw`. En diciembre de 2026 van 20 de 40 (la máquina compartida da ~0.5 núcleos por
+  proceso; la orden de abajo reanuda). La tibia anteromedial tiene sólo piel y grasa sobre el hueso (4-8 mm): en
+  8-12 de 20 imágenes no hay tejido homogéneo suficiente para todas las métricas de speckle.
 - **B** — igual con `--preset antebrazo` (6 mm de músculo; hueso a ~12 mm, como la mediana real), 40 imágenes.
 - **D** — B con la primera versión de `REAL_LIKE_RANGES` (`real_like_v1`: ganancia −14..0 dB, DR 50-75 dB,
   `noise_margin_db` −6..+6 dB, realce de bordes 0.1-0.4).
-- **E** — B con la versión actual de `REAL_LIKE_RANGES` (D más speckle siempre suavizado, σ 1.5-2.5 px; realce de
-  bordes en el 20 % de las imágenes; ganancia −20..−6 dB; curva γ 1.0-1.6).
+- **E** — B con la versión anterior de `REAL_LIKE_RANGES` (`real_like_e`: D más speckle siempre suavizado,
+  σ 1.5-2.5 px; realce de bordes en el 20 % de las imágenes; ganancia −20..−6 dB; curva γ 1.0-1.6).
+- **F** — B con la versión actual de `REAL_LIKE_RANGES` (`real_like`): rango dinámico 60-64 dB (62 dB verificado),
+  composición incoherente (SuperCompound verificado), σ 1-2 px, TGC 0-0.9 dB/cm, γ 1.2-1.9; el resto como E.
+- **G** — B con `UNSMOOTHED_REAL_RANGES` (`sin_suavizar`): D con el rango dinámico, la TGC y una curva γ 1.0-1.6;
+  composición coherente y sin suavizado forzado. No se ajustó con el hombro: se probó una sola vez.
 
-Reproducir (antebrazo, ~2 h con 2 procesos en una máquina compartida):
+Reproducir (antebrazo, ~2 h con 2 procesos en una máquina libre):
 
     python benchmarks/sim_vs_real.py --generar 40 --workers 2 --preset antebrazo --calibrado --raw \
-        --sim-dir outputs/sim_vs_real/antebrazo_raw            # FDTD una vez (D)
+        --sim-dir outputs/sim_vs_real/antebrazo_raw            # FDTD una vez
     python benchmarks/sim_vs_real.py --sim-dir outputs/sim_vs_real/antebrazo_raw --reprocesar defecto   # B
-    python benchmarks/sim_vs_real.py --sim-dir outputs/sim_vs_real/antebrazo_raw --reprocesar real_like # E (figura)
+    python benchmarks/sim_vs_real.py --sim-dir outputs/sim_vs_real/antebrazo_raw --reprocesar real_like # F (figura)
+    python benchmarks/sim_vs_real.py --referencia hombro --sim-dir outputs/sim_vs_real/antebrazo_raw \
+        --reprocesar sin_suavizar --figura docs/validacion/sim_vs_real_hombro.png                       # G, hombro
+    python benchmarks/sim_vs_real.py --generar 40 --workers 3 --preset tibia --raw \
+        --sim-dir outputs/sim_vs_real/tibia_raw                # A (reanuda)
 
-(`--calibrado` usa hoy los rangos actuales; el conjunto guardado aquí se generó con los de `real_like_v1`, que es lo
-mismo para la FDTD.)
+(El conjunto guardado se generó con los rangos de `real_like_v1`, que para la FDTD da lo mismo que `--calibrado`
+salvo en las muestras de una onda; con los rangos actuales `--calibrado` compone además de forma incoherente.)
 
 ## Resultados
 
-Mediana [p10, p90] por imagen (`metricas_<nombre>.json`), 40 imágenes por conjunto. En gris salvo unidad; dB y λ de
-las reales con DR = 60 dB y 10 MHz supuestos. La última fila de la tabla cuenta sólo las imágenes en las que el
-detector encuentra hueso.
+Mediana [p10, p90] por imagen (`metricas_<nombre>.json`), 40 imágenes simuladas de antebrazo por conjunto (las
+mismas anatomías; sólo cambia el ecógrafo). En gris salvo unidad. Detector de superficie en todas las columnas.
 
-| Métrica | Real (n = 135) | A: tibia (n = 16, versión anterior) | B: antebrazo | D: `real_like_v1` | E: `REAL_LIKE_RANGES` |
-|---|---|---|---|---|---|
-| Desv. del gris en tejido blando (parches de 2 mm) | 0.0527 [0.0406, 0.0675] | 0.124 [0.0605, 0.196] | 0.114 [0.064, 0.149] | 0.111 [0.0697, 0.169] | 0.0716 [0.0467, 0.11] |
-| Asimetría del gris en tejido blando (−1.14 sin suavizar) | 0.33 [0.216, 0.549] | — | -0.143 [-0.647, 0.129] | 0.00244 [-0.365, 0.259] | 0.183 [-0.0664, 0.368] |
-| Desv. del log en tejido blando (dB) | 3.16 [2.43, 4.05] | 6.64 [3.44, 9.57] | 5.76 [3.6, 7.73] | 6.72 [4.55, 9.66] | 4.44 [2.95, 6.23] |
-| SNR de la envolvente | 2.54 [1.78, 3.37] | 1.54 [0.75, 2.49] | 1.64 [1.11, 2.5] | 1.29 [0.851, 2.01] | 1.96 [1.42, 2.71] |
-| m de Nakagami | 1.26 [0.588, 2.49] | 0.813 [0.19, 1.57] | 0.693 [0.29, 1.64] | 0.398 [0.245, 0.917] | 0.981 [0.593, 1.66] |
-| Grano axial (FWHM) (mm) | 0.293 [0.269, 0.314] | 0.367 [0.235, 0.429] | 0.319 [0.238, 0.459] | 0.361 [0.257, 0.474] | 0.504 [0.438, 0.645] |
-| Grano lateral (FWHM) (mm) | 0.637 [0.563, 0.741] | 1.08 [0.775, 1.82] | 0.857 [0.645, 1.19] | 1.19 [0.831, 1.55] | 1.28 [0.903, 1.57] |
-| Grano axial (λ) | 1.9 [1.74, 2.04] | 0.814 [0.693, 1.18] | 0.754 [0.575, 1.09] | 0.804 [0.71, 1.08] | 1.26 [1.01, 1.49] |
-| Grano lateral (λ) | 4.14 [3.66, 4.81] | 2.77 [1.46, 4.81] | 1.97 [1.46, 2.94] | 2.93 [2.06, 3.71] | 2.89 [2.26, 4.39] |
-| Columnas con hueso detectado | 0.386 [0.218, 0.64] | 0.947 [0, 1] | 0.658 [0, 0.923] | 0.817 [0.35, 0.978] | 0.781 [0.328, 0.95] |
-| Profundidad de la superficie (mm) | 12.4 [6.54, 20.9] | 4.7 [4.14, 7.81] | 12.1 [8.9, 21.2] | 11.6 [9.1, 21.3] | 11 [8.56, 19.9] |
-| Contraste hueso − tejido (gris) | 0.439 [0.29, 0.606] | 0.41 [0.271, 0.569] | 0.54 [0.44, 0.652] | 0.482 [0.403, 0.554] | 0.413 [0.323, 0.474] |
-| Contraste hueso − tejido (dB) | 26.4 [17.4, 36.4] | 19.6 [14.9, 27.8] | 27.8 [19.7, 34.9] | 28.9 [22.9, 34.1] | 24.4 [19.7, 29.2] |
-| Espesor del eco cortical (−6 dB) (mm) | 0.515 [0.389, 0.717] | 0.453 [0.29, 0.57] | 0.41 [0.291, 0.547] | 0.418 [0.313, 0.556] | 0.626 [0.491, 0.85] |
-| Espesor del eco cortical (λ) | 3.35 [2.53, 4.66] | 0.916 [0.758, 1.45] | 0.871 [0.752, 1.27] | 0.928 [0.77, 1.32] | 1.5 [1.27, 1.78] |
-| Sombra − tejido (gris) | -0.184 [-0.293, -0.0247] | -0.233 [-0.384, -0.127] | -0.118 [-0.195, -0.0438] | -0.133 [-0.193, -0.0731] | -0.0932 [-0.176, -0.0542] |
-| Sombra − tejido (dB) | -11.1 [-17.6, -1.48] | -12.7 [-21.4, -6.04] | -5.83 [-11, -2.07] | -7.8 [-12.8, -4.11] | -5.85 [-10.9, -2.95] |
-| Sombra en el negro | 0.00436 [0, 0.182] | 0.0462 [0, 0.108] | 0.0274 [0, 0.105] | 0.127 [0, 0.322] | 0 [0, 0.458] |
-| Gris del eco óseo | 0.776 [0.584, 0.902] | 1 [0.88, 1] | 0.971 [0.82, 1] | 0.771 [0.665, 0.916] | 0.626 [0.509, 0.766] |
-| Gris del tejido sobre el hueso | 0.318 [0.147, 0.473] | 0.538 [0.407, 0.728] | 0.39 [0.266, 0.543] | 0.269 [0.173, 0.47] | 0.211 [0.121, 0.336] |
-| Gris medio | 0.148 [0.0856, 0.249] | 0.379 [0.224, 0.476] | 0.45 [0.308, 0.573] | 0.301 [0.192, 0.444] | 0.233 [0.159, 0.322] |
-| Desv. del gris | 0.162 [0.125, 0.201] | 0.204 [0.161, 0.259] | 0.213 [0.179, 0.247] | 0.21 [0.177, 0.234] | 0.177 [0.143, 0.216] |
-| Asimetría del gris | 1.16 [0.565, 1.9] | 0.952 [0.308, 1.45] | 0.659 [0.164, 1.07] | 0.668 [0.361, 1.16] | 0.892 [0.567, 1.2] |
-| Fracción de la imagen en el negro | 0.303 [0.0939, 0.517] | 0.031 [0, 0.121] | 0.0152 [0, 0.063] | 0.101 [0.00146, 0.225] | 0.0203 [0.000114, 0.245] |
-| Fracción saturada | 0 [0, 0] | 0.0107 [0, 0.0428] | 0.0243 [0, 0.0757] | 0 [0, 0.000593] | 0 [0, 0] |
-| Gris del 10 % más profundo | 0 [0, 0.0416] | 0.212 [0.104, 0.372] | 0.255 [0.141, 0.385] | 0.0631 [0, 0.167] | 0.0558 [0.00739, 0.0956] |
-| Imágenes con hueso detectado | 134/135 | 13/16 | 31/40 | 39/40 | 40/40 |
-| Distancia de Fréchet, 12 métricas (referencia real-real) | — | 74 (6.3), n = 16 | 28.8 (2.1) | 28.9 (1.9) | **17.8** (1.9) |
-| Distancia de Fréchet sin el grano, 10 métricas (referencia) | — | — | 21.8 (1.8) | 20.0 (1.6) | **7.7** (1.5) |
-| Las mismas, sólo las 28 anatomías no usadas para elegir E | — | — | 32.7 / 24.4 | 33.4 / 22.3 | **22.0** / **9.2** |
+| Métrica | Real UltraBones (n = 135) | Real hombro (n = 126) | B: defecto | E: anterior | F: `REAL_LIKE_RANGES` | G: `UNSMOOTHED_REAL_RANGES` |
+|---|---|---|---|---|---|---|
+| Desv. del gris en tejido blando (parches de 2 mm) | 0.0527 [0.0406, 0.0675] | 0.104 [0.0505, 0.165] | 0.114 [0.064, 0.149] | 0.0716 [0.0467, 0.11] | 0.0696 [0.0419, 0.101] | 0.121 [0.0772, 0.17] |
+| Asimetría del gris en tejido blando (−1.14 sin suavizar) | 0.33 [0.216, 0.549] | 0.168 [0.0379, 0.408] | -0.143 [-0.647, 0.129] | 0.183 [-0.0664, 0.368] | 0.338 [0.152, 0.575] | 0.173 [-0.0748, 0.419] |
+| SNR de la envolvente | 2.45 [1.72, 3.26] | 1.23 [0.892, 2.62] | 1.64 [1.11, 2.5] | 1.96 [1.42, 2.71] | 1.96 [1.38, 2.9] | 1.14 [0.785, 1.77] |
+| m de Nakagami | 1.16 [0.54, 2.3] | 0.404 [0.2, 1.36] | 0.693 [0.29, 1.64] | 0.981 [0.593, 1.66] | 0.904 [0.522, 1.51] | 0.358 [0.207, 0.728] |
+| Grano axial (FWHM) (mm) | 0.291 [0.268, 0.314] | 0.292 [0.256, 0.322] | 0.319 [0.238, 0.459] | 0.504 [0.438, 0.645] | 0.435 [0.383, 0.58] | 0.356 [0.243, 0.454] |
+| Grano lateral (FWHM) (mm) | 0.636 [0.56, 0.737] | 0.741 [0.494, 0.969] | 0.857 [0.645, 1.19] | 1.28 [0.903, 1.57] | 1.51 [1.17, 1.66] | 1.21 [0.913, 1.52] |
+| Columnas con hueso detectado | 0.386 [0.218, 0.64] | 0.594 [0.31, 0.817] | 0.658 [0, 0.923] | 0.781 [0.328, 0.95] | 0.832 [0.512, 1] | 0.745 [0.415, 0.951] |
+| Profundidad de la superficie (mm) | 12.4 [6.54, 20.9] | 6.9 [4.28, 11.4] | 12.1 [8.9, 21.2] | 11 [8.56, 19.9] | 9.47 [2.98, 13.9] | 10.9 [7.81, 15.7] |
+| Contraste hueso − tejido (gris) | 0.439 [0.29, 0.606] | 0.411 [0.269, 0.701] | 0.54 [0.44, 0.652] | 0.413 [0.323, 0.474] | 0.405 [0.307, 0.501] | 0.498 [0.41, 0.596] |
+| Espesor del eco cortical (−6 dB) (mm) | 0.504 [0.381, 0.7] | 0.489 [0.354, 0.632] | 0.41 [0.291, 0.547] | 0.626 [0.491, 0.85] | 0.527 [0.406, 0.718] | 0.396 [0.289, 0.491] |
+| Sombra − tejido (gris) | -0.184 [-0.293, -0.0247] | -0.25 [-0.394, -0.0552] | -0.118 [-0.195, -0.0438] | -0.0932 [-0.176, -0.0542] | -0.0816 [-0.184, 0.0682] | -0.124 [-0.2, -0.0685] |
+| Sombra en el negro | 0.00436 [0, 0.182] | 0.0161 [0, 0.168] | 0.0274 [0, 0.105] | 0 [0, 0.458] | 8.79e-05 [0, 0.21] | 0.0912 [0, 0.485] |
+| Gris del eco óseo | 0.776 [0.584, 0.902] | 0.902 [0.827, 0.975] | 0.971 [0.82, 1] | 0.626 [0.509, 0.766] | 0.619 [0.499, 0.747] | 0.76 [0.589, 0.86] |
+| Gris del tejido sobre el hueso | 0.318 [0.147, 0.473] | 0.472 [0.218, 0.66] | 0.39 [0.266, 0.543] | 0.211 [0.121, 0.336] | 0.203 [0.104, 0.378] | 0.219 [0.134, 0.405] |
+| Gris medio | 0.148 [0.0856, 0.249] | 0.209 [0.133, 0.293] | 0.45 [0.308, 0.573] | 0.233 [0.159, 0.322] | 0.209 [0.123, 0.268] | 0.229 [0.146, 0.348] |
+| Desv. del gris | 0.162 [0.125, 0.201] | 0.226 [0.188, 0.254] | 0.213 [0.179, 0.247] | 0.177 [0.143, 0.216] | 0.164 [0.133, 0.202] | 0.203 [0.161, 0.24] |
+| Asimetría del gris | 1.16 [0.565, 1.9] | 1.46 [1, 1.88] | 0.659 [0.164, 1.07] | 0.892 [0.567, 1.2] | 1.07 [0.787, 1.32] | 1.02 [0.616, 1.43] |
+| Fracción de la imagen en el negro | 0.303 [0.0939, 0.517] | 0.121 [0.00206, 0.444] | 0.0152 [0, 0.063] | 0.0203 [0.000114, 0.245] | 0.0542 [0, 0.307] | 0.127 [0.0102, 0.295] |
+| Fracción saturada | 0 [0, 0] | 0.00192 [0.000486, 0.00532] | 0.0243 [0, 0.0757] | 0 [0, 0] | 0 [0, 0] | 0 [0, 0.000203] |
+| Gris del 10 % más profundo | 0 [0, 0.0416] | 0.0627 [0.00784, 0.188] | 0.255 [0.141, 0.385] | 0.0558 [0.00739, 0.0956] | 0.026 [0.00183, 0.0743] | 0.0172 [0, 0.0798] |
 
-Entre paréntesis, la referencia real-real con el mismo número de simuladas completas. Los rangos de E se eligieron
-mirando las 12 primeras anatomías (con ellas, 12 imágenes: Fréchet 52 → 31 y sin grano 31.5 → 8.2, referencia ~4);
-en las otras 28 la mejora se mantiene (fila de abajo). La versión anterior de este documento daba, con 12-16 imágenes,
-distancias de 49-74 frente a ~4-6: no son comparables con éstas (la distancia crece con pocas muestras).
+Distancia de Fréchet (12 métricas / sin el grano, 10), con la referencia real-real del mismo tamaño entre paréntesis:
 
-![Distribuciones de las métricas, real frente a E](sim_vs_real.png)
+| Conjunto simulado | frente a UltraBones100k | frente al hombro in vivo |
+|---|---|---|
+| B: defecto (antebrazo, 40) | 28.4 (2.0) / 21.2 (1.7) | 14.5 (1.5) / 10.1 (1.3) |
+| E: `real_like_e` (antebrazo, 40) | 17.4 (1.9) / 7.3 (1.5) | 20.1 (1.2) / 12.1 (1.0) |
+| F: `REAL_LIKE_RANGES` (antebrazo, 40) | **16.7** (2.0) / **5.8** (1.7) | 21.0 (1.3) / 11.8 (1.1) |
+| G: `UNSMOOTHED_REAL_RANGES` (antebrazo, 40) | 26.3 (1.9) / 17.3 (1.6) | **12.2** (1.3) / **6.0** (1.1) |
+| Antebrazo 0-19 (con las que se eligió F): E → F | 22.4 → 22.4 / 6.9 → 4.8 | |
+| Antebrazo 20-39 (no usadas): E → F | 25.2 → 25.6 (2.6) / 9.3 → 8.7 (2.0) | |
+| A, tibia (20 de 40; 8-12 completas, no usada): B / E / F / G | 66 / 40 / 44 / 48 (3.5-5.3); sin grano 41 / 16 / 18 / 30 | 32 / 33 / 35 / **19** (3.1-4.9); sin grano 19 / 15 / 18 / **7.2** |
+| Las dos fuentes reales entre sí | 13.2 / 11.8 | |
 
-Figura: `python benchmarks/sim_vs_real.py --sim-dir outputs/sim_vs_real/antebrazo_raw --reprocesar real_like` (sólo
-distribuciones).
+(B, E, F y G «frente a UltraBones100k» usan ahora su rango dinámico verificado, 62 dB; con los 60 supuestos antes, E
+daba 17.8 / 7.7.)
 
-**Se parece** (dataset por defecto, A y B):
+Lo que dicen las cifras:
 
-- Contraste del eco óseo frente al tejido en gris y en dB, profundidad de la superficie (antebrazo) y, en la tibia, la
-  sombra posterior (ver tabla).
-- Espesor del eco cortical y grano axial en mm, cerca de las reales (en λ difieren 2-4 veces, pero la frecuencia real
-  no se conoce: en mm, que es lo que ve una red con el mismo píxel, están cerca).
-- El detector de hueso encuentra la superficie a 0.16-0.20 mm de la del fantoma: las cifras de hueso y sombra no
-  dependen mucho del detector (columna «superficie conocida» de los JSON).
+- **Cada fuente real pide un posprocesado distinto.** UltraBones100k tiene el speckle promediado (Aixplorer con
+  SuperCompound); el hombro, no (m 0.40, como el speckle de Rayleigh sin suavizar). El dataset por defecto (B), sin
+  suavizado forzado, ya está cerca del hombro en speckle y grano (contribución casi nula a la distancia); lo aleja el
+  brillo (gris medio 0.45 frente a 0.21). G (sólo más oscuro, con TGC baja) baja la distancia al hombro de 14.5 a
+  12.2 (sin grano, de 10.1 a 6.0), **por debajo de la que hay entre las dos fuentes reales** (13.2), y en la tibia
+  no usada de 32 a 19 (sin grano, de 19 a 7.2). F y E acercan a UltraBones100k y alejan del hombro.
+- **F frente a E** (UltraBones100k): con las 40 imágenes, 17.4 → 16.7 y, sin el grano, 7.3 → 5.8; en las 20 no
+  usadas para elegirlo, 25.2 → 25.6 y 9.3 → 8.7; en la tibia (pocas imágenes completas), algo peor que E (44 frente a
+  40). Es decir: la distancia total no cambia de forma significativa. Lo que sí cambia, por mediana: asimetría del
+  speckle 0.18 → 0.34 (real 0.33), espesor del eco cortical 0.63 → 0.53 mm (0.50), grano axial 0.50 → 0.44 mm
+  (0.29), gris medio 0.23 → 0.21 (0.15), asimetría del gris 0.89 → 1.07 (1.16) y fracción en el negro 2 % → 5 %
+  (30 %); empeora el grano lateral (1.28 → 1.51 mm, real 0.64) y la sombra queda igual de débil (−0.08 frente a
+  −0.18). Se adopta F porque sus dos cambios principales están verificados en el equipo (62 dB y composición
+  espacial) y sustituyen parte del suavizado que ensanchaba el grano axial y el eco cortical, no porque mejore la
+  distancia.
+- **Lo que queda es el grano.** En F, el grano axial y el lateral aportan ~10 de las 16.7 unidades de la distancia a
+  UltraBones100k (sus medias quedan a 2-3 desviaciones de las reales y su dispersión es 3-4 veces la real, porque f0
+  varía de 2.5 a 5 MHz y el equipo real es uno). Sin el grano, F queda a 5.8 (referencia 1.7).
 
-**Difiere en el dataset por defecto** (medido en la versión anterior y confirmado con n = 40):
+Figuras (sólo distribuciones, ninguna imagen real): F frente a UltraBones100k y G frente al hombro.
 
-1. **El eco óseo satura** (gris del pico 0.97 en B frente a 0.78; 2.4 % de la imagen saturada frente a 0).
-2. **El ruido llena el fondo y las sombras**: el 10 % más profundo queda en gris ~0.26 frente a 0, la imagen es más
-   clara (gris medio 0.45 en B frente a 0.15) y casi nada está en el negro (1.5 % frente a 30 %; parte de esa
-   diferencia es el campo real más profundo, 44 mm frente a 20-30 mm). En 9 de 40 imágenes de B el detector no
-   encuentra hueso (1 de 135 reales).
-3. **Speckle más rugoso**: desviación del gris en el tejido 0.11 frente a 0.053, m de Nakagami 0.69 frente a 1.26,
-   asimetría −0.14 frente a +0.33. Causa en la sección siguiente.
-4. **Grano lateral más grueso** en mm (0.86 frente a 0.64 en B).
+![Distribuciones de las métricas, real frente a F](sim_vs_real.png)
 
-D (`real_like_v1`) corrige 1 y 2 (pico 0.77, fondo 0.06, sin saturación, hueso en 39 de 40) pero no 3 ni 4, y su
-distancia de Fréchet es la de B. E corrige además el speckle (desviación 0.072, m 0.98, SNR 1.96, asimetría +0.18) y
-baja la distancia de 28.9 a 17.8 (sin el grano, de 20.0 a 7.7). A cambio, con E:
+![Distribuciones de las métricas, hombro in vivo frente a G](sim_vs_real_hombro.png)
 
-- el grano axial pasa de 0.36 a 0.50 mm (real 0.29) y el espesor del eco cortical de 0.42 a 0.63 mm (real 0.52): el
-  suavizado ensancha todo lo que en la simulación ya es del tamaño de la longitud de onda (ver abajo);
-- el eco óseo queda algo oscuro (0.63 frente a 0.78) y la sombra, menos marcada (−5.9 dB frente a −11.1 dB; D,
-  −7.8 dB): la ganancia baja que compensa el aclarado del suavizado también acerca el tejido al suelo;
-- la imagen sigue más clara que las reales y con menos negro (gris medio 0.23 frente a 0.15; 2 % frente a 30 %).
+## Composición espacial (SuperCompound): experimento controlado
+
+Las 30 anatomías de antebrazo con ≥ 3 ondas planas, la misma IQ por ángulo (formada de nuevo desde el RF), rango
+dinámico 62 dB, ganancia −8 dB, sin curva ni realce; sólo cambia cómo se combinan los ángulos:
+
+| Variante | Desv. del gris | Asimetría | m de Nakagami | SNR | Grano axial (mm) | Grano lateral (mm) | Eco cortical (mm) |
+|---|---|---|---|---|---|---|---|
+| Real (UltraBones100k) | 0.053 | +0.33 | 1.16 | 2.45 | 0.29 | 0.64 | 0.50 |
+| Coherente (suma compleja), sin suavizar | 0.124 | −0.24 | 0.36 | 1.14 | 0.33 | 1.12 | 0.38 |
+| Coherente, suavizado σ = 2 px (como E) | 0.071 | +0.10 | 1.02 | 1.93 | 0.53 | 1.34 | 0.69 |
+| **Incoherente** (media de envolventes) | 0.079 | **+0.30** | 0.57 | 1.56 | **0.33** | 1.35 | **0.42** |
+| Incoherente, σ = 1 px | 0.066 | +0.30 | 0.86 | 2.00 | 0.41 | 1.46 | 0.51 |
+| Incoherente, recepción dirigida al mismo ángulo | 0.080 | +0.20 | 0.50 | 1.49 | 0.33 | 1.31 | 0.40 |
+| Incoherente, F# de recepción 1.0 | 0.081 | +0.29 | 0.53 | 1.52 | 0.32 | 1.24 | — |
+| Coherente por grupos de 3 ángulos, incoherente entre grupos | 0.113 | +0.03 | 0.40 | 1.22 | 0.33 | 1.17 | 0.39 |
+
+- Promediar las envolventes de cada ángulo da la asimetría del speckle de las reales **sin ensanchar el grano axial
+  ni el eco cortical**, que es lo que hacía el suavizado de E. Es la causa plausible del aspecto de las reales: el
+  equipo compone ángulos (SuperCompound activado, verificado); cómo lo hace exactamente (número de ángulos, si filtra
+  además) no se conoce.
+- No basta para la m de Nakagami ni la desviación de las reales: con ondas planas de ±6-16° el speckle se
+  decorrela poco entre ángulos (m 0.34, 0.47, 0.49 y 0.50 con 1, 3, 5 y 7 ondas, n = 10, 6, 10 y 14); dirigir
+  también la recepción no ayuda. Por eso F mantiene un suavizado moderado (σ 1-2 px).
+- El precio es el grano lateral: cada ángulo por separado no tiene enfoque sintético de emisión (1.12 → 1.35 mm).
+  Bajar el F# de recepción lo recupera sólo en parte.
+- En el generador, una muestra con una sola onda plana pasa a tres con composición incoherente (cuesta 3 veces su
+  FDTD; de media, ~12 % más con el sorteo de 1/3/5/7 ondas).
+
+## Sombra y eco óseo
+
+- **Causa de la sombra débil** (40 anatomías de antebrazo, eco limpio `iq − iq_noise` con TGC, mediana): el eco
+  2-6 mm bajo la superficie queda sólo **10.7 dB** por debajo del tejido 1-5 mm por encima; el ruido electrónico, a
+  20.7 dB. Es eco, no ruido; en las imágenes de eco limpio a 70 dB se ve como speckle bajo el hueso que decae con
+  la profundidad, probablemente de la médula (dispersión 0.015) a través de la cortical (atenuación 5 dB/(cm·MHz) en
+  `materials`; no se ha separado de los lóbulos laterales). En las reales la sombra
+  mostrada es −11 dB respecto al tejido con el suelo del rango dinámico muy cerca (gris medio 0.15): la diferencia
+  está sobre todo en cómo se muestra (con el tejido en gris 0.2 y la sombra a −11 dB del tejido, ésta queda en el
+  tercio inferior de la escala, no en el negro). Las propiedades de los tejidos las revisa otra tarea; aquí no se
+  han cambiado.
+- **TGC**: bajarla (0-0.9 dB/cm frente a 0.6-2.7) oscurece el fondo y la sombra (en E sobre las anatomías 0-19,
+  sombra −0.099 → −0.149 en gris y gris del 10 % más profundo 0.040 → 0.029, medidos). Está justificado porque la
+  sonda real trabaja a ≥ 5 MHz, donde la atenuación por centímetro es mayor que en la simulación; pero la TGC real no
+  se conoce.
+- **Eco óseo oscuro** (0.62 en F frente a 0.78): la imagen se normaliza al máximo de la envolvente, que en las
+  simuladas suele ser la piel o una fascia (el hueso queda 5-10 dB por debajo en las 4 revisadas; en las reales el hueso es lo más
+  brillante salvo el cojín de gel), y la ganancia baja que oscurece el tejido baja también el hueso. Subir la ganancia
+  (−16..−4 dB) aclara el hueso (0.68) pero aclara aún más el tejido y empeora la distancia (sin grano 7.1 → 10.3).
+  La curva más oscura (γ 1.2-1.9) es lo que mejor separa hueso y tejido de lo probado.
 
 ## Speckle: por qué es más rugoso
 
@@ -226,23 +306,24 @@ frecuencias de imagen más altas (coste ∝ f³: 7 MHz cuesta ~13 veces 3 MHz, `
 
 ## Recomendaciones
 
-1. **Para imágenes como éstas** (cadáver, un equipo de gama alta, sonda lineal de alta frecuencia), generar con
-   `scanner_ranges=REAL_LIKE_RANGES`. No se cambia el valor por defecto: hay una sola fuente real (un equipo,
-   cadáveres), cambiaría el hash y las cifras ya medidas de `docs/dataset.md`, y E empeora el grano axial, el espesor
-   del eco cortical y la sombra. Si el equipo clínico es desconocido, mezclar conjuntos generados con los rangos por
-   defecto y con `REAL_LIKE_RANGES` cubre los dos aspectos (**no medido**).
-2. **Rangos ya disponibles** para ajustar a otro equipo sin tocar código: `speckle_prob`, `speckle_sigma_px`,
-   `edge_prob`, `edge_gain`, `gain_db`, `dynamic_range_db`, `noise_margin_db`, `gamma` (`SCANNER_RANGES`). Con un
-   conjunto generado con `--raw`, `--reprocesar` mide cualquier combinación en segundos por imagen sin repetir la FDTD
-   (para rangos nuevos, añadirlos a `RANGE_PRESETS` del benchmark).
-3. **Grano lateral y axial en mm**: sólo bajan con más frecuencia; alternativa barata: `f_range` con más peso cerca de
-   5 MHz. La parte del grano lateral que no depende de la frecuencia (~0.6 mm) viene de la textura del fantoma: si
-   las imágenes clínicas son transversales o de otro músculo, medirla antes de cambiarla.
+1. **El equipo manda.** Para imágenes de un ecógrafo con reducción de speckle (Aixplorer y similares, composición
+   espacial), `scanner_ranges=REAL_LIKE_RANGES`; para uno sin ella (como el del hombro), `UNSMOOTHED_REAL_RANGES`.
+   Si el equipo clínico es desconocido, mezclar conjuntos generados con los dos (y con los rangos por defecto): cada
+   uno acerca a una de las dos fuentes reales y aleja de la otra (tabla de distancias). La mezcla no se ha medido.
+   No se cambia el valor por defecto: cambiaría el hash y las cifras de `docs/dataset.md`, y ninguna opción es mejor
+   para las dos fuentes.
+2. **Rangos disponibles** para ajustar a otro equipo sin tocar código: `incoherent_prob`, `speckle_prob`,
+   `speckle_sigma_px`, `edge_prob`, `edge_gain`, `gain_db`, `dynamic_range_db`, `noise_margin_db`, `gamma` y `tgc`
+   (`SCANNER_RANGES`). Con un conjunto generado con `--raw`, `--reprocesar` mide cualquier combinación sin repetir la
+   FDTD (añadirla a `RANGE_PRESETS` del benchmark), también la TGC y la composición incoherente.
+3. **Grano en mm**: es lo que más separa de UltraBones100k y sólo baja con la frecuencia. La sonda real trabaja en
+   5-18 MHz (modo Res: la parte alta) y el dataset simula 2.5-5 MHz, por debajo de toda su banda. Para imitar ese
+   equipo, `f_range` cerca de 5 MHz (coste ~2 veces el del dataset por defecto) y, si el tiempo lo permite, ≥ 7 MHz
+   (~13 veces 3 MHz). Frente al hombro, el grano de 2.5-5 MHz ya es parecido.
 4. **Anatomía**: mezclar presets con músculo sobre el hueso (`antebrazo`, `muslo`) si las imágenes clínicas son de
    peroné, radio o fémur; la tibia anteromedial sí es así de superficial.
 5. **Con datos clínicos** (muñeca pediátrica, fracturas): repetir esta comparación con `--real-dir` antes de entrenar,
-   con el rango dinámico y la frecuencia del preset del equipo; las cifras de este documento son de adultos de cadáver
-   y de un solo equipo.
+   con el rango dinámico y la frecuencia del preset del equipo.
 
 ## Comparar con imágenes clínicas propias
 
@@ -265,12 +346,20 @@ frecuencias de imagen más altas (coste ∝ f³: 7 MHz cuesta ~13 veces 3 MHz, `
 
 ## Limitaciones
 
-- Una sola fuente real: un equipo, cadáveres (tejido post mortem, conservación no verificada; sin flujo ni
-  movimiento), adultos, sin fracturas, ~10 fotogramas por pierna muy correlacionados (sólo 14 piernas independientes).
-  `REAL_LIKE_RANGES` está ajustado a esa fuente: con otro equipo puede alejar en vez de acercar.
-- Frecuencia, rango dinámico, curva de gris y procesado del equipo real no verificados (ver *Datos reales*): las
-  cifras en dB y en λ de las reales son aproximadas, y la reducción de speckle se deduce de la imagen.
-- Simulación a 2.5-5 MHz frente a una sonda de 5-18 MHz: el grano y el espesor del eco se comparan en mm, que es lo que
-  ve una red con el mismo tamaño de píxel; la extrapolación a 10 MHz es un ajuste lineal en 1/f, no una simulación.
-- 40 imágenes por conjunto de antebrazo (16 en la tibia): los percentiles p10/p90 siguen siendo orientativos, y los tres conjuntos de antebrazo
-  comparten las 40 anatomías (las diferencias entre ellos son sólo del ecógrafo).
+- Dos fuentes reales, ninguna con fracturas ni niños: UltraBones100k (un equipo, cadáveres, ~10 fotogramas por
+  pierna muy correlacionados, 14 piernas) y el hombro (5 voluntarios sanos, equipo sin documentar, cortes de un
+  volumen reconstruido, ~9 por volumen y 14 volúmenes). `REAL_LIKE_RANGES` está ajustado a la primera; con otro
+  equipo puede alejar en vez de acercar (lo hace con el hombro).
+- No verificados: frecuencia central del modo Res, curva de gris, qué hace SuperCompound y la TGC del equipo de
+  UltraBones100k; nada del equipo del hombro. La composición incoherente es un modelo de la composición espacial, no
+  su implementación.
+- F se eligió mirando 20 anatomías de antebrazo tras probar ~10 variantes; en las otras 20 y en la tibia no mejora la
+  distancia de forma significativa (sí varias medianas). G se probó una sola vez frente al hombro. Las imágenes de una
+  sola onda plana de los conjuntos guardados no se componen (en el generador, sí).
+- Simulación a 2.5-5 MHz frente a una sonda de 5-18 MHz: el grano y el espesor del eco se comparan en mm; la
+  extrapolación a 10 MHz es un ajuste lineal en 1/f, no una simulación.
+- 40 imágenes por conjunto de antebrazo y 20 de 40 en la tibia (de ellas, 8-12 con todas las métricas): los
+  percentiles y la distancia de la tibia son orientativos; los conjuntos de antebrazo comparten anatomías (las
+  diferencias entre ellos son sólo del ecógrafo).
+- El conjunto completo de UltraBones100k (con máscaras óseas de TAC y la tibia separada) no se ha podido usar: Hugging
+  Face sirve los ZIP desde un CDN que el proxy de este entorno bloquea.
