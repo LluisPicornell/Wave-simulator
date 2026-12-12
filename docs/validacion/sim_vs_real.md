@@ -84,8 +84,9 @@ semilla (`reprocess_bmode`): con la misma semilla, la imagen es la que daría `g
 antebrazo comparten anatomías, frecuencia, ángulos y apertura, y sólo cambia el posprocesado.
 
 - **A** — dataset por defecto, `--preset tibia` (ecógrafo aleatorio, `randomize=True`, 2.5-5 MHz, cuerpos y
-  fracturas sorteados), 40 imágenes. La tibia anteromedial tiene sólo piel y grasa sobre el hueso (4-8 mm): hay poco
-  tejido homogéneo donde medir speckle.
+  fracturas sorteados). La tabla da todavía las 16 imágenes de la versión anterior: el conjunto de 40 se interrumpió
+  (4 hechas; la máquina compartida no daba para más) y se completa con la orden de abajo, que reanuda lo ya hecho. La
+  tibia anteromedial tiene sólo piel y grasa sobre el hueso (4-8 mm): hay poco tejido homogéneo donde medir speckle.
 - **B** — igual con `--preset antebrazo` (6 mm de músculo; hueso a ~12 mm, como la mediana real), 40 imágenes.
 - **D** — B con la primera versión de `REAL_LIKE_RANGES` (`real_like_v1`: ganancia −14..0 dB, DR 50-75 dB,
   `noise_margin_db` −6..+6 dB, realce de bordes 0.1-0.4).
@@ -214,7 +215,8 @@ posprocesado; ecógrafo D sin realce de bordes):
   a 0.7 (formando de nuevo la imagen desde el RF guardado, 4 imágenes) sólo lo reduce un 3-15 %. En λ (con los 10 MHz
   supuestos para las reales), la simulación suavizada queda en 1.3 λ axial y 3.0 λ lateral frente a 1.9 y 4.1: un
   equipo real a ~6-7 MHz efectivos con el mismo suavizado lo explicaría igual de bien; la frecuencia real no se
-  conoce.
+  conoce. Simular directamente a 7 y a 10 MHz (2 anatomías) no se pudo completar: el contenedor se reinició dos
+  veces durante la FDTD; queda pendiente comprobar la extrapolación.
 
 Conclusión: con 2.5-5 MHz no se pueden igualar a la vez la suavidad del speckle y el tamaño del grano en mm. E iguala
 la primera (es lo que más pesa en la distancia sin grano) y empeora el grano axial; igualar las dos pide simular a
@@ -268,5 +270,5 @@ frecuencias de imagen más altas (coste ∝ f³: 7 MHz cuesta ~13 veces 3 MHz, `
   cifras en dB y en λ de las reales son aproximadas, y la reducción de speckle se deduce de la imagen.
 - Simulación a 2.5-5 MHz frente a una sonda de 5-18 MHz: el grano y el espesor del eco se comparan en mm, que es lo que
   ve una red con el mismo tamaño de píxel; la extrapolación a 10 MHz es un ajuste lineal en 1/f, no una simulación.
-- 40 imágenes por conjunto: los percentiles p10/p90 siguen siendo orientativos, y los tres conjuntos de antebrazo
+- 40 imágenes por conjunto de antebrazo (16 en la tibia): los percentiles p10/p90 siguen siendo orientativos, y los tres conjuntos de antebrazo
   comparten las 40 anatomías (las diferencias entre ellos son sólo del ecógrafo).
