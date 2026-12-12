@@ -116,32 +116,15 @@ Población pediátrica (anatomía, materiales y fuentes en [validacion/pediatric
   abombado (cercana y lejana) y la cortical convexa en el 30 % central del arco. En Salter-Harris, el trazo más la
   parte de la fisis por la que pasa la separación; la fisis sana nunca se etiqueta.
 
-Visibilidad de los tipos pediátricos (`fracture_visible`, mismo método que arriba: `benchmarks/pediatric_visibility.py`,
-3 MHz, sin ruido, radio distal de 2-13 años o tibia distal de 0.75-4 años, frente al gemelo sano):
-
-| Tipo | edad (años) | parámetros | Δ (dB) | criterio final |
-|---|---|---|---|---|
-| rodete | 7.7 / 5.5 | abombamiento 0.7 / 0.6 mm | 4.2 / 4.3 | visible |
-| tallo verde, grieta en la cortical lejana | 8.7 / 5.6 | arco −1.0 / −1.9 mm | −2.9 / −2.8 | invisible |
-| tallo verde, grieta en la cortical cercana (figura) | 7 | arco 1.5 mm | 4.4 | visible |
-| deformación plástica | 6.2 / 11.6 | arco −2.5 / −0.9 mm | −3.1 / −5.7 | invisible |
-| Salter-Harris I | 4.1 / 11.1 | ensanch. 2.0 / 1.5 mm, desplaz. 1.1 / 0.2 mm | 4.6 / 3.8 | visible |
-| Salter-Harris II | 2.0 / 11.9 | desplaz. 1.6 / 2.6 mm | 2.2 / 4.7 | visible |
-| Salter-Harris III | 2.9 / 5.9 | desplaz. 1.0 / 1.7 mm | 6.1 / 0.2 | visible |
-| Salter-Harris IV | 5.7 / 3.8 | desplaz. 0.4 / 0.6 mm | 5.0 / 2.8 | visible |
-| Salter-Harris V | 2.8 / 2.1 | compresión 1.2 mm | 3.2 / 3.5 | invisible |
-| niño que empieza a andar | 1.3 / 3.5 | grieta 0.10 / 0.06 mm | 3.3 / fuera de la imagen | invisible (< 0.15 mm) |
-| hematoma subperióstico | 2.6 / 3.0 | elevación 2.3 / 1.2 mm | 5.9 / 3.4 | visible ≥ 1.5 mm |
-| **fisis normal** (sin fractura, frente al mismo niño sin fisis) | 2.6 / 4.5 | — | **10.3 / 8.7** | imitador |
-
-Con el criterio final (umbrales ajustados a esta medida y recalculado sobre las mismas fracturas y semillas)
-coinciden 16/20 con Δ ≥ 4 dB; fallan cuatro Salter-Harris (I de 3.8 dB, II, III y IV desplazados). La medida
-ROI − fuera infravalora los desplazamientos: la epífisis entera se mueve y cambia la imagen también fuera de la ROI
-(el Salter-Harris III de 0.2 dB es el caso extremo); por eso los tipos II-IV se mantienen visibles. Las
-deformaciones globales (arcos) dan Δ negativo por lo mismo: todo el hueso se mueve; sin el lado contralateral no
-queda nada local que ver y se etiquetan invisibles. **La fisis normal cambia la imagen más (9-10 dB) que casi
-cualquier fractura**: es el imitador que el dataset pone en los negativos. Muestra pequeña (2 por tipo), 3 MHz, sin
-ruido: el criterio es una guía, como el del adulto.
+Visibilidad de los tipos pediátricos (`fracture_visible`; tabla completa, con y sin ruido, en
+[validacion/pediatrico.md](validacion/pediatrico.md#visibilidad-en-ecografía-medida); `benchmarks/pediatric_visibility.py
+--n 6`): visibles el rodete ≥ 0.5 mm, la grieta del tallo verde en la cortical cercana, Salter-Harris I (fisis
+ensanchada o epífisis desplazada ≥ 0.5 mm) y II-IV, la grieta del niño que empieza a andar ≥ 0.15 mm y el hematoma
+subperióstico ≥ 1 mm (medido: 1.1-1.4 mm → 5.6-8.6 dB). Invisibles: la deformación plástica y el tallo verde con la
+grieta lejana (arcos que sólo se ven comparando con el lado sano) y Salter-Harris V (2.1-3.4 dB). La medida por
+ventanas con el gemelo desplazado (nueva) ve los Salter-Harris desplazados que la ROI infravaloraba (6/6 en II-IV) y
+coincide con el criterio en 45/60 casos (ROI: 30/57). **La fisis normal cambia la imagen más (6.8-12.6 dB) que casi
+cualquier fractura**: es el imitador que el dataset pone en los negativos.
 
 ## Negativos difíciles (imitadores de fractura)
 
@@ -181,11 +164,12 @@ puede usar `label | healing`. La máscara del imitador nunca entra en `mask` ni 
   antes (comprobado frente al commit anterior: imagen, máscaras y registro; sólo se añaden los campos nuevos) y el
   hash de configuración no cambia (test).
 
-Medido frente al gemelo sano (mismo método que arriba, `benchmarks/hard_negatives.py`, n = 2 por caso, 3 MHz,
-sin ruido; tablas y figuras en [validacion/negativos_dificiles.md](validacion/negativos_dificiles.md)): los
-imitadores cambian la imagen tanto como las fracturas reales (adulto: imitadores 2.9-7.0 dB, media 4.8, frente a
-fisuras y fracturas transversales 3.8-7.1 dB, media 5.0; niño: imitadores −0.1-8.0 dB, fisis normal 8.7-10.3 dB).
-El callo en consolidación sin línea residual es el más discreto (0.9-3.2 dB); con línea, 3.7-6.2 dB.
+Medido frente al gemelo sano (`benchmarks/hard_negatives.py --n 6`, 3 MHz, sin ruido y con el ruido de canal
+calibrado; tablas y figuras en [validacion/negativos_dificiles.md](validacion/negativos_dificiles.md)): los imitadores
+cambian la imagen tanto o más que las fracturas reales (medida registrada: adulto, imitadores 4.2-9.6 dB frente a
+fisuras y fracturas transversales 4.1-9.7 dB; niño, imitadores 3.0-7.6 dB frente a 2.4-7.7 dB; fisis normal 5.7-8.5
+dB). Con la colocación `fit_view` el callo en consolidación sin línea ya no queda fuera de la imagen (registrada
+3.5-8.4 dB).
 
 ## Vista transversal (eje corto)
 
@@ -215,9 +199,11 @@ piel. Peroné o cúbito aparecen si caben en la ventana.
 - Coste: la sección se genera entera a la `dx` de la ecografía y se recorta (pierna ~7 s, antebrazo ~2.5 s, muslo
   ~18 s con el modo realista); la simulación es la misma que en el longitudinal.
 
-Medido frente al gemelo sano (tibia, n = 2 por caso): grieta radial a 0-30° → 4.3-8.8 dB; 45° → 3.8 / 4.8 dB;
-60° → 2.4 / 3.2 dB; 75° → 0.9 / 1.1 dB; intracortical 2.3-2.9, contusión 0.4-0.5, estrés endóstico 0.5 y estrés
-perióstico 4.9 dB. El criterio coincide en 15/16 con Δ ≥ 4 dB. Detalle y figuras en
+Medido frente al gemelo sano (`benchmarks/hard_negatives.py --n 6 --parte transversal`, medida registrada, sin
+ruido): adulto, grieta radial a 0-45° → 4.6-7.8 dB, 60° → 3.0-3.9, 75° → 0.7-1.5; intracortical 3.0-5.1, contusión
+0.4-0.5 dB; el criterio coincide en 45/48. Niño: rodete 4.7-7.7 dB, hematoma subperióstico 3.4-13.6, tallo verde con
+la grieta cercana 2.7-5.1 y lejana 0.6-4.4; el criterio coincide en 27/36. Imitadores del corte transversal 2.7-8.2
+dB. Con ruido sólo las grietas a 0° quedan claramente sobre el suelo. Detalle y figuras en
 [validacion/negativos_dificiles.md](validacion/negativos_dificiles.md).
 
 ## Coste medido (4 núcleos, 1 imagen = 1 muestra)
