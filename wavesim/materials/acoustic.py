@@ -29,8 +29,9 @@ Verificación (dic. 2026, ``docs/validacion/verificacion_valores.md``): piel, gr
 cortical (atenuación), trabecular y cartílago caen dentro de los intervalos publicados (texto completo, resumen o
 tablas secundarias). La cortical isótropa (3500 m/s) queda entre la velocidad radial medida (3022-3374 m/s ex vivo,
 3200 in vivo) y la axial (~3950): un 6-9 % más rápida que la radial que recorre el haz de la ecografía; el tensor
-``CORTICAL_STIFFNESS`` da 3221 / 4024 m/s, compatible con ambas. Densidad de la cortical, fascia, periostio, edema,
-hematoma (salvo su atenuación) y fisis siguen sin verificar.
+``CORTICAL_STIFFNESS`` da 3221 / 4024 m/s, compatible con ambas. La densidad (1908) y la onda S (1800) de la cortical
+coinciden con el fémur humano (1900 ± 70 kg/m³; S de 1717-1806 m/s; Espinoza Orías et al. 2009). Fascia, periostio,
+edema, hematoma (salvo su atenuación) y fisis siguen sin verificar.
 
 Los tejidos blandos tienen módulos de cizalla de kPa (ondas S de pocos m/s que
 se atenúan en micras a frecuencias de MHz), así que se tratan como fluidos
