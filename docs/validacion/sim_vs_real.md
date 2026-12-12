@@ -267,7 +267,8 @@ dinámico 62 dB, ganancia −8 dB, sin curva ni realce; sólo cambia cómo se co
 ## Speckle: por qué es más rugoso
 
 Experimento controlado sobre las 40 anatomías de antebrazo (`reprocess_bmode`: misma IQ, sólo cambia el
-posprocesado; ecógrafo D sin realce de bordes):
+posprocesado; ecógrafo D sin realce de bordes; medido con la versión anterior, rango dinámico de las reales
+supuesto en 60 dB):
 
 | Variante | Desv. del gris | Asimetría | m de Nakagami | SNR | Grano axial (mm / λ) | Grano lateral (mm / λ) |
 |---|---|---|---|---|---|---|
