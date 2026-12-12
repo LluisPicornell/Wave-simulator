@@ -296,7 +296,10 @@ Transmisión axial (`--modalidad axial`, `wavesim.datasets.axial.generate_axial_
 largo del hueso, 0.5-1 MHz; frecuencia, geometría, colocación de la sonda respecto a la fractura, ruido de canal y
 acoplamiento de cada elemento sorteados por muestra), rasgos del primer arribo y etiquetas (`visible` = detectable
 por esta técnica; el criterio coincide en un 90 % con la medida frente a gemelos sanos). ~6 s por muestra con 4
-procesos. Formato, etiquetas y medidas: [docs/dataset.md](docs/dataset.md#transmisión-axial-aparato-de-cribado-sin-imagen)
+procesos. Una medida absoluta sola no detecta (AUC 0.53): la variación entre personas tapa el retraso de la fractura.
+Con `reference=ReferenceProtocol()` se añaden el miembro contralateral y 2 secciones del mismo hueso (4 veces el
+coste) y los rasgos relativos dan AUC 0.62 global y 0.77-0.92 en adultos de tejido normal o fino, no en obesos,
+osteoporóticos ni niños. procesos. Formato, etiquetas y medidas: [docs/dataset.md](docs/dataset.md#transmisión-axial-aparato-de-cribado-sin-imagen)
 y [docs/validacion/transmision_axial.md](docs/validacion/transmision_axial.md).
 
 ## 3D y aplicación de cuerpo entero

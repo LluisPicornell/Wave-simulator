@@ -269,7 +269,7 @@ queda bajo la variación entre personas del tiempo del FAS. No se descarta que u
 normalizaciones por aparato, o entrenado con muchas más muestras que 200) obtenga más; esta cifra es un suelo con un
 clasificador simple, no un techo. Así, la etiqueta `visible` (frente a la gemela) es una cota superior de información, y
 para entrenar un detector hace falta bastante más que estos 200 ejemplos y un aparato o protocolo que controle el
-tipo de cuerpo y el aparato.
+tipo de cuerpo y el aparato. La sección 5 mide qué se recupera con una referencia del propio paciente.
 
 ### 4. Cortical lejana
 
@@ -282,6 +282,100 @@ viaja por la cortical cercana y la lejana queda fuera de la ventana del FAS. `co
 El 2D sigue siendo la limitación mayor: la lejana sólo se ha medido en 2D; en 3D, una fractura que no atraviesa la
 cortical cercana podría perturbar el FAS por difracción lateral, lo que no se puede medir aquí.
 
+### 5. Protocolos con referencia del propio paciente
+
+`benchmarks/transmision_axial.py --fase diagnostico`, `--fase protocolos` y `--fase informe_protocolos` (2 procesos,
+~2 h la de protocolos con la CPU compartida). Cifras de esta sección: medidas; las sigmas de asimetría y de variación a lo
+largo del hueso son **supuestas** (sin literatura verificada).
+
+**Diagnóstico: por qué el estudio daba 0.84-0.94 y aquí no.** Se repitió lo más parecido al estudio: aparato fijo
+(1 MHz, 1 emisor + 1 receptor a 50 mm, 40 dB, sin errores de acoplamiento, inclinación ni posición), fracturas
+desplazada o fisura siempre entre emisor y receptor, el tiempo apilado absoluto como estadística (sin clasificador),
+40 piernas (semilla 61):
+
+| Población | n (+/−) | AUC tiempo | IC 95 % | DT del tiempo en las sanas | retraso mediano | AUC con el tejido blando conocido (oráculo) | DT residual sanas |
+|---|---|---|---|---|---|---|---|
+| cuerpo normal | 21/19 | 0.66 | 0.48-0.83 | 2316 ns | 2179 ns | 0.69 | 725 ns |
+| cuerpos sorteados | 21/19 | 0.68 | 0.50-0.84 | 3435 ns | 3911 ns | 0.78 | 1103 ns |
+
+Incluso con el aparato del estudio y en el cuerpo normal, el AUC es 0.66, no 0.94: lo que falla no es el sorteo del
+aparato sino la anatomía. El espesor del tejido blando (4.4-5.7 mm en el cuerpo normal) mueve el tiempo ~0.7 µs por mm;
+restado (un oráculo que el aparato no tiene) queda una DT de 0.7 µs (inclinación del hueso ~N(0°, 2°),
+microestructura, saltos del detector de umbral), todavía por encima del retraso de las fracturas más finas, y 2 de 19
+sanas saltan ~7 µs (el detector pierde el FAS). Las 6 piernas por grupo del estudio (IC 0.71-0.96 a 0.5 MHz) no
+bastaban para ver esta dispersión. En el dataset de protocolos (200 muestras, abajo), la DT robusta del tiempo apilado en
+las sanas es:
+
+| Fuente de variación (muestras sin fractura) | n | DT robusta (1.4826·MAD) |
+|---|---|---|
+| entre pacientes, tras quitar f0, separación, n_rx y SNR por regresión | 87 | 4236 ns |
+| mismo paciente: principal − secciones del barrido (recta en 0) | 86 | 797 ns |
+| mismo paciente: principal − contralateral | 84 | 716 ns |
+| fractura visible: principal − barrido (mediana) | 49 | +452 ns |
+| fractura visible: principal − contralateral (mediana) | 47 | +367 ns |
+
+La referencia del propio paciente quita ~5/6 de la dispersión (4.2 → 0.7-0.8 µs), pero lo que queda (microestructura
+de otra sección, asimetría supuesta del 3 %, recolocación y acoplamiento) sigue siendo del orden del retraso de la
+fractura (0.4-0.45 µs de mediana). Por eso la mejora es real pero moderada.
+
+**Protocolos medidos.** Las 200 muestras del clasificador sin gemela (misma población: semilla 51, fracturas 50 %,
+imitadores 40 %, 25 % niños) con **1 emisor** (por coste: cada muestra son 4 disparos) y `reference=ReferenceProtocol()`
+(2 secciones del mismo hueso + contralateral). Los rasgos sólo usan lo que mide el aparato:
+
+- *único*: los 15 rasgos absolutos de la sección 3 (línea base);
+- *gradiente*: + anomalía local a lo largo de los receptores del mismo disparo (máximo residuo de las rectas tiempo- y
+  amplitud-distancia, salto entre receptores vecinos menos su mediana);
+- *barrido* / *contralateral*: + la principal frente a la referencia (Δ tiempo apilado y por receptor, Δ amplitud,
+  velocidad, atenuación y FAS hallado; en la ventana del FAS, retraso por correlación cruzada dentro de ±½ periodo,
+  decorrelación y Δ energía). En el barrido, la recta de cada diferencia frente al desplazamiento evaluada en 0 (en el
+  adulto, la media de los dos lados: quita la tendencia lineal del hueso; en el niño, extrapola desde un lado);
+- *compacto*: sólo 8 rasgos relativos elegidos por la física (Δ tof por receptor, retraso, decorrelación y Δ energía,
+  frente al barrido y al contralateral). Se añadió tras ver un avance con 44 muestras: no es una selección ciega.
+
+Regresión logística como en la sección 3 (VC por paciente 5 × 20, IC por *bootstrap*). Objetivo `visible`:
+
+![AUC por protocolo y tipo de cuerpo](../img/axial_protocolos.png)
+
+| Protocolo | todos (63/137) | normal (9/11) | musculoso (7/21) | delgado (8/21) | sobrepeso (5/12) | osteoporótico (9/18) | obeso (7/18) | niño (18/36) |
+|---|---|---|---|---|---|---|---|---|
+| único (línea base) | 0.53 (0.45-0.62) | 0.68 | 0.52 | 0.45 | 0.50 | 0.54 | 0.36 | 0.52 |
+| gradiente entre receptores | 0.52 (0.44-0.61) | 0.65 | 0.55 | 0.48 | 0.47 | 0.50 | 0.37 | 0.52 |
+| barrido (2 secciones) | 0.53 (0.45-0.62) | 0.69 | 0.69 | 0.52 | 0.70 | 0.56 | 0.47 | 0.39 |
+| contralateral | **0.63 (0.55-0.71)** | 0.70 | 0.82 (0.60-0.96) | 0.64 | 0.75 | 0.49 | 0.50 | 0.56 |
+| barrido + contralateral | 0.62 (0.53-0.70) | 0.77 | 0.84 (0.66-0.97) | 0.67 | 0.78 | 0.58 | 0.48 | 0.47 |
+| sólo relativos | 0.62 (0.53-0.70) | 0.77 | 0.76 | 0.69 | 0.78 | 0.67 | 0.65 | 0.44 |
+| compacto (8 relativos) | 0.62 (0.53-0.71) | **0.82 (0.58-1.00)** | **0.92 (0.77-1.00)** | 0.72 (0.49-0.93) | 0.80 (0.53-1.00) | 0.59 (0.29-0.87) | 0.63 (0.30-0.94) | 0.41 (0.25-0.57) |
+
+Con «fractura presente» como objetivo: 0.46 (único) → 0.57 (contralateral, IC 0.49-0.65). Por subconjuntos (objetivo
+`visible`): sin negativos difíciles 0.55 → 0.63; sólo negativos difíciles + positivos 0.51 → 0.62; positivos «entre»
+0.51 → 0.64; positivos «bajo» 0.58 → 0.61 (el gradiente entre receptores, pensado para ellos, no ayuda: 0.57). Por tipo
+(único → barrido + contralateral, n = 5-15): conminuta 0.41 → 0.61, desplazada 0.49 → 0.67, estrés 0.65 → 0.79,
+oblicua 0.49 → 0.58, transversal 0.62 → 0.68; fisura 0.51 → 0.47 e incompleta 0.63 → 0.57 no mejoran. Los rasgos
+sueltos más útiles son relativos: Δ tof por receptor frente al contralateral (0.65), Δ tof por receptor y Δ energía
+frente al barrido (0.61), decorrelación y Δ velocidad frente al contralateral (0.61); los absolutos y el gradiente,
+0.54.
+
+**Conclusión (honesta).** La referencia del propio paciente convierte un detector al azar (0.53) en uno débil
+(0.62-0.63 global, IC por encima de 0.5) y en uno útil en los adultos de tejido blando fino o normal (0.77-0.92 en
+normal y musculoso, 0.72-0.80 en delgado y sobrepeso, con IC anchos por n = 5-9 positivos). **Sigue sin funcionar en
+el obeso (0.48-0.65, IC que incluye 0.5), en el anciano osteoporótico (0.49-0.67) y en el niño (0.41-0.56)**: en el
+obeso el FAS es débil y a menudo no se detecta; en el osteoporótico la cortical porosa da más variación entre secciones
+y lados; en el niño las dos secciones del barrido están del mismo lado (lejos de la fisis) y la extrapolación duplica el
+ruido, y la fisis y los tipos pediátricos (rodete, hematoma) cambian poco el FAS. Lo que más pesa es el contralateral;
+el barrido de 2 secciones solo apenas mejora el global (0.53) porque la microestructura de otra sección varía tanto
+como el lado contrario y la tendencia del hueso se resta con ruido. Las cifras dependen de las sigmas supuestas (3 % de
+asimetría de grosores, 5 %/100 mm de tendencia, 2 mm de recolocación, 2 dB de acoplamiento): con menos asimetría
+mejorarían, con más empeorarían; no se ha medido esa sensibilidad (cada punto cuesta ~2 h).
+
+**Recomendación para el aparato portátil.** (1) Medir siempre el punto doloroso **y el mismo punto del miembro
+contralateral** con el mismo aparato y marcas anatómicas, y decidir con diferencias (tiempo por receptor, energía,
+correlación de la forma de onda), nunca con valores absolutos. (2) Añadir 2 secciones del mismo hueso a los dos lados
+del punto (en el niño no aportan). (3) Varios receptores (≥ 4) para promediar el tiempo por receptor; buena
+electrónica. (4) No usarlo en obesos, osteoporóticos ni niños con este protocolo: ahí el resultado es al azar.
+(5) Para entrenar con el dataset: `generate_axial_dataset(..., reference=ReferenceProtocol())`, rasgos relativos (no las
+trazas absolutas), cuerpo y edad como estratos de evaluación; 200 muestras dan IC de ±0.2 por tipo de cuerpo, así que
+cualquier cifra por subgrupo necesita bastantes más.
+
 ## Limitaciones
 
 - 2D: el haz no se abre lateralmente y la onda de cabeza viaja por una cortical infinita en y; la amplitud absoluta
@@ -291,6 +385,8 @@ cortical cercana podría perturbar el FAS por difracción lateral, lo que no se 
   robusta a ellos, no que sean realistas; el error de posición de 1 mm sí sacaría los rasgos absolutos de su rango.
   Los elementos quedan en el gel a ~0.4 mm de la piel (la PML no deja más sitio).
 - Sin gemela, el detector simple da AUC ~0.5: la etiqueta `visible` es una cota de información, no una dificultad real.
+  Con referencia del propio paciente (contralateral y barrido) sube a 0.62-0.63 global y 0.77-0.92 en adultos de
+  tejido normal o fino, pero no en obesos, osteoporóticos ni niños (sección 5; sigmas de asimetría supuestas).
 - Umbrales del criterio pediátrico: rodete < 1 mm no se confirma (n = 14: lo decide la anatomía), hematoma
   subperióstico < 3 mm es un azar (7/14); deformación plástica y tallo verde sí (13/14 y 14/14).
 - Cortical lejana: opcional (`far_cortex`), medida 0/14 visibles, sólo en 2D.

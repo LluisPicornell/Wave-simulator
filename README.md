@@ -296,7 +296,10 @@ Axial transmission (`--modalidad axial`, `wavesim.datasets.axial.generate_axial_
 `(n_tx, n_rx, nt)` of a portable screening device without imaging (1-2 emitters and 1-8 receivers on the skin along
 the bone, 0.5-1 MHz; frequency, geometry, probe placement relative to the fracture, channel noise and per-element
 coupling drawn per sample), first-arrival features and labels (`visible` = detectable by this technique; the
-criterion agrees 90 % with a measurement against healthy twins). ~6 s per sample with 4 workers. Format, labels and
+criterion agrees 90 % with a measurement against healthy twins). ~6 s per sample with 4 workers. A single absolute
+measurement does not detect (AUC 0.53): inter-patient variation hides the fracture delay. `reference=ReferenceProtocol()`
+adds the contralateral limb and 2 sections of the same bone (4 times the cost); relative features give AUC 0.62
+overall and 0.77-0.92 in adults with normal or thin soft tissue, not in obese, osteoporotic or child patients. Format, labels and
 measurements: [docs/dataset.md](docs/dataset.md#transmisión-axial-aparato-de-cribado-sin-imagen) and
 [docs/validacion/transmision_axial.md](docs/validacion/transmision_axial.md).
 
