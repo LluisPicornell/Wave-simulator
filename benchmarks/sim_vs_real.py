@@ -423,6 +423,37 @@ def sim_metrics(sim_dir: Path, ranges: dict | None = None, f_range: tuple[float,
     return rows, guided
 
 
+def real_group(row: dict) -> str:
+    """Paciente o espécimen de una imagen real: prefijo del nombre hasta el primer «_» (``PA001_…`` en el hombro,
+    ``10_3_ultrasound.png`` en UltraBones100k). Los cortes de un mismo volumen o barrido se parecen entre sí."""
+    return str(row.get("file", "")).split("_")[0]
+
+
+def frechet_group_reference(real: list[dict], n: int, keys=FD_KEYS, n_ref: int = 100,
+                            seed: int = 1) -> tuple[float, float]:
+    """Referencia real-real con pacientes disjuntos: ``n`` imágenes de unos pacientes frente a las del resto.
+
+    Es la cota para juzgar una simulación: lo que se separa de su propia fuente una tanda de pacientes nuevos. La
+    referencia de ``frechet_with_reference`` (subconjunto al azar) mezcla cortes del mismo volumen en las dos partes y
+    sale optimista (1-3 frente a 4-9). Devuelve ``(mediana, percentil 90)``.
+    """
+    m = np.array([[r.get(k, np.nan) for k in keys] for r in real], float)
+    ok = np.isfinite(m).all(axis=1)
+    x, g = m[ok], np.array([real_group(r) for r, k in zip(real, ok) if k])
+    rng = np.random.default_rng(seed)
+    out = []
+    for _ in range(n_ref):
+        sel: list[int] = []
+        for u in rng.permutation(np.unique(g)):
+            sel += list(np.nonzero(g == u)[0])
+            if len(sel) >= n:
+                break
+        rest = np.setdiff1d(np.arange(len(x)), sel)
+        if len(rest) > len(keys) and len(sel) > 2:
+            out.append(frechet_distance(x[rng.permutation(sel)[:n]], x[rest]))
+    return (float(np.median(out)), float(np.percentile(out, 90))) if out else (float("nan"), float("nan"))
+
+
 def frechet_with_reference(real: list[dict], sim: list[dict], keys=FD_KEYS, n_ref: int = 50):
     """Distancia de Fréchet sim-real con ``keys`` y su referencia real-real (mediana de ``n_ref`` sorteos).
 
@@ -559,6 +590,10 @@ def main() -> None:
     fd_ng, half_ng, _ = frechet_with_reference(real, sim, FD_KEYS_NO_GRAIN)
     print(f"Sin el grano (resolución en mm, que fija sobre todo la frecuencia): sim-real {fd_ng:.2f}; real-real "
           f"{half_ng:.2f}")
+    grp = frechet_group_reference(real, n_fd)
+    grp_ng = frechet_group_reference(real, n_fd, FD_KEYS_NO_GRAIN)
+    print(f"Real-real con pacientes disjuntos ({n_fd} frente al resto; la cota para juzgar la simulación): "
+          f"{grp[0]:.2f} (p90 {grp[1]:.2f}); sin grano {grp_ng[0]:.2f} (p90 {grp_ng[1]:.2f})")
     det = [(r["surface_depth_mm"], r["true_surface_mm"]) for r in sim if np.isfinite(r["surface_depth_mm"])]
     if det:
         err = np.array([a - b for a, b in det])
@@ -570,7 +605,8 @@ def main() -> None:
         name += "_hombro"
     (OUT / f"metricas_{name}.json").write_text(
         json.dumps({"real": real, "sim": sim, "sim_guided": guided, "fd": fd, "fd_real_halves": half,
-                    "fd_no_grain": fd_ng, "fd_no_grain_real_halves": half_ng}, default=float,
+                    "fd_no_grain": fd_ng, "fd_no_grain_real_halves": half_ng,
+                    "fd_real_patients": grp, "fd_no_grain_real_patients": grp_ng}, default=float,
                    ensure_ascii=False, indent=1), encoding="utf-8")
     figure(real, sim, args.figura, name)
     print("Figura:", args.figura)
