@@ -63,6 +63,9 @@ RANGE_PRESETS = {"defecto": {}, "real_like": REAL_LIKE_RANGES, "sin_suavizar": U
                  "real_like_e": {"gain_db": (-20.0, -6.0), "dynamic_range_db": (50.0, 75.0),
                                  "noise_margin_db": (-6.0, 6.0), "gamma": (1.0, 1.6), "speckle_prob": (1.0, 1.0),
                                  "speckle_sigma_px": (1.5, 2.5), "edge_prob": (0.2, 0.2), "edge_gain": (0.1, 0.4)},
+                 "sin_suavizar_v1": {"gain_db": (-14.0, 0.0), "dynamic_range_db": (60.0, 64.0),
+                                     "noise_margin_db": (-6.0, 6.0), "gamma": (1.0, 1.6), "tgc": (0.0, 0.3),
+                                     "edge_gain": (0.1, 0.4)},
                  "real_like_v1": {"gain_db": (-14.0, 0.0), "dynamic_range_db": (50.0, 75.0),
                                   "noise_margin_db": (-6.0, 6.0), "edge_gain": (0.1, 0.4)}}
 #: Métricas de la distancia de Fréchet sin el grano: el grano en mm lo fija sobre todo la frecuencia, y el de las
