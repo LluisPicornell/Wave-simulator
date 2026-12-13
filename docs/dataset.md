@@ -59,7 +59,8 @@ rangos del sorteo (`scanner.SCANNER_RANGES`) sin cambiar el resto con la misma s
 reales de hueso y la comparación con ellas están en [validacion/sim_vs_real.md](validacion/sim_vs_real.md):
 `REAL_LIKE_RANGES` (ajustado a UltraBones100k, Aixplorer con SL18-5: rango dinámico 62 dB y composición espacial
 verificados en el artículo) y `UNSMOOTHED_REAL_RANGES` (ecógrafo sin reducción de speckle, como el de los volúmenes
-de hombro in vivo de la segunda referencia). Ninguno es el valor por defecto.
+de hombro in vivo de la segunda referencia; ganancia −6..6 dB y γ 1.0-1.3, ajustadas con el mismo encuadre que
+las reales). Ninguno es el valor por defecto.
 
 **Composición de las ondas planas** (`ScannerParams.compound`). Por defecto, `"coherent"`: se suma la señal
 compleja de cada ángulo (enfoque sintético en emisión; speckle de Rayleigh). `"incoherent"` promedia las envolventes
