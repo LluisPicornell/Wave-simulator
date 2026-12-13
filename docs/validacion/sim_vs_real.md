@@ -234,8 +234,9 @@ el hueso más oscuro (0.22 frente a 0.47), sombra débil (−0.12 frente a −0.
   ocupa el 70-80 % de las reales, baja su gris medio; al ajustar la ganancia de G v1 para igualar ese gris medio, la
   simulación (con poca sombra) tenía que oscurecerse entera, hueso y tejido incluidos. Con `--real-encuadre 0.53`
   (cada real recortada para que el hueso quede al 53 %) el gris medio de las reales sube a 0.22 y 0.44, y lo que se
-  compara es la física y el procesado. La distancia real-real sube a 20 (eran 13.2): con el mismo encuadre, las dos
-  fuentes difieren más.
+  compara es la física y el procesado. La distancia entre las dos fuentes sube a 20 (eran 13.2): con el mismo
+  encuadre difieren más. Esa cifra compara dos equipos y dos anatomías; no es la cota para juzgar la simulación
+  (ver «Qué referencia usar»).
 - **Ganancia y curva.** Con el encuadre igualado, la ganancia −6..6 dB y γ 1.0-1.3 (sin suavizado) es lo mejor de lo
   probado para el hombro y pasa a ser `UNSMOOTHED_REAL_RANGES`. Una ganancia referida a la mediana del tejido (como un
   autoajuste de ganancia) se probó y se descartó: mismo efecto que subir la ganancia, sin mejora añadida.
@@ -245,14 +246,16 @@ el hueso más oscuro (0.22 frente a 0.47), sombra débil (−0.12 frente a −0.
   baja es la ganancia: con la curva oscura gran parte del speckle queda cerca del suelo y el grano lo forman manchas
   sueltas, más anchas; con la ganancia nueva, 1.21 → 0.98 mm (hombro con el mismo encuadre: 0.96). Y la frecuencia:
   a 7 MHz, 1.22 → 0.95 y 0.80 → 0.60 mm en las dos anatomías repetidas (axial 0.26 → 0.18 y 0.26 → 0.12 mm).
-- **Sombra.** Sigue débil en la imagen mostrada (−8.9 dB frente a −15.3 dB del hombro con el mismo encuadre) aunque
-  el eco limpio esté a −13 dB: los 2 mm bajo el pico mezclan el eco de la propia cortical (con la porosidad, +7 dB a
-  1-2 mm bajo el pico; sin ella, −4 dB, ablación) y el resto apenas depende de la atenuación cortical (pendiente
-  −0.06 dB/(MHz·mm) con f0 × espesor, frente a −1.0 esperada) ni del ángulo de emisión. Queda como diferencia
-  abierta; puede venir de la porosidad o de la atenuación de la cortical, que revisa otra tarea (`materials`,
-  `phantoms`), y aquí no se han cambiado.
+- **Sombra.** En el antebrazo sigue más débil en la imagen mostrada (−11.5 dB en las anatomías 0-19 y −8.9 dB en
+  las 40, frente a −15.3 dB del hombro con el mismo encuadre y −11.4 dB de UltraBones100k), aunque el eco limpio
+  3.5-7 mm bajo el pico esté a −13 dB. El ruido electrónico no influye (con el ruido 40 dB más bajo, −11.5 → −11.3
+  dB). En la tibia simulada, con la cortical más gruesa, la sombra ya es más fuerte que en las dos reales (−0.34 en
+  gris frente a −0.27 del hombro, encuadre 0.27). La diferencia depende de la anatomía. La causa no es la porosidad
+  ni la atenuación de la cortical, que están dentro de lo publicado (ver «Cortical: porosidad y atenuación frente a
+  la literatura»).
 
-Antes → después (Fréchet total / sin grano; referencia real-real 1.6-2.5; encuadre igualado al de cada conjunto):
+Antes → después (Fréchet total / sin grano; encuadre igualado al de cada conjunto; cota con pacientes disjuntos en
+«Qué referencia usar»):
 
 | Conjunto | frente al hombro | frente a UltraBones100k |
 |---|---|---|
@@ -265,6 +268,58 @@ Medianas en el hombro con el mismo encuadre (antebrazo, 40; G v1 → G, real): e
 el hueso 0.22 → 0.35 (0.50), sombra −0.12 → −0.14 (−0.25), grano lateral 1.21 → 0.98 mm (0.96). En la tibia el grano
 lateral no baja (1.66 → 1.64 mm). F sigue siendo lo mejor frente a UltraBones100k; G sólo vale para un equipo sin
 reducción de speckle.
+
+### Qué referencia usar
+
+La referencia que da el benchmark desde el principio (n imágenes reales al azar frente al resto) sale optimista: los
+cortes de un mismo volumen (hombro: 9 por volumen, 5 pacientes) o de un mismo espécimen (UltraBones100k: 14) caen en
+las dos partes. La cota para juzgar una simulación es lo que se separa de su propia fuente un grupo de pacientes
+nuevos: n imágenes de unos pacientes frente a las de los demás (`frechet_group_reference`, que el benchmark imprime
+ahora). Mediana [percentil 90] de 100 sorteos, n = 20:
+
+| Fuente (encuadre) | al azar, total / sin grano | pacientes disjuntos, total / sin grano |
+|---|---|---|
+| Hombro, sin recortar | 1.8 / 1.6 | 6.8 [16.0] / 6.8 [15.3] |
+| Hombro, 0.53 | 3.1 / 2.2 | 6.4-6.9 [13.7] / 5.4-6.0 [12.4] |
+| Hombro, 0.27 | 2.2 / 1.7 | 8.6 [16.2] / 7.2 [14.7] |
+| UltraBones100k, 0.53 | 2.4 / 1.8 | 4.0 [6.0-7.1] / 3.0 [4.1-4.8] |
+| UltraBones100k, sin recortar | 2.8 / 2.0 | 4.0 [6.2] / 3.2 [6.3] |
+
+(Con n = 40, UltraBones100k 2.6-2.7 y el hombro 6.2-7.8.) Con esa cota:
+
+- El antebrazo no usado frente al hombro (12.5 / 7.7, encuadre 0.53) queda por debajo del percentil 90 de un grupo de
+  pacientes nuevos (13.7 / 12.4). Supera la mediana en el total (6.4-6.9), y sin el grano está casi en ella (5.4-6.0).
+- La tibia frente al hombro (11.0 / 4.0, encuadre 0.27) queda dentro: total entre la mediana y el percentil 90, y sin
+  el grano por debajo de la mediana.
+- Frente a UltraBones100k, F en el antebrazo no usado (23.2 / 7.4) está lejos de la cota en el total (4.0 [6-7]),
+  sobre todo por el grano, y cerca sin él (3.0 [4-5]).
+- Las 20 de la distancia entre las dos fuentes reales son otra cosa: dos equipos y dos anatomías.
+
+## Cortical: porosidad y atenuación frente a la literatura
+
+| Magnitud | Modelo (`CorticalPorosity`, `ACOUSTIC`) | Publicado (adulto) | Fuente |
+|---|---|---|---|
+| Porosidad cortical | 5 % (gradiente ×2.5 hacia el endostio) | 2.1-9.2 % (mediana 3.9 %, tibia de cadáver, µCT); 4.5 ± 2.2 % y 5.4 ± 2.3 % (tibia in vivo, HR-pQCT, ROI propia; 2.0-2.5 % con el software del equipo) | resultados de búsqueda (µCT, no leído); Armbrecht et al., JBMR Plus 5:e10536 (2021), PMC8567489, texto completo |
+| Diámetro de poro | mediana 60 µm, log-normal σ 0.4 (Q10-Q90 36-100 µm) | Q10-Q90 19-91 µm (tibia, µCT; los poros > 100 µm aportan ~50 % de la porosidad); pico 37 µm, Q10-Q90 29-45 µm (CortBS in vivo, 4-9 MHz, modelo de dispersión); 120 ± 15 µm de media en HR-pQCT (no resuelve < ~100 µm) | resultados de búsqueda (µCT, no leído); Armbrecht 2021 |
+| Atenuación de la cortical | 5.0 dB/(cm·MHz), lineal: 15 dB/cm a 3 MHz, 20 a 4, 25 a 5 | 6.7 ± 2.2 dB/(cm·MHz) (radio in vivo, 3.5 MHz, eco de impulsos, 5 sujetos, «aparente»); α = 19.6 ± 4.8 dB/cm + 1.6 ± 0.6 dB/(cm·MHz)·f en la tibia in vivo (4-9 MHz; 26 dB/cm a 4 MHz y 28 a 5) | Minonzio et al., Phys Med Biol 66 (2021), resumen; Armbrecht 2021, texto completo |
+
+Todo cae dentro de lo publicado: no se cambia el modelo. La atenuación queda en el lado bajo, un 20-25 % por
+debajo de las medias in vivo a 3.5-5 MHz pero dentro de su dispersión. Fuera de la banda medida, la ley lineal no
+coincide: la pendiente de la tibia (1.6) es mucho menor que la del radio (6.7) y la del modelo (5). Los poros del
+modelo son algo mayores que el pico de CortBS (que sale de un modelo de dispersión) y coinciden con la µCT.
+
+Ablación FDTD (antebrazo, semillas 5-7, 3 MHz, una onda plana, eco limpio en dB respecto al tejido sobre el hueso;
+el parche de la atenuación sólo está en memoria):
+
+- **Atenuación 5 → 8 dB/(cm·MHz)**, por encima de la media publicada: de 1 a 5 dB menos eco 2-4 mm bajo el pico
+  (semilla 5: +3.1 → −0.7 a 2 mm y −6.4 → −11.7 a 3 mm). Más abajo, 0-3 dB. Con 6.7, la media in vivo, el efecto sería
+  aún menor, así que no cierra la diferencia con el hombro.
+- **Sin poros** (`cortical=None`): el eco 1 mm bajo el pico cambia de signo según la anatomía (semilla 5: −7 dB;
+  semilla 6: +4 dB; semilla 7: +2 dB) y no cambia la sombra de forma consistente. En la ronda anterior se atribuyó a
+  la porosidad, con una sola anatomía; con tres, no se sostiene.
+
+Como no cambia ningún valor por defecto, los tests de imitadores (negativos) y pediátricos y la visibilidad de las
+fracturas no cambian.
 
 ## Composición espacial (SuperCompound): experimento controlado
 

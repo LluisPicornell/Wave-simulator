@@ -294,7 +294,8 @@ no. `scanner_ranges=REAL_LIKE_RANGES` (composición incoherente de las ondas pla
 a la primera y `UNSMOOTHED_REAL_RANGES` a la segunda; lo que queda es sobre todo el tamaño del grano en mm, que fija la
 frecuencia simulada, más baja: [docs/validacion/sim_vs_real.md](docs/validacion/sim_vs_real.md). Conviene
 comparar con el mismo encuadre (`--real-encuadre`): las reales tienen el hueso al 17-28 % de la altura y la sombra de
-debajo baja su gris medio; los ecos de hueso y sombra coinciden a 2-3 dB, aunque la sombra mostrada sigue más débil.
+debajo baja su gris medio; los ecos de hueso y sombra coinciden a 2-3 dB, aunque la sombra mostrada sigue más débil en el
+antebrazo. La distancia se juzga frente a la referencia real-real con pacientes disjuntos que imprime el benchmark.
 
 Transmisión axial (`--modalidad axial`, `wavesim.datasets.axial.generate_axial_dataset`): trazas multicanal
 `(n_tx, n_rx, nt)` de un aparato portátil de cribado sin imagen (1-2 emisores y 1-8 receptores sobre la piel a lo

@@ -295,7 +295,8 @@ averaged speckle, the shoulder scanner does not. `scanner_ranges=REAL_LIKE_RANGE
 `ScannerParams.compound`) targets the first and `UNSMOOTHED_REAL_RANGES` the second; what remains is mostly the grain
 size in mm, set by the lower simulated frequency: [docs/validacion/sim_vs_real.md](docs/validacion/sim_vs_real.md). Compare at
 equal framing (`--real-encuadre`): real images put the bone at 17-28 % of the height and the shadow below lowers their
-mean gray; the bone and shadow echoes themselves match within 2-3 dB, while the displayed shadow is still weaker.
+mean gray; the bone and shadow echoes themselves match within 2-3 dB, while the displayed shadow is still weaker in the
+forearm. Judge the distance against the patient-disjoint real-real reference that the benchmark prints.
 
 Axial transmission (`--modalidad axial`, `wavesim.datasets.axial.generate_axial_dataset`): raw multichannel traces
 `(n_tx, n_rx, nt)` of a portable screening device without imaging (1-2 emitters and 1-8 receivers on the skin along
