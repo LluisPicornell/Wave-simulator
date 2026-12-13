@@ -95,10 +95,12 @@ REAL_LIKE_RANGES: dict[str, tuple[float, float]] = {
 
 #: Rangos para un ecógrafo sin reducción de speckle visible, como el de los volúmenes de hombro in vivo de la segunda
 #: referencia (Zenodo 20283247; equipo y ajustes no documentados): sin suavizado forzado, composición coherente,
-#: ganancia baja con el ruido cerca del suelo, TGC baja y curva oscura. No se ajustó con esas imágenes (es la primera
-#: versión de ``REAL_LIKE_RANGES`` con la TGC y la curva de la actual); ver ``docs/validacion/sim_vs_real.md``.
+#: TGC baja, ganancia alta y curva casi lineal en dB. La ganancia y la curva se ajustaron con el mismo encuadre que
+#: las reales (``--real-encuadre``): con el encuadre original el gris medio, bajo por la sombra que ocupa el 70-80 %
+#: de las reales, obligaba a bajar la ganancia y oscurecía hueso y tejido (versión anterior: ganancia −14..0 dB,
+#: γ 1.0-1.6). Validado en antebrazo no usado y en tibia; ver ``docs/validacion/sim_vs_real.md``.
 UNSMOOTHED_REAL_RANGES: dict[str, tuple[float, float]] = {
-    "gain_db": (-14.0, 0.0), "dynamic_range_db": (60.0, 64.0), "noise_margin_db": (-6.0, 6.0), "gamma": (1.0, 1.6),
+    "gain_db": (-6.0, 6.0), "dynamic_range_db": (60.0, 64.0), "noise_margin_db": (-6.0, 6.0), "gamma": (1.0, 1.3),
     "tgc": (0.0, 0.3), "edge_gain": (0.1, 0.4)}
 
 

@@ -293,7 +293,9 @@ frames (CC BY 4.0; Aixplorer + SL18-5, 62 dB, spatial compounding, as verified i
 differ from each other about as much as the tuned simulation does from either (Fréchet 13 vs 12-17): UltraBones100k has
 averaged speckle, the shoulder scanner does not. `scanner_ranges=REAL_LIKE_RANGES` (incoherent plane-wave compounding,
 `ScannerParams.compound`) targets the first and `UNSMOOTHED_REAL_RANGES` the second; what remains is mostly the grain
-size in mm, set by the lower simulated frequency: [docs/validacion/sim_vs_real.md](docs/validacion/sim_vs_real.md).
+size in mm, set by the lower simulated frequency: [docs/validacion/sim_vs_real.md](docs/validacion/sim_vs_real.md). Compare at
+equal framing (`--real-encuadre`): real images put the bone at 17-28 % of the height and the shadow below lowers their
+mean gray; the bone and shadow echoes themselves match within 2-3 dB, while the displayed shadow is still weaker.
 
 Axial transmission (`--modalidad axial`, `wavesim.datasets.axial.generate_axial_dataset`): raw multichannel traces
 `(n_tx, n_rx, nt)` of a portable screening device without imaging (1-2 emitters and 1-8 receivers on the skin along

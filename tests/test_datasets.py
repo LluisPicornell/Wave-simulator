@@ -253,6 +253,7 @@ def test_scanner_ranges_override_only_their_field():
 
     sp = sample_scanner(np.random.default_rng(0), ranges=UNSMOOTHED_REAL_RANGES)
     assert sp.compound == "coherent" and 60.0 <= sp.dynamic_range_db <= 64.0
+    assert -6.0 <= sp.gain_db <= 6.0 and 1.0 <= sp.gamma <= 1.3
     with pytest.raises(ValueError):
         generate_sample(np.random.default_rng(0), "ultrasound", scanner_ranges={"gain_db": (0.0, 1.0)})
 
