@@ -128,7 +128,9 @@ a calibrar con ella (comprobado: con el mismo ecógrafo la imagen guardada sale 
 - **F** — B con la versión actual de `REAL_LIKE_RANGES` (`real_like`): rango dinámico 60-64 dB (62 dB verificado),
   composición incoherente (SuperCompound verificado), σ 1-2 px, TGC 0-0.9 dB/cm, γ 1.2-1.9; el resto como E.
 - **G** — B con `UNSMOOTHED_REAL_RANGES` (`sin_suavizar`): D con el rango dinámico, la TGC y una curva γ 1.0-1.6;
-  composición coherente y sin suavizado forzado. No se ajustó con el hombro: se probó una sola vez.
+  composición coherente y sin suavizado forzado. No se ajustó con el hombro: se probó una sola vez. Es la primera
+  versión (`sin_suavizar_v1` en el benchmark); la actual (ganancia −6..6 dB, γ 1.0-1.3) se ajustó con el mismo
+  encuadre que las reales (ver «Brechas con el hombro: causas»). Las tablas de esta sección son de G v1.
 
 Reproducir (antebrazo, ~2 h con 2 procesos en una máquina libre):
 
@@ -137,7 +139,7 @@ Reproducir (antebrazo, ~2 h con 2 procesos en una máquina libre):
     python benchmarks/sim_vs_real.py --sim-dir outputs/sim_vs_real/antebrazo_raw --reprocesar defecto   # B
     python benchmarks/sim_vs_real.py --sim-dir outputs/sim_vs_real/antebrazo_raw --reprocesar real_like # F (figura)
     python benchmarks/sim_vs_real.py --referencia hombro --sim-dir outputs/sim_vs_real/antebrazo_raw \
-        --reprocesar sin_suavizar --figura docs/validacion/sim_vs_real_hombro.png                       # G, hombro
+        --reprocesar sin_suavizar --real-encuadre 0.53 --figura docs/validacion/sim_vs_real_hombro.png  # G, hombro
     python benchmarks/sim_vs_real.py --generar 40 --workers 3 --preset tibia --raw \
         --sim-dir outputs/sim_vs_real/tibia_raw                # A (reanuda)
 
@@ -209,11 +211,60 @@ Lo que dicen las cifras:
   UltraBones100k (sus medias quedan a 2-3 desviaciones de las reales y su dispersión es 3-4 veces la real, porque f0
   varía de 2.5 a 5 MHz y el equipo real es uno). Sin el grano, F queda a 5.8 (referencia 1.7).
 
-Figuras (sólo distribuciones, ninguna imagen real): F frente a UltraBones100k y G frente al hombro.
+Figuras (sólo distribuciones, ninguna imagen real): F frente a UltraBones100k y G (versión actual) frente al hombro
+recortado al encuadre de las simuladas (`--real-encuadre 0.53`).
 
 ![Distribuciones de las métricas, real frente a F](sim_vs_real.png)
 
 ![Distribuciones de las métricas, hombro in vivo frente a G](sim_vs_real_hombro.png)
+
+## Brechas con el hombro: causas
+
+Con G v1 frente al hombro quedaban cuatro diferencias: eco óseo más oscuro (gris 0.76 frente a 0.90), tejido sobre
+el hueso más oscuro (0.22 frente a 0.47), sombra débil (−0.12 frente a −0.25) y grano lateral mayor (1.21 frente a
+0.74 mm). Lo medido sobre cada causa propuesta:
+
+- **No es la física del eco.** En dB respecto al tejido 1-5 mm sobre el hueso (eco limpio sin TGC, perfil alineado al
+  pico por columna, mediana de las 40 anatomías de antebrazo), el pico óseo queda a **+26 dB** y el eco 3.5-7 mm por
+  debajo a **−13 dB**. En las reales, leyendo el gris como lineal en dB con 62 dB de rango: hueso − tejido +27 dB
+  (UltraBones100k) y +25.5 dB (hombro), sombra −11 dB y −15.5 dB. El coeficiente de reflexión y la sombra ya son los
+  de las reales a ±2-3 dB; lo que difiere es cómo se muestra.
+- **Encuadre (la causa principal de 1 y 2).** En las reales el hueso está al 17 % (hombro) y 28 % (UltraBones100k)
+  de la altura de la imagen; en el antebrazo simulado, al 53 % (`depth="auto"` corta a media médula). La sombra, que
+  ocupa el 70-80 % de las reales, baja su gris medio; al ajustar la ganancia de G v1 para igualar ese gris medio, la
+  simulación (con poca sombra) tenía que oscurecerse entera, hueso y tejido incluidos. Con `--real-encuadre 0.53`
+  (cada real recortada para que el hueso quede al 53 %) el gris medio de las reales sube a 0.22 y 0.44, y lo que se
+  compara es la física y el procesado. La distancia real-real sube a 20 (eran 13.2): con el mismo encuadre, las dos
+  fuentes difieren más.
+- **Ganancia y curva.** Con el encuadre igualado, la ganancia −6..6 dB y γ 1.0-1.3 (sin suavizado) es lo mejor de lo
+  probado para el hombro y pasa a ser `UNSMOOTHED_REAL_RANGES`. Una ganancia referida a la mediana del tejido (como un
+  autoajuste de ganancia) se probó y se descartó: mismo efecto que subir la ganancia, sin mejora añadida.
+- **Grano lateral.** No lo fija la PSF: con 1, 3 o 7 ondas planas da 1.20 / 1.32 / 1.25 mm y con F# de recepción
+  1.5 / 1.0 / 0.75, 1.25 / 1.23 / 1.21 mm (8 anatomías, sin suavizado). Tampoco los septos del músculo: quitarlos
+  (`SoftTissueStructure`, ablación FDTD con la misma anatomía, 3 MHz, una onda) da 1.10 frente a 0.98 mm. Lo que lo
+  baja es la ganancia: con la curva oscura gran parte del speckle queda cerca del suelo y el grano lo forman manchas
+  sueltas, más anchas; con la ganancia nueva, 1.21 → 0.98 mm (hombro con el mismo encuadre: 0.96). Y la frecuencia:
+  a 7 MHz, 1.22 → 0.95 y 0.80 → 0.60 mm en las dos anatomías repetidas (axial 0.26 → 0.18 y 0.26 → 0.12 mm).
+- **Sombra.** Sigue débil en la imagen mostrada (−8.9 dB frente a −15.3 dB del hombro con el mismo encuadre) aunque
+  el eco limpio esté a −13 dB: los 2 mm bajo el pico mezclan el eco de la propia cortical (con la porosidad, +7 dB a
+  1-2 mm bajo el pico; sin ella, −4 dB, ablación) y el resto apenas depende de la atenuación cortical (pendiente
+  −0.06 dB/(MHz·mm) con f0 × espesor, frente a −1.0 esperada) ni del ángulo de emisión. Queda como diferencia
+  abierta; puede venir de la porosidad o de la atenuación de la cortical, que revisa otra tarea (`materials`,
+  `phantoms`), y aquí no se han cambiado.
+
+Antes → después (Fréchet total / sin grano; referencia real-real 1.6-2.5; encuadre igualado al de cada conjunto):
+
+| Conjunto | frente al hombro | frente a UltraBones100k |
+|---|---|---|
+| Antebrazo 0-19 (con las que se eligió), G v1 → G | 18.8 / 14.3 → 10.7 / 7.3 | 27.9 / 17.6 → 30.5 / 21.4 |
+| Antebrazo 20-39 (no usadas), G v1 → G | 17.6 / 11.0 → **12.5 / 7.7** | 31.7 / 18.3 → 30.1 / 18.8 |
+| Tibia 0-39 (no usada; hueso al 27 %, encuadre 0.27), G v1 → G | 13.0 / 6.2 → **11.0 / 4.0** | 30.2 / 20.0 → 35.8 / 25.4 |
+| Antebrazo 20-39, F (para UltraBones100k) | 38.4 / 27.7 | 23.2 / 7.4 |
+
+Medianas en el hombro con el mismo encuadre (antebrazo, 40; G v1 → G, real): eco óseo 0.76 → 0.88 (0.93), tejido sobre
+el hueso 0.22 → 0.35 (0.50), sombra −0.12 → −0.14 (−0.25), grano lateral 1.21 → 0.98 mm (0.96). En la tibia el grano
+lateral no baja (1.66 → 1.64 mm). F sigue siendo lo mejor frente a UltraBones100k; G sólo vale para un equipo sin
+reducción de speckle.
 
 ## Composición espacial (SuperCompound): experimento controlado
 
