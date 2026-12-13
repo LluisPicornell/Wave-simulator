@@ -242,8 +242,14 @@ def tick_pixel_mm(gray: np.ndarray, tick_mm: float = UB_TICK_MM, margin: int = 4
 
 
 def real_metrics(real_dir: Path, pixel_mm: float | None, dr: float, crop_right: int, f0_mhz: float | None,
-                 c0: float = 1540.0) -> list[dict]:
-    """Métricas de las imágenes reales de ``real_dir`` (PNG/JPG/TIFF/NPY)."""
+                 c0: float = 1540.0, frame_ratio: float | None = None) -> list[dict]:
+    """Métricas de las imágenes reales de ``real_dir`` (PNG/JPG/TIFF/NPY).
+
+    ``frame_ratio``: recorta cada real en profundidad para que la superficie ósea quede a esa fracción de la
+    altura (las simuladas la tienen a ~0.53; las reales a 0.17-0.28). Las métricas de imagen entera (gris
+    medio, desviación, asimetría) dependen de cuánta área hay bajo el hueso (sombra oscura); con el mismo
+    encuadre se comparan sólo la física y el procesado.
+    """
     files = sorted(p for p in real_dir.iterdir() if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".tif", ".tiff",
                                                                          ".npy"))
     lam = c0 / (f0_mhz * 1e6) * 1e3 if f0_mhz else None
@@ -259,6 +265,10 @@ def real_metrics(real_dir: Path, pixel_mm: float | None, dr: float, crop_right: 
         if crop_right:
             g = g[:, :-crop_right]
         r = image_metrics(g, (pz, px), dr, wavelength_mm=lam)
+        if frame_ratio and np.isfinite(r.get("surface_depth_mm", np.nan)):
+            rows_keep = int(round(r["surface_depth_mm"] / frame_ratio / pz))
+            if rows_keep < g.shape[0]:
+                r = image_metrics(g[:rows_keep], (pz, px), dr, wavelength_mm=lam)
         r.update(file=p.name, pixel_mm=px)
         rows.append(r)
     return rows
@@ -499,6 +509,9 @@ def main() -> None:
     ap.add_argument("--real-f0", type=float, default=10.0, help="frecuencia central supuesta de las reales (MHz)")
     ap.add_argument("--real-crop-right", type=int, default=None,
                     help="columnas a quitar a la derecha (marca de escala; 20 en UltraBones100k, 0 en el resto)")
+    ap.add_argument("--real-encuadre", type=float, default=None,
+                    help="recorta las reales para que el hueso quede a esa fracción de la altura (0.53 = encuadre de "
+                         "las simuladas); las métricas de imagen entera dependen del área de sombra bajo el hueso")
     ap.add_argument("--sim-dir", type=Path, default=OUT / "aleatorio")
     ap.add_argument("--generar", type=int, default=0, help="genera (o completa) N imágenes simuladas")
     ap.add_argument("--workers", type=int, default=1)
@@ -526,7 +539,8 @@ def main() -> None:
                  args.preset, REAL_LIKE_RANGES if args.calibrado else None, args.raw)
     if not args.real_dir.is_dir():
         sys.exit(f"No hay imágenes reales en {args.real_dir}: usa --descargar o --real-dir")
-    real = real_metrics(args.real_dir, args.real_pixel_mm, args.real_dr, args.real_crop_right, args.real_f0)
+    real = real_metrics(args.real_dir, args.real_pixel_mm, args.real_dr, args.real_crop_right, args.real_f0,
+                        frame_ratio=args.real_encuadre)
     f_range = (args.f_range[0] * 1e6, args.f_range[1] * 1e6)
     ranges = RANGE_PRESETS[args.reprocesar] if args.reprocesar else None
     sim, guided = sim_metrics(args.sim_dir, ranges, f_range) if args.sim_dir.is_dir() else ([], [])
