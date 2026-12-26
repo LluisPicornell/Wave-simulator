@@ -125,6 +125,19 @@ sobrecarga (`estres`) y contusiones que sólo se ven en resonancia (`contusion_o
 
 `cuerpo.intacto` es el mismo cuerpo sin la fractura, para comparar.
 
+### En tres dimensiones
+
+Un `cuerpo` es un corte. Para una fractura que rompe sólo un lado del hueso está `segmento_3d`, un tramo de extremidad
+con un hueso tubular. `arco` dice cuánto contorno rompe y `giro`, hacia dónde mira. De él salen las radiografías, que
+aquí son imágenes, y un TAC de haz cónico. Las demás simulaciones trabajan con cortes.
+
+```onda
+segmento_3d tramo { hueso: tibia, longitud: 24 mm, hueco: 1 mm, arco: 140 grados, giro: 90 grados }
+radiografia_3d de_lado { segmento: tramo, angulo: 90 grados }
+tac_3d volumen { segmento: tramo, proyecciones: 180 }
+mostrar tramo, de_lado, volumen.transversal, volumen.frontal
+```
+
 ## Dibujar sobre el cuerpo
 
 Dentro de un cuerpo se pueden pintar formas de cualquier material. Se pintan en orden, y las que tienen nombre salen
@@ -182,6 +195,7 @@ Hay dos bibliotecas: `usar "implantes"` (titanio, acero, cemento óseo, PEEK, po
 | `impedancia` | Corrientes de baja frecuencia entre electrodos y tomografía de impedancia |
 | `luz` | Luz visible o infrarroja, por difusión o siguiendo fotones |
 | `radiografia`, `tac` | Rayos X con el espectro del tubo, ruido y radiación dispersa |
+| `radiografia_3d`, `tac_3d` | Placa y TAC de haz cónico de un tramo de extremidad en tres dimensiones |
 | `resonancia` | Imagen de resonancia magnética, por ecuaciones de señal o simulando los espines |
 | `penetracion` | Pérdida al atravesar el cuerpo según la frecuencia |
 

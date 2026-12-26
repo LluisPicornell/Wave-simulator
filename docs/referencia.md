@@ -5,10 +5,10 @@
 Todas las instrucciones, con sus parámetros, unidades y valores por defecto. Para aprender el lenguaje empieza por la [guía](lenguaje.md). Desde la consola, `ayuda nombre` enseña lo mismo.
 
 - [Sentencias](#sentencias)
-- [Anatomía](#anatomía): [`material`](#material), [`fractura`](#fractura), [`cuerpo`](#cuerpo)
+- [Anatomía](#anatomía): [`material`](#material), [`fractura`](#fractura), [`cuerpo`](#cuerpo), [`segmento_3d`](#segmento_3d)
 - [Formas](#formas): [`circulo`](#circulo), [`elipse`](#elipse), [`rectangulo`](#rectangulo), [`poligono`](#poligono), [`linea`](#linea), [`capa`](#capa), [`anillo`](#anillo)
 - [Equipo](#equipo): [`sonda`](#sonda), [`emisor`](#emisor), [`receptor`](#receptor), [`tubo`](#tubo), [`electrodos`](#electrodos)
-- [Simulaciones](#simulaciones): [`ecografia`](#ecografia), [`onda`](#onda), [`microondas`](#microondas), [`impedancia`](#impedancia), [`luz`](#luz), [`radiografia`](#radiografia), [`tac`](#tac), [`resonancia`](#resonancia), [`calentamiento`](#calentamiento), [`penetracion`](#penetracion)
+- [Simulaciones](#simulaciones): [`ecografia`](#ecografia), [`onda`](#onda), [`microondas`](#microondas), [`impedancia`](#impedancia), [`luz`](#luz), [`radiografia`](#radiografia), [`tac`](#tac), [`radiografia_3d`](#radiografia_3d), [`tac_3d`](#tac_3d), [`resonancia`](#resonancia), [`calentamiento`](#calentamiento), [`penetracion`](#penetracion)
 - [Resultados](#resultados): [`grafica`](#grafica), [`tabla`](#tabla), [`comparacion`](#comparacion)
 - [Funciones](#funciones)
 - [Materiales](#materiales)
@@ -162,6 +162,34 @@ Dentro lleva: `circulo`, forma que se pinta encima, en el orden en que aparece (
 | `.intacto` | El mismo cuerpo sin la fractura |
 
 Las coordenadas son [x, z]: x = 0 es el centro y z es la profundidad desde la sonda. En un corte transversal el centro de la extremidad es [0, 0] y la sonda queda arriba, en z negativa.
+
+### `segmento_3d`
+
+Tramo de una extremidad en tres dimensiones, con un hueso tubular.
+
+```onda
+segmento_3d tramo { hueso: tibia, hueco: 1 mm, arco: 150 grados, giro: 90 grados }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `hueso` | tibia · perone · radio · cubito · femur | tibia | De dónde salen el radio, la cortical, la grasa y la piel. |
+| `longitud` | mm | 30 mm | Longitud de hueso (mínimo 4, máximo 300). |
+| `hueco` | mm | sin fractura | Anchura de una fractura transversal (mínimo 0, máximo 20). |
+| `posicion` | mm | 0 mm | Coordenada x de la fractura. |
+| `arco` | grados | 360 grados | Parte del contorno que rompe: 360 es completa y menos, incompleta (mínimo 5, máximo 360). |
+| `giro` | grados | 0 grados | Hacia dónde mira una fractura incompleta (0 = arriba, 90 = hacia y positiva). |
+| `musculo` | mm | 2 mm | Grosor del músculo alrededor del hueso (mínimo 0.5, máximo 80). |
+| `grasa` | mm | el de la anatomía | Grosor de la grasa (mínimo 0.1, máximo 80). |
+| `piel` | mm | el de la anatomía | Grosor de la piel (mínimo 0.1, máximo 10). |
+| `cortical` | mm | el del hueso | Grosor de la pared del hueso (mínimo 0.2, máximo 15). |
+| `resolucion` | mm | 0.3 mm | Lado de las celdas (mínimo 0.05, máximo 2). |
+
+| Propiedad | Qué da |
+|---|---|
+| `.intacto` | El mismo segmento sin la fractura |
+
+Es un tubo con capas concéntricas: sirve para ver una fractura que rompe sólo un lado del hueso, algo que un corte no puede representar. Más allá de los extremos se supone que la extremidad sigue igual.
 
 
 ## Formas
@@ -564,6 +592,55 @@ tac corte { cuerpo: pierna_transversal, proyecciones: 720, ventana: [400, 2000] 
 | Propiedad | Qué da |
 |---|---|
 | `.imagen` | La imagen en unidades Hounsfield |
+
+### `radiografia_3d`
+
+Radiografía de un segmento: la imagen que da un equipo de rayos X.
+
+```onda
+radiografia_3d de_lado { segmento: tramo, angulo: 90 grados }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `segmento` | segmento_3d | obligatorio | Lo que se examina. |
+| `tubo` | tubo | el habitual en clínica | El tubo de rayos X. |
+| `angulo` | grados | 0 grados | Dirección del haz (0 = desde arriba, 90 = de lado). |
+| `fotones` | número | 100000 | Fotones por elemento de detector; menos es menos dosis y más ruido (mínimo 1, máximo 1e+12). |
+| `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
+
+| Propiedad | Qué da |
+|---|---|
+| `.imagen` | Atenuación en el detector, con el hueso en claro; las medidas son las del plano del hueso |
+
+Sin radiación dispersa. Para la radiografía de un «cuerpo», que es un corte, está «radiografia».
+
+### `tac_3d`
+
+TAC de haz cónico de un segmento: un volumen en unidades Hounsfield.
+
+```onda
+tac_3d volumen { segmento: tramo, proyecciones: 200 }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `segmento` | segmento_3d | obligatorio | Lo que se examina. |
+| `tubo` | tubo | el habitual en clínica | El tubo de rayos X. |
+| `proyecciones` | entero | 360 | Radiografías de la vuelta (mínimo 30, máximo 2000). |
+| `media_vuelta` | verdadero o falso | falso | Gira sólo media vuelta más la abertura del haz. |
+| `fotones` | número | 10000 | Fotones por píxel y radiografía; menos es menos dosis y más ruido (mínimo 1, máximo 1e+12). |
+| `corte` | mm | el de la fractura | Coordenada x del corte transversal. |
+| `ventana` | lista de: número | [800, 3000] | [centro, ancho] de la escala de grises, en HU. |
+| `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
+
+| Propiedad | Qué da |
+|---|---|
+| `.transversal` | Corte de través, en «corte» |
+| `.longitudinal` | Corte a lo largo del hueso, visto de lado (y = 0) |
+| `.frontal` | Corte a lo largo del hueso, visto desde arriba (z = 0) |
+
+Sin radiación dispersa. Una fractura transversal pierde contraste al alejarse del centro del segmento: es un límite de girar en círculo.
 
 ### `resonancia`
 

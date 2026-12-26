@@ -10,7 +10,7 @@ from ..core.grid import Grid2D
 from ..core.signals import gaussian_pulse, pulse_duration, ramped_sine
 from ..em import (QuasiStaticSolver, reconstruct_difference, ring_electrodes, sensitivity_matrix, simulate_eit,
                   simulate_em_plane_wave)
-from ..em import montecarlo, optics, xray
+from ..em import conebeam, montecarlo, optics, xray
 from ..em.fanbeam import FanGeometry
 from ..em.fdtd_tm import recommended_dx
 from ..em.eit import reconstruct_greit
@@ -26,7 +26,7 @@ from ..thermal import BODY_TEMPERATURE, simulate_heating
 from ..ultrasound import LinearArray, simulate_scan
 from ..ultrasound.beamforming import BEAMFORMERS
 from ..ultrasound.elastic_fdtd import ElasticSolver, Receiver, Source
-from .bodies import MM, Body, outlines
+from .bodies import MM, Body, Segment, outlines
 from .context import Context, Estimate
 from .errors import SceneError
 from .registry import Child, Param, component
@@ -1020,6 +1020,128 @@ def _build_tomography(args: Args, ctx, name):
         raise _param_error("no hay radiación dispersa que corregir", "corregir_dispersa",
                            "Añade «dispersa: verdadero».")
     return Tomography("tac", args, ctx, name)
+
+
+class ConeBeam(Simulation):
+    """Lo común a las dos simulaciones con haz cónico: el objeto es un ``segmento_3d``."""
+
+    tube = (90.0, 2.5)  # kV y mm de aluminio
+
+    def find_body(self) -> Segment:
+        return self.args["segmento"]
+
+    def prepare(self) -> None:
+        self.spectrum = _spectrum(self.args["tubo"], *self.tube)
+
+    def setup_view(self) -> BodyView:
+        return self.body.views()[0]
+
+    def views_of_detector(self) -> int:
+        return 1
+
+    def estimate(self) -> Estimate:
+        n, shots = self.body.cells, self.views_of_detector()
+        length = self.body.args["longitud"] * MM / self.body.dx
+        side = (n / length) ** 0.5
+        columns, rows = 1.45 * side, 1.1 * length
+        # Segundos con un hilo, medidos: proyectar los dos materiales, sumar energías y retroproyectar
+        view = 3 * columns * side * (length + rows) / 4.8e8 + columns * rows / 1.5e6 + (n / 1.9e8 if shots > 1 else 0)
+        memory = (30 * n + 12 * shots * columns * rows) / 1e6
+        return Estimate(shots * view * RATES["proyeccion"], _rate("proyeccion"), memory,
+                        f"{n / 1e6:.1f} millones de celdas, energía media {self.spectrum.mean_energy:.0f} keV")
+
+
+_SEGMENT = Param("segmento", "objeto", "lo que se examina", types=("segmento_3d",), required=True)
+
+
+class Plate(ConeBeam):
+    tube = (60.0, 2.5)
+
+    def compute(self, progress) -> dict:
+        p = conebeam.radiograph(self.body.volume, self.args["angulo"], self.spectrum, photons=self.args["fotones"],
+                                rng=np.random.default_rng(self.args["semilla_ruido"]))
+        scale = p.geometry.sid / p.geometry.sdd  # a tamaño real en el eje del hueso
+        return {"line": p.line_integrals[0].T, "x": p.geometry.v * scale, "u": p.geometry.u * scale}
+
+    def prop_imagen(self) -> Image:
+        d = self.data
+        return Image(d["line"], d["x"], d["u"], "atenuación, −ln(I/I₀)", name=self.titled("radiografía"),
+                     axes=("x", "detector u"))
+
+
+@component("radiografia_3d", "Simulaciones", "Radiografía de un segmento: la imagen que da un equipo de rayos X.", [
+    _SEGMENT, _TUBE, Param("angulo", "cantidad", "dirección del haz (0 = desde arriba, 90 = de lado)", "grados",
+                           default=0.0),
+    _PHOTONS, _NOISE_SEED,
+], example="radiografia_3d de_lado { segmento: tramo, angulo: 90 grados }", properties={
+    "imagen": "atenuación en el detector, con el hueso en claro; las medidas son las del plano del hueso"},
+    notes="Sin radiación dispersa. Para la radiografía de un «cuerpo», que es un corte, está «radiografia».")
+def _build_plate(args: Args, ctx, name):
+    return Plate("radiografia_3d", args, ctx, name)
+
+
+class ConeTomography(ConeBeam):
+    main = "transversal longitudinal frontal"
+
+    def views_of_detector(self) -> int:
+        return self.args["proyecciones"]
+
+    def prepare(self) -> None:
+        super().prepare()
+        a, half = self.args, self.body.args["longitud"] / 2
+        self.cut = a["corte"] if a["corte"] is not None else self.body.args["posicion"]
+        if abs(self.cut) > half:
+            raise _param_error("ese corte queda fuera del segmento", "corte", f"x va de {-half:g} a {half:g} mm.")
+
+    def compute(self, progress) -> dict:
+        a, volume = self.args, self.body.volume
+        g = volume.grid
+        hu = conebeam.cbct_scan(volume, a["proyecciones"], self.spectrum, a["fotones"], short_scan=a["media_vuelta"],
+                                rng=np.random.default_rng(a["semilla_ruido"])).hu
+        # Sólo se guardan los tres planos: el volumen entero llenaría la memoria de resultados
+        k, j, i = g.index_of(self.cut * MM, 0.0, 0.0)
+        cuts = {"transversal": outlines(self.body.cut("transversal", self.cut * MM)[0]),
+                "longitudinal": outlines(self.body.cut("longitudinal", 0.0)[0])}
+        x0, x1 = (1e3 * (v + s * g.dx / 2) for v, s in ((g.x[0], -1), (g.x[-1], 1)))
+        y0, y1 = (1e3 * (v + s * g.dx / 2) for v, s in ((g.y[0], -1), (g.y[-1], 1)))
+        crack = volume.fracture_mask[k]
+        cuts["frontal"] = (Outline("fractura", crack, (x0, x1, y0, y1)),) if crack.any() else ()
+        return {"transversal": hu[:, :, i], "longitudinal": hu[:, j], "frontal": hu[k], "x": g.x, "y": g.y, "z": g.z,
+                "outlines": cuts}
+
+    def _plane(self, name: str, x: str, z: str, axes: tuple[str, str]) -> Image:
+        center, width = self.args["ventana"]
+        d = self.data
+        return Image(d[name], d[x], d[z], "densidad [HU]", name=self.titled(f"corte {name}"), vmin=center - width / 2,
+                     vmax=center + width / 2, outlines=d["outlines"][name], axes=axes)
+
+    def prop_transversal(self) -> Image:
+        return self._plane("transversal", "y", "z", ("lateral y", "profundidad z"))
+
+    def prop_longitudinal(self) -> Image:
+        return self._plane("longitudinal", "x", "z", ("x", "profundidad z"))
+
+    def prop_frontal(self) -> Image:
+        return self._plane("frontal", "x", "y", ("x", "lateral y"))
+
+
+@component("tac_3d", "Simulaciones", "TAC de haz cónico de un segmento: un volumen en unidades Hounsfield.", [
+    _SEGMENT, _TUBE, Param("proyecciones", "entero", "radiografías de la vuelta", default=360, low=30, high=2000),
+    Param("media_vuelta", "logico", "gira sólo media vuelta más la abertura del haz", default=False, advanced=True),
+    Param("fotones", "cantidad", "fotones por píxel y radiografía; menos es menos dosis y más ruido", default=1e4,
+          low=1.0, high=1e12),
+    Param("corte", "cantidad", "coordenada x del corte transversal", "mm", auto="el de la fractura"),
+    Param("ventana", "cantidad", "[centro, ancho] de la escala de grises, en HU", default=(800.0, 3000.0), many=True),
+    _NOISE_SEED,
+], example="tac_3d volumen { segmento: tramo, proyecciones: 200 }", properties={
+    "transversal": "corte de través, en «corte»", "longitudinal": "corte a lo largo del hueso, visto de lado (y = 0)",
+    "frontal": "corte a lo largo del hueso, visto desde arriba (z = 0)"},
+    notes="Sin radiación dispersa. Una fractura transversal pierde contraste al alejarse del centro del segmento: es "
+          "un límite de girar en círculo.")
+def _build_cone_tomography(args: Args, ctx, name):
+    if len(args["ventana"]) != 2 or args["ventana"][1] <= 0:
+        raise _param_error("«ventana» es [centro, ancho], con el ancho positivo", "ventana")
+    return ConeTomography("tac_3d", args, ctx, name)
 
 
 # --------------------------------------------------------------------------

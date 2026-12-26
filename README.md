@@ -117,7 +117,7 @@ mostrar pierna, eco, rm
 
 ```bash
 wavesim ejecutar scene.onda      # run it from the terminal
-wavesim ejemplos                 # fourteen ready-made scenes
+wavesim ejemplos                 # fifteen ready-made scenes
 wavesim ayuda ecografia          # every parameter of an instruction
 ```
 

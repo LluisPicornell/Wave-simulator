@@ -136,9 +136,9 @@ class View:
         raise SceneError("sólo las gráficas y las tablas se guardan en .csv")
 
 
-def _mm_axes(ax, title: str) -> None:
-    ax.set_xlabel("x [mm]")
-    ax.set_ylabel("profundidad z [mm]")
+def _mm_axes(ax, title: str, axes: tuple[str, str] = ("x", "profundidad z")) -> None:
+    ax.set_xlabel(f"{axes[0]} [mm]")
+    ax.set_ylabel(f"{axes[1]} [mm]")
     ax.set_title(title)
 
 
@@ -158,6 +158,7 @@ class ImageView(View):
     vmax: float
     outlines: tuple[Outline, ...] = ()
     note: str = ""
+    axes: tuple[str, str] = ("x", "profundidad z")
 
     kind = "imagen"
 
@@ -179,13 +180,14 @@ class ImageView(View):
         lo, hi = lo if vmin is None else vmin, hi if vmax is None else vmax
         note = "Profundidad aparente: la que calcula el ecógrafo con velocidad constante." if im.apparent_depth else ""
         return cls(im.name or im.label, data, im.extent_mm, label, im.cmap, lo, hi if hi > lo else lo + 1.0,
-                   im.outlines, note)
+                   im.outlines, note, im.axes)
 
     def payload(self) -> dict:
         d = _thin(self.data, MAX_PIXELS)
         return {"kind": self.kind, "title": self.title, "shape": list(d.shape), "data": _b64(d, "<f4"),
                 "extent": list(self.extent_mm), "label": self.label, "lut": lut(self.cmap), "vmin": self.vmin,
-                "vmax": self.vmax, "outlines": [o.payload() for o in self.outlines], "note": self.note}
+                "vmax": self.vmax, "outlines": [o.payload() for o in self.outlines], "note": self.note,
+                "axes": list(self.axes)}
 
     def draw(self, ax) -> None:
         im = ax.imshow(self.data, cmap=colormap(self.cmap), vmin=self.vmin, vmax=self.vmax,
@@ -193,7 +195,7 @@ class ImageView(View):
         for o in self.outlines:
             o.draw(ax)
         ax.set(xlim=self.extent_mm[:2], ylim=self.extent_mm[:1:-1])  # un contorno puede seguir fuera de la imagen
-        _mm_axes(ax, self.title)
+        _mm_axes(ax, self.title, self.axes)
         ax.figure.colorbar(im, ax=ax, label=self.label, fraction=0.046, pad=0.02)
 
     def arrays(self) -> dict[str, np.ndarray]:
@@ -208,6 +210,7 @@ class BodyView(View):
     phantom: object
     outlines: tuple[Outline, ...] = ()
     markers: tuple[Marker, ...] = ()
+    axes: tuple[str, str] = ("x", "profundidad z")
 
     kind = "cuerpo"
 
@@ -228,7 +231,8 @@ class BodyView(View):
         index = _thin(index, MAX_PIXELS)
         return {"kind": self.kind, "title": self.title, "shape": list(index.shape), "data": _b64(index, "u1"),
                 "extent": list(self.extent_mm), "legend": legend, "outlines": [o.payload() for o in self.outlines],
-                "markers": [{"label": m.label, "points": m.points, "role": m.role} for m in self.markers], "note": ""}
+                "markers": [{"label": m.label, "points": m.points, "role": m.role} for m in self.markers], "note": "",
+                "axes": list(self.axes)}
 
     def draw(self, ax) -> None:
         from matplotlib.colors import ListedColormap
@@ -241,7 +245,7 @@ class BodyView(View):
             o.draw(ax)
         ax.legend(handles=[Patch(facecolor=t["color"], edgecolor="k", lw=0.3, label=t["name"]) for t in legend],
                   loc="center left", bbox_to_anchor=(1.01, 0.5), fontsize=8, frameon=False)
-        _mm_axes(ax, self.title)
+        _mm_axes(ax, self.title, self.axes)
 
     def arrays(self) -> dict[str, np.ndarray]:
         keys = tissue_keys()

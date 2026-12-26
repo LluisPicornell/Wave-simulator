@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import fields, replace
+from functools import cached_property
 
 import numpy as np
 
@@ -16,6 +17,7 @@ from ..materials.custom import MAX_Z
 from ..materials.tissues import TISSUES
 from ..phantoms import (BODY_TYPES, CROSS_PRESETS, FRACTURE_KINDS, PRESETS, Fracture, Phantom, RingFracture,
                         cross_section_limb, longitudinal_limb, with_body_type, with_healing)
+from ..phantoms.limb3d import TUBE_BONES, LegSegmentSpec, Phantom3D, TransverseFracture3D, leg_segment
 from ..phantoms.phantom import TISSUE_INDEX
 from .errors import SceneError
 from .interpreter import MATERIALS
@@ -698,3 +700,92 @@ def _build_body(args: Args, ctx, name):
     if args["anatomia"] != "vacio" and args.given("relleno"):
         raise SceneError("«relleno» es para un cuerpo «vacio»", param="relleno")
     return Body(args)
+
+
+# --------------------------------------------------------------------------
+# Segmento 3D
+# --------------------------------------------------------------------------
+class Segment(SceneObject):
+    """Tramo de extremidad en tres dimensiones: x a lo largo del hueso, y lateral y z en profundidad."""
+
+    def __init__(self, args: Args):
+        super().__init__("segmento_3d", args)
+        self.dx = args["resolucion"] * MM
+        layers = {field_name: args[name] * MM for name, field_name in
+                  (("musculo", "muscle"), ("piel", "skin"), ("grasa", "fat"), ("cortical", "cortex"))
+                  if args[name] is not None}
+        self.spec = LegSegmentSpec(args["hueso"], background="air", **layers).resolved()
+        self.broken = bool(args["hueco"])
+
+    @property
+    def cells(self) -> int:
+        side = 2 * (self.spec.leg_radius + 2e-3)
+        return int(self.args["longitud"] * MM * side * side / self.dx**3)
+
+    @cached_property
+    def volume(self) -> Phantom3D:
+        a = self.args
+        fracture = None
+        if self.broken:
+            fracture = TransverseFracture3D(a["hueco"] * MM, a["posicion"] * MM, a["arco"], a["giro"])
+        ph = leg_segment(self.spec, fracture, a["longitud"] * MM, self.dx)
+        # El origen de profundidades es el eje del hueso, como en los cuerpos de corte transversal
+        grid = replace(ph.grid, z0=ph.grid.z0 - ph.meta["axis_depth"])
+        return Phantom3D(grid, ph.labels, {"fracture": ph.fracture_mask}, ph.meta)
+
+    def cut(self, plane: str, at: float) -> tuple[Phantom, tuple[str, str]]:
+        """Corte ``transversal`` en x = ``at`` o ``longitudinal`` en y = ``at`` (m), y los nombres de sus ejes."""
+        if plane == "transversal":
+            return self.volume.slice_x(at), ("lateral y", "profundidad z")
+        return self.volume.slice_y(at), ("x", "profundidad z")
+
+    def views(self) -> list:
+        out = []
+        for plane, at in (("longitudinal", 0.0), ("transversal", self.args["posicion"] * MM)):
+            ph, axes = self.cut(plane, at)
+            out.append(BodyView(f"{self.label}: corte {plane}", ph, outlines(ph), axes=axes))
+        return out
+
+    def prop_intacto(self) -> "Segment":
+        if not self.broken:
+            return self
+        other = Segment(Args({**self.args.explicit, "hueco": 0.0}, self.args._defaults, self.args.children))
+        other.name = f"{self.label} sin fractura"
+        return other
+
+
+@component("segmento_3d", "Anatomía", "Tramo de una extremidad en tres dimensiones, con un hueso tubular.", [
+    Param("hueso", "opcion", "de dónde salen el radio, la cortical, la grasa y la piel", default="tibia",
+          options=tuple(TUBE_BONES)),
+    Param("longitud", "cantidad", "longitud de hueso", "mm", default=30.0, low=4.0, high=300.0),
+    Param("hueco", "cantidad", "anchura de una fractura transversal", "mm", low=0.0, high=20.0, auto="sin fractura"),
+    Param("posicion", "cantidad", "coordenada x de la fractura", "mm", default=0.0),
+    Param("arco", "cantidad", "parte del contorno que rompe: 360 es completa y menos, incompleta", "grados",
+          default=360.0, low=5.0, high=360.0),
+    Param("giro", "cantidad", "hacia dónde mira una fractura incompleta (0 = arriba, 90 = hacia y positiva)", "grados",
+          default=0.0),
+    Param("musculo", "cantidad", "grosor del músculo alrededor del hueso", "mm", default=2.0, low=0.5, high=80.0),
+    Param("grasa", "cantidad", "grosor de la grasa", "mm", low=0.1, high=80.0, auto="el de la anatomía"),
+    Param("piel", "cantidad", "grosor de la piel", "mm", low=0.1, high=10.0, auto="el de la anatomía"),
+    Param("cortical", "cantidad", "grosor de la pared del hueso", "mm", low=0.2, high=15.0, auto="el del hueso"),
+    Param("resolucion", "cantidad", "lado de las celdas", "mm", default=0.3, low=0.05, high=2.0, advanced=True),
+], example="segmento_3d tramo { hueso: tibia, hueco: 1 mm, arco: 150 grados, giro: 90 grados }", properties={
+    "intacto": "el mismo segmento sin la fractura"},
+    notes="Es un tubo con capas concéntricas: sirve para ver una fractura que rompe sólo un lado del hueso, algo que "
+          "un corte no puede representar. Más allá de los extremos se supone que la extremidad sigue igual.")
+def _build_segment(args: Args, ctx, name):
+    if args["hueco"]:
+        if args["hueco"] < args["resolucion"]:
+            raise SceneError("la fractura es más estrecha que una celda y no se dibujaría", param="hueco",
+                             hint=f"Baja «resolucion» a {args['hueco'] / 2:.2g} mm.")
+        if abs(args["posicion"]) > args["longitud"] / 2:
+            raise SceneError("la fractura queda fuera del segmento", param="posicion",
+                             hint=f"x va de {-args['longitud'] / 2:g} a {args['longitud'] / 2:g} mm.")
+    try:
+        out = Segment(args)
+    except ValueError as e:  # cortical más gruesa que el hueso
+        raise SceneError(str(e), param="cortical") from None
+    if out.cells > MAX_CELLS:
+        raise SceneError(f"el segmento tendría {out.cells / 1e6:.0f} millones de celdas", param="longitud",
+                         hint="Acórtalo o sube «resolucion».")
+    return out

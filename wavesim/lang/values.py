@@ -215,6 +215,7 @@ class Image:
     vmax: float | None = None
     outlines: tuple = ()  # contornos para superponer, ver ``views.Outline``
     apparent_depth: bool = False  # ecografía: la profundidad sale del tiempo de vuelo
+    axes: tuple[str, str] = ("x", "profundidad z")
 
     def data_bytes(self) -> bytes:
         return np.ascontiguousarray(self.data).tobytes()

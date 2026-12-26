@@ -23,6 +23,7 @@ ecografia eco { cuerpo: pierna, frecuencia: 1 MHz }
 ecografia eco_rota = eco
 ecografia eco_sana = eco con { cuerpo: pierna.intacto }
 tac corte { cuerpo: pierna_transversal }
+segmento_3d tramo { hueco: 1 mm }
 onda onda_sana { cuerpo: pierna.intacto, emisor { posicion: [0, 4] mm }, receptor { posicion: [0, 20] mm } }
 onda ultrasonidos { cuerpo: pierna, emisor { posicion: [0, 1] mm, ancho: 20 mm, senal: continua } }
 onda onda_rota { cuerpo: pierna, emisor { posicion: [0, 4] mm }, receptor { posicion: [0, 20] mm } }
@@ -197,6 +198,10 @@ def test_impossible_bodies_are_explained(session):
     (CROSS + "tac s { cuerpo: t, proyecciones: 40, haz: abanico, reconstruccion: iterativa, iteraciones: 2 }",
      ["imagen"]),
     (SMALL + "resonancia s { cuerpo: c, secuencia: STIR }", ["imagen"]),
+    ("segmento_3d t { hueso: radio, longitud: 6 mm, resolucion: 1 mm }\nradiografia_3d s { segmento: t }", ["imagen"]),
+    ("segmento_3d t { hueso: radio, longitud: 6 mm, resolucion: 1 mm, hueco: 1 mm }\n"
+     "tac_3d s { segmento: t, proyecciones: 40, media_vuelta: verdadero }",
+     ["transversal", "longitudinal", "frontal"]),
     (SMALL + "resonancia s { cuerpo: c, voxel: 1 mm, motor: bloch, secuencia: GRE }", ["imagen"]),
     (SMALL + "resonancia s { cuerpo: c, voxel: 1 mm, motor: bloch, secuencia: UTE, disparos: 30 }", ["imagen"]),
     (SMALL + "resonancia s { cuerpo: c, voxel: 1 mm, motor: bloch, trayectoria: espiral }", ["imagen"]),
@@ -323,3 +328,50 @@ def test_resonance_options_that_do_not_go_together(session, options, message):
     with pytest.raises(SceneError, match=message) as error:
         session.run(SMALL + f"resonancia s {{ cuerpo: c, {options} }}")
     assert error.value.hint
+
+
+SEGMENT = ("segmento_3d t { hueso: tibia, longitud: 16 mm, resolucion: 0.8 mm, hueco: 1.6 mm, arco: 120 grados, "
+           "giro: 90 grados }\n")
+
+
+def test_partial_fracture_of_a_segment(session):
+    """La fractura mira a y positiva: el corte frontal la enseña sólo en esa pared y el longitudinal no la toca."""
+    session.run(SEGMENT + "tac_3d v { segmento: t, proyecciones: 90, fotones: 1e7 }\n"
+                "tac_3d sano { segmento: t.intacto, proyecciones: 90, fotones: 1e7 }")
+    v, healthy = session.names["v"], session.names["sano"]
+    front = v.prop_frontal()
+    drop = healthy.prop_frontal().data - front.data
+    middle, right, left = np.abs(front.x) < 0.5e-3, np.abs(front.z - 9e-3) < 1e-3, np.abs(front.z + 9e-3) < 1e-3
+    assert drop[np.ix_(right, middle)].mean() > 1000
+    assert abs(drop[np.ix_(left, middle)].mean()) < 60
+    assert np.abs(healthy.prop_longitudinal().data - v.prop_longitudinal().data).max() < 300
+    assert front.axes == ("x", "lateral y") and front.outlines and not v.prop_longitudinal().outlines
+    # El centro del hueso es z = 0, como en los cuerpos de corte transversal
+    cut = v.prop_transversal()
+    assert cut.data[np.argmin(np.abs(cut.z)), np.argmin(np.abs(cut.x))] < 500
+
+
+def test_plate_direction(session):
+    """De lado la fractura queda en el centro de la placa y de frente en un borde."""
+    session.run(SEGMENT + "para g en [0, 90] {\n"
+                "  radiografia_3d rota[g] { segmento: t, angulo: g * 1 grados, fotones: 1e9 }\n"
+                "  radiografia_3d sana[g] { segmento: t.intacto, angulo: g * 1 grados, fotones: 1e9 }\n}")
+    center = []
+    for angle in (0, 90):
+        broken, healthy = (session.names[k].get(angle).prop_imagen() for k in ("rota", "sana"))
+        lost = (healthy.data - broken.data)[:, np.abs(broken.x) < 0.5e-3].mean(axis=1)
+        center.append(abs(np.sum(lost * broken.z) / lost.sum()))
+    assert center[0] > 6e-3 and center[1] < 1e-3
+
+
+@pytest.mark.parametrize("code, message", [
+    ("segmento_3d t { hueco: 0.1 mm }", "más estrecha que una celda"),
+    ("segmento_3d t { hueco: 1 mm, posicion: 40 mm }", "fuera del segmento"),
+    ("segmento_3d t { cortical: 14 mm }", "grosor cortical"),
+    ("segmento_3d t { longitud: 300 mm, resolucion: 0.05 mm }", "millones de celdas"),
+    ("segmento_3d t { }\ntac_3d v { segmento: t, corte: 20 mm }", "fuera del segmento"),
+])
+def test_impossible_segments(session, code, message):
+    with pytest.raises(SceneError, match=message) as error:
+        session.run(code)
+    assert error.value.param

@@ -117,6 +117,7 @@ class Section {
     this.size = [width, height];
     this.outlines = (data.outlines ?? []).map((o) => ({ ...o, path: boundary(o) })).filter((o) => o.data);
     this.markers = data.markers ?? [];
+    this.names = data.axes ?? ["x", "profundidad z"];
     this.holder = h("div");
     host.append(this.holder);
     this.tip = new Tip(host);
@@ -196,14 +197,14 @@ class Section {
     g.fillStyle = css("--muted");
     g.textAlign = "center";
     for (const t of ticks(x0, x1, w / 60)) { g.fillRect(this.x(t), bz + d, 1, 4); g.fillText(number(t), this.x(t), bz + d + 16); }
-    g.fillText("x (mm)", bx + w / 2, bz + d + 31);
+    g.fillText(`${this.names[0]} (mm)`, bx + w / 2, bz + d + 31);
     g.textAlign = "right";
     for (const t of ticks(z0, z1, d / 40)) { g.fillRect(bx - 4, this.z(t), 4, 1); g.fillText(number(t), bx - 7, this.z(t) + 4); }
     g.save();
     g.translate(11, bz + d / 2);
     g.rotate(-Math.PI / 2);
     g.textAlign = "center";
-    g.fillText("profundidad z (mm)", 0, 0);
+    g.fillText(`${this.names[1]} (mm)`, 0, 0);
     g.restore();
     g.textAlign = "left";
   }
@@ -227,7 +228,8 @@ class Section {
         this.g.strokeRect(this.x(from[0]), this.z(from[1]), this.x(x) - this.x(from[0]), this.z(z) - this.z(from[1]));
         this.g.lineWidth = 1;
       }
-      this.tip.show(e, h("div", {}, `x ${x.toFixed(1)} mm, z ${z.toFixed(1)} mm`), h("div", {}, h("b", {}, this.value(x, z))));
+      const [a, b] = this.names.map((n) => n.split(" ").pop());
+      this.tip.show(e, h("div", {}, `${a} ${x.toFixed(1)} mm, ${b} ${z.toFixed(1)} mm`), h("div", {}, h("b", {}, this.value(x, z))));
     };
     this.node.onpointerleave = () => { this.tip.hide(); this.draw(); };
     this.node.onpointerup = (e) => {
