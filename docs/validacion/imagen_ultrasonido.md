@@ -9,6 +9,7 @@ Código: `wavesim/ultrasound/{transducer,beamforming,scan,quality}.py`. Tests r�
 - Respuesta del elemento (`ElementResponse`, aplicada en emisión y como convolución centrada en recepción), kerf/ancho, ventanas de apodización.
 - `simulate_scan`: onda plana, emisión focalizada línea a línea (foco fijo) y STA (un FDTD por emisión).
 - Formadores de haz sobre datos de canal: DAS, factor de coherencia (CF), DMAS complejo, SLSC; `TwoLayerSpeed` (Snell/Fermat) para plano y STA.
+- Ruido electrónico por canal (`simulate_scan(noise_db=...)`), en dB respecto al pulso emitido que registra la sonda.
 - Corrección de la dispersión numérica del FDTD, activada por defecto (`dispersion_correction`).
 - Métricas (`quality.py`): FWHM, teoría de apertura y de pulso, SNR de speckle, grano, CNR, contraste, gCNR.
 - Referencias (Mallart-Fink 1994, Matrone 2015, Lediju 2011, Rodriguez-Molares 2020) citadas de memoria, **no verificadas en línea**.

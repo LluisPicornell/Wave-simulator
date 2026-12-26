@@ -9,6 +9,7 @@ import numpy as np
 from ..phantoms.phantom import Phantom
 from .beamforming import BModeImage, Transmit, TwoLayerSpeed, bmode, bmode_channels
 from .elastic_fdtd import ElasticSolver, SimulationResult
+from .fmc import band_noise
 from .medium import ElasticMedium, elastic_medium
 from .transducer import LinearArray, line_receiver
 
@@ -24,6 +25,7 @@ class UltrasoundScan:
     transmitted: np.ndarray | None = None  # presión en la fila inferior (1.ª emisión)
     transmits: list[Transmit] = field(default_factory=list)
     elapsed_s: float = 0.0  # tiempo de las simulaciones FDTD
+    noise_rms: float = 0.0  # valor eficaz del ruido electrónico de cada canal, en las unidades de ``rf``
 
     @property
     def snapshots(self):
@@ -83,6 +85,8 @@ def simulate_scan(
     layers: TwoLayerSpeed | None = None,
     medium: ElasticMedium | None = None,
     dispersion_correction: bool = True,
+    noise_db: float | None = None,
+    rng: np.random.Generator | None = None,
     **bf_kwargs,
 ) -> UltrasoundScan:
     """Simula una ecografía con la secuencia de emisión ``mode`` y reconstruye el modo B.
@@ -108,6 +112,11 @@ def simulate_scan(
     dispersor puntual); el fantoma aporta entonces sólo la malla.
     ``dispersion_correction``: quita de las trazas la dispersión numérica del FDTD (``dispersion``) para una onda a
     ``c0``, que desplaza los ecos unas décimas de mm y deforma el pulso.
+    ``noise_db``: ruido electrónico de cada canal (independiente entre canales y emisiones, en la banda de la
+    sonda), como valor eficaz en dB respecto al pulso emitido que registran los propios elementos en la primera
+    emisión; ``None`` = sin ruido. El nivel no depende del fantoma, así que lo profundo o atenuado se pierde antes, y
+    la TGC lo amplifica con la profundidad, como en un equipo real (en un muslo a 2 MHz asoma con unos -60 dB).
+    ``rng`` fija la realización.
     Con ``mode="plane"`` y los valores por defecto es exactamente :func:`simulate_bmode`.
     Los argumentos adicionales (``cf_power``, ``max_lag``, ``kernel_px``) van al formador de haz.
     """
@@ -159,7 +168,8 @@ def simulate_scan(
 
     rf_list, transmits, results, transmitted = [], [], [], None
     blank = array.pulse_peak_time + 0.6 * array.pulse_length
-    t_sim = 0.0
+    t_sim, noise_rms = 0.0, 0.0
+    rng = rng or np.random.default_rng(0)
     for k, (tx, delays, apod, blank_delay) in enumerate(plan):
         solver = ElasticSolver(phantom, f0, npml=npml, n_mechanisms=n_mechanisms, scattering=scattering,
                                anisotropic_bone=anisotropic_bone, medium=medium,
@@ -183,6 +193,10 @@ def simulate_scan(
         t_sim += res.elapsed_s
         # Se borra el pulso emitido que cada elemento registra al disparar
         rf = array.receive_filter(res.traces["rf"], solver.dt)
+        if noise_db is not None:
+            if k == 0:
+                noise_rms = float(np.abs(rf).max()) * 10.0 ** (noise_db / 20.0)
+            rf = rf + noise_rms * band_noise(rf.shape, solver.dt, array.f0, array.bandwidth, rng)
         rf[t[None, :] < (blank_delay[:, None] + blank)] = 0.0
         rf_list.append(rf)
         transmits.append(tx)
@@ -201,7 +215,7 @@ def simulate_scan(
                              tgc_db_per_cm=tgc_db_per_cm, f_number=f_number, rx_window=rx_window,
                              beamformer=beamformer, layers=layers, **bf_kwargs)
     angles_out = [tx.angle_deg for tx in transmits] if mode == "plane" else []
-    return UltrasoundScan(img, array, angles_out, t, rf_list, results, transmitted, transmits, t_sim)
+    return UltrasoundScan(img, array, angles_out, t, rf_list, results, transmitted, transmits, t_sim, noise_rms)
 
 
 def _image_axes(array: LinearArray, max_depth: float, pixel: float | None, c0: float, f0: float):
