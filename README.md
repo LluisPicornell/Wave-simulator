@@ -10,10 +10,11 @@ fractures.
 
 Almost everything is 2D (a slice of the limb), written in Python + NumPy, and
 runs on the CPU (Numba optional). There is also a 3D elastic solver for small
-domains.
+domains. It can be used from a graphical application, a small scene language, a
+console or Python.
 
-The code, comments and detailed documents under `docs/` are in Spanish; this
-README summarises them in English.
+The code comments, the interface and the detailed documents under `docs/` are in
+Spanish; this README summarises them in English.
 
 ## What it simulates and with which physics
 
@@ -82,6 +83,48 @@ seconds, then cached) and the number of threads is set with
 `NUMBA_NUM_THREADS`.
 
 ## Quick start
+
+### The application
+
+```bash
+wavesim app my_scenes      # opens in the browser; nothing leaves your computer
+```
+
+![The application](docs/img/app_principal.png)
+
+Build a simulation with forms or by typing it, see the set-up before running
+anything, and explore the results. A console inside the window takes scene
+commands or Python on the same variables, and an optional assistant writes and
+runs scenes from a plain-language request (Anthropic, any OpenAI-compatible
+service, or a local model). Guide: [`docs/aplicacion.md`](docs/aplicacion.md).
+
+### The scene language
+
+Everything is a small text file that defines the components and the simulations:
+
+```onda
+cuerpo pierna {                       # the body
+  anatomia: tibia
+  fractura { tipo: desplazada, escalon: 1.5 mm }
+}
+ecografia eco { cuerpo: pierna, frecuencia: 3 MHz }
+resonancia rm { cuerpo: pierna, secuencia: STIR }
+mostrar pierna, eco, rm
+```
+
+```bash
+wavesim ejecutar scene.onda      # run it from the terminal
+wavesim ejemplos                 # twelve ready-made scenes
+wavesim ayuda ecografia          # every parameter of an instruction
+```
+
+Units are part of the language, scenes are checked before computing anything,
+and there are variables, functions, loops and sweeps. Guide:
+[`docs/lenguaje.md`](docs/lenguaje.md); every instruction:
+[`docs/referencia.md`](docs/referencia.md). The language, the interface and
+their guides are in Spanish.
+
+### From Python
 
 ```python
 from wavesim.phantoms import longitudinal_limb, Fracture
@@ -278,11 +321,14 @@ wavesim/
   mri/          analytic sequences, spatial Bloch, susceptibility
   viz/          figures and animations
   datasets/     labelled data generation
+  lang/         scene language: parser, components, simulations, examples
+  app/          local web application, console and assistant
+  cli.py        the `wavesim` command
   analysis.py   fracture visibility metrics
 examples/       demonstration scripts
 benchmarks/     quantitative and performance validation (writes docs/validacion/)
 tests/          physical validation (pytest)
-docs/           comparison with other simulators and validation results
+docs/           guides, language reference, comparison and validation results
 ```
 
 ## Validation

@@ -5,7 +5,8 @@ implantes), **con qué** (sondas, emisores, electrodos, tubos de rayos X) y **qu
 gráficas, medidas). No hay que programar: se escribe lo que hay y el simulador elige la malla, el paso de tiempo y el
 resto de detalles numéricos.
 
-La lista completa de instrucciones, con todos sus parámetros, está en la [referencia](referencia.md).
+La lista completa de instrucciones, con todos sus parámetros, está en la [referencia](referencia.md). Para escribir y
+ejecutar escenas: la [aplicación, la consola y la línea de órdenes](aplicacion.md).
 
 - [Primeros pasos](#primeros-pasos)
 - [Componentes](#componentes)

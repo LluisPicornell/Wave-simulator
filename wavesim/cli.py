@@ -95,8 +95,8 @@ def _check(args) -> int:
     if not check.ok:
         return _errors(check.errors, text)
     for p in check.planned:
-        print(f"{p.type} {p.name or ''}: unos {p.seconds:.0f} s, {p.memory_mb:.0f} MB ({p.detail})")
-    print(f"La escena es válida. Tiempo total: unos {check.seconds:.0f} s.")
+        print(f"{p.type} {p.name or ''}: unos {max(p.seconds, 1):.0f} s, {p.memory_mb:.0f} MB ({p.detail})")
+    print(f"La escena es válida. Tiempo total: unos {max(check.seconds, 1):.0f} s.")
     return 0
 
 

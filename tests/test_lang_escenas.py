@@ -70,10 +70,11 @@ def test_gallery_scenes_are_valid(session, item):
     assert check.planned
 
 
-def test_scenes_of_the_guide_are_valid(session):
-    text = (Path(__file__).parents[1] / "docs" / "lenguaje.md").read_text(encoding="utf-8")
+@pytest.mark.parametrize("name, count", [("docs/lenguaje.md", 10), ("README.md", 1), ("README.es.md", 1)])
+def test_scenes_of_the_documents_are_valid(session, name, count):
+    text = (Path(__file__).parents[1] / name).read_text(encoding="utf-8")
     blocks = re.findall(r"```onda\n(.*?)```", text, re.S)
-    assert len(blocks) > 10
+    assert len(blocks) >= count
     for block in blocks:
         check = session.check(block)
         assert check.ok, (block, check.errors)

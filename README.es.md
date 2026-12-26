@@ -9,7 +9,9 @@ y con qué facilidad. También sirve para generar imágenes sintéticas
 etiquetadas con las que entrenar una red neuronal detectora de fracturas.
 
 Casi todo es 2D (un corte de la extremidad), en Python + NumPy, y corre en CPU
-(Numba opcional). Hay además un solver elástico 3D para dominios pequeños.
+(Numba opcional). Hay además un solver elástico 3D para dominios pequeños. Se
+puede usar con una aplicación gráfica, un pequeño lenguaje de escenas, una
+consola o Python.
 
 ## Qué simula y con qué física
 
@@ -79,6 +81,48 @@ compila los kernels (unos segundos, luego quedan en caché) y el número de hilo
 se controla con `NUMBA_NUM_THREADS`.
 
 ## Uso rápido
+
+### La aplicación
+
+```bash
+wavesim app mis_escenas      # se abre en el navegador; nada sale de tu ordenador
+```
+
+![La aplicación](docs/img/app_principal.png)
+
+Monta una simulación con formularios o escribiéndola, mira el montaje antes de
+calcular nada y explora los resultados. Dentro de la ventana hay una consola que
+admite órdenes de escenas o Python sobre las mismas variables, y un asistente
+opcional que escribe y ejecuta escenas a partir de lo que le pidas (Anthropic,
+cualquier servicio compatible con OpenAI o un modelo local). Guía:
+[`docs/aplicacion.md`](docs/aplicacion.md).
+
+### El lenguaje de escenas
+
+Todo es un archivo de texto corto que define los componentes y las simulaciones:
+
+```onda
+cuerpo pierna {
+  anatomia: tibia
+  fractura { tipo: desplazada, escalon: 1.5 mm }
+}
+ecografia eco { cuerpo: pierna, frecuencia: 3 MHz }
+resonancia rm { cuerpo: pierna, secuencia: STIR }
+mostrar pierna, eco, rm
+```
+
+```bash
+wavesim ejecutar escena.onda     # ejecutarla desde la terminal
+wavesim ejemplos                 # doce escenas ya hechas
+wavesim ayuda ecografia          # todos los parámetros de una instrucción
+```
+
+Las unidades forman parte del lenguaje, las escenas se comprueban antes de
+calcular nada y hay variables, funciones, bucles y barridos. Guía:
+[`docs/lenguaje.md`](docs/lenguaje.md); todas las instrucciones:
+[`docs/referencia.md`](docs/referencia.md).
+
+### Desde Python
 
 ```python
 from wavesim.phantoms import longitudinal_limb, Fracture
@@ -272,11 +316,14 @@ wavesim/
   mri/          secuencias analíticas, Bloch espacial, susceptibilidad
   viz/          figuras y animaciones
   datasets/     generación de datos etiquetados
+  lang/         lenguaje de escenas: analizador, componentes, simulaciones, ejemplos
+  app/          aplicación web local, consola y asistente
+  cli.py        la orden `wavesim`
   analysis.py   métricas de visibilidad de la fractura
 examples/       scripts de demostración
 benchmarks/     validación cuantitativa y de rendimiento (generan docs/validacion/)
 tests/          validación física (pytest)
-docs/           comparativa con otros simuladores y resultados de validación
+docs/           guías, referencia del lenguaje, comparativa y resultados de validación
 ```
 
 ## Validación
