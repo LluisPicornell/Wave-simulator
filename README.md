@@ -28,7 +28,7 @@ need about 10¹⁰ points per millimetre).
 | **Ultrasound imaging** | Probe with element response and apodisation; plane-wave, focused and synthetic-aperture (STA) transmission; pulse-inversion harmonic imaging (`harmonic=True`); DAS, coherence factor, DMAS and SLSC beamformers; two-layer speed correction; optional per-channel electronic noise (`noise_db`); PSF, speckle, CNR and gCNR metrics; full matrix capture (FMC) and reconstruction with any subset of transmitters and receivers. | `wavesim.ultrasound` (`transducer`, `scan`, `beamforming`, `quality`, `fmc`) |
 | **3D ultrasound** | Same scheme (velocity-stress, 4th order, CPML or M-PML via `pml_ratio`, GSLS, optional anisotropic cortex, interface correction) on a 3D grid, with a tubular tibia phantom. For domains of a few cm at ≲ 1 MHz. | `wavesim.ultrasound.elastic3d`, `wavesim.phantoms.limb3d` |
 | **Radio and microwaves** (10 MHz-300 GHz) | TM-mode Maxwell FDTD with Gabriel 1996 Cole-Cole tissue models: narrowband (properties at f₀) or **broadband** with a multipole Debye fit (ADE) in a single pulse; optional sub-cell averaging; Numba kernels. Gives the field, penetration and SAR. | `wavesim.em.fdtd_tm`, `fdtd_dispersive` |
-| **Low frequency** (< 10 MHz) | Quasi-static regime div(σ* ∇φ) = 0 with Gabriel's complex admittivity, ideal electrodes or the **complete electrode model (CEM)**, one-step difference reconstruction or **Gauss-Newton** (Tikhonov, Laplacian, NOSER, TV), multigrid preconditioner (EIT). | `wavesim.em.quasistatic`, `eit`, `multigrid` |
+| **Low frequency** (< 10 MHz) | Quasi-static regime div(σ* ∇φ) = 0 with Gabriel's complex admittivity, ideal electrodes or the **complete electrode model (CEM)**, one-step difference reconstruction or **Gauss-Newton** (Tikhonov, Laplacian, NOSER, TV), **GREIT** trained on each body, multigrid preconditioner (EIT). | `wavesim.em.quasistatic`, `eit`, `multigrid` |
 | **Terahertz, IR, visible, UV** | Light transport: diffusion, ballistic attenuation and **photon Monte Carlo** (MCML/MCX style, Fresnel, optional time resolution, Numba). | `wavesim.em.optics`, `montecarlo` |
 | **X-rays and gamma** (10 keV-10 MeV) | Beer-Lambert with NIST/ICRU-44 data, tube spectrum with K lines, heel effect and Al/Cu filters; parallel or fan beam (FBP with full rotation or short scan, OS-SART with TV); Monte Carlo scatter (Compton with S(x,Z), Rayleigh) and its correction in CT (`scatter_correction`); detector with MTF and noise; beam hardening, Poisson noise. | `wavesim.em.xray`, `fanbeam`, `xray_scatter`, `xray_detector` |
 | **Magnetic resonance** | Two engines: analytic signal equations (default, instantaneous) or **spatial Bloch** (`engine="bloch"`) with isochromats: fat chemical shift, susceptibility B0 field, T2*, surface coil and k-space noise. T1, T2, PD-FS, STIR, GRE and UTE sequences (UTE analytic only). | `wavesim.mri` |
@@ -391,7 +391,8 @@ risks). Summary of what was measured:
   cylinder (≤ 0.7 % with B0 aligned with the grid) against the exact solution.
 - **EIT** ([eit](docs/validacion/eit.md)): CEM against the Fourier series
   within ≤ 1.5 %; Gauss-Newton locates an inclusion in a disc within
-  0.08-0.33 mm (Laplacian, TV, Tikhonov); multigrid takes the solver from 922
+  0.08-0.33 mm (Laplacian, TV, Tikhonov); GREIT, trained on each body, lands
+  2.2 mm from a leg fracture over 20 noise draws; multigrid takes the solver from 922
   to 13-16 iterations ([rendimiento_em](docs/validacion/rendimiento_em.md)).
 - **Materials**: the dielectric model reproduces the Gabriel/IT'IS reference
   values at 1 GHz (< 1 %); the X-ray decomposition reproduces the NIST muscle
@@ -474,8 +475,8 @@ those tools, without needing to install them.
 - **MRI**: 2D (no slice profile, flow or motion), ideal spoiling, Cartesian
   trajectories only, soft-tissue χ ≈ water, 2.6-5.5 % error in the B0 field
   when B0 is oblique to the grid. Not compared with KomaMRI or JEMRIS.
-- **EIT**: 2D with finite differences (no FEM or 3D); trained GREIT not
-  implemented; the Gauss-Newton results come from a single noise realisation
+- **EIT**: 2D with finite differences (no FEM or 3D); the GREIT image is blurry
+  (a 4 mm fracture spreads over about 17); the Gauss-Newton results come from a single noise realisation
   (70 dB) and one inclusion size.
 - **Performance**: a 3 MHz, 24×22 mm ultrasound image with 3 angles takes
   ~8 s with Numba and 4 threads (2 mechanisms); ~2 min with NumPy. At
@@ -495,7 +496,7 @@ those tools, without needing to install them.
 - GPU (CuPy, JAX or Numba-CUDA) for 3D and for high-frequency B-mode images.
 - A material-dependent p for the M-PML.
 - 3D cone beam for X-rays.
-- Radial/spiral trajectories and flow in MRI; GREIT and FEM in EIT; antennas
+- Radial/spiral trajectories and flow in MRI; FEM in EIT; antennas
   and 3D in Maxwell.
 - Other anatomies, endosteal callus and remodelling; training the neural network
   (PyTorch) on the generated datasets.

@@ -1,9 +1,9 @@
 # Validación de la EIT: modelo completo de electrodo y reconstrucción Gauss-Newton
 
 Código: `wavesim/em/quasistatic.py` (problema directo, CEM, jacobiano), `wavesim/em/eit.py`
-(soluciones analíticas del disco, `EITModel`, `gauss_newton`, regularizadores, curva L, discrepancia, métricas
-GREIT). Tests rápidos: `tests/test_eit_cem.py`. Tablas: `python benchmarks/eit_validation.py [analytic|disc|leg]`
-(5, 50 y 40 s con Numba y un hilo; sin el multigrid de `wavesim/em/multigrid.py` el caso de la pierna tardaba ~30 min,
+(soluciones analíticas del disco, `EITModel`, `gauss_newton`, regularizadores, curva L, discrepancia, GREIT y sus
+métricas). Tests rápidos: `tests/test_eit_cem.py`. Tablas: `python benchmarks/eit_validation.py [analytic|disc|leg|greit]`
+(5, 50, 40 y 10 s con Numba y un hilo; sin el multigrid de `wavesim/em/multigrid.py` el caso de la pierna tardaba ~30 min,
 porque la piel, con conductividad 10⁻³ veces la del músculo, empeora mucho el condicionamiento de COCG).
 
 Con los parámetros por defecto nada cambia: `simulate_eit` sigue usando electrodos ideales
@@ -105,7 +105,7 @@ fallan ahí (0.04–0.58 mm). Con NOSER y λ = 1e-2 el GN oscilaba entre iteraci
 por defecto es 3e-2. El criterio de discrepancia no es aplicable aquí (el error de modelo entre mallas es mayor que el
 ruido); la curva L da λ ≈ 1.8e-2 (adimensional) y resultados equivalentes a λ = 3e-2. La imagen absoluta (arranque
 homogéneo) funciona pero es la peor en posición y deformación (SD 0.24): depende del error de modelo (geometría y
-electrodos). No se ha implementado GREIT (matriz de reconstrucción entrenada); queda pendiente. Las diferencias entre
+electrodos). Las diferencias entre
 regularizadores se midieron con una sola configuración de ruido (70 dB) y λ fijado a mano (3e-2), sin ajustar cada uno.
 
 ## 3. Caso de la pierna (`cross_section_limb`, fractura anular con hematoma y edema)
@@ -146,10 +146,35 @@ Lectura honesta:
   fractura) tiene contrastes de signos mezclados y el AR (0.00–0.91) y el error GREIT que imprime el benchmark no son
   interpretables como en el disco; por eso la tabla sólo recoge el error del píxel máximo, el AR y RES.
 
+## 4. GREIT entrenado con el cuerpo (`greit_matrix`)
+
+GREIT (Adler et al. 2009, Physiol. Meas. 30 S35) no invierte el jacobiano: busca la matriz que convierte las tensiones
+de muchos objetivos pequeños, repartidos por todo el cuerpo, en discos iguales centrados en cada uno. Aquí los objetivos
+se simulan con el jacobiano del cuerpo sano, así que la matriz ya cuenta con su forma, sus huesos y sus electrodos. La
+regularización se fija con la cifra de ruido (definición en la docstring, comprobada con ruido sintético en los tests).
+
+En el disco, el mismo cambio puesto a distintas profundidades (hasta el 88 % del radio) sale con una intensidad que varía
+menos de 3 veces; con el paso NOSER, más de 5 (junto a la piel, hasta 17). En el último décimo del radio ninguno de los
+dos es fiable. La comparación con el GREIT de pyEIT está en [cruzada_eit](cruzada_eit.md).
+
+En la pierna fracturada del apartado 3 (datos en 0.5 mm, modelo en 1 mm), con 20 realizaciones de ruido, mediana y entre
+paréntesis percentil 90:
+
+| datos | SNR (dB) | método | error del máximo (mm) | mayor mancha a más de 15 mm / máximo |
+|---|---|---|---|---|
+| ideal | 80 y 70 | un paso | 7.3 (7.3) | 2.8 (2.8) |
+| ideal | 60 | un paso | 7.3 (27.6) | 2.8 (2.9) |
+| CEM 0.03, modelo ideal | 80, 70 y 60 | un paso | 27.6 (27.6) | 1.2 (1.4) |
+| los dos | 80, 70 y 60 | GREIT | 2.2 (2.2) | 0.27 (0.27) |
+
+GREIT señala la fractura siempre, también cuando el modelo ignora la impedancia de contacto, y la mayor mancha falsa se
+queda en un cuarto del máximo; con NOSER hay manchas falsas más intensas que la fractura. A cambio, la imagen es más
+borrosa: la fractura de 4 mm sale como una mancha de unos 17 mm a media altura. Por eso el lenguaje de escenas usa GREIT por defecto
+(`metodo: noser` vuelve al paso lineal). Es una sola fractura en una sola pierna, y los datos salen del mismo programa.
+
 ## Limitaciones y pendientes
 
 - Sólo electrodos de contacto con ancho nominal y patrón adyacente; sin 3D ni FEM.
-- No hay GREIT entrenado; sí TV (difusividad retardada).
 - El GN se probó con λ fijo (3e-2), 70 dB y un tamaño de inclusión; la elección automática del parámetro es la curva L y la
   discrepancia sólo aplica si el error de modelo es menor que el ruido.
 - Caso de la pierna: una realización de ruido y una fractura; no se repite con otras semillas.

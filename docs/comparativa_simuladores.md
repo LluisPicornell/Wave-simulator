@@ -34,7 +34,7 @@ gprMax, MCML, MCX, ASTRA, SpekPy, XCIST y pyEIT (resumen en §10.0); la RM
 | Monte Carlo óptico (óptica) | **Cerrada** (índice único por tejido) | van de Hulst ≤ 1.6 σ; Fresnel 1e-7; balístico ≤ 1.2 σ; la difusión da ×1.27 menos fluencia cerca de la piel. [optica](validacion/optica.md) |
 | Scatter, líneas K, abanico, iterativo, detector (rayos X) | **Parcialmente cerrada** | Abanico = paralelo; OS-SART −25-32 % de RMSE con 30-60 vistas; *short scan* con pesos de Parker; corrección de scatter por Monte Carlo sobre la imagen segmentada; HVL vs SpekPy 0.4 % de media (máx. 1.2 %) en 14 casos reservados; sin cono 3D. [rayos_x](validacion/rayos_x.md) |
 | RM: Bloch espacial y artefactos | **Cerrada** en 2D cartesiano | Señal vs analítico 1e-11 o mejor; desplazamiento químico exacto; cilindro de susceptibilidad ≤ 0.7 % (B0 alineado). Sin comparar con KomaMRI/JEMRIS. [rm](validacion/rm.md) |
-| EIT: CEM, Gauss-Newton, solver rápido | **Cerrada** en 2D; sin FEM, 3D ni GREIT | CEM vs Fourier ≤ 1.5 %; GN-TV 0.08 mm en el disco; multigrid 922 → 13-16 iteraciones. [eit](validacion/eit.md), [rendimiento_em](validacion/rendimiento_em.md) |
+| EIT: CEM, Gauss-Newton, solver rápido | **Cerrada** en 2D; sin FEM ni 3D | CEM vs Fourier ≤ 1.5 %; GN-TV 0.08 mm en el disco; GREIT a 2.2 mm de la fractura con 20 ruidos; multigrid 922 → 13-16 iteraciones. [eit](validacion/eit.md), [rendimiento_em](validacion/rendimiento_em.md) |
 | GPU y escala | **Abierta** | Sólo CPU (Numba). |
 | 3D de cuerpo entero, fantomas segmentados | **Abierta** | Anatomía paramétrica 2D (+ tibia tubular 3D). |
 | No linealidad acústica (US) | **Cerrada en 2D** y tejidos blandos (Westervelt), con imagen armónica; sin choques ni 3D | 2.º armónico: Fubini ≤ 0.9 % (σ ≤ 0.6), con atenuación ≤ 0.7 % a 6 cm, k-Wave ≤ 1.5 % en un haz enfocado a través de capas. [no_lineal](validacion/no_lineal.md) |
@@ -84,7 +84,7 @@ modalidades:
 | Óptica | Difusión estacionaria (FD + gradiente conjugado), atenuación balística y **Monte Carlo de fotones** (MCML/MCX en 2D extruido, Fresnel, resolución temporal, Numba) | n único por tejido y g = 0.9 para todos (no verificado); superficie curva en escalera; sin fluorescencia |
 | Rayos X/TAC | Beer-Lambert NIST/ICRU-44, espectro de tubo con líneas K, ánodo y filtros, haz paralelo y en abanico (FBP con *short scan*, OS-SART con TV), scatter Monte Carlo y su corrección, detector (MTF, NPS) | 2D; scatter sin electrones ni fluorescencia; sin cono 3D |
 | RM | Ecuaciones de señal analíticas (rápidas, por defecto) o **Bloch espacial** (isocromatos, desplazamiento químico, B0 por susceptibilidad, T2*, bobina, ruido en k-space) | 2D cartesiano, spoiling ideal, sin flujo ni movimiento, sin comparar con KomaMRI/JEMRIS |
-| EIT | Cuasi-estático div(σ*∇φ) = 0 con la admitividad de Gabriel, COCG con multigrid, electrodos ideales o **CEM**, matriz de sensibilidad, reconstrucción de un paso y **Gauss-Newton** (Tikhonov, Laplaciano, NOSER, TV), métricas GREIT | 2D con diferencias finitas (sin FEM ni 3D), sin GREIT entrenado; impedancia de contacto sin valor de referencia verificado |
+| EIT | Cuasi-estático div(σ*∇φ) = 0 con la admitividad de Gabriel, COCG con multigrid, electrodos ideales o **CEM**, matriz de sensibilidad, reconstrucción de un paso y **Gauss-Newton** (Tikhonov, Laplaciano, NOSER, TV), GREIT entrenado con cada cuerpo y sus métricas | 2D con diferencias finitas (sin FEM ni 3D); impedancia de contacto sin valor de referencia verificado |
 
 Qué lo distingue: **una sola anatomía paramétrica 2D (tibia, antebrazo,
 muslo; cortes longitudinales y transversales), con máscara de verdad de
@@ -413,7 +413,12 @@ realización de ruido**, no es una cifra firme); un modelo ideal con datos CEM
 falla en 27 mm salvo con el Laplaciano. El multigrid pasa de 922 a 13-16
 iteraciones (16 inyecciones: ~255 s → 0.7 s).
 
-**Siguen abiertos:** FEM (geometrías curvas), 3D, GREIT entrenado, patrones
+También hay un GREIT entrenado con el jacobiano de cada cuerpo: en la misma
+pierna el máximo cae a 2.2 mm de la fractura en las 20 realizaciones de ruido
+probadas (60-80 dB), incluso con datos CEM y modelo ideal, y en el disco es algo
+más nítido que el de pyEIT ([cruzada_eit](validacion/cruzada_eit.md)).
+
+**Siguen abiertos:** FEM (geometrías curvas), 3D, patrones
 de inyección no adyacentes y electrodos de forma arbitraria. El valor típico de
 z_c de un electrodo real no se pudo verificar y, con la piel del fantoma, el
 contacto apenas cambia la imagen. EIDORS y pyEIT siguen siendo los estándares

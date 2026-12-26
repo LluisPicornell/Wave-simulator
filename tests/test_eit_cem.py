@@ -8,7 +8,8 @@ from wavesim.em import (
     simulate_eit,
 )
 from wavesim.em.eit import (
-    EITModel, add_noise, disc_cem_series, disc_point_voltage, gauss_newton, greit_metrics, lcurve_regularization,
+    EITModel, add_noise, disc_cem_series, disc_point_voltage, gauss_newton, greit_matrix, greit_metrics,
+    lcurve_regularization, reconstruct_greit,
 )
 
 from test_quasistatic import _disc
@@ -195,3 +196,62 @@ def test_lcurve_picks_interior_corner_and_greit_metrics_are_exact_on_perfect_ima
     m = greit_metrics(truth, truth, model.tissue, model.phantom.grid)
     assert m.position_error < 1e-9 and m.amplitude == pytest.approx(1.0) and m.ringing == 0.0
     assert m.shape_deformation < 0.15  # un disco rasterizado cabe casi en el círculo de igual área
+
+
+@pytest.fixture(scope="module")
+def body_sensitivity(disc):
+    d, el, solver = disc
+    return sensitivity_matrix(simulate_eit(solver, el, current=CURRENT), factor=4)
+
+
+def _stacked(values):
+    return np.concatenate([values.real, values.imag])
+
+
+def test_greit_is_more_even_across_the_body_than_noser(body_sensitivity):
+    """El mismo cambio en cada sitio: GREIT lo pinta con parecida intensidad; NOSER, 10 veces más junto a la piel."""
+    s = body_sensitivity
+    r = greit_matrix(s)
+    iz, ix = np.nonzero(s.active)
+    depth = np.hypot(iz - iz.mean(), ix - ix.mean()) / np.sqrt(iz.size / np.pi)
+    peaks, peaks_noser, amounts = [], [], []
+    for k in np.nonzero(depth < 0.88)[0][::3]:
+        dv = s.matrix[:, k]
+        image = r @ _stacked(dv)
+        peaks.append(image.max())
+        peaks_noser.append(reconstruct_difference(s, dv, 1e-2).max())
+        if depth[k] < 0.75:
+            amounts.append(image.sum())
+            peak = np.argmax(image)
+            assert np.hypot(iz[peak] - iz[k], ix[peak] - ix[k]) < 1.5
+    assert max(peaks) < 3 * min(peaks) and max(peaks_noser) > 5 * min(peaks_noser)
+    assert 0.9 < min(amounts) and max(amounts) < 1.4  # la cantidad de cambio se conserva
+
+
+@pytest.mark.parametrize("wanted", [0.6, 2.0])
+def test_greit_noise_figure_is_the_measured_one(body_sensitivity, wanted):
+    s = body_sensitivity
+    r = greit_matrix(s, noise_figure=wanted)
+    iz, ix = np.nonzero(s.active)
+    centre = np.argmin(np.hypot(iz - iz.mean(), ix - ix.mean()))
+    dv = s.matrix[:, centre]
+    noise = np.random.default_rng(0).normal(size=(2 * dv.size, 4000))
+    in_image = np.sqrt((r @ noise).var(1).mean())
+    measured = np.abs(dv).mean() * in_image / np.abs(r @ _stacked(dv)).mean()
+    assert measured == pytest.approx(wanted, rel=0.05)
+
+
+def test_greit_locates_an_inclusion_and_rejects_impossible_options(inverse_problem):
+    model, v0, v1, truth = inverse_problem
+    _, jac = model.forward(np.zeros(model.n_params), jacobian=True)
+    sens = Sensitivity(jac, model._coarse_shape, model.factor, model.active)
+    image = np.where(model.tissue, model.to_fine(reconstruct_greit(sens, v1 - v0)), 0.0)
+    greit = greit_metrics(image, truth, model.tissue, model.phantom.grid)
+    one = np.where(model.tissue, model.to_fine(reconstruct_difference(sens, v1 - v0, 1e-2)), 0.0)
+    noser = greit_metrics(one, truth, model.tissue, model.phantom.grid)
+    assert greit.position_error < 1.5e-3 and greit.ringing < 0.6 * noser.ringing
+    assert abs(greit.amplitude - 1.0) < 0.5
+    with pytest.raises(ValueError, match="no se puede alcanzar"):
+        greit_matrix(sens, noise_figure=1e9)
+    with pytest.raises(ValueError, match="positivos"):
+        greit_matrix(sens, target=0.0)

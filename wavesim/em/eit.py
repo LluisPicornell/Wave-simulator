@@ -11,6 +11,8 @@ finitas, CEM y jacobiano):
   Laplaciana, NOSER o de variación total (difusividad retardada).
 - ``lcurve_regularization`` / ``discrepancy_regularization``: elección del
   parámetro de regularización.
+- ``greit_matrix``: reconstrucción lineal entrenada con objetivos pequeños por
+  todo el cuerpo (GREIT), más pareja en profundidad que ``reconstruct_difference``.
 - ``greit_metrics``: error de posición, resolución, deformación, amplitud y
   *ringing* de Adler et al. (2009).
 """
@@ -23,7 +25,7 @@ import numpy as np
 
 from ..phantoms.phantom import Phantom
 from .quasistatic import (
-    Electrodes, QuasiStaticSolver, sensitivity_matrix, simulate_eit,
+    Electrodes, QuasiStaticSolver, Sensitivity, sensitivity_matrix, simulate_eit,
 )
 
 
@@ -409,6 +411,92 @@ def gauss_newton(model: EITModel, data: np.ndarray, reg: str = "noser", lam: flo
             lams.append(lam_cur)
             break
     return GNResult(p, cost, resid, lams, len(cost) - 1, v, lcurve, model)
+
+
+# --------------------------------------------------------------------------
+# Reconstrucción lineal entrenada (GREIT, Adler et al. 2009, Physiol. Meas. 30 S35)
+# --------------------------------------------------------------------------
+def _discs(sens: Sensitivity, centers: np.ndarray, radius: float, edge: float) -> np.ndarray:
+    """Fracción de cada celda gruesa activa que cubre un disco de borde suave: (n_parametros, n_centros).
+
+    Todo en unidades de celda gruesa. Cada celda se muestrea en 6 x 6 puntos porque los discos pueden ser menores.
+    """
+    sub = (np.arange(6) + 0.5) / 6 - 0.5
+    iz, ix = np.nonzero(sens.active)
+    out = np.zeros((iz.size, len(centers)))
+    for oz in sub:
+        for ox in sub:
+            d = np.hypot(iz[:, None] + oz - centers[:, 0], ix[:, None] + ox - centers[:, 1])
+            out += 0.5 * (1.0 - np.tanh((d - radius) / (2 * edge)))
+    return out / sub.size**2
+
+
+def greit_matrix(sens: Sensitivity, noise_figure: float | None = None, target: float = 0.05,
+                 resolution: float = 0.2) -> np.ndarray:
+    """Matriz ``R`` de GREIT: ``R @ [Re dV, Im dV]`` es el cambio relativo de admitividad por celda gruesa activa.
+
+    En lugar de invertir el jacobiano se elige la imagen que se quiere: para un objetivo pequeño en cualquier sitio
+    del cuerpo, un disco centrado en él, siempre del mismo tamaño y con la misma cantidad de cambio. ``R`` es la
+    matriz que más se acerca a eso en mínimos cuadrados con ruido en los datos,
+    ``R = D Y' (Y Y' + λ I)^-1``, con ``Y`` las tensiones de los objetivos (según ``sens``, así que valen la forma y
+    los tejidos de cada cuerpo) y ``D`` las imágenes deseadas.
+
+    - ``target`` y ``resolution``: radio de los objetivos y de los discos deseados, relativos al del cuerpo (el del
+      círculo de igual área).
+    - ``noise_figure``: fija ``λ``. Es la relación señal a ruido de los datos dividida por la de la imagen, con un
+      objetivo en el centro; cada una es la media del valor absoluto entre la desviación típica del ruido, igual en
+      todas las medidas. Más alta da más nitidez y más ruido. Cada cuerpo tiene un mínimo, de 0.4 en un disco con 16
+      electrodos a 3 en un antebrazo con 8, cuyo centro apenas se ve desde fuera. Por defecto es 1, o el doble del
+      mínimo si es mayor.
+
+    Con ruido no se llega a la imagen deseada: el centro sale algo más borroso que la periferia, y el último décimo
+    junto a la piel, poco fiable. La regularización encoge la imagen, así que ``R`` se multiplica al final por un
+    factor único para que la cantidad de cambio media de los objetivos de entrenamiento salga bien.
+    """
+    if (noise_figure is not None and noise_figure <= 0) or target <= 0 or resolution <= 0:
+        raise ValueError("noise_figure, target y resolution tienen que ser positivos")
+    iz, ix = np.nonzero(sens.active)
+    half = np.array([-0.25, 0.25])
+    centers = np.stack([(iz[:, None, None] + half[:, None]).repeat(2, 2).ravel(),
+                        (ix[:, None, None] + half).repeat(2, 1).ravel()], axis=1)
+    body = np.sqrt(iz.size / np.pi)
+    small = _discs(sens, centers, target * body, 0.02)
+    want = _discs(sens, centers, resolution * body, 0.15 * resolution * body)
+    amount = small.sum(0)
+    want *= amount / want.sum(0)
+    data = np.vstack([sens.matrix.real, sens.matrix.imag]) @ small
+
+    s, u = np.linalg.eigh(data @ data.T)
+    s = np.maximum(s, 0.0)
+    a = want @ data.T @ u
+    middle = int(np.argmin(np.hypot(*(centers - [iz.mean(), ix.mean()]).T)))
+    y0 = data[:, middle]
+    signal = np.abs(y0[:y0.size // 2] + 1j * y0[y0.size // 2:]).mean()
+    spread, proj = (a**2).mean(0), u.T @ y0
+
+    def figure(lam: float) -> float:
+        return signal * np.sqrt((spread / (s + lam)**2).sum()) / np.abs(a @ (proj / (s + lam))).mean()
+
+    lo, hi = np.log(s[-1]) - 32.0, np.log(s[-1]) + 7.0  # de sin regularizar (1e-14) a retroproyectar (1e3)
+    least, most = figure(np.exp(hi)), figure(np.exp(lo))
+    if noise_figure is None:
+        noise_figure = min(max(1.0, 2 * least), np.sqrt(least * most))
+    if not least < noise_figure < most:
+        raise ValueError(f"la cifra de ruido {noise_figure:g} no se puede alcanzar con este cuerpo y estos electrodos: "
+                         f"va de {least:.2g} a {most:.2g}")
+    for _ in range(50):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if figure(np.exp(mid)) > noise_figure else (lo, mid)
+    r = (a / (s + np.exp(hi))) @ u.T
+    return r * (amount.sum() / (r @ data).sum())
+
+
+def reconstruct_greit(sens: Sensitivity, delta_v: np.ndarray, **options) -> np.ndarray:
+    """Cambio relativo de admitividad con GREIT; ``options`` son las de ``greit_matrix``.
+
+    Devuelve lo mismo que ``reconstruct_difference``. Para muchas medidas del mismo cuerpo, calcula la matriz una vez.
+    """
+    return greit_matrix(sens, **options) @ np.concatenate([np.real(delta_v), np.imag(delta_v)])
 
 
 # --------------------------------------------------------------------------

@@ -25,7 +25,7 @@ malla exigiría unos 10¹⁰ puntos por milímetro).
 | **Imagen de ultrasonido** | Sonda con respuesta de elemento y apodización; onda plana, emisión focalizada y STA; imagen armónica por inversión de pulso (`harmonic=True`); formadores de haz DAS, factor de coherencia, DMAS y SLSC; corrección de velocidad por dos capas; ruido electrónico por canal opcional (`noise_db`); métricas de PSF, speckle, CNR y gCNR; captura de matriz completa (FMC) y reconstrucción con cualquier subconjunto de emisores y receptores. | `wavesim.ultrasound` (`transducer`, `scan`, `beamforming`, `quality`, `fmc`) |
 | **Ultrasonido 3D** | Mismo esquema (velocidad-tensión, 4.º orden, CPML o M-PML con `pml_ratio`, GSLS, cortical anisótropa opcional, corrección de interfaz) en malla 3D, con fantoma de tibia tubular. Para dominios de pocos cm a ≲ 1 MHz. | `wavesim.ultrasound.elastic3d`, `wavesim.phantoms.limb3d` |
 | **Radio y microondas** (10 MHz-300 GHz) | Maxwell FDTD modo TM con Cole-Cole de Gabriel 1996: banda estrecha (propiedades a f₀) o **banda ancha** con ajuste de Debye multipolo (ADE) en un solo pulso; promedio sub-celda opcional; kernels Numba. Da el campo, la penetración y el SAR. | `wavesim.em.fdtd_tm`, `fdtd_dispersive` |
-| **Baja frecuencia** (< 10 MHz) | Régimen cuasi-estático div(σ* ∇φ) = 0 con la admitividad compleja de Gabriel, electrodos ideales o **modelo completo de electrodo (CEM)**, reconstrucción de diferencias de un paso o **Gauss-Newton** (Tikhonov, Laplaciano, NOSER, TV), precondicionador multigrid (EIT). | `wavesim.em.quasistatic`, `eit`, `multigrid` |
+| **Baja frecuencia** (< 10 MHz) | Régimen cuasi-estático div(σ* ∇φ) = 0 con la admitividad compleja de Gabriel, electrodos ideales o **modelo completo de electrodo (CEM)**, reconstrucción de diferencias de un paso o **Gauss-Newton** (Tikhonov, Laplaciano, NOSER, TV), **GREIT** entrenado con cada cuerpo, precondicionador multigrid (EIT). | `wavesim.em.quasistatic`, `eit`, `multigrid` |
 | **Terahercios, IR, visible, UV** | Transporte de luz: difusión, atenuación balística y **Monte Carlo de fotones** (estilo MCML/MCX, Fresnel, resolución temporal opcional, Numba). | `wavesim.em.optics`, `montecarlo` |
 | **Rayos X y gamma** (10 keV-10 MeV) | Beer-Lambert con NIST/ICRU-44, espectro de tubo con líneas K, efecto ánodo y filtros de Al/Cu; haz paralelo o en abanico (FBP con vuelta completa o *short scan*, OS-SART con TV); radiación dispersa por Monte Carlo (Compton con S(x,Z), Rayleigh) y su corrección en el TAC (`scatter_correction`); detector con MTF y ruido; endurecimiento del haz, ruido de Poisson. | `wavesim.em.xray`, `fanbeam`, `xray_scatter`, `xray_detector` |
 | **Resonancia magnética** | Dos motores: ecuaciones de señal analíticas (por defecto, instantáneo) o **Bloch espacial** (`engine="bloch"`) con isocromatos: desplazamiento químico de la grasa, campo B0 por susceptibilidad, T2*, bobina de superficie y ruido en k-space. Secuencias T1, T2, DP-FS, STIR, GRE y UTE (UTE sólo analítico). | `wavesim.mri` |
@@ -385,7 +385,8 @@ riesgos). Resumen de lo medido:
   cilindro (≤ 0.7 % con B0 alineado con la malla) frente a la solución exacta.
 - **EIT** ([eit](docs/validacion/eit.md)): CEM frente a la serie de Fourier a
   ≤ 1.5 %; Gauss-Newton localiza una inclusión en un disco a 0.08-0.33 mm
-  (Laplaciano, TV, Tikhonov); multigrid de 922 a 13-16 iteraciones
+  (Laplaciano, TV, Tikhonov); GREIT, entrenado con cada cuerpo, a 2.2 mm de la
+  fractura de una pierna con 20 ruidos distintos; multigrid de 922 a 13-16 iteraciones
   ([rendimiento_em](docs/validacion/rendimiento_em.md)).
 - **Materiales**: el modelo dieléctrico reproduce los valores de referencia
   de Gabriel/IT'IS a 1 GHz (< 1 %); la descomposición de rayos X reproduce
@@ -471,8 +472,8 @@ esas herramientas, sin necesidad de instalarlas.
   trayectorias cartesianas, χ de los tejidos blandos ≈ agua, error de 2.6-5.5 %
   en el campo B0 con B0 oblicuo a la malla. No se ha comparado con KomaMRI ni
   JEMRIS.
-- **EIT**: 2D con diferencias finitas (sin FEM ni 3D); GREIT entrenado sin
-  implementar; los resultados de Gauss-Newton son de una sola realización de
+- **EIT**: 2D con diferencias finitas (sin FEM ni 3D); la imagen de GREIT es
+  borrosa (una fractura de 4 mm ocupa unos 17); los resultados de Gauss-Newton son de una sola realización de
   ruido (70 dB) y un tamaño de inclusión.
 - **Rendimiento**: una ecografía de 3 MHz y 24×22 mm con 3 ángulos tarda ~8 s
   con Numba y 4 hilos (2 mecanismos); con NumPy ~2 min. A 7-10 MHz la malla crece
@@ -491,6 +492,6 @@ esas herramientas, sin necesidad de instalarlas.
 - GPU (CuPy, JAX o Numba-CUDA) para el 3D y los B-mode a frecuencias altas.
 - Un p de la M-PML dependiente del material.
 - Haz cónico 3D en rayos X.
-- Radial/espiral y flujo en RM; GREIT y FEM en EIT; antenas y 3D en Maxwell.
+- Radial/espiral y flujo en RM; FEM en EIT; antenas y 3D en Maxwell.
 - Otras anatomías, callo endóstico y remodelación; entrenamiento de la red
   neuronal (PyTorch) sobre los datasets generados.
