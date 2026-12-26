@@ -14,6 +14,8 @@ detector curvo y el plano. Exige una vuelta completa (360°) con ángulos unifor
 Reconstrucción iterativa: SART / OS-SART con no negatividad y, opcionalmente, regularización por
 variación total suavizada. El proyector es el muestreo bilineal a lo largo del rayo y su adjunto exacto
 (reparto bilineal), así que las iteraciones son coherentes.
+
+``backend``: como en ``projection`` (``"auto"``, ``"numpy"`` o ``"numba"``).
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..core.grid import Grid2D
+from .projection import _bilinear, _pad_maps, _resolve_backend
 
 
 @dataclass(frozen=True)
@@ -102,18 +105,16 @@ def _samples(grid: Grid2D, src: np.ndarray, dirs: np.ndarray, step: float):
     return (z - grid.z0) / grid.dx, (x - grid.x0) / grid.dx
 
 
-def _bilinear(img: np.ndarray, jf: np.ndarray, if_: np.ndarray) -> np.ndarray:
-    nz, nx = img.shape
-    j0 = np.floor(jf).astype(int)
-    i0 = np.floor(if_).astype(int)
-    fj, fi = jf - j0, if_ - i0
-    out = np.zeros(jf.shape)
-    for dj, wj in ((0, 1 - fj), (1, fj)):
-        for di, wi in ((0, 1 - fi), (1, fi)):
-            jj, ii = j0 + dj, i0 + di
-            ok = (jj >= 0) & (jj < nz) & (ii >= 0) & (ii < nx)
-            out += np.where(ok, img[np.clip(jj, 0, nz - 1), np.clip(ii, 0, nx - 1)], 0.0) * wj * wi
-    return out
+def _rays(grid: Grid2D, geom: FanGeometry, angles: np.ndarray, step: float):
+    """Los mismos muestreos que ``_samples`` como ``(j0, i0, dj, di, n)`` por rayo, para ``_numba_proj``."""
+    c, rad = _center(grid), _radius(grid)
+    views = [geom.view_rays(grid, th) for th in angles]
+    dirs = np.concatenate([d for _, d in views])
+    src = np.repeat([s for s, _ in views], geom.n_det, axis=0)
+    start = src + (np.sum((c - src) * dirs, axis=1) - rad)[:, None] * dirs
+    origin = np.array([grid.x0, grid.z0])
+    (i0, j0), (di, dj) = ((start - origin) / grid.dx).T.copy(), (dirs * step / grid.dx).T.copy()
+    return j0, i0, dj, di, int(np.ceil(2 * rad / step)) + 1
 
 
 def _bilinear_adjoint(vals: np.ndarray, jf: np.ndarray, if_: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
@@ -132,12 +133,19 @@ def _bilinear_adjoint(vals: np.ndarray, jf: np.ndarray, if_: np.ndarray, shape: 
     return out.reshape(shape)
 
 
-def fan_project(maps: np.ndarray, grid: Grid2D, geom: FanGeometry, angles_deg, step: float | None = None) -> np.ndarray:
+def fan_project(maps: np.ndarray, grid: Grid2D, geom: FanGeometry, angles_deg, step: float | None = None,
+                backend: str = "auto") -> np.ndarray:
     """Integrales de línea de abanico de uno o varios mapas: ``(n_mapas, n_ángulos, n_det)``."""
     maps = maps if maps.ndim == 3 else maps[None]
     step = step or grid.dx / 1.5
     angles = np.atleast_1d(np.asarray(angles_deg, float))
     out = np.zeros((maps.shape[0], angles.size, geom.n_det))
+    if _resolve_backend(backend) == "numba":
+        from . import _numba_proj
+
+        _numba_proj.project_rays(_pad_maps(maps), *_rays(grid, geom, angles, step), step,
+                                 out.reshape(maps.shape[0], -1))
+        return out
     for a, th in enumerate(angles):
         src, dirs = geom.view_rays(grid, th)
         jf, if_ = _samples(grid, src, dirs, step)
@@ -146,11 +154,20 @@ def fan_project(maps: np.ndarray, grid: Grid2D, geom: FanGeometry, angles_deg, s
     return out
 
 
-def fan_back(sino: np.ndarray, grid: Grid2D, geom: FanGeometry, angles_deg, step: float | None = None) -> np.ndarray:
+def fan_back(sino: np.ndarray, grid: Grid2D, geom: FanGeometry, angles_deg, step: float | None = None,
+             backend: str = "auto") -> np.ndarray:
     """Adjunto de ``fan_project`` para un solo mapa: retroproyecta ``sino (n_ángulos, n_det)``."""
     step = step or grid.dx / 1.5
+    angles = np.atleast_1d(np.asarray(angles_deg, float))
+    if _resolve_backend(backend) == "numba":
+        from numba import get_num_threads
+
+        from . import _numba_proj
+
+        return _numba_proj.back_rays(np.asarray(sino, float).ravel() * step, *_rays(grid, geom, angles, step),
+                                     *grid.shape, get_num_threads())
     img = np.zeros(grid.shape)
-    for a, th in enumerate(np.atleast_1d(np.asarray(angles_deg, float))):
+    for a, th in enumerate(angles):
         src, dirs = geom.view_rays(grid, th)
         jf, if_ = _samples(grid, src, dirs, step)
         img += _bilinear_adjoint(np.repeat(sino[a][:, None] * step, jf.shape[1], axis=1), jf, if_, grid.shape)
@@ -203,7 +220,7 @@ def _filter_rows(g: np.ndarray, kernel_fn, spacing: float, window: str) -> np.nd
 
 
 def fan_fbp(sinogram: np.ndarray, angles_deg, geom: FanGeometry, grid: Grid2D,
-            window: str = "shepp-logan") -> np.ndarray:
+            window: str = "shepp-logan", backend: str = "auto") -> np.ndarray:
     """FBP de abanico (360°, ángulos uniformes) de un sinograma ``(n_ángulos, n_det)``.
 
     Detector curvo equiangular: se pondera por ``sid·cos γ``, se filtra con la rampa multiplicada por
@@ -213,10 +230,7 @@ def fan_fbp(sinogram: np.ndarray, angles_deg, geom: FanGeometry, grid: Grid2D,
     """
     angles = np.radians(np.asarray(angles_deg, float))
     sid = geom.sid
-    X, Z = grid.meshgrid()
     c = _center(grid)
-    rx, rz = X - c[0], Z - c[1]
-    img = np.zeros(grid.shape)
     if geom.curved:
         dg = geom.det_spacing / geom.sdd
         g = sinogram * (sid * np.cos(geom.gamma))[None, :]
@@ -235,6 +249,15 @@ def fan_fbp(sinogram: np.ndarray, angles_deg, geom: FanGeometry, grid: Grid2D,
         g = sinogram * (sid / np.sqrt(sid**2 + s_iso**2))[None, :]
         q = _filter_rows(g, lambda x: np.ones_like(x), ds, window)
         pos = s_iso
+    if _resolve_backend(backend) == "numba":
+        from . import _numba_proj
+
+        img = _numba_proj.backproject_fan(q, np.cos(angles), np.sin(angles), grid.x - c[0], grid.z - c[1], pos[0],
+                                          pos[1] - pos[0], sid, geom.curved)
+        return img * (np.pi / len(angles))
+    X, Z = grid.meshgrid()
+    rx, rz = X - c[0], Z - c[1]
+    img = np.zeros(grid.shape)
     for a, th in enumerate(angles):
         d = np.array([np.sin(th), np.cos(th)])
         n = np.array([np.cos(th), -np.sin(th)])
@@ -266,7 +289,8 @@ def tv_gradient(img: np.ndarray, eps: float) -> np.ndarray:
 
 def os_sart(sinogram: np.ndarray, angles_deg, geom: FanGeometry, grid: Grid2D, n_iter: int = 10,
             subset_size: int = 1, relax: float = 1.0, x0: np.ndarray | None = None, nonneg: bool = True,
-            tv_weight: float = 0.0, tv_steps: int = 5, step: float | None = None) -> np.ndarray:
+            tv_weight: float = 0.0, tv_steps: int = 5, step: float | None = None,
+            backend: str = "auto") -> np.ndarray:
     """Reconstrucción iterativa SART (``subset_size=1``) u OS-SART con subconjuntos de vistas.
 
     En cada subconjunto ``S``: ``x += λ · Σ_v Aᵀ_v[(p_v − A_v x) / r_v] / Σ_v c_v`` con ``r = A·1``
@@ -280,15 +304,15 @@ def os_sart(sinogram: np.ndarray, angles_deg, geom: FanGeometry, grid: Grid2D, n
     step = step or grid.dx / 1.5
     x = np.zeros(grid.shape) if x0 is None else x0.copy()
     ones = np.ones(grid.shape)
-    row = fan_project(ones, grid, geom, angles, step)[0]  # (nv, n_det)
+    row = fan_project(ones, grid, geom, angles, step, backend)[0]  # (nv, n_det)
     n_sub = int(np.ceil(nv / subset_size))
     subsets = [np.arange(s, nv, n_sub) for s in range(n_sub)]
-    col = [fan_back(np.ones((idx.size, geom.n_det)), grid, geom, angles[idx], step) for idx in subsets]
+    col = [fan_back(np.ones((idx.size, geom.n_det)), grid, geom, angles[idx], step, backend) for idx in subsets]
     for _ in range(n_iter):
         for idx, c_s in zip(subsets, col):
-            resid = sinogram[idx] - fan_project(x, grid, geom, angles[idx], step)[0]
+            resid = sinogram[idx] - fan_project(x, grid, geom, angles[idx], step, backend)[0]
             ratio = np.where(row[idx] > 1e-9, resid / np.maximum(row[idx], 1e-9), 0.0)
-            upd = fan_back(ratio, grid, geom, angles[idx], step)
+            upd = fan_back(ratio, grid, geom, angles[idx], step, backend)
             x += relax * upd / np.maximum(c_s, 1e-9)
             if nonneg:
                 np.maximum(x, 0.0, out=x)

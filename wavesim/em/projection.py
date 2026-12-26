@@ -6,6 +6,9 @@ Beer-Lambert: rayos X, gamma y fotones balísticos (THz, IR, UV).
 Geometría: un ángulo ``theta = 0`` son rayos que bajan en +z (proyección
 antero-posterior si la sonda/fuente está arriba); el detector se extiende a lo
 largo de x. Ángulos en grados, positivos en sentido horario.
+
+Backends: ``"numpy"`` (vectorizado por vista) y ``"numba"`` (``_numba_proj``, un bucle por rayo o por píxel en
+paralelo); ``"auto"`` usa Numba si está instalado. Los dos dan el mismo resultado salvo redondeo.
 """
 
 from __future__ import annotations
@@ -13,6 +16,26 @@ from __future__ import annotations
 import numpy as np
 
 from ..core.grid import Grid2D
+
+
+def _resolve_backend(backend: str) -> str:
+    if backend not in ("auto", "numpy", "numba"):
+        raise ValueError(f"backend desconocido '{backend}' (use 'auto', 'numpy' o 'numba')")
+    if backend == "numpy":
+        return "numpy"
+    try:
+        import numba  # noqa: F401
+    except ImportError:
+        if backend == "numba":
+            raise ImportError("El backend 'numba' requiere Numba: instálalo con `pip install wavesim[fast]` "
+                              "o usa backend='numpy'.") from None
+        return "numpy"
+    return "numba"
+
+
+def _pad_maps(maps: np.ndarray) -> np.ndarray:
+    """Pila ``(n_mapas, nz + 2, nx + 2)`` con el borde de ceros que esperan los kernels de ``_numba_proj``."""
+    return np.pad(np.asarray(maps, dtype=np.float64), ((0, 0), (1, 1), (1, 1)))
 
 
 def _bilinear(img: np.ndarray, jf: np.ndarray, if_: np.ndarray) -> np.ndarray:
@@ -39,7 +62,7 @@ def detector_axis(grid: Grid2D, spacing: float | None = None) -> np.ndarray:
 
 
 def project(maps: np.ndarray, grid: Grid2D, angles_deg, det: np.ndarray | None = None,
-            step: float | None = None) -> np.ndarray:
+            step: float | None = None, backend: str = "auto") -> np.ndarray:
     """Integrales de línea de uno o varios mapas.
 
     ``maps``: (nz, nx) o (n_mapas, nz, nx). Devuelve (n_mapas, n_ángulos, n_det)
@@ -54,6 +77,16 @@ def project(maps: np.ndarray, grid: Grid2D, angles_deg, det: np.ndarray | None =
     zc = grid.z0 + (grid.nz - 1) * grid.dx / 2
     angles = np.atleast_1d(np.asarray(angles_deg, dtype=float))
     out = np.zeros((maps.shape[0], angles.size, det.size))
+    if _resolve_backend(backend) == "numba":
+        from . import _numba_proj
+
+        th = np.radians(angles)[:, None]
+        x0 = xc + det * np.cos(th) + u[0] * np.sin(th)  # primera muestra de cada rayo, (n_ángulos, n_det)
+        z0 = zc - det * np.sin(th) + u[0] * np.cos(th)
+        di, dj = (np.broadcast_to(f(th) * step / grid.dx, x0.shape).ravel() for f in (np.sin, np.cos))
+        j0, i0 = ((z0 - grid.z0) / grid.dx).ravel(), ((x0 - grid.x0) / grid.dx).ravel()
+        _numba_proj.project_rays(_pad_maps(maps), j0, i0, dj, di, u.size, step, out.reshape(maps.shape[0], -1))
+        return out
     S, U = np.meshgrid(det, u, indexing="ij")
     for a, th in enumerate(np.radians(angles)):
         dxr, dzr = np.sin(th), np.cos(th)  # dirección del rayo
@@ -89,7 +122,8 @@ def ramp_filter(proj: np.ndarray, spacing: float, window: str = "shepp-logan") -
     return np.real(np.fft.ifft(spec, axis=-1))[..., :n]
 
 
-def fbp(sinogram: np.ndarray, angles_deg, det: np.ndarray, grid: Grid2D, window: str = "shepp-logan") -> np.ndarray:
+def fbp(sinogram: np.ndarray, angles_deg, det: np.ndarray, grid: Grid2D, window: str = "shepp-logan",
+        backend: str = "auto") -> np.ndarray:
     """Retroproyección filtrada de un sinograma (n_ángulos, n_det) sobre ``grid``.
 
     Los ángulos deben cubrir 180° de forma uniforme.
@@ -97,9 +131,15 @@ def fbp(sinogram: np.ndarray, angles_deg, det: np.ndarray, grid: Grid2D, window:
     angles = np.radians(np.asarray(angles_deg, dtype=float))
     spacing = det[1] - det[0]
     filtered = ramp_filter(sinogram, spacing, window)
-    X, Z = grid.meshgrid()
     xc = grid.x0 + (grid.nx - 1) * grid.dx / 2
     zc = grid.z0 + (grid.nz - 1) * grid.dx / 2
+    if _resolve_backend(backend) == "numba":
+        from . import _numba_proj
+
+        img = _numba_proj.backproject_parallel(filtered, np.cos(angles), np.sin(angles), grid.x - xc, grid.z - zc,
+                                               det[0], spacing)
+        return img * np.pi / len(angles)
+    X, Z = grid.meshgrid()
     img = np.zeros(grid.shape)
     for a, th in enumerate(angles):
         s = (X - xc) * np.cos(th) - (Z - zc) * np.sin(th)
