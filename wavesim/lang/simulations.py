@@ -19,7 +19,8 @@ from ..em.spectrum import column_layers, through_transmission_db
 from ..em.xray_scatter import ScatterOptions
 from ..materials.acoustic import ACOUSTIC
 from ..materials.tissues import TISSUES, tissue_keys
-from ..mri import SEQUENCES, mri_scan
+from ..mri import SEQUENCES, mri_scan, noncartesian
+from ..mri import resolve as resolve_sequence
 from ..phantoms import Phantom
 from ..thermal import BODY_TEMPERATURE, simulate_heating
 from ..ultrasound import LinearArray, simulate_scan
@@ -1024,25 +1025,58 @@ def _build_tomography(args: Args, ctx, name):
 # --------------------------------------------------------------------------
 # Resonancia
 # --------------------------------------------------------------------------
+TRAJECTORIES = {"cartesiana": "cartesian", "radial": "radial", "espiral": "spiral"}
+
+
 class Resonance(Simulation):
     def prepare(self) -> None:
         self.dx = self.dx_or(0.15e-3 if not self.body.cross else 0.2e-3)
-        self.voxel = max(self.args["voxel"] * MM, self.dx)
+        a = self.args
+        self.voxel = max(a["voxel"] * MM, self.dx)
+        self.bloch = a["motor"] == "bloch"
+        for k in ("trayectoria", "disparos", "ancho_banda"):
+            if a[k] is not None and not self.bloch:
+                raise _param_error(f"«{k}» necesita simular los espines", k, "Añade «motor: bloch».")
+        # El eco ultracorto no deja tiempo para el desfasador de la lectura cartesiana
+        ultrashort = a["secuencia"] == "UTE"
+        self.path = TRAJECTORIES[a["trayectoria"] or ("radial" if ultrashort else "cartesiana")]
+        if ultrashort and self.path == "cartesian" and self.bloch:
+            raise _param_error("la secuencia UTE no cabe en una lectura cartesiana", "trayectoria",
+                               "Usa «radial» o «espiral».")
+        if a["disparos"] is not None and self.path == "cartesian":
+            raise _param_error("en la lectura cartesiana hay un disparo por fila de píxeles", "disparos",
+                               "Usa «trayectoria: radial» o «espiral», o cambia «voxel».")
+        if a["ancho_banda"] is not None and self.path == "spiral":
+            raise _param_error("la velocidad de la espiral la marcan los gradientes del equipo", "ancho_banda",
+                               "Para leer más deprisa sube «disparos».")
 
     def estimate(self) -> Estimate:
-        cells = self.body.cells(self.dx)
+        cells, a = self.body.cells(self.dx), self.args
+        detail = f"{a['secuencia']}, {a['campo']:.3g} T, vóxel de {self.voxel * 1e3:.2g} mm"
+        if self.bloch and self.path != "cartesian":
+            size = float(np.hypot(*self.body.size))
+            traj, _ = noncartesian.plan(self.path, resolve_sequence(a["secuencia"], a["campo"]), a["campo"], size,
+                                        self.voxel, a["ancho_banda"], a["disparos"])
+            samples = traj.kx.shape[1]
+            pixels = self.body.size[0] * self.body.size[1] / self.voxel**2
+            # Medido: productos de matrices al leer y al reconstruir, y poner al día los espines en cada muestra
+            work = traj.kx.size * (cells / 2.6e9 + pixels / 4e9) + samples * cells * 4e-8
+            return Estimate(work * RATES["resonancia"], _rate("resonancia"), cells * 400 / 1e6,
+                            f"{detail}, {traj.shots} disparos de {samples * traj.dwell * 1e3:.2g} ms")
         lines = self.body.size[1] / self.voxel
-        bloch = self.args["motor"] == "bloch"
-        return Estimate(cells * (lines * 0.6 if bloch else 0.5), _rate("resonancia"),
-                        cells * (400 if bloch else 60) / 1e6,
-                        f"{self.args['secuencia']}, {self.args['campo']:.3g} T, vóxel de {self.voxel * 1e3:.2g} mm")
+        return Estimate(cells * (lines * 0.6 if self.bloch else 0.5), _rate("resonancia"),
+                        cells * (400 if self.bloch else 60) / 1e6, detail)
 
     def compute(self, progress) -> dict:
         ph = self.body.phantom(self.dx, self.warn, "air")
         a = self.args
-        im = mri_scan(ph, a["secuencia"], a["campo"], self.voxel, a["senal_ruido"],
-                      rng=np.random.default_rng(a["semilla_ruido"]),
-                      engine="bloch" if a["motor"] == "bloch" else "analytic")
+        options = {"engine": "bloch", "trajectory": self.path, "shots": a["disparos"],
+                   "bandwidth": a["ancho_banda"]} if self.bloch else {}
+        try:
+            im = mri_scan(ph, a["secuencia"], a["campo"], self.voxel, a["senal_ruido"],
+                          rng=np.random.default_rng(a["semilla_ruido"]), **options)
+        except ValueError as e:  # tiempos que no caben en la secuencia
+            raise SceneError(str(e)) from None
         return {"image": im.magnitude, "x": im.x, "z": im.z, "outlines": outlines(ph)}
 
     def prop_imagen(self) -> Image:
@@ -1061,6 +1095,13 @@ class Resonance(Simulation):
           high=1e6),
     Param("motor", "opcion", "«ecuacion» usa la señal de cada tejido; «bloch» simula los espines, con los artefactos "
           "de susceptibilidad y desplazamiento químico", default="ecuacion", options=("ecuacion", "bloch")),
+    Param("trayectoria", "opcion", "cómo se recorre la lectura con «bloch»: la cartesiana desplaza la grasa; la radial "
+          "y la espiral la emborronan, y con pocos disparos dejan rayas", options=tuple(TRAJECTORIES),
+          auto="cartesiana, y radial en UTE", advanced=True),
+    Param("disparos", "entero", "radios o espirales de esas dos lecturas", low=1, high=5000,
+          auto="los que llenan la imagen, o 16 espirales", advanced=True),
+    Param("ancho_banda", "cantidad", "velocidad de lectura por píxel: más alta, menos desplazamiento de la grasa",
+          "Hz", low=1.0, high=1e5, auto="130 Hz, y en UTE el máximo del equipo", advanced=True),
     _RESOLUTION, _NOISE_SEED,
 ], example="resonancia edema { cuerpo: pierna, secuencia: STIR, campo: 3 T }", properties={
     "imagen": "la imagen de resonancia"})

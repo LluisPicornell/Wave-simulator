@@ -198,6 +198,8 @@ def test_impossible_bodies_are_explained(session):
      ["imagen"]),
     (SMALL + "resonancia s { cuerpo: c, secuencia: STIR }", ["imagen"]),
     (SMALL + "resonancia s { cuerpo: c, voxel: 1 mm, motor: bloch, secuencia: GRE }", ["imagen"]),
+    (SMALL + "resonancia s { cuerpo: c, voxel: 1 mm, motor: bloch, secuencia: UTE, disparos: 30 }", ["imagen"]),
+    (SMALL + "resonancia s { cuerpo: c, voxel: 1 mm, motor: bloch, trayectoria: espiral }", ["imagen"]),
     (SMALL + "penetracion s { cuerpo: c, puntos: 5 }", ["perdida"]),
 ], ids=lambda v: re.search(r"\n(\w+) s", v)[1] if isinstance(v, str) else "")
 def test_simulations_give_their_results(session, code, results):
@@ -310,3 +312,14 @@ def test_copies_are_announced_with_their_name():
     session = Session(emit=lambda kind, data: events.append((kind, data)))
     session.run(SMALL + "microondas a { cuerpo: c }\nmicroondas b = a con { frecuencia: 3 GHz }")
     assert [d["name"] for k, d in events if k == "simulacion" and d["state"] == "empieza"] == ["a", "b"]
+
+
+@pytest.mark.parametrize("options, message", [
+    ("trayectoria: radial", "simular los espines"), ("motor: bloch, disparos: 10", "un disparo por fila"),
+    ("motor: bloch, trayectoria: espiral, ancho_banda: 200 Hz", "los gradientes del equipo"),
+    ("motor: bloch, secuencia: UTE, trayectoria: cartesiana", "no cabe en una lectura cartesiana"),
+])
+def test_resonance_options_that_do_not_go_together(session, options, message):
+    with pytest.raises(SceneError, match=message) as error:
+        session.run(SMALL + f"resonancia s {{ cuerpo: c, {options} }}")
+    assert error.value.hint
