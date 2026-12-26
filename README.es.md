@@ -21,8 +21,8 @@ malla exigiría unos 10¹⁰ puntos por milímetro).
 
 | Modalidad | Física | Módulo |
 |---|---|---|
-| **Ultrasonido** (0.5-15 MHz) | Elastodinámica completa: ondas P y S, conversión de modo en el hueso, reflexión y refracción según la impedancia, speckle por microestructura, rugosidad de las superficies. FDTD de 4.º orden, con corrección de la dispersión numérica en `simulate_scan` y `acquire_fmc`. Atenuación viscoelástica GSLS con un peso por mecanismo (2 mecanismos por defecto: error < 2 % frente a la ley α₀·f^y en la banda del pulso). Corrección de la interfaz fluido-sólido a incidencia oblicua. Bordes CPML, con M-PML automática si una capa sólida (cortical) los cruza. Cortical transversalmente isótropa opcional (`anisotropic_bone=True`, desactivada por defecto). | `wavesim.ultrasound` |
-| **Imagen de ultrasonido** | Sonda con respuesta de elemento y apodización; onda plana, emisión focalizada y STA; formadores de haz DAS, factor de coherencia, DMAS y SLSC; corrección de velocidad por dos capas; ruido electrónico por canal opcional (`noise_db`); métricas de PSF, speckle, CNR y gCNR; captura de matriz completa (FMC) y reconstrucción con cualquier subconjunto de emisores y receptores. | `wavesim.ultrasound` (`transducer`, `scan`, `beamforming`, `quality`, `fmc`) |
+| **Ultrasonido** (0.5-15 MHz) | Elastodinámica completa: ondas P y S, conversión de modo en el hueso, reflexión y refracción según la impedancia, speckle por microestructura, rugosidad de las superficies. FDTD de 4.º orden, con corrección de la dispersión numérica en `simulate_scan` y `acquire_fmc`. Atenuación viscoelástica GSLS con un peso por mecanismo (2 mecanismos por defecto: error < 2 % frente a la ley α₀·f^y en la banda del pulso). Corrección de la interfaz fluido-sólido a incidencia oblicua. Bordes CPML, con M-PML automática si una capa sólida (cortical) los cruza. Cortical transversalmente isótropa opcional (`anisotropic_bone=True`, desactivada por defecto). Propagación no lineal opcional en los tejidos blandos (Westervelt, B/A por tejido; `nonlinear=True`). | `wavesim.ultrasound` |
+| **Imagen de ultrasonido** | Sonda con respuesta de elemento y apodización; onda plana, emisión focalizada y STA; imagen armónica por inversión de pulso (`harmonic=True`); formadores de haz DAS, factor de coherencia, DMAS y SLSC; corrección de velocidad por dos capas; ruido electrónico por canal opcional (`noise_db`); métricas de PSF, speckle, CNR y gCNR; captura de matriz completa (FMC) y reconstrucción con cualquier subconjunto de emisores y receptores. | `wavesim.ultrasound` (`transducer`, `scan`, `beamforming`, `quality`, `fmc`) |
 | **Ultrasonido 3D** | Mismo esquema (velocidad-tensión, 4.º orden, CPML o M-PML con `pml_ratio`, GSLS, cortical anisótropa opcional, corrección de interfaz) en malla 3D, con fantoma de tibia tubular. Para dominios de pocos cm a ≲ 1 MHz. | `wavesim.ultrasound.elastic3d`, `wavesim.phantoms.limb3d` |
 | **Radio y microondas** (10 MHz-300 GHz) | Maxwell FDTD modo TM con Cole-Cole de Gabriel 1996: banda estrecha (propiedades a f₀) o **banda ancha** con ajuste de Debye multipolo (ADE) en un solo pulso; promedio sub-celda opcional; kernels Numba. Da el campo, la penetración y el SAR. | `wavesim.em.fdtd_tm`, `fdtd_dispersive` |
 | **Baja frecuencia** (< 10 MHz) | Régimen cuasi-estático div(σ* ∇φ) = 0 con la admitividad compleja de Gabriel, electrodos ideales o **modelo completo de electrodo (CEM)**, reconstrucción de diferencias de un paso o **Gauss-Newton** (Tikhonov, Laplaciano, NOSER, TV), precondicionador multigrid (EIT). | `wavesim.em.quasistatic`, `eit`, `multigrid` |
@@ -113,7 +113,7 @@ mostrar pierna, eco, rm
 
 ```bash
 wavesim ejecutar escena.onda     # ejecutarla desde la terminal
-wavesim ejemplos                 # doce escenas ya hechas
+wavesim ejemplos                 # trece escenas ya hechas
 wavesim ayuda ecografia          # todos los parámetros de una instrucción
 ```
 
@@ -344,6 +344,10 @@ riesgos). Resumen de lo medido:
 - **Atenuación** ([atenuacion](docs/validacion/atenuacion.md)): error frente a
   la ley α₀·f^y ≤ 2 % en [0.5, 1.8]·f₀ con 2 mecanismos (y de 1 a 2); con 1
   mecanismo, 14 % a 97 %. Coste de 2 mecanismos: ×1.5.
+- **No linealidad** ([no_lineal](docs/validacion/no_lineal.md)): 2.º armónico a
+  ≤ 0.9 % de Fubini hasta el 60 % de la distancia de choque y a ≤ 0.7 % de la
+  solución con atenuación hasta 6 cm; haz enfocado de 1 MPa a través de capas a
+  ≤ 5 % de k-Wave con 15 celdas por longitud de onda y ≤ 1.5 % con 30.
 - **Anisotropía** ([anisotropia](docs/validacion/anisotropia.md)): velocidades
   qP y qSV frente a Christoffel a ≤ 0.1 %.
 - **Estabilidad** ([estabilidad](docs/validacion/estabilidad.md)): la cortical
@@ -397,7 +401,7 @@ entorno aparte; no son dependencias del proyecto; detalle en
 
 | Modalidad | Referencia | Acuerdo medido |
 |---|---|---|
-| Ultrasonido | k-Wave, Devito | forma de onda 0.6-1.7 % (descontado el retardo); R y T ≤ 0.28 %; atenuación ±1.1 %; \|R\| agua-hueso a 45° a 0.1-0.7 % de la analítica |
+| Ultrasonido | k-Wave, Devito | forma de onda 0.6-1.7 % (descontado el retardo); 2.º armónico ≤ 1.5 %; R y T ≤ 0.28 %; atenuación ±1.1 %; \|R\| agua-hueso a 45° a 0.1-0.7 % de la analítica |
 | Maxwell | gprMax | losa 0.013 dB; pierna: campo 0.04-0.6 %, SAR 0.13-1.2 % |
 | Luz | MCML, MCX | totales ≤ 0.15 %; perfiles ≤ 2.5 % |
 | Rayos X | ASTRA, SpekPy, XCIST | proyector ≤ 0.4 %; HVL 0.4 % de media; scatter sin acuerdo con XCIST |
@@ -431,8 +435,9 @@ esas herramientas, sin necesidad de instalarlas.
   más, o `bone_length`). La
   "radiografía" de un corte 2D es un perfil 1D; la imagen de rayos X útil en 2D
   es el TAC.
-- **Ultrasonido**: acústica lineal (sin no linealidad); tejidos blandos como
-  fluido; sonda ideal salvo la respuesta de elemento. La FWHM axial de un
+- **Ultrasonido**: tejidos blandos como fluido; la no linealidad es opcional,
+  sólo en 2D y en los tejidos blandos, y no resuelve choques; sonda ideal salvo
+  la respuesta de elemento. La FWHM axial de un
   dispersor puntual sale 6-13 % mayor que la teoría y ninguna variante de
   formación de haz mejora de forma clara la visibilidad de la fisura de 0.15 mm
   (sin ruido electrónico ni observador). La corrección de interfaz y la M-PML

@@ -71,6 +71,9 @@ class ElasticMedium:
     rigideces se multiplican por ``rho`` celda a celda (como ``cp`` y ``cs``,
     así el *speckle* de densidad no cambia las velocidades). ``cp`` y ``cs``
     se siguen usando para normalizar las fuentes de fuerza.
+
+    ``beta`` (opcional): coeficiente de no linealidad ``1 + B/2A`` por celda,
+    que sólo usa ``ElasticSolver(nonlinear=True)`` y sólo en los fluidos.
     """
 
     rho: np.ndarray
@@ -81,6 +84,7 @@ class ElasticMedium:
     tau_sigma: np.ndarray
     f0: float
     stiffness: np.ndarray | None = None
+    beta: np.ndarray | None = None
 
     @property
     def is_solid(self) -> np.ndarray:
@@ -92,6 +96,11 @@ class ElasticMedium:
         if w.ndim == 2:
             return np.broadcast_to(w, (self.tau_sigma.size, *w.shape))
         return w
+
+
+def default_mechanisms(nonlinear: bool) -> int:
+    """Mecanismos de atenuación por defecto: 2 (hasta 1.8 f0), o 3 (hasta 2.5 f0) si importa el 2.º armónico."""
+    return 3 if nonlinear else 2
 
 
 def elastic_medium(phantom: Phantom, f0: float, n_mechanisms: int = 2, scattering: float = 1.0,
@@ -145,7 +154,8 @@ def elastic_medium(phantom: Phantom, f0: float, n_mechanisms: int = 2, scatterin
         strength = phantom.property_map(lambda k: SCATTER_STRENGTH.get(k, 0.0), physics="acoustic") * scattering
         strength = strength * (DX_REF / phantom.grid.dx)
         rho = rho * (1.0 + strength * np.clip(phantom.heterogeneity, -3, 3))
-    return ElasticMedium(rho, cp, cs, tau_p, tau_s, tau_sigma, f0, stiffness)
+    beta = phantom.property_map(lambda k: ACOUSTIC[k].beta)
+    return ElasticMedium(rho, cp, cs, tau_p, tau_s, tau_sigma, f0, stiffness, beta)
 
 
 def _porous_cells(phantom: Phantom, f0: float, band: np.ndarray, tau_sigma: np.ndarray, rho, cp, cs, tau_p,

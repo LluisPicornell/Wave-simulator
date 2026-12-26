@@ -47,6 +47,7 @@ def register_material(
     alpha_s: float | None = None,
     alpha_exponent: float | None = None,
     echogenicity: float | None = None,
+    b_over_a: float | None = None,
     permittivity: float | None = None,
     conductivity: float | None = None,
     composition: dict[str, float] | None = None,
@@ -60,7 +61,8 @@ def register_material(
     """Registra un material y devuelve su clave, válida en cualquier fantoma y modalidad.
 
     ``density`` en kg/m³ (vale para el ultrasonido y para los rayos X), velocidades en m/s, atenuaciones en
-    dB/(cm·MHz^y), ``echogenicity`` como en ``ultrasound.medium.SCATTER_STRENGTH``, ``conductivity`` en S/m,
+    dB/(cm·MHz^y), ``echogenicity`` como en ``ultrasound.medium.SCATTER_STRENGTH``, ``b_over_a`` es el parámetro
+    de no linealidad B/A (sólo cuenta en los fluidos: ``c_s = 0``), ``conductivity`` en S/m,
     ``composition`` en porcentaje de masa por elemento, coeficientes ópticos en 1/m, T1 y T2 en ms y
     susceptibilidad en ppm (SI). Lo que no se da se copia de ``base``.
     """
@@ -82,7 +84,7 @@ def register_material(
         return key
 
     acoustic = {"density": density, "c_p": c_p, "c_s": c_s, "alpha_p": alpha_p, "alpha_s": alpha_s,
-                "y": alpha_exponent}
+                "y": alpha_exponent, "b_over_a": b_over_a}
     ACOUSTIC[key] = replace(ACOUSTIC[base], **{k: float(v) for k, v in acoustic.items() if v is not None})
     _register_scattering(key, base, echogenicity)
     if permittivity is not None:

@@ -26,6 +26,19 @@ y ``mu`` es C55; el caso isótropo conserva su propio camino, más barato.
 - Atenuación viscoelástica GSLS (ver ``attenuation.py``) con memorias
   actualizadas por Crank-Nicolson.
 - Bordes absorbentes CPML en los cuatro lados.
+- No linealidad acústica de los fluidos (opcional, ver abajo).
+
+No linealidad (``ElasticSolver(nonlinear=True)``): a presiones de diagnóstico
+(~1 MPa) las crestas del pulso viajan más deprisa que los valles y la onda se
+deforma y genera armónicos. En los fluidos la ecuación de la presión pasa a ser
+
+    d/dt [p - (beta/K) p²] = -K div v        beta = 1 + B/2A,  K = rho c²
+
+que con la del movimiento es la ecuación de Westervelt. Se aplica sumando, tras
+el paso lineal ``p -> p*``, el incremento ``(beta/K) (p*² - p²)``: 2.º orden en
+el tiempo y sin coste cuando no se usa. Desprecia los efectos locales, que sólo
+cuentan donde se cruzan ondas intensas, y el hueso sigue siendo lineal. Validación
+con la solución de Fubini y con atenuación en ``docs/validacion/no_lineal.md``.
 
 Disposición en la malla (índices [j, i] = [z, x]):
     sxx, szz : (i, j)         vx : (i+1/2, j)
@@ -46,7 +59,7 @@ from ..core.progress import Progress, report
 from ..phantoms.phantom import Phantom
 from . import attenuation as att
 from .dispersion import correct, predistorted
-from .medium import ElasticMedium, christoffel_speeds, elastic_medium
+from .medium import ElasticMedium, christoffel_speeds, default_mechanisms, elastic_medium
 
 C1, C2 = 9.0 / 8.0, -1.0 / 24.0
 
@@ -142,11 +155,13 @@ class ElasticSolver:
     Parámetros principales:
       - ``npml``: grosor de la capa absorbente (celdas).
       - ``n_mechanisms``: mecanismos de relajación para la atenuación (0 = sin
-        atenuación). Con 1 el error frente a la ley de potencia llega al
+        atenuación). Por defecto 2, o 3 con ``nonlinear`` para cubrir el 2.º
+        armónico. Con 1 el error frente a la ley de potencia llega al
         ~14 % en la banda del pulso; con 2, < 2 % en [0.5, 1.8]·f0; con 3,
         < 2 % en [0.3, 2.5]·f0, para exponentes de 1 a 2 (ver ``attenuation``).
       - ``scattering``: escala de la heterogeneidad que produce speckle.
-      - ``cfl``: fracción del paso temporal máximo estable.
+      - ``cfl``: fracción del paso temporal máximo estable. Por defecto 0.9; con ``nonlinear``, además, no
+        pasa del paso que mantiene en fase la fundamental y el 2.º armónico (``_matched_step``).
       - ``backend``: "numpy" (referencia), "numba" (kernels fusionados y
         paralelos de ``_numba_kernels``; error si Numba no está instalado o si
         ``dtype`` no es float32) o "auto" (Numba si está disponible, si no NumPy).
@@ -155,6 +170,8 @@ class ElasticSolver:
       - ``dispersion_correction``: quita la dispersión temporal del esquema filtrando las señales de las
         fuentes y las trazas (``dispersion``) y, si se da ``reference_speed`` (m/s), también la espacial de
         una onda de esa velocidad. Los snapshots se quedan en el tiempo de la simulación.
+      - ``nonlinear``: propagación no lineal en los fluidos (ver arriba). La amplitud de las fuentes deja de ser
+        una escala arbitraria y la malla tiene que resolver al menos el 2.º armónico (``dx`` para ``2 f0``).
     """
 
     def __init__(
@@ -162,10 +179,10 @@ class ElasticSolver:
         phantom: Phantom,
         f0: float,
         npml: int = 20,
-        n_mechanisms: int = 2,
+        n_mechanisms: int | None = None,
         scattering: float = 1.0,
         attenuation: bool = True,
-        cfl: float = 0.9,
+        cfl: float | None = None,
         medium: ElasticMedium | None = None,
         dtype=np.float32,
         backend: str = "auto",
@@ -173,6 +190,7 @@ class ElasticSolver:
         pml_ratio: float | None = None,
         dispersion_correction: bool = False,
         reference_speed: float | None = None,
+        nonlinear: bool = False,
     ):  # ``pml_ratio``: cociente de la M-PML; None = ``PML_RATIO`` sólo si una capa sólida cruza la CPML
         self.backend = self._resolve_backend(backend, dtype)
         self.dispersion_correction, self.reference_speed = dispersion_correction, reference_speed
@@ -180,6 +198,9 @@ class ElasticSolver:
         self.grid = phantom.grid
         self.f0 = f0
         self.dtype = dtype
+        self.nonlinear = nonlinear
+        if n_mechanisms is None:
+            n_mechanisms = default_mechanisms(nonlinear)
         self.medium = medium or elastic_medium(phantom, f0, n_mechanisms, scattering, attenuation, anisotropic_bone)
         m = self.medium
         dx = self.grid.dx
@@ -212,7 +233,10 @@ class ElasticSolver:
             pi_u = pi_r * relax_p
             v2 = pi_u / m.rho
         cp_u_max = float(np.sqrt(np.max(v2)))
-        self.dt = cfl * dx / (cp_u_max * np.sqrt(2.0) * (C1 + abs(C2)))
+        self.dt = (cfl or 0.9) * dx / (cp_u_max * np.sqrt(2.0) * (C1 + abs(C2)))
+        if nonlinear and cfl is None:
+            # Con mallas finas el paso igualado sería muy corto y el desfase ya no importa: suelo en CFL 0.3
+            self.dt = min(self.dt, max(_matched_step(m, f0, dx), self.dt / 3))
         dt = self.dt
 
         self._check_sampling(dx)
@@ -277,6 +301,12 @@ class ElasticSolver:
         self.sources: list[Source] = []
         self.receivers: dict[str, Receiver] = {}
         self.cp_local = m.cp
+        if nonlinear:
+            if m.beta is None:
+                raise ValueError("nonlinear=True necesita el coeficiente de no linealidad del medio (medium.beta)")
+            # p² = (sxx + szz)²/4: el 1/4 va en el coeficiente. En los sólidos, nulo
+            self._nl_coef = f(np.where(mu_u > 0, 0.0, m.beta / (4.0 * m.rho * m.cp**2)))
+            self._nl_old, self._nl_tmp = z(), z()
         if self.backend == "numba":
             self._init_numba()
 
@@ -338,11 +368,12 @@ class ElasticSolver:
             for theta in np.linspace(0.0, np.pi / 2, 7):
                 speeds += list(christoffel_speeds(m.stiffness[:, solid], theta))
         c_min = float(np.concatenate(speeds).min())
-        ppw = c_min / (self.f0 * dx)
+        f_max, name = (2 * self.f0, "2 f0 (2.º armónico)") if self.nonlinear else (self.f0, "f0")
+        ppw = c_min / (f_max * dx)
         self.points_per_wavelength = ppw
         if ppw < 6:
             warnings.warn(
-                f"Sólo {ppw:.1f} puntos por longitud de onda a f0 (c_min = {c_min:.0f} m/s). "
+                f"Sólo {ppw:.1f} puntos por longitud de onda a {name} (c_min = {c_min:.0f} m/s). "
                 "Habrá dispersión numérica: reduce dx o la frecuencia.",
                 stacklevel=3,
             )
@@ -448,6 +479,8 @@ class ElasticSolver:
         if self._slip:
             self._slip_correct_numba("velocity")
         self._apply_force_sources(n)
+        if self.nonlinear:
+            nk.pressure_square(self.sxx, self.szz, self._nl_coef, self._nl_old)
         nk.stress_kernel(
             self.vx, self.vz, self.sxx, self.szz, self.sxz,
             self._mem["rxx"], self._mem["rzz"], self._mem["rxz"],
@@ -457,6 +490,8 @@ class ElasticSolver:
         )  # fmt: skip
         if self._slip:
             self._slip_correct_numba("stress")
+        if self.nonlinear:
+            nk.add_nonlinear(self.sxx, self.szz, self._nl_coef, self._nl_old)
         self._apply_pressure_sources(n)
 
     def step(self, n: int) -> None:
@@ -484,6 +519,9 @@ class ElasticSolver:
         ezz = d("ezz", self.vz, 0, False)
         exz = self.exz
         np.add(d("exz_a", self.vx, 0, True), d("exz_b", self.vz, 1, True), out=exz)
+
+        if self.nonlinear:
+            self._pressure_square(self._nl_old)
 
         # --- tensiones (parte no relajada)
         div, a1, a2 = self.div, self.acc2, self.acc3
@@ -532,7 +570,19 @@ class ElasticSolver:
                     np.multiply(self.dt_mu_t_xz[m], exz, out=f_xx)
                     self._memory(self.sxz, self.rxz[m], f_xx, m, a2)
 
+        if self.nonlinear:
+            q = self._nl_tmp
+            self._pressure_square(q)
+            q -= self._nl_old
+            self.sxx -= q
+            self.szz -= q
         self._apply_pressure_sources(n)
+
+    def _pressure_square(self, out) -> None:
+        """``out = (beta/K) p²``, el término cuya variación en el paso se suma a la presión."""
+        np.add(self.sxx, self.szz, out=out)
+        out *= out
+        out *= self._nl_coef
 
     def _memory(self, stress, r, forcing, mech, tmp):
         """sigma += (r_new + r_old)/2 ;  r_new = A r_old - B F  (Crank-Nicolson)."""
@@ -616,6 +666,23 @@ class ElasticSolver:
         else:
             raise ValueError(f"Campo desconocido '{name}'")
         return np.array(f[::dec, ::dec], dtype=np.float32)
+
+
+def _matched_step(m: ElasticMedium, f0: float, dx: float) -> float:
+    """Paso temporal con el que la fundamental y el 2.º armónico viajan a la misma velocidad en la malla.
+
+    El 2.º armónico se genera a lo largo de todo el camino y sólo se acumula si va en fase con la fundamental.
+    El error de velocidad de fase del esquema es ``(w dt)²/24 - 3 (k dx)⁴/640``: el temporal adelanta y el espacial
+    retrasa, así que a ``f0`` y a ``2 f0`` es el mismo con ``c dt/dx = (3/4) k dx``. Con el paso máximo estable, a 16
+    celdas por longitud de onda, faltaba un 13 % del armónico a 4 cm; igualarlo cuesta el doble de pasos en vez de
+    las 8 veces de una malla con la mitad de celda (``docs/validacion/no_lineal.md``). Con hueso en el dominio el paso
+    estable ya suele ser menor. Se toma la velocidad mediana de los fluidos; en diagonal queda algo de desfase.
+    """
+    fluid = (m.cs == 0) & (m.beta > 0) if m.beta is not None else np.zeros(1, bool)
+    if not fluid.any():
+        return np.inf
+    c = float(np.median(m.cp[fluid]))
+    return 0.75 * (2.0 * np.pi * f0 * dx / c) * dx / c
 
 
 def _shift(a: np.ndarray, axis: int) -> np.ndarray:

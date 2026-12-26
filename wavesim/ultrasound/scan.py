@@ -11,7 +11,7 @@ from ..phantoms.phantom import Phantom
 from .beamforming import BModeImage, Transmit, TwoLayerSpeed, bmode, bmode_channels
 from .elastic_fdtd import ElasticSolver, SimulationResult
 from .fmc import band_noise
-from .medium import ElasticMedium, elastic_medium
+from .medium import ElasticMedium, default_mechanisms, elastic_medium
 from .transducer import LinearArray, line_receiver
 
 
@@ -69,7 +69,7 @@ def simulate_scan(
     c0: float = 1540.0,
     max_depth: float | None = None,
     npml: int = 20,
-    n_mechanisms: int = 2,
+    n_mechanisms: int | None = None,
     scattering: float = 1.0,
     snapshot_every: int | None = None,
     snapshot_decimate: int = 2,
@@ -88,6 +88,8 @@ def simulate_scan(
     dispersion_correction: bool = True,
     noise_db: float | None = None,
     rng: np.random.Generator | None = None,
+    nonlinear: bool = False,
+    harmonic: bool = False,
     **bf_kwargs,
 ) -> UltrasoundScan:
     """Simula una ecografía con la secuencia de emisión ``mode`` y reconstruye el modo B.
@@ -118,23 +120,35 @@ def simulate_scan(
     emisión; ``None`` = sin ruido. El nivel no depende del fantoma, así que lo profundo o atenuado se pierde antes, y
     la TGC lo amplifica con la profundidad, como en un equipo real (en un muslo a 2 MHz asoma con unos -60 dB).
     ``rng`` fija la realización.
+    ``nonlinear``: propagación no lineal en los tejidos blandos (``ElasticSolver``). Entonces importa la presión
+    emitida (``array.amplitude``) y la malla tiene que resolver ``2 f0``.
+    ``harmonic``: imagen armónica por inversión de pulso, que implica ``nonlinear``. Cada emisión se simula dos
+    veces, con pulsos de signo contrario; al sumar los ecos se anula la fundamental y queda el 2.º armónico, que se
+    filtra en la banda de la sonda alrededor de ``2 f0``. ``tgc_db_per_cm`` y ``pixel`` se ajustan a esa frecuencia.
     Con ``mode="plane"`` y los valores por defecto es exactamente :func:`simulate_bmode`.
     Los argumentos adicionales (``cf_power``, ``max_lag``, ``kernel_px``) van al formador de haz.
     """
     if mode not in SCAN_MODES:
         raise ValueError(f"Modo desconocido: {mode!r} (opciones: {', '.join(SCAN_MODES)})")
+    nonlinear = nonlinear or harmonic
     g = phantom.grid
     array = array or default_array(phantom, f0, npml, c0)
+    if harmonic and array.response is not None:
+        raise ValueError("la imagen armónica filtra la recepción alrededor de 2 f0: usa una sonda sin ``response``, "
+                         "que sólo deja pasar la banda de f0")
+    if n_mechanisms is None:
+        n_mechanisms = default_mechanisms(nonlinear)
+    order = 2 if harmonic else 1  # armónico que se escucha
     bottom = g.z0 + g.depth - (npml + 3) * g.dx
     max_depth = min(max_depth or bottom, bottom)
     if tgc_db_per_cm is None:
-        tgc_db_per_cm = 0.5 * f0 / 1e6
+        tgc_db_per_cm = 0.25 * (1 + order) * f0 / 1e6  # la ida va a f0 y la vuelta a la frecuencia que se escucha
     if medium is None:  # se construye una sola vez para todas las emisiones
         medium = elastic_medium(phantom, f0, n_mechanisms, scattering, True, anisotropic_bone)
 
     depth = max_depth - array.z
     ex = array.element_x
-    x_img, z_img = _image_axes(array, max_depth, pixel, c0, f0)
+    x_img, z_img = _image_axes(array, max_depth, pixel, c0, order * f0)
     plan = []  # (emisión, retardos, apodización, instante hasta el que se borra cada elemento)
     if mode == "plane":
         for ang in angles:
@@ -171,40 +185,51 @@ def simulate_scan(
     blank = array.pulse_peak_time + 0.6 * array.pulse_length
     t_sim, noise_rms = 0.0, 0.0
     rng = rng or np.random.default_rng(0)
-    for k, (tx, delays, apod, blank_delay) in enumerate(plan):
+    signs = (1.0, -1.0) if harmonic else (1.0,)  # inversión de pulso
+    shots = [(entry, sign) for entry in plan for sign in signs]
+    rf_sum = 0.0
+    for k, ((tx, delays, apod, blank_delay), sign) in enumerate(shots):
         solver = ElasticSolver(phantom, f0, npml=npml, n_mechanisms=n_mechanisms, scattering=scattering,
                                anisotropic_bone=anisotropic_bone, medium=medium,
-                               dispersion_correction=dispersion_correction, reference_speed=c0)
+                               dispersion_correction=dispersion_correction, reference_speed=c0, nonlinear=nonlinear)
         nt = int(np.ceil(t_end / solver.dt))
         t = solver.time_axis(nt)
-        solver.add_source(array.transmit_source(g, t, delays, apod))
+        source = array.transmit_source(g, t, delays, apod)
+        source.signals *= sign
+        solver.add_source(source)
         solver.add_receiver("rf", array.receiver(g))
         if record_transmission and k == 0:
             solver.add_receiver("tx", line_receiver(g, bottom))
         if progress is True:
-            print(f"Emisión {k + 1}/{len(plan)} ({tx.kind}): {nt} pasos, malla {g.nz}x{g.nx}", flush=True)
+            print(f"Emisión {k + 1}/{len(shots)} ({tx.kind}): {nt} pasos, malla {g.nz}x{g.nx}", flush=True)
         res = solver.run(
             nt,
             snapshot_every=snapshot_every if k == 0 else None,
             snapshot_decimate=snapshot_decimate,
             snapshot_field=snapshot_field,
             track_peak=(k == 0),
-            progress=_scan_progress(progress, k, len(plan)),
+            progress=_scan_progress(progress, k, len(shots)),
         )
         t_sim += res.elapsed_s
-        # Se borra el pulso emitido que cada elemento registra al disparar
         rf = array.receive_filter(res.traces["rf"], solver.dt)
         if noise_db is not None:
             if k == 0:
                 noise_rms = float(np.abs(rf).max()) * 10.0 ** (noise_db / 20.0)
-            rf = rf + noise_rms * band_noise(rf.shape, solver.dt, array.f0, array.bandwidth, rng)
-        rf[t[None, :] < (blank_delay[:, None] + blank)] = 0.0
-        rf_list.append(rf)
-        transmits.append(tx)
+            rf = rf + noise_rms * band_noise(rf.shape, solver.dt, order * array.f0, array.bandwidth, rng)
         if record_transmission and k == 0:
             transmitted = res.traces["tx"]
         res.traces = {}
         results.append(res)
+        rf_sum = rf_sum + rf
+        if sign != signs[-1]:
+            continue
+        rf, rf_sum = rf_sum / len(signs), 0.0
+        if harmonic:
+            rf = _receive_band(rf, solver.dt, order * array.f0, array.bandwidth)
+        # Se borra el pulso emitido que cada elemento registra al disparar
+        rf[t[None, :] < (blank_delay[:, None] + blank)] = 0.0
+        rf_list.append(rf)
+        transmits.append(tx)
 
     if mode == "plane" and beamformer == "das" and layers is None:
         # Camino original (DAS de ondas planas): mismo resultado que antes de añadir las opciones
@@ -217,6 +242,14 @@ def simulate_scan(
                              beamformer=beamformer, layers=layers, **bf_kwargs)
     angles_out = [tx.angle_deg for tx in transmits] if mode == "plane" else []
     return UltrasoundScan(img, array, angles_out, t, rf_list, results, transmitted, transmits, t_sim, noise_rms)
+
+
+def _receive_band(rf: np.ndarray, dt: float, f: float, bandwidth: float) -> np.ndarray:
+    """Filtro gaussiano de fase nula alrededor de ``f``, con ancho fraccional ``bandwidth`` a -6 dB."""
+    n = 2 * rf.shape[-1]  # relleno de ceros: el filtro es circular
+    freq = np.fft.rfftfreq(n, dt)
+    h = np.exp(-np.log(2.0) * (2.0 * (freq - f) / (bandwidth * f)) ** 2)
+    return np.fft.irfft(np.fft.rfft(rf, n, axis=-1) * h, n, axis=-1)[..., :rf.shape[-1]]
 
 
 def _scan_progress(progress: Progress, k: int, n: int) -> Progress:
@@ -238,7 +271,7 @@ def simulate_bmode(
     c0: float = 1540.0,
     max_depth: float | None = None,
     npml: int = 20,
-    n_mechanisms: int = 2,
+    n_mechanisms: int | None = None,
     scattering: float = 1.0,
     snapshot_every: int | None = None,
     snapshot_decimate: int = 2,

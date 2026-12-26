@@ -205,6 +205,28 @@ def _accumulate(s, ca, ea, cb, eb):
 
 
 @njit(parallel=True, cache=True)
+def pressure_square(sxx, szz, coef, out):
+    """``out = coef (sxx + szz)²``: el término no lineal ``(beta/K) p²`` antes del paso de tensiones."""
+    for i in prange(sxx.shape[0]):
+        sx, sz, c, o = sxx[i], szz[i], coef[i], out[i]
+        for j in range(sx.shape[0]):
+            s = sx[j] + sz[j]
+            o[j] = (s * s) * c[j]
+
+
+@njit(parallel=True, cache=True)
+def add_nonlinear(sxx, szz, coef, old):
+    """Suma a la presión lo que ha variado ``(beta/K) p²`` en el paso (``old``: su valor anterior)."""
+    for i in prange(sxx.shape[0]):
+        sx, sz, c, o = sxx[i], szz[i], coef[i], old[i]
+        for j in range(sx.shape[0]):
+            s = sx[j] + sz[j]
+            q = (s * s) * c[j] - o[j]
+            sx[j] -= q
+            sz[j] -= q
+
+
+@njit(parallel=True, cache=True)
 def stress_kernel(
     vx, vz, sxx, szz, sxz, rxx, rzz, rxz,
     dt_pi, dt_mu2, dt_mu_xz, dt_pi_t, dt_mu2_t, dt_mu_t_xz, mem,

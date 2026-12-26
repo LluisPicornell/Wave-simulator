@@ -10,9 +10,10 @@ señalaba, cada una con sus cifras medidas en [`validacion/`](validacion/).
 **Lectura honesta del conjunto:** se han cerrado o reducido varias brechas
 *de física y de método* (atenuación, interfaz fluido-sólido, ondas guiadas,
 Maxwell dispersivo, Monte Carlo óptico, scatter de rayos X, Bloch espacial,
-EIT con CEM y Gauss-Newton, ultrasonido 3D de dominio pequeño). **No** se han
+EIT con CEM y Gauss-Newton, ultrasonido 3D de dominio pequeño, no linealidad
+acústica). **No** se han
 cerrado las de escala y de validación externa: wavesim sigue sin GPU, sin 3D de
-cuerpo entero, sin no linealidad acústica, sin física completa de partículas,
+cuerpo entero, sin física completa de partículas,
 y sin validación revisada por pares. La **comparación cruzada directa** sí se
 ha hecho ya en cinco modalidades, ejecutando aquí en CPU k-Wave, Devito,
 gprMax, MCML, MCX, ASTRA, SpekPy, XCIST y pyEIT (resumen en §10.0); la RM
@@ -28,7 +29,7 @@ gprMax, MCML, MCX, ASTRA, SpekPy, XCIST y pyEIT (resumen en §10.0); la RM
 | Cortical anisótropa (US) | **Cerrada, opcional** (`anisotropic_bone`, desactivada); c13 no verificado | qP/qSV vs Christoffel ≤ 0.1 %. [anisotropia](validacion/anisotropia.md) |
 | Inestabilidad de la CPML con ondas guiadas (US) | **Corregida** con M-PML automática | Sin crecimiento en 40 000 pasos; reflexión −28 dB (amplitud) en hueso, −53 dB en agua. [estabilidad](validacion/estabilidad.md) |
 | Sólo 2D (US) | **Parcialmente cerrada**: solver 3D de dominio pequeño | Velocidades ≤ 0.4 %; 2D extruido = 3D a ~1e-6; ~40 Mceldas·paso/s por hilo; M-PML opcional; sin speckle ni porosidad. [elastico3d](validacion/elastico3d.md) |
-| Sonda realista, STA, formadores de haz (US) | **Cerrada** en la cadena; sin sondas reales ni no linealidad | Lateral ≤ 13 % de la teoría; **axial +6 a +13 % (cumple el 10 % sólo con onda plana)**; SNR de speckle 1.85 vs 1.91. [imagen_ultrasonido](validacion/imagen_ultrasonido.md) |
+| Sonda realista, STA, formadores de haz (US) | **Cerrada** en la cadena, con imagen armónica; sin sondas reales | Lateral ≤ 13 % de la teoría; **axial +6 a +13 % (cumple el 10 % sólo con onda plana)**; SNR de speckle 1.85 vs 1.91. [imagen_ultrasonido](validacion/imagen_ultrasonido.md) |
 | Maxwell de banda estrecha (EM) | **Cerrada**: Debye multipolo (ADE), banda ancha, Numba | Debye ≤ 0.7 %; β ≤ 0.23 %, α ≤ 1.6 %; losa ≤ 0.31 dB; Mie 1.7-3.3 %. Sigue 2D TM, sin antenas. [maxwell](validacion/maxwell.md) |
 | Monte Carlo óptico (óptica) | **Cerrada** (índice único por tejido) | van de Hulst ≤ 1.6 σ; Fresnel 1e-7; balístico ≤ 1.2 σ; la difusión da ×1.27 menos fluencia cerca de la piel. [optica](validacion/optica.md) |
 | Scatter, líneas K, abanico, iterativo, detector (rayos X) | **Parcialmente cerrada** | Abanico = paralelo; OS-SART −25-32 % de RMSE con 30-60 vistas; *short scan* con pesos de Parker; corrección de scatter por Monte Carlo sobre la imagen segmentada; HVL vs SpekPy 0.4 % de media (máx. 1.2 %) en 14 casos reservados; sin cono 3D. [rayos_x](validacion/rayos_x.md) |
@@ -36,7 +37,8 @@ gprMax, MCML, MCX, ASTRA, SpekPy, XCIST y pyEIT (resumen en §10.0); la RM
 | EIT: CEM, Gauss-Newton, solver rápido | **Cerrada** en 2D; sin FEM, 3D ni GREIT | CEM vs Fourier ≤ 1.5 %; GN-TV 0.08 mm en el disco; multigrid 922 → 13-16 iteraciones. [eit](validacion/eit.md), [rendimiento_em](validacion/rendimiento_em.md) |
 | GPU y escala | **Abierta** | Sólo CPU (Numba). |
 | 3D de cuerpo entero, fantomas segmentados | **Abierta** | Anatomía paramétrica 2D (+ tibia tubular 3D). |
-| No linealidad acústica, terapia | **Abierta** | Acústica lineal. |
+| No linealidad acústica (US) | **Cerrada en 2D** y tejidos blandos (Westervelt), con imagen armónica; sin choques ni 3D | 2.º armónico: Fubini ≤ 0.9 % (σ ≤ 0.6), con atenuación ≤ 0.7 % a 6 cm, k-Wave ≤ 1.5 % en un haz enfocado a través de capas. [no_lineal](validacion/no_lineal.md) |
+| Terapia (calentamiento, cavitación) | **Abierta** | Sin modelo térmico ni de burbujas. |
 | Física completa de partículas (GATE, MC-GPU) | **Abierta** | Scatter MC sin electrones ni fluorescencia. |
 | Comparación cruzada directa | **Hecha en 5 modalidades** (k-Wave, Devito, gprMax, MCML, MCX, ASTRA, SpekPy, XCIST, pyEIT); abierta en RM, CEM de EIT, FBP de abanico y Field II/SimSonic | §10.0 y `validacion/cruzada_*.md`. |
 | Validación externa revisada por pares | **Abierta** | Toda la validación es interna. |
@@ -75,7 +77,7 @@ modalidades:
 
 | Modalidad | Qué resuelve realmente | Límites principales |
 |---|---|---|
-| Ultrasonido | FDTD elástico velocidad-tensión, 4.º orden en espacio, leapfrog; CPML con M-PML automática si una capa sólida la cruza; atenuación GSLS con un peso por mecanismo (2 mecanismos por defecto, error < 2 % frente a la ley α₀·f^y en la banda del pulso); corrección de la interfaz fluido-sólido; speckle por fluctuación de densidad, rugosidad de interfaces; cortical transversalmente isótropa opcional; sonda con respuesta de elemento, onda plana, focalizada y STA, DAS/CF/DMAS/SLSC | 2D, CPU, float32, acústica lineal, tejidos blandos como fluido (`mu = 0`), sonda ideal; FWHM axial de un dispersor puntual +6-13 % sobre la teoría; reflexión de la M-PML −28 dB en el hueso |
+| Ultrasonido | FDTD elástico velocidad-tensión, 4.º orden en espacio, leapfrog; CPML con M-PML automática si una capa sólida la cruza; atenuación GSLS con un peso por mecanismo (2 mecanismos por defecto, error < 2 % frente a la ley α₀·f^y en la banda del pulso); corrección de la interfaz fluido-sólido; speckle por fluctuación de densidad, rugosidad de interfaces; cortical transversalmente isótropa opcional; sonda con respuesta de elemento, onda plana, focalizada y STA, DAS/CF/DMAS/SLSC | 2D, CPU, float32, no linealidad opcional sin choques, tejidos blandos como fluido (`mu = 0`), sonda ideal; FWHM axial de un dispersor puntual +6-13 % sobre la teoría; reflexión de la M-PML −28 dB en el hueso |
 | Ultrasonido 3D | `ElasticSolver3D` (9 campos, CPML, GSLS, cortical anisótropa opcional, corrección de interfaz) y tibia tubular | Dominios de pocos cm a ≲ 1 MHz (~40 Mceldas·paso/s por hilo); CPML clásica por defecto (cortical anisótropa sin atenuación inestable en la capa) o M-PML con `pml_ratio`; sin speckle ni porosidad |
 | Maxwell | FDTD de Yee 2D modo TM, CPML; banda estrecha o **banda ancha** con Debye multipolo (ADE), promedio sub-celda, Numba; SAR | 2D TM, sin antenas ni fuentes realistas; Debye sólo vale dentro de la banda ajustada |
 | Óptica | Difusión estacionaria (FD + gradiente conjugado), atenuación balística y **Monte Carlo de fotones** (MCML/MCX en 2D extruido, Fresnel, resolución temporal, Numba) | n único por tejido y g = 0.9 para todos (no verificado); superficie curva en escalera; sin fluorescencia |
@@ -187,8 +189,10 @@ Brechas de la primera redacción, con su estado actual:
   electrónico ni observador, ninguna variante mejora de forma clara la visibilidad
   de la fisura de 0.15 mm. No hay sondas reales (curvadas, matriciales,
   geometría de un fabricante) ni Field II.
-- **No linealidad, terapia, transductores reales: abierta.** k-Wave, Field II y
-  FOCUS; wavesim es de acústica lineal.
+- **No linealidad: cerrada en 2D.** Término de Westervelt en los tejidos blandos,
+  contrastado con k-Wave ([no_lineal](validacion/no_lineal.md)); sin choques, sin
+  hueso no lineal y sin 3D, que k-Wave sí tiene.
+- **Terapia y transductores reales: abierta.** k-Wave, Field II y FOCUS.
 - **Hueso trabecular desde µCT** (SimSonic): abierta; wavesim lo trata como
   medio efectivo (con red trabecular dibujada en el modo realista).
 - **Validación publicada y revisada por pares: abierta.** k-Wave, Field II,

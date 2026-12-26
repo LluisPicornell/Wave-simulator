@@ -31,6 +31,25 @@ fibrocartilaginoso humano.
 Los tejidos blandos tienen módulos de cizalla de kPa (ondas S de pocos m/s que
 se atenúan en micras a frecuencias de MHz), así que se tratan como fluidos
 (``c_s = 0``).
+
+No linealidad: ``b_over_a`` es el parámetro B/A, el segundo término de la
+relación entre presión y densidad. Valores:
+
+  - Piel 7.9, músculo 7.5, grasa 10 y sangre 6.1: tabla 1 de Conti et al. (Med
+    Phys 53:e70520, 2026), que los toma de la bibliografía. Fernandes et al.
+    (Bioengineering 12:946, 2025) miden ex vivo 7.2 ± 0.9 en piel, 6.6 a 7.6
+    en músculo y 10.8 ± 1.5 en grasa.
+  - Fascia y periostio 7.1 (tendón 7.05, ligamento 7.21) y callo blando 8.1
+    (cartílago 8.12): medidas de Fernandes et al.
+  - Agua 5.0: 4.96 a 20 °C (Hamilton et al., Ultrason Imaging 45:22, 2023).
+  - Aire 0.4: gas ideal, B/A = γ - 1.
+  - Médula amarilla 10 (como la grasa, que es casi todo lo que contiene),
+    hematoma 6.1 (como la sangre) y edema 7 (entre el agua y la grasa) son
+    **estimaciones**.
+  - El hueso no lleva valor: el solver lo trata como lineal. Su no linealidad
+    es de otro tipo (con histéresis, ligada a las microfisuras) y los B/A que se
+    le miden dispersan mucho (13 en cortical y 81 ± 21 en trabecular en
+    Fernandes et al.).
 """
 
 from __future__ import annotations
@@ -50,11 +69,17 @@ class AcousticProps:
     alpha_p: float = 0.0  # dB/(cm·MHz^y)
     alpha_s: float = 0.0  # dB/(cm·MHz^y)
     y: float = 1.0  # exponente de la ley de potencia
+    b_over_a: float | None = None  # parámetro de no linealidad B/A; None = se trata como lineal
 
     @property
     def impedance(self) -> float:
         """Impedancia acústica Z = rho * c (Rayl = kg/(m²·s))."""
         return self.density * self.c_p
+
+    @property
+    def beta(self) -> float:
+        """Coeficiente de no linealidad ``1 + B/2A`` (0 si el material se trata como lineal)."""
+        return 0.0 if self.b_over_a is None else 1.0 + self.b_over_a / 2.0
 
     def alpha_np_per_m(self, f_hz: float, shear: bool = False) -> float:
         """Atenuación de amplitud en Np/m a la frecuencia ``f_hz``."""
@@ -64,27 +89,27 @@ class AcousticProps:
 
 ACOUSTIC: dict[str, AcousticProps] = {
     # agua a ~22 °C (como gel de acoplamiento); atenuación ∝ f^2
-    "water": AcousticProps(1000.0, 1500.0, 0.0, 0.0022, 0.0, 2.0),
+    "water": AcousticProps(1000.0, 1500.0, 0.0, 0.0022, 0.0, 2.0, 5.0),
     # el aire refleja prácticamente todo el ultrasonido (por eso se usa gel)
-    "air": AcousticProps(1.2, 343.0, 0.0, 1.6, 0.0, 1.0),
-    "skin": AcousticProps(1109.0, 1615.0, 0.0, 1.8, 0.0, 1.0),
-    "fat": AcousticProps(911.0, 1450.0, 0.0, 0.6, 0.0, 1.0),
-    "muscle": AcousticProps(1090.0, 1580.0, 0.0, 1.09, 0.0, 1.0),
-    "blood": AcousticProps(1050.0, 1578.0, 0.0, 0.2, 0.0, 1.2),
+    "air": AcousticProps(1.2, 343.0, 0.0, 1.6, 0.0, 1.0, 0.4),
+    "skin": AcousticProps(1109.0, 1615.0, 0.0, 1.8, 0.0, 1.0, 7.9),
+    "fat": AcousticProps(911.0, 1450.0, 0.0, 0.6, 0.0, 1.0, 10.0),
+    "muscle": AcousticProps(1090.0, 1580.0, 0.0, 1.09, 0.0, 1.0, 7.5),
+    "blood": AcousticProps(1050.0, 1578.0, 0.0, 0.2, 0.0, 1.2, 6.1),
     "cortical_bone": AcousticProps(1908.0, 3500.0, 1800.0, 5.0, 9.7, 1.0),
     "trabecular_bone": AcousticProps(1178.0, 2100.0, 1000.0, 15.0, 31.5, 1.0),
     # médula amarilla de la diáfisis: casi toda grasa
-    "marrow": AcousticProps(980.0, 1450.0, 0.0, 0.6, 0.0, 1.0),
+    "marrow": AcousticProps(980.0, 1450.0, 0.0, 0.6, 0.0, 1.0, 10.0),
     # sangre coagulada en el foco de fractura
-    "hematoma": AcousticProps(1060.0, 1580.0, 0.0, 0.3, 0.0, 1.2),
+    "hematoma": AcousticProps(1060.0, 1580.0, 0.0, 0.3, 0.0, 1.2, 6.1),
     # médula con más agua por el edema
-    "edema": AcousticProps(1010.0, 1500.0, 0.0, 0.5, 0.0, 1.0),
+    "edema": AcousticProps(1010.0, 1500.0, 0.0, 0.5, 0.0, 1.0, 7.0),
     # tejido conectivo denso (estimación, ver arriba)
-    "fascia": AcousticProps(1120.0, 1650.0, 0.0, 2.5, 0.0, 1.0),
+    "fascia": AcousticProps(1120.0, 1650.0, 0.0, 2.5, 0.0, 1.0, 7.1),
     # capa fibrosa del periostio: como la fascia (estimación)
-    "periosteum": AcousticProps(1120.0, 1650.0, 0.0, 2.5, 0.0, 1.0),
+    "periosteum": AcousticProps(1120.0, 1650.0, 0.0, 2.5, 0.0, 1.0, 7.1),
     # callo blando: como el cartílago (estimación); su cizalla (~MPa) da ondas S de ~30 m/s, así que es un fluido
-    "soft_callus": AcousticProps(1100.0, 1640.0, 0.0, 5.0, 0.0, 1.0),
+    "soft_callus": AcousticProps(1100.0, 1640.0, 0.0, 5.0, 0.0, 1.0, 8.1),
 }
 
 

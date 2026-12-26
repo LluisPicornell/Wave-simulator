@@ -24,8 +24,8 @@ need about 10¹⁰ points per millimetre).
 
 | Modality | Physics | Module |
 |---|---|---|
-| **Ultrasound** (0.5-15 MHz) | Full elastodynamics: P and S waves, mode conversion in bone, reflection and refraction by impedance, speckle from microstructure, surface roughness. 4th-order FDTD, with numerical-dispersion correction in `simulate_scan` and `acquire_fmc`. GSLS viscoelastic attenuation with one weight per mechanism (2 mechanisms by default: error < 2 % against the α₀·f^y law within the pulse band). Fluid-solid interface correction at oblique incidence. CPML boundaries, with automatic M-PML when a solid layer (the cortex) crosses them. Optional transversely isotropic cortex (`anisotropic_bone=True`, off by default). | `wavesim.ultrasound` |
-| **Ultrasound imaging** | Probe with element response and apodisation; plane-wave, focused and synthetic-aperture (STA) transmission; DAS, coherence factor, DMAS and SLSC beamformers; two-layer speed correction; optional per-channel electronic noise (`noise_db`); PSF, speckle, CNR and gCNR metrics; full matrix capture (FMC) and reconstruction with any subset of transmitters and receivers. | `wavesim.ultrasound` (`transducer`, `scan`, `beamforming`, `quality`, `fmc`) |
+| **Ultrasound** (0.5-15 MHz) | Full elastodynamics: P and S waves, mode conversion in bone, reflection and refraction by impedance, speckle from microstructure, surface roughness. 4th-order FDTD, with numerical-dispersion correction in `simulate_scan` and `acquire_fmc`. GSLS viscoelastic attenuation with one weight per mechanism (2 mechanisms by default: error < 2 % against the α₀·f^y law within the pulse band). Fluid-solid interface correction at oblique incidence. CPML boundaries, with automatic M-PML when a solid layer (the cortex) crosses them. Optional transversely isotropic cortex (`anisotropic_bone=True`, off by default). Optional nonlinear propagation in soft tissue (Westervelt, B/A per tissue; `nonlinear=True`). | `wavesim.ultrasound` |
+| **Ultrasound imaging** | Probe with element response and apodisation; plane-wave, focused and synthetic-aperture (STA) transmission; pulse-inversion harmonic imaging (`harmonic=True`); DAS, coherence factor, DMAS and SLSC beamformers; two-layer speed correction; optional per-channel electronic noise (`noise_db`); PSF, speckle, CNR and gCNR metrics; full matrix capture (FMC) and reconstruction with any subset of transmitters and receivers. | `wavesim.ultrasound` (`transducer`, `scan`, `beamforming`, `quality`, `fmc`) |
 | **3D ultrasound** | Same scheme (velocity-stress, 4th order, CPML or M-PML via `pml_ratio`, GSLS, optional anisotropic cortex, interface correction) on a 3D grid, with a tubular tibia phantom. For domains of a few cm at ≲ 1 MHz. | `wavesim.ultrasound.elastic3d`, `wavesim.phantoms.limb3d` |
 | **Radio and microwaves** (10 MHz-300 GHz) | TM-mode Maxwell FDTD with Gabriel 1996 Cole-Cole tissue models: narrowband (properties at f₀) or **broadband** with a multipole Debye fit (ADE) in a single pulse; optional sub-cell averaging; Numba kernels. Gives the field, penetration and SAR. | `wavesim.em.fdtd_tm`, `fdtd_dispersive` |
 | **Low frequency** (< 10 MHz) | Quasi-static regime div(σ* ∇φ) = 0 with Gabriel's complex admittivity, ideal electrodes or the **complete electrode model (CEM)**, one-step difference reconstruction or **Gauss-Newton** (Tikhonov, Laplacian, NOSER, TV), multigrid preconditioner (EIT). | `wavesim.em.quasistatic`, `eit`, `multigrid` |
@@ -114,7 +114,7 @@ mostrar pierna, eco, rm
 
 ```bash
 wavesim ejecutar scene.onda      # run it from the terminal
-wavesim ejemplos                 # twelve ready-made scenes
+wavesim ejemplos                 # thirteen ready-made scenes
 wavesim ayuda ecografia          # every parameter of an instruction
 ```
 
@@ -352,6 +352,10 @@ risks). Summary of what was measured:
   14 % to 97 % with 1 mechanism. Cost of 2 mechanisms: ×1.5.
 - **Anisotropy** ([anisotropia](docs/validacion/anisotropia.md)): qP and qSV
   velocities against Christoffel within ≤ 0.1 %.
+- **Nonlinearity** ([no_lineal](docs/validacion/no_lineal.md)): 2nd harmonic
+  within 0.9 % of Fubini up to 60 % of the shock distance and within 0.7 % of
+  the solution with attenuation up to 6 cm; 1 MPa focused beam through layers
+  within 5 % of k-Wave with 15 cells per wavelength and 1.5 % with 30.
 - **Stability** ([estabilidad](docs/validacion/estabilidad.md)): a cortex
   crossing the CPML no longer grows over 40 000 steps (M-PML, automatic in 2D and
   optional in 3D via `pml_ratio`); the price is a −28 dB (amplitude) reflection in
@@ -404,7 +408,7 @@ environment; they are not project dependencies; details in
 
 | Modality | Reference | Measured agreement |
 |---|---|---|
-| Ultrasound | k-Wave, Devito | waveform 0.6-1.7 % (delay removed); R and T ≤ 0.28 %; attenuation ±1.1 %; water-bone \|R\| at 45° within 0.1-0.7 % of the analytic value |
+| Ultrasound | k-Wave, Devito | waveform 0.6-1.7 % (delay removed); 2nd harmonic ≤ 1.5 %; R and T ≤ 0.28 %; attenuation ±1.1 %; water-bone \|R\| at 45° within 0.1-0.7 % of the analytic value |
 | Maxwell | gprMax | slab 0.013 dB; leg: field 0.04-0.6 %, SAR 0.13-1.2 % |
 | Light | MCML, MCX | totals ≤ 0.15 %; profiles ≤ 2.5 % |
 | X-rays | ASTRA, SpekPy, XCIST | projector ≤ 0.4 %; HVL 0.4 % on average; scatter does not agree with XCIST |
@@ -436,8 +440,9 @@ those tools, without needing to install them.
   entering the layer without attenuation is unstable (use `pml_ratio=0.1`, which
   reflects more, or `bone_length`). The
   "radiograph" of a 2D slice is a 1D profile; the useful 2D X-ray image is CT.
-- **Ultrasound**: linear acoustics (no nonlinearity); soft tissue as a fluid;
-  ideal probe except for the element response. The axial FWHM of a point
+- **Ultrasound**: soft tissue as a fluid; nonlinearity is optional, 2D only and
+  in soft tissue only, and does not resolve shocks; ideal probe except for the
+  element response. The axial FWHM of a point
   scatterer is 6-13 % larger than theory and no beamforming variant clearly
   improves the visibility of the 0.15 mm crack (without electronic noise or an
   observer). The interface correction and the M-PML have costs: the M-PML
