@@ -293,7 +293,8 @@ la ayuda, el autocompletado, los formularios, la referencia y el asistente.
 ## Límites
 
 - Todo son cortes de **dos dimensiones**. El haz no se abre fuera del plano, y una radiografía es una línea.
-- La propagación mecánica es **lineal**: no hay armónicos ni calentamiento.
+- La propagación mecánica es lineal salvo que se pida lo contrario con `no_lineal` en una `onda` o `armonico` en una
+  `ecografia`. Entonces los tejidos blandos generan armónicos ([validación](validacion/no_lineal.md)); el hueso no.
 - La comparación con el mismo cuerpo sano es ideal: en la práctica no se tiene. `visibilidad` mide cuánta señal deja la
   lesión, no si un médico la vería.
 - Es una herramienta para aprender e investigar, no un producto sanitario.

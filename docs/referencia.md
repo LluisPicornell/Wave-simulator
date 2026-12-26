@@ -57,6 +57,7 @@ material titanio {
 | `atenuacion` | dB/cm/MHz | la de la base | Atenuación de las ondas longitudinales a 1 MHz (mínimo 0). |
 | `atenuacion_cizalla` | dB/cm/MHz | la de la base | Atenuación de las ondas transversales a 1 MHz (mínimo 0). |
 | `exponente_atenuacion` | número | el de la base | Exponente de la ley de potencia de la atenuación con la frecuencia (mínimo 0, máximo 2). |
+| `no_linealidad` | número | la de la base | Parámetro B/A, para las simulaciones no lineales; sólo cuenta en los materiales sin ondas transversales (mínimo 0, máximo 20). |
 | `ecogenicidad` | número | la de la base | Variación relativa de la impedancia dentro del material (0 = sin moteado) (mínimo 0, máximo 0.3). |
 | `permitividad` | número | la de la base | Permitividad relativa, constante con la frecuencia (mínimo 1). |
 | `conductividad` | S/m | la de la base | Conductividad eléctrica, constante con la frecuencia (mínimo 0). |
@@ -75,6 +76,7 @@ material titanio {
 | `.velocidad_cizalla` | Velocidad transversal del sonido |
 | `.atenuacion` | Atenuación longitudinal a 1 MHz |
 | `.impedancia` | Impedancia acústica (densidad por velocidad) |
+| `.no_linealidad` | Parámetro de no linealidad B/A (0 si se trata como lineal) |
 
 Los tejidos de la tabla se escriben con su nombre: agua, aire, piel, grasa, musculo, sangre, hueso_cortical, hueso_trabecular, medula, hematoma, edema, fascia, periostio, callo_blando.
 
@@ -308,7 +310,7 @@ emisor plano { posicion: [0, 2] mm, ancho: 20 mm, frecuencia: 2 MHz }
 | `angulo` | grados | 0 grados | Inclina el haz respecto a la perpendicular al emisor (mínimo -80, máximo 80). |
 | `foco` | [x, z] en mm | sin enfocar | Punto [x, z] en el que se concentra el haz. |
 | `retardo` | us | 0 us | Cuánto tarda en empezar (mínimo 0). |
-| `amplitud` | kPa | 1 kPa | Presión emitida (el medio es lineal: todo el campo escala con ella). |
+| `amplitud` | kPa | 1 kPa | Presión emitida; todo el campo escala con ella, salvo en una onda «no_lineal». |
 
 ### `receptor`
 
@@ -380,6 +382,8 @@ ecografia eco { cuerpo: pierna, frecuencia: 5 MHz, angulos: [-8, 0, 8] grados }
 | `rango` | dB | 60 dB | Rango dinámico de la imagen (mínimo 10, máximo 120). |
 | `ganancia` | dB/cm | 0.5 dB/cm por MHz | Compensación de la atenuación con la profundidad (mínimo 0, máximo 20). |
 | `ruido` | dB | sin ruido | Ruido electrónico respecto al pulso emitido (mínimo -200, máximo 0). |
+| `armonico` | verdadero o falso | falso | Imagen armónica: se emite a la frecuencia dada y se escucha al doble, donde sólo está lo que genera el propio tejido (cuesta unas 30 veces más). |
+| `presion` | kPa | 1000 kPa | Presión que emite cada elemento, para la imagen armónica (mínimo 1, máximo 5000). |
 | `hueso_anisotropo` | verdadero o falso | falso | El sonido va más deprisa a lo largo del hueso. |
 | `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
@@ -392,7 +396,7 @@ ecografia eco { cuerpo: pierna, frecuencia: 5 MHz, angulos: [-8, 0, 8] grados }
 | `.presion_maxima` | Presión máxima en cada punto |
 | `.senales` | Señal que recibe cada elemento en la primera emisión |
 
-Resuelve las ondas longitudinales y transversales, con atenuación, dentro de un corte: el haz no se abre ni se enfoca fuera del plano y la propagación es lineal.
+Resuelve las ondas longitudinales y transversales, con atenuación, dentro de un corte: el haz no se abre ni se enfoca fuera del plano. Con «armonico» la propagación es no lineal: cada emisión se repite con el pulso invertido y al sumar los ecos se anula la frecuencia emitida.
 
 ### `onda`
 
@@ -412,6 +416,7 @@ onda transmision {
 | `duracion` | us | lo que tarda en cruzar el cuerpo | Tiempo que se simula (mínimo 0.01). |
 | `campo` | presion · velocidad_x · velocidad_z · velocidad | presion | Qué magnitud sale en la película. |
 | `moteado` | verdadero o falso | verdadero | Microestructura de los tejidos, que dispersa el sonido. |
+| `no_lineal` | verdadero o falso | falso | La onda se deforma al avanzar y genera armónicos, como a las presiones de un ecógrafo; importa la «amplitud» de los emisores. |
 | `hueso_anisotropo` | verdadero o falso | falso | El sonido va más deprisa a lo largo del hueso. |
 | `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
 
@@ -423,7 +428,7 @@ Dentro lleva: `emisor`, fuente de la onda (uno o varios); `receptor`, punto de m
 | `.senales` | Lo que mide cada receptor: senales[1] o senales["nombre"] |
 | `.presion_maxima` | Presión máxima en cada punto |
 
-Los bordes absorben la onda. El modelo es bidimensional y lineal.
+Los bordes absorben la onda. El modelo es bidimensional. Con «no_lineal» la malla resuelve hasta el segundo armónico; el hueso sigue siendo lineal.
 
 ### `microondas`
 
@@ -718,7 +723,7 @@ Es la comparación ideal con la misma persona sana, que en la clínica no se tie
 | `cos(angulo)` | Coseno. | `cos(30 grados)` |
 | `tan(angulo)` | Tangente. | `tan(30 grados)` |
 | `atan2(y, x)` | Ángulo del vector [x, y]. | `atan2(3 mm, 4 mm)` |
-| `db(cociente)` | Cociente de amplitudes en decibelios: 20·log10. | `db(0.5)` |
+| `db(cociente)` | Cociente de amplitudes en decibelios: 20·log10. También de una curva o una imagen, punto a punto. | `db(0.5)` |
 | `redondear(x, unidad = 1)` | Redondea al múltiplo más cercano de la unidad. | `redondear(12.37 mm, 0.5 mm)` |
 
 ## Materiales

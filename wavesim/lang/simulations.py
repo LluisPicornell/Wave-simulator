@@ -190,9 +190,31 @@ _NOISE_SEED = Param("semilla_ruido", "entero", "otra semilla da otra realizació
                     advanced=True)
 
 
-def _elastic_dt(dx: float, keys: list[str]) -> float:
-    """Paso temporal aproximado del solver elástico (el exacto depende del medio)."""
-    return 0.9 * dx / (1.03 * max(ACOUSTIC[k].c_p for k in keys) * np.sqrt(2.0) * (9 / 8 + 1 / 24))
+def _elastic_dt(dx: float, keys: list[str], f_nonlinear: float | None = None) -> float:
+    """Paso temporal aproximado del solver elástico (el exacto depende del medio).
+
+    ``f_nonlinear``: frecuencia emitida si la propagación es no lineal, que pide pasos más cortos.
+    """
+    dt = 0.9 * dx / (1.03 * max(ACOUSTIC[k].c_p for k in keys) * np.sqrt(2.0) * (9 / 8 + 1 / 24))
+    return min(dt, max(1.5 * np.pi * f_nonlinear * (dx / 1540.0) ** 2, dt / 3)) if f_nonlinear else dt
+
+
+def _shock_ratio(keys: list[str], f0: float, pressure: float, length: float) -> float:
+    """Distancia recorrida entre la de choque, en el tejido más no lineal y contando con la atenuación a ``f0``.
+
+    Es la de una onda plana (sin apertura del haz ni foco): a partir de 1 la onda llega a tener frentes verticales,
+    con más armónicos de los que caben en la malla.
+    """
+    worst = 0.0
+    for m in (ACOUSTIC[k] for k in keys if k != "air" and ACOUSTIC[k].beta > 0):
+        alpha = m.alpha_np_per_m(f0)
+        effective = (1.0 - np.exp(-alpha * length)) / alpha if alpha > 0 else length
+        worst = max(worst, m.beta * 2 * np.pi * f0 * pressure * effective / (m.density * m.c_p**3))
+    return worst
+
+
+_SHOCK = ("con esta presión y a esta distancia la onda puede llegar a formar frentes de choque, que la malla no "
+          "resuelve: los armónicos altos saldrán mal. Baja la presión o la frecuencia")
 
 
 def _elastic_estimate(cells: int, steps: int, shots: int, detail: str) -> Estimate:
@@ -234,8 +256,8 @@ def _build_probe(args: Args, ctx, name):
           low=-80.0, high=80.0),
     Param("foco", "punto", "punto [x, z] en el que se concentra el haz", "mm", auto="sin enfocar"),
     Param("retardo", "cantidad", "cuánto tarda en empezar", "us", default=0.0, low=0.0),
-    Param("amplitud", "cantidad", "presión emitida (el medio es lineal: todo el campo escala con ella)", "kPa",
-          default=1.0),
+    Param("amplitud", "cantidad", "presión emitida; todo el campo escala con ella, salvo en una onda «no_lineal»",
+          "kPa", default=1.0),
 ], example="emisor plano { posicion: [0, 2] mm, ancho: 20 mm, frecuencia: 2 MHz }")
 def _build_emitter(args: Args, ctx, name):
     if args["foco"] is not None and args["angulo"]:
@@ -292,10 +314,16 @@ class Ultrasound(Simulation):
         probe = self.args["sonda"]
         p = probe.args if probe is not None else None
         self.f0 = (self.args["frecuencia"] or (p["frecuencia"] if p else 5.0)) * 1e6
-        self.dx = self.dx_or(self.elastic_dx(self.f0))
+        self.harmonic = self.args["armonico"]
+        if self.args.given("presion") and not self.harmonic:
+            raise _param_error("la presión sólo cuenta en la imagen armónica: sin ella la propagación es lineal y la "
+                               "imagen no depende de lo fuerte que se emita", "presion", "Pon «armonico: verdadero».")
+        self.pressure = (self.args["presion"] or 1000.0) * 1e3 if self.harmonic else 1e5
+        f_rx = 2 * self.f0 if self.harmonic else self.f0  # la frecuencia que se escucha
+        self.dx = self.dx_or(self.elastic_dx(f_rx))
         w, d = self.body.size
         x0, z0 = self.body.origin
-        self.pitch = p["paso"] * MM if p and p["paso"] else 1540.0 / self.f0 / 2
+        self.pitch = p["paso"] * MM if p and p["paso"] else 1540.0 / f_rx / 2
         self.width = p["ancho_elemento"] * MM if p and p["ancho_elemento"] else None
         self.center = p["posicion"] * MM if p else 0.0
         self.bandwidth = p["ancho_banda"] / 100 if p else 0.6
@@ -320,6 +348,9 @@ class Ultrasound(Simulation):
         self.bottom = min(bottom, z0 + d)
         if self.bottom <= self.probe_z + 2 * MM:
             raise _param_error("la profundidad es demasiado pequeña", "profundidad")
+        if self.harmonic and _shock_ratio(self.body.tissue_keys(), self.f0, self.pressure,
+                                          self.bottom - self.probe_z) > 1:
+            self.warn(_SHOCK)
         self.angles = self.args["angulos"]
         self.mode = _MODES[self.args["emision"]]
         if self.mode != "plane" and self.args.given("angulos"):
@@ -330,9 +361,9 @@ class Ultrasound(Simulation):
     def estimate(self) -> Estimate:
         cells = int((self.x_range[1] - self.x_range[0]) / self.dx + 2 * BORDER) * int(
             (self.bottom - self.body.origin[1]) / self.dx + 2 * BORDER)
-        steps = int(self._duration() / _elastic_dt(self.dx, self.body.tissue_keys()))
+        steps = self._steps(self.body.tissue_keys())
         shots = {"plane": len(self.angles), "focused": -(-self.n // self.args["salto"]),
-                 "sta": -(-self.n // self.args["salto"])}[self.mode]
+                 "sta": -(-self.n // self.args["salto"])}[self.mode] * (2 if self.harmonic else 1)
         return _elastic_estimate(cells, steps, shots, f"{self.f0 / 1e6:.3g} MHz, {self.n} elementos, {shots} "
                                                       f"emisión(es), {cells / 1e6:.2g} millones de celdas")
 
@@ -347,6 +378,9 @@ class Ultrasound(Simulation):
         tilt = aperture * np.sin(np.radians(max(map(abs, self.angles), default=0.0))) / 1540.0
         return pulse_duration(self.f0, self.bandwidth) + tilt + (depth + back) / 1400.0
 
+    def _steps(self, keys: list[str]) -> int:
+        return int(self._duration() / _elastic_dt(self.dx, keys, self.f0 if self.harmonic else None))
+
     def phantom(self) -> Phantom:
         return _pad(_crop(self.body.phantom(self.dx, self.warn), *self.x_range, self.bottom), BORDER)
 
@@ -354,16 +388,16 @@ class Ultrasound(Simulation):
         ph = self.phantom()
         g = ph.grid
         array = LinearArray(self.n, self.pitch, self.width, z=self.probe_z, x_center=self.center - g.dx / 2,
-                            f0=self.f0, bandwidth=self.bandwidth)
+                            f0=self.f0, bandwidth=self.bandwidth, amplitude=self.pressure)
         a = self.args
-        steps = self._duration() / _elastic_dt(self.dx, ph.present_tissues())
+        steps = self._steps(ph.present_tissues())
         scan = simulate_scan(
             ph, self.f0, self.mode, array, angles=self.angles or (0.0,),
             focus_depth=self.body.origin[1] + a["foco"] * MM if a["foco"] else None, line_step=a["salto"],
             sta_step=a["salto"], max_depth=self.bottom, npml=NPML, snapshot_every=max(int(steps / MOVIE_FRAMES), 1),
             snapshot_decimate=_movie_step(ph), tgc_db_per_cm=a["ganancia"], anisotropic_bone=a["hueso_anisotropo"],
             beamformer=a["formador"], noise_db=a["ruido"], rng=np.random.default_rng(a["semilla_ruido"]),
-            progress=progress)
+            harmonic=self.harmonic, progress=progress)
         im = scan.image
         return {**_movie_data(ph, scan.snapshots, scan.snapshot_times, BORDER),
                 "envelope": im.envelope, "x": im.x, "z": im.z, "rf": scan.rf[0], "t": scan.t,
@@ -374,8 +408,9 @@ class Ultrasound(Simulation):
         d, r = self.data, self.args["rango"]
         env = d["envelope"] / (d["envelope"].max() + 1e-300)
         db = 20 * np.log10(np.maximum(env, 10 ** (-r / 20)))
-        return Image(db, d["x"], d["z"], "amplitud [dB]", name=self.titled("ecografía en modo B"), vmin=-r, vmax=0.0,
-                     outlines=d["outlines"], apparent_depth=True)
+        name = self.titled("ecografía armónica" if self.harmonic else "ecografía en modo B")
+        return Image(db, d["x"], d["z"], "amplitud [dB]", name=name, vmin=-r, vmax=0.0, outlines=d["outlines"],
+                     apparent_depth=True)
 
     def prop_amplitud(self) -> Image:
         d = self.data
@@ -418,6 +453,10 @@ class Ultrasound(Simulation):
           auto="0.5 dB/cm por MHz", advanced=True),
     Param("ruido", "cantidad", "ruido electrónico respecto al pulso emitido", "dB", low=-200.0, high=0.0,
           auto="sin ruido"),
+    Param("armonico", "logico", "imagen armónica: se emite a la frecuencia dada y se escucha al doble, donde sólo está "
+          "lo que genera el propio tejido (cuesta unas 30 veces más)", default=False),
+    Param("presion", "cantidad", "presión que emite cada elemento, para la imagen armónica", "kPa", low=1.0,
+          high=5000.0, auto="1000 kPa", advanced=True),
     Param("hueso_anisotropo", "logico", "el sonido va más deprisa a lo largo del hueso", default=False,
           advanced=True),
     _RESOLUTION, _NOISE_SEED,
@@ -426,7 +465,8 @@ class Ultrasound(Simulation):
     "pelicula": "el pulso propagándose (primera emisión)", "presion_maxima": "presión máxima en cada punto",
     "senales": "señal que recibe cada elemento en la primera emisión"},
     notes="Resuelve las ondas longitudinales y transversales, con atenuación, dentro de un corte: el haz no se abre "
-          "ni se enfoca fuera del plano y la propagación es lineal.")
+          "ni se enfoca fuera del plano. Con «armonico» la propagación es no lineal: cada emisión se repite con el "
+          "pulso invertido y al sumar los ecos se anula la frecuencia emitida.")
 def _build_ultrasound(args: Args, ctx, name):
     return Ultrasound("ecografia", args, ctx, name)
 
@@ -448,8 +488,9 @@ class Wave(Simulation):
                              hint="Añade dentro: emisor { posicion: [0, 2] mm, frecuencia: 1 MHz }")
         freqs = [e.args["frecuencia"] * 1e6 for e in self.emitters]
         self.f_max = max(freqs)
+        self.nonlinear = self.args["no_lineal"]
         keys = self.body.tissue_keys()
-        self.dx = self.dx_or(self.elastic_dx(self.f_max))
+        self.dx = self.dx_or(self.elastic_dx((2 if self.nonlinear else 1) * self.f_max))
         w, d = self.body.size
         x0, z0 = self.body.origin
         for obj in self.emitters + self.sensors:
@@ -462,7 +503,14 @@ class Wave(Simulation):
                     for e, f in zip(self.emitters, freqs))
         self.duration = self.args["duracion"] * 1e-6 if self.args["duracion"] else pulse + 1.2 * np.hypot(
             w / 2, d) / 1500.0
-        self.steps = int(np.ceil(self.duration / _elastic_dt(self.dx, keys)))
+        self.steps = int(np.ceil(self.duration / _elastic_dt(self.dx, keys, self.f_max if self.nonlinear else None)))
+        if self.nonlinear:
+            pressure = max(e.args["amplitud"] for e in self.emitters)
+            if pressure < 50:
+                self.warn(f"con {pressure:.3g} kPa apenas hay efectos no lineales: un ecógrafo emite unos 1000 kPa "
+                          "(parámetro «amplitud» del emisor)")
+            if _shock_ratio(keys, self.f_max, pressure * 1e3, max(w, d)) > 1:
+                self.warn(_SHOCK)
 
     def estimate(self) -> Estimate:
         cells = self.body.cells(self.dx, BORDER)
@@ -522,7 +570,8 @@ class Wave(Simulation):
         ph = _pad(self.body.phantom(self.dx, self.warn), BORDER)
         g = ph.grid
         solver = ElasticSolver(ph, self.f_max, npml=NPML, anisotropic_bone=self.args["hueso_anisotropo"],
-                               scattering=1.0 if self.args["moteado"] else 0.0, dispersion_correction=True)
+                               scattering=1.0 if self.args["moteado"] else 0.0, dispersion_correction=True,
+                               nonlinear=self.nonlinear)
         nt = int(np.ceil(self.duration / solver.dt))
         for e in self.emitters:
             solver.add_source(self._source(solver, e, nt))
@@ -570,6 +619,8 @@ class Wave(Simulation):
     Param("duracion", "cantidad", "tiempo que se simula", "us", low=0.01, auto="lo que tarda en cruzar el cuerpo"),
     Param("campo", "opcion", "qué magnitud sale en la película", default="presion", options=tuple(_FIELDS)),
     Param("moteado", "logico", "microestructura de los tejidos, que dispersa el sonido", default=True),
+    Param("no_lineal", "logico", "la onda se deforma al avanzar y genera armónicos, como a las presiones de un "
+          "ecógrafo; importa la «amplitud» de los emisores", default=False),
     Param("hueso_anisotropo", "logico", "el sonido va más deprisa a lo largo del hueso", default=False,
           advanced=True),
     _RESOLUTION,
@@ -581,7 +632,8 @@ class Wave(Simulation):
     "pelicula": "la onda propagándose", "senales": "lo que mide cada receptor: senales[1] o senales[\"nombre\"]",
     "presion_maxima": "presión máxima en cada punto"},
     children=(Child("emisor", "fuente de la onda"), Child("receptor", "punto de medida")),
-    notes="Los bordes absorben la onda. El modelo es bidimensional y lineal.")
+    notes="Los bordes absorben la onda. El modelo es bidimensional. Con «no_lineal» la malla resuelve hasta el "
+          "segundo armónico; el hueso sigue siendo lineal.")
 def _build_wave(args: Args, ctx, name):
     return Wave("onda", args, ctx, name)
 

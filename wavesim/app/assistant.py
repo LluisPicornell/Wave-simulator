@@ -185,7 +185,8 @@ class Assistant:
                 raise SceneError("el asistente todavía está contestando")
             if not self.settings.ready:
                 raise SceneError("el asistente no está conectado a ningún modelo",
-                                 hint="Define ANTHROPIC_API_KEY antes de empezar o elige uno en «Conexión», en la aplicación.")
+                                 hint="Define ANTHROPIC_API_KEY antes de empezar o elige uno en «Conexión», en la "
+                                      "aplicación.")
             if self._chat is None:
                 self._chat = new_chat(self.settings, INTRO + prompt_text(), TOOLS)
             message = text

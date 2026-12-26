@@ -66,6 +66,7 @@ _MATERIAL_PROPERTIES: dict[str, Callable] = {
     "velocidad_cizalla": lambda k: _quantity(ACOUSTIC[k].c_s, "m/s"),
     "atenuacion": lambda k: _quantity(ACOUSTIC[k].alpha_p, "dB/cm/MHz"),
     "impedancia": lambda k: _quantity(ACOUSTIC[k].impedance, "kg/m2/s"),
+    "no_linealidad": lambda k: ACOUSTIC[k].b_over_a or 0.0,
 }
 
 for _word, _key in TISSUE_NAMES.items():
@@ -101,6 +102,8 @@ def _composition(text: str) -> dict[str, float]:
           auto="la de la base", advanced=True),
     Param("exponente_atenuacion", "cantidad", "exponente de la ley de potencia de la atenuación con la frecuencia",
           low=0.0, high=2.0, auto="el de la base", advanced=True),
+    Param("no_linealidad", "cantidad", "parámetro B/A, para las simulaciones no lineales; sólo cuenta en los "
+          "materiales sin ondas transversales", low=0.0, high=20.0, auto="la de la base", advanced=True),
     Param("ecogenicidad", "cantidad", "variación relativa de la impedancia dentro del material (0 = sin moteado)",
           low=0.0, high=0.3, auto="la de la base", advanced=True),
     Param("permitividad", "cantidad", "permitividad relativa, constante con la frecuencia", low=1.0,
@@ -130,7 +133,8 @@ def _composition(text: str) -> dict[str, float]:
 }""", properties={
     "densidad": "densidad de masa", "velocidad": "velocidad longitudinal del sonido",
     "velocidad_cizalla": "velocidad transversal del sonido", "atenuacion": "atenuación longitudinal a 1 MHz",
-    "impedancia": "impedancia acústica (densidad por velocidad)"},
+    "impedancia": "impedancia acústica (densidad por velocidad)",
+    "no_linealidad": "parámetro de no linealidad B/A (0 si se trata como lineal)"},
     notes="Los tejidos de la tabla se escriben con su nombre: " + ", ".join(TISSUE_NAMES) + ".")
 def _build_material(args: Args, ctx, name: str | None) -> Material:
     given = args.explicit
@@ -139,7 +143,8 @@ def _build_material(args: Args, ctx, name: str | None) -> Material:
     translate = {
         "color": "color", "densidad": "density", "velocidad": "c_p", "velocidad_cizalla": "c_s",
         "atenuacion": "alpha_p", "atenuacion_cizalla": "alpha_s", "exponente_atenuacion": "alpha_exponent",
-        "ecogenicidad": "echogenicity", "permitividad": "permittivity", "conductividad": "conductivity",
+        "no_linealidad": "b_over_a", "ecogenicidad": "echogenicity",
+        "permitividad": "permittivity", "conductividad": "conductivity",
         "densidad_protones": "proton_density", "t1": "t1", "t2": "t2", "susceptibilidad": "susceptibility_ppm",
     }
     options = {translate[k]: v for k, v in given.items() if k in translate}

@@ -569,8 +569,21 @@ def _atan2(y, x):
     return make(math.atan2(a, b), ANGLE)
 
 
-@function("db", "Matemáticas", "db(cociente)", "Cociente de amplitudes en decibelios: 20·log10.", "db(0.5)")
+@function("db", "Matemáticas", "db(cociente)",
+          "Cociente de amplitudes en decibelios: 20·log10. También de una curva o una imagen, punto a punto.",
+          "db(0.5)")
 def _db(x):
+    if isinstance(x, (Curve, Image)):
+        curve = isinstance(x, Curve)
+        values, dim = (x.y, x.y_dim) if curve else (x.data, x.dim)
+        if dim != NONE:
+            raise SceneError(f"los decibelios son de un cociente, y esto es {describe(x)}",
+                             hint="Divídelo antes entre un valor de referencia, por ejemplo entre su máximo.")
+        top = float(np.max(values))
+        if not top > 0:
+            raise SceneError("los decibelios son de un cociente positivo")
+        level = 20 * np.log10(np.maximum(values, 1e-6 * top))  # suelo de -120 dB: los ceros no tienen logaritmo
+        return replace(x, y=level, y_dim=DECIBEL, y_unit="") if curve else replace(x, data=level, dim=DECIBEL)
     value = _number(x, "el cociente")
     if value <= 0:
         raise SceneError("los decibelios son de un cociente positivo")
