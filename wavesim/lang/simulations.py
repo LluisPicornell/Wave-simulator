@@ -223,8 +223,8 @@ _SHOCK = ("con esta presión y a esta distancia la onda puede llegar a formar fr
 
 
 def _elastic_estimate(cells: int, steps: int, shots: int, detail: str) -> Estimate:
-    # Campos, memorias de atenuación y coeficientes: unas 45 matrices de 4 bytes por celda
-    return Estimate(float(cells) * steps * shots, _rate("elastico"), cells * 45 * 4 / 1e6, detail)
+    # Campos, memorias, coeficientes y medida del calor: entre 70 y 80 matrices de 4 bytes por celda (medido)
+    return Estimate(float(cells) * steps * shots, _rate("elastico"), cells * 75 * 4 / 1e6, detail)
 
 
 def _movie(d: dict, label: str, name: str) -> Movie:

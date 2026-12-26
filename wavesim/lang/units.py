@@ -304,8 +304,6 @@ def best_unit(value: float, dim: Dim) -> tuple[str, float]:
     names = _DISPLAY.get(dim)
     if names is None:
         return _dim_symbol(dim), 1.0
-    if names == ("1/m",):
-        return "1/m", 1.0
     if value == 0:
         chosen = names[len(names) // 2]
         return chosen, parse_unit(chosen)[0]
