@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..core.grid import Grid2D
+from ..core.parallel import map_threads
 from ..materials import xray as xd
 from ..materials import xray_processes as xpr
 from ..phantoms.phantom import TISSUE_INDEX, Phantom
@@ -474,9 +475,14 @@ def scatter_sinogram(phantom: Phantom, angles_deg, spectrum, geometry: FanGeomet
     period = 360.0 if geometry is not None else 180.0
     views = np.arange(opt.n_views) * period / opt.n_views
     prep = prepare(phantom, spectrum)
-    results = [simulate_scatter(phantom, v, spectrum, geometry, det, opt.n_photons, opt.slice_thickness,
+
+    def run(k):
+        return simulate_scatter(phantom, views[k], spectrum, geometry, det, opt.n_photons, opt.slice_thickness,
                                 opt.det_height, opt.grid_acceptance_deg, opt.backend, opt.seed + k, prep)
-               for k, v in enumerate(views)]
+
+    # Cada vista tiene su semilla: en paralelo salen los mismos fotones que una a una
+    numba = _resolve_backend(opt.backend) == "numba"
+    results = map_threads(run, range(opt.n_views)) if numba else [run(k) for k in range(opt.n_views)]
     n_det = results[0].n_det
     sigma = opt.smooth_sigma if opt.smooth_sigma is not None else n_det / 30.0
     prof = smooth_profile(np.array([r.scatter_rel for r in results]), sigma)

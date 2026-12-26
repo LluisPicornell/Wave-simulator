@@ -61,7 +61,7 @@ def _exit_distance(x, z, ux, uz, bx0, bx1, bz0, bz1):
     return t
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def run_photons(seed, nphot, mat, scale, grid_f, e0, mu_pe, mu_coh, mu_inc, mu_max, x_step, s_over_z, ray_e0, ray_de,
                 ray_cdf, spec_e, spec_cdf, gf, kind, n_det, prim, scat, scat_comp, scat_ray, eprim, escat, acc):
     """Lanza ``nphot`` fotones y acumula en ``prim``/``scat``/... (n_det) y ``acc``.
