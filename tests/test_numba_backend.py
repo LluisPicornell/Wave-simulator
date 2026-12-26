@@ -1,5 +1,9 @@
 """El backend Numba debe reproducir al de NumPy (salvo redondeo float32)."""
 
+import os
+import subprocess
+import sys
+
 import numpy as np
 import pytest
 
@@ -111,3 +115,12 @@ def test_numba_no_deja_velocidades_denormales():
     assert tiny["numpy"] > 0  # el caso ejercita el recorte
     assert tiny["numba"] == 0
     _assert_close(solvers, fields=("sxx", "szz", "vx", "vz"))
+
+
+@pytest.mark.parametrize("given, expected", [({}, "1000"), ({"GOMP_SPINCOUNT": "7"}, "7"),
+                                             ({"OMP_WAIT_POLICY": "active"}, "None")])
+def test_los_hilos_en_espera_se_duermen_salvo_que_se_pida_otra_cosa(given, expected):
+    env = {k: v for k, v in os.environ.items() if k not in ("GOMP_SPINCOUNT", "OMP_WAIT_POLICY")}
+    code = "import os, wavesim; print(os.environ.get('GOMP_SPINCOUNT'))"
+    out = subprocess.run([sys.executable, "-c", code], env={**env, **given}, capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == expected

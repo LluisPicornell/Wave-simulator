@@ -79,7 +79,10 @@ y NumPy si no. Ambos dan el mismo resultado (los tests los comparan).
 `backend="numpy"` fuerza la referencia; `backend="numba"` falla con un error
 claro si falta Numba. En el elástico sólo admite float32. La primera ejecución
 compila los kernels (unos segundos, luego quedan en caché) y el número de hilos
-se controla con `NUMBA_NUM_THREADS`.
+se controla con `NUMBA_NUM_THREADS`. En Linux, wavesim hace que los hilos en
+espera se duerman enseguida (`GOMP_SPINCOUNT=1000`, si no lo has fijado tú): con
+otros programas en marcha, la espera activa de OpenMP llega a frenar cada paso
+hasta 100 veces.
 
 ## Uso rápido
 

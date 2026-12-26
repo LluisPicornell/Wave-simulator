@@ -81,7 +81,9 @@ same result (the tests compare them). `backend="numpy"` forces the reference
 implementation; `backend="numba"` fails with a clear error if Numba is missing.
 The elastic kernels are float32 only. The first run compiles the kernels (a few
 seconds, then cached) and the number of threads is set with
-`NUMBA_NUM_THREADS`.
+`NUMBA_NUM_THREADS`. On Linux, wavesim makes waiting threads go to sleep soon
+(`GOMP_SPINCOUNT=1000`, unless you have set it): with other programs running,
+OpenMP's busy waiting can slow each step down by up to 100 times.
 
 ## Quick start
 
