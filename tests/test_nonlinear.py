@@ -114,6 +114,7 @@ def test_avisos_y_errores_del_modo_no_lineal():
         ElasticSolver(ph, 1e6)
     with pytest.warns(UserWarning, match="2.º armónico"):
         ElasticSolver(ph, 1e6, nonlinear=True)
+    ph = homogeneous("muscle", dx=0.08e-3)
     m = elastic_medium(ph, 1e6)
     bare = ElasticMedium(m.rho, m.cp, m.cs, m.tau_p, m.tau_s, m.tau_sigma, m.f0)
     with pytest.raises(ValueError, match="beta"):

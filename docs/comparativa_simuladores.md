@@ -453,6 +453,15 @@ o variabilidad entre sujetos (VP, XCAT).
 - El generador de datasets etiquetados (`wavesim/datasets/`) y la
   reproducibilidad por semilla a cualquier resolución.
 - Coste cero de entrada: `pip install -e .` con sólo NumPy y Matplotlib.
+- Un **lenguaje de escenas** propio ([lenguaje](lenguaje.md)) en el que se
+  escriben el cuerpo, la lesión, el equipo y la simulación con unidades, y que
+  comprueba el montaje y estima el coste antes de calcular. Vale igual para
+  todas las simulaciones y sus combinaciones.
+- Una **aplicación local** ([aplicacion](aplicacion.md)) con editor, formularios,
+  visores, consola y un asistente que se conecta a la API de un modelo de
+  lenguaje. De los simuladores abiertos de las tablas, algunos tienen interfaz
+  (MRiLab, por ejemplo), pero para una sola física. Sim4Life y COMSOL, comerciales,
+  cubren varias, con mucha más capacidad de geometría y CAD.
 
 Límite de esta afirmación: "no apareció" en una búsqueda web limitada, no
 una revisión sistemática.
@@ -673,13 +682,13 @@ hizo sin el simulador externo se indica.
 
 | Modalidad | Caso | Referencia | Estado y resultado |
 |---|---|---|---|
-| Maxwell | Losa multicapa (piel/grasa/músculo/hueso) a 128 MHz y 2.45 GHz | Matriz de transferencia; Meep y openEMS | **Hecho** frente a la matriz de transferencia ([maxwell](validacion/maxwell.md)): ≤ 0.11 dB y 0.9° (banda estrecha), ≤ 0.31 dB en 0.1-10 GHz (banda ancha, dx 0.125 mm). **Pendiente** Meep/openEMS |
+| Maxwell | Losa multicapa (piel/grasa/músculo/hueso) a 128 MHz y 2.45 GHz | Matriz de transferencia; Meep y openEMS | **Hecho** frente a la matriz de transferencia ([maxwell](validacion/maxwell.md)): ≤ 0.11 dB y 0.9° (banda estrecha), ≤ 0.31 dB en 0.1-10 GHz (banda ancha, dx 0.125 mm). Frente a gprMax (§10.0), 0.013 dB en la losa y 0.04-0.6 % en la pierna. **Pendiente** Meep/openEMS |
 | Maxwell | Cilindro dieléctrico en onda plana | Mie 2D | **Hecho**: 1.7-3.3 % dentro del cilindro con 15-20 ppw y sub-celda (sin sub-celda 6-11 %); ~0.8 % fuera en el hueso sin explicar |
-| Óptica | Losa homogénea y de dos capas | MCX y MCML | **Parcial** ([optica](validacion/optica.md)): frente a van de Hulst (tabla 35), Fresnel exacto y balístico, no frente a MCX ni MCML ejecutados; la losa dispersiva con n = 1.5 no tiene referencia verificada |
-| Rayos X | Cilindros agua/hueso/aire a 80 kVp | NIST XCOM, MC-GPU o GATE; ASTRA/TIGRE; MTF | **Parcial** ([rayos_x](validacion/rayos_x.md)): HU y NIST < 1.5 %, FBP exacta, abanico = paralelo, MTF y NPS; espectro frente a SpekPy (HVL a ≤ 1.2 % en los casos reservados). **Pendiente**: scatter frente a MC-GPU/GATE, FBP frente a ASTRA |
+| Óptica | Losa homogénea y de dos capas | MCX y MCML | **Parcial** ([optica](validacion/optica.md)): frente a van de Hulst (tabla 35), Fresnel exacto y balístico, y frente a MCML y MCX ejecutados aquí (§10.0): totales ≤ 0.15 %, perfiles ≤ 2.5 %; la losa dispersiva con n = 1.5 no tiene referencia verificada |
+| Rayos X | Cilindros agua/hueso/aire a 80 kVp | NIST XCOM, MC-GPU o GATE; ASTRA/TIGRE; MTF | **Parcial** ([rayos_x](validacion/rayos_x.md)): HU y NIST < 1.5 %, FBP exacta, abanico = paralelo, MTF y NPS; espectro frente a SpekPy (HVL a ≤ 1.2 % en los casos reservados). Proyector y FBP frente a ASTRA en §10.0. **Pendiente**: scatter frente a MC-GPU/GATE |
 | RM | T1/T2/PD con SE, IR, GRE | KomaMRI.jl y JEMRIS | **Parcial** ([rm](validacion/rm.md)): frente a las ecuaciones de señal (1e-11), al desplazamiento químico esperado y al cilindro de susceptibilidad exacto; **pendiente** KomaMRI/JEMRIS (Julia y C++ no disponibles) |
 | Fantomas | Espesores, fracciones y radios óseos | VP/XCAT o literatura | **Pendiente** |
-| EIT | Disco homogéneo con inclusión | Analítico y EIDORS/pyEIT | **Parcial** ([eit](validacion/eit.md)): CEM frente a la serie de Fourier ≤ 1.5 % y electrodos puntuales ≤ 1.3 %; GN con métricas GREIT. **Pendiente** EIDORS/pyEIT |
+| EIT | Disco homogéneo con inclusión | Analítico y EIDORS/pyEIT | **Parcial** ([eit](validacion/eit.md)): CEM frente a la serie de Fourier ≤ 1.5 % y electrodos puntuales ≤ 1.3 %; GN con métricas GREIT. Frente a pyEIT (§10.0), 0.5 %. **Pendiente** EIDORS y el CEM |
 
 ### 11.3 Orden de trabajo (actualizado)
 
@@ -687,10 +696,11 @@ hizo sin el simulador externo se indica.
    analíticamente sin software externo; Maxwell frente a la matriz de
    transferencia y Mie; óptica frente a van de Hulst; rayos X, RM y EIT frente a
    soluciones exactas o internas.
-2. **Pendiente, lo que más falta:** ejecutar de verdad otro simulador y comparar
-   señal a señal: SimSonic (U6-U7, fractura en hueso largo), k-Wave elástico
-   (MATLAB), Field II (U9), MCX, gprMax o Meep, KomaMRI, EIDORS. Hasta entonces toda la
-   validación es interna.
+2. **Hecho en parte:** la comparación señal a señal con otros simuladores (k-Wave,
+   también en no lineal, Devito, gprMax, MCML, MCX, ASTRA, SpekPy y pyEIT; §10.0).
+   **Pendiente, lo que más falta:** SimSonic (U6-U7, fractura en hueso largo),
+   k-Wave elástico (MATLAB), Field II (U9), KomaMRI, EIDORS, y una validación con
+   medidas o hecha por otros.
 3. Barrido de la anchura de la fractura (U7), 1 MHz y tubo anisótropo en U6,
    benchmark transcraneal U8 y fantomas frente a VP/XCAT.
 4. Registrar cada caso como test en `tests/` cuando tenga umbral estable (ya
