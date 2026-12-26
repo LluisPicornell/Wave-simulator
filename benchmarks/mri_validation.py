@@ -11,7 +11,8 @@ Imprime las tablas de ``docs/validacion/rm.md``. Casos:
   (c) espín-eco frente a un desvío estático y GRE frente a la función característica de la distribución;
   (d) campo ΔB0 de un cilindro infinito perpendicular a B0 frente a la solución exacta;
   (e) pierna (corte transversal y longitudinal): imágenes con y sin artefactos y visibilidad de la fractura;
-  (f) tiempos de ejecución a 128x128.
+  (f) tiempos de ejecución a 128x128;
+  (g) lecturas radial y espiral: un disco uniforme frente a su señal, y tiempos en el antebrazo (``--only g``, ~40 s).
 """
 
 from __future__ import annotations
@@ -373,10 +374,45 @@ def caso_f(quick: bool):
               f"{np.abs(a.kspace - b.kspace).max() / np.abs(a.kspace).max():.1e} del máximo del k-space")
 
 
+# --------------------------------------------------------------------------
+# (g) Lecturas radial y espiral
+# --------------------------------------------------------------------------
+def caso_g():
+    print("\n## (g) Lecturas no cartesianas: disco uniforme en aire, vóxel de 0.75 mm, sin ruido ni artefactos")
+    print("| tejido | secuencia | radio (mm) | lectura | interior / señal exacta | desv. típica | exterior / señal |")
+    print("|---|---|---|---|---|---|---|")
+    g = Grid2D.from_size(24e-3, 24e-3, 0.25e-3, x0=-12e-3, z0=-12e-3)
+    x, z = g.meshgrid()
+    for tissue, seq in (("muscle", "T1"), ("muscle", "UTE"), ("cortical_bone", "UTE")):
+        ref = tissue_signal(tissue, seq)
+        for radius in (5e-3, 9e-3):
+            labels = np.where(np.hypot(x, z) <= radius, TISSUE_INDEX[tissue], TISSUE_INDEX["air"])
+            p = Phantom(g, labels.astype(np.int16))
+            for path in ("cartesian", "radial", "spiral"):
+                if path == "cartesian" and seq == "UTE":
+                    continue
+                im = spatial.bloch_scan(p, seq, voxel=0.75e-3, snr=0, texture=0, physics=NONE, trajectory=path)
+                r = np.hypot(*np.meshgrid(im.x, im.z))
+                inside, outside = im.magnitude[r < radius - 1.5e-3] / ref, im.magnitude[r > radius + 2e-3] / ref
+                print(f"| {tissue} | {seq} | {radius * 1e3:.0f} | {path} | {inside.mean():.3f} | {inside.std():.3f} | "
+                      f"{outside.mean():.3f} |")
+    print("\n| antebrazo a 1.5 T (malla 0.2 mm, vóxel 0.4 mm) | disparos x muestras | lectura (ms) | tiempo (s) |")
+    print("|---|---|---|---|")
+    p = cross_section_limb("antebrazo", None, dx=0.2e-3, seed=1)
+    for seq, path in (("T1", "cartesian"), ("T1", "radial"), ("T1", "spiral"), ("UTE", "radial")):
+        im = spatial.bloch_scan(p, seq, voxel=0.4e-3, trajectory=path)
+        shape = im.kspace.shape
+        ms = 1e3 / im.bandwidth if path == "cartesian" else shape[1] * im.trajectory.dwell * 1e3
+        print(f"| {seq}, {path} | {shape[0]} x {shape[1]} | {ms:.2f} | {im.timings['total']:.1f} |", flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--quick", action="store_true", help="omite el modo línea a línea (el más lento)")
+    ap.add_argument("--only", choices=["g"], help="sólo las lecturas radial y espiral")
     args = ap.parse_args()
+    if args.only:
+        return caso_g()
     t0 = time.perf_counter()
     caso_a()
     caso_b()
@@ -385,6 +421,7 @@ def main():
     caso_e()
     caso_e_longitudinal()
     caso_f(args.quick)
+    caso_g()
     print(f"\nTiempo total: {time.perf_counter() - t0:.0f} s")
 
 

@@ -536,6 +536,36 @@ class CartesianSequence:
         return [*self.pre, self.pe_event(line), self.adc, *self.post]
 
 
+def preparation(seq: Sequence, b0: float) -> tuple[list, float, float]:
+    """Parte del TR común a todas las lecturas: ``(eventos hasta el último pulso, tiempo de ahí a TE, inversión)``.
+
+    La inversión es el tiempo entre el principio del TR y la excitación (TI, o 0), en s.
+
+    - SE: 90°x - TE/2 - 180°y.
+    - IR: 180° - spoil - TI - SE como arriba (la inversión en t = 0).
+    - GRE: α.
+
+    Con ``fat_sat``, un pulso espectral ideal (``SpectralSat``) en la banda
+    ``FAT_SAT_BAND_PPM`` con ``cos(flip) = fat_sat_residual`` y spoil, justo
+    antes de la excitación: reproduce el residuo de ``tissue_signal``.
+    """
+    te, exc = seq.te * 1e-3, np.radians(seq.flip_deg)
+    pre: list = []
+    if seq.fat_sat:
+        f0 = GAMMA_BAR * b0 * 1e-6
+        pre += [SpectralSat(float(np.arccos(seq.fat_sat_residual)), FAT_SAT_BAND_PPM[0] * f0,
+                            FAT_SAT_BAND_PPM[1] * f0), Spoil()]
+    echo = [RF(exc), Free(te / 2), RF(np.pi, np.pi / 2)]
+    if seq.kind == "GRE":
+        return [*pre, RF(exc)], te, 0.0
+    if seq.kind == "SE":
+        return [*pre, *echo], te / 2, 0.0
+    if seq.kind == "IR":
+        ti = seq.ti * 1e-3
+        return [*pre, RF(np.pi), Spoil(), Free(ti), *echo], te / 2, ti
+    raise ValueError(f"tipo de secuencia desconocido: {seq.kind}")
+
+
 def cartesian_sequence(sequence: Sequence | str, b0: float, shape: tuple[int, int], fov: tuple[float, float],
                        bandwidth: float = 130.0, readout: str = "x") -> CartesianSequence:
     """Construye el TR de una secuencia ``"SE"``, ``"IR"`` o ``"GRE"`` de ``sequences.SEQUENCES``.
@@ -543,13 +573,8 @@ def cartesian_sequence(sequence: Sequence | str, b0: float, shape: tuple[int, in
     ``bandwidth``: ancho de banda de lectura por píxel (Hz/píxel). Fija el
     tiempo de lectura ``1/bandwidth`` y el gradiente ``bandwidth/(γ̄ Δx)``.
 
-    - SE: 90°x - TE/2 - 180°y - [desfasador + fase] - lectura centrada en TE - spoil.
-    - IR: 180° - spoil - TI - SE como arriba (la inversión en t = 0).
-    - GRE: α - [desfasador + fase] - lectura centrada en TE - spoil ideal.
-
-    Con ``fat_sat``, un pulso espectral ideal (``SpectralSat``) en la banda
-    ``FAT_SAT_BAND_PPM`` con ``cos(flip) = fat_sat_residual`` y spoil, justo
-    antes de la excitación: reproduce el residuo de ``tissue_signal``.
+    Los pulsos de cada una están en ``preparation``. Después van el desfasador
+    y la codificación de fase, la lectura centrada en TE y el spoil ideal.
     """
     seq = resolve(sequence, b0)
     if readout not in ("x", "z"):
@@ -564,30 +589,14 @@ def cartesian_sequence(sequence: Sequence | str, b0: float, shape: tuple[int, in
     prephase = -g_read * (n_read // 2) * dwell
     tr, te = seq.tr * 1e-3, seq.te * 1e-3
     adc = ADC(n_read, dwell, g_read if readout == "x" else 0.0, g_read if readout == "z" else 0.0)
-    pre: list = []
-    if seq.fat_sat:
-        f0 = GAMMA_BAR * b0 * 1e-6
-        pre += [SpectralSat(float(np.arccos(seq.fat_sat_residual)), FAT_SAT_BAND_PPM[0] * f0,
-                            FAT_SAT_BAND_PPM[1] * f0), Spoil()]
-    exc = np.radians(seq.flip_deg)
-    if seq.kind == "GRE":
-        pre += [RF(exc)]
-        pe_delay, t_end = te - t_acq / 2, te + t_acq / 2
-    elif seq.kind == "SE":
-        pre += [RF(exc), Free(te / 2), RF(np.pi, np.pi / 2)]
-        pe_delay, t_end = te / 2 - t_acq / 2, te + t_acq / 2
-    elif seq.kind == "IR":
-        ti = seq.ti * 1e-3
-        pre += [RF(np.pi), Spoil(), Free(ti), RF(exc), Free(te / 2), RF(np.pi, np.pi / 2)]
-        pe_delay, t_end = te / 2 - t_acq / 2, ti + te + t_acq / 2
-    else:
-        raise ValueError(f"tipo de secuencia desconocido: {seq.kind}")
+    pre, gap, before = preparation(seq, b0)
+    pe_delay, t_end = gap - t_acq / 2, before + te + t_acq / 2
     if pe_delay < 0:
         need = 1.0 / (2 * te) if seq.kind == "GRE" else 1.0 / te
         raise ValueError(
             f"{seq.name}: la lectura ({t_acq * 1e3:.2f} ms a {bandwidth:g} Hz/píxel) no cabe con TE = {seq.te:g} ms; "
             f"sube el ancho de banda por encima de {need:.0f} Hz/píxel"
-            + (" (el UTE necesita lectura radial, no implementada: usa engine='analytic')" if seq.te < 1 else "")
+            + (" (el UTE necesita lectura radial: trajectory='radial')" if seq.te < 1 else "")
         )
     if tr < t_end:
         raise ValueError(f"{seq.name}: TR = {seq.tr:g} ms es más corto que la lectura ({t_end * 1e3:.1f} ms)")
@@ -839,7 +848,9 @@ class BlochImage(MRIImage):
 
     ``field_hz``: ΔB0 (Hz) en la malla del fantoma; ``fat_shift_px``:
     desplazamiento químico esperado de la grasa a -3.4 ppm en la lectura,
-    ``Δf / bandwidth`` (negativo = hacia coordenadas menores).
+    ``Δf / bandwidth`` (negativo = hacia coordenadas menores). En la lectura
+    radial es el radio del emborronamiento; en la espiral no se da (NaN), ni
+    ``bandwidth``. ``kspace`` es ``(fase, lectura)`` o ``(disparos, muestras)``.
     """
 
     complex_image: np.ndarray | None = None
@@ -851,6 +862,7 @@ class BlochImage(MRIImage):
     field_hz: np.ndarray | None = None
     fat_shift_px: float = 0.0
     physics: BlochPhysics | None = None
+    trajectory: object = None  # ``noncartesian.Trajectory`` en las lecturas radial y espiral
 
 
 def _even(v: float, lo: int, hi: int) -> int:
@@ -861,8 +873,9 @@ def _even(v: float, lo: int, hi: int) -> int:
 def bloch_scan(phantom: Phantom, sequence: Sequence | str = "T2", b0: float = 1.5, voxel: float = 0.4e-3,
                snr: float = 40.0, texture: float = 0.02, rng: np.random.Generator | None = None, *,
                matrix: tuple[int, int] | None = None, fov: tuple[float, float] | None = None,
-               bandwidth: float = 130.0, readout: str = "x", physics: BlochPhysics | None = None,
-               mode: str = "steady", backend: str = "auto") -> BlochImage:
+               bandwidth: float | None = None, readout: str = "x", physics: BlochPhysics | None = None,
+               mode: str = "steady", backend: str = "auto", trajectory: str | None = None,
+               shots: int | None = None) -> BlochImage:
     """Imagen de RM 2D del corte con el simulador de Bloch espacial.
 
     Los cuatro primeros argumentos y ``snr``, ``texture`` y ``rng`` son los
@@ -871,8 +884,12 @@ def bloch_scan(phantom: Phantom, sequence: Sequence | str = "T2", b0: float = 1.
     k-space (0 = sin ruido). ``matrix = (nz, nx)`` (pares; por defecto el FOV
     entre ``voxel``), ``fov = (fov_z, fov_x)`` en m (por defecto, el fantoma
     entero; centrado en él si es menor, y lo que quede fuera se pliega).
-    ``bandwidth``: Hz/píxel de la lectura; ``readout``: su dirección ("x" o
-    "z"). ``physics``: artefactos incluidos (``BlochPhysics``; por defecto
+    ``bandwidth``: Hz/píxel de la lectura (130, y en los ecos ultracortos el
+    que da el gradiente máximo); ``readout``: su dirección ("x" o "z").
+    ``trajectory``: ``"cartesian"``, ``"radial"`` o ``"spiral"``
+    (``mri.noncartesian``); por defecto cartesiana, y radial con TE < 1 ms.
+    ``shots``: diámetros o espirales de estas dos (por defecto, los que llenan
+    el espacio k y 16). ``physics``: artefactos incluidos (``BlochPhysics``; por defecto
     todos). Los ejes siguen el convenio de ``mri_scan``: con el FOV por
     defecto los píxeles caen en ``x0 + i·W/nx``.
     """
@@ -896,29 +913,52 @@ def bloch_scan(phantom: Phantom, sequence: Sequence | str = "T2", b0: float = 1.
                               FAT_PEAKS[physics.fat_model], field_hz if physics.susceptibility else None,
                               _coil_map(phantom, physics.coil), physics.t2_prime)
     t1 = time.perf_counter()
-    if readout == "x":
+    x = x_first + np.arange(nx) * dx_img
+    z = z_first + np.arange(nz) * dz_img
+    if trajectory is None:
+        trajectory = "radial" if seq.te < 1 else "cartesian"
+    if trajectory not in ("cartesian", "radial", "spiral"):
+        raise ValueError(f"trayectoria desconocida '{trajectory}' (use 'cartesian', 'radial' o 'spiral')")
+    path = None
+    if trajectory != "cartesian":
+        from . import noncartesian as nc
+
+        if mode != "steady":
+            raise ValueError("las lecturas radial y espiral sólo se calculan en el estado estacionario (mode='steady')")
+        path, bandwidth = nc.plan(trajectory, seq, b0, float(np.hypot(fov_z, fov_x)), float(np.sqrt(dz_img * dx_img)),
+                                  bandwidth, shots)
+    elif shots is not None:
+        raise ValueError("«shots» es de las lecturas radial y espiral: en la cartesiana lo fija «matrix»")
+    if bandwidth is None:
+        bandwidth = 130.0
+    if path is not None:
+        cseq = origin = None
+    elif readout == "x":
         cseq = cartesian_sequence(seq, b0, (nz, nx), (fov_z, fov_x), bandwidth, "x")
         origin = (z_first, x_first)
     else:
         cseq = cartesian_sequence(seq, b0, (nx, nz), (fov_x, fov_z), bandwidth, "z")
         origin = (x_first, z_first)
-    k = acquire(iso, cseq, mode, backend)
+    k = acquire(iso, cseq, mode, backend) if path is None else nc.acquire(iso, seq, b0, path)
     t2 = time.perf_counter()
-    ideal = np.abs(reconstruct(k, cseq, origin))
+
+    def build(data):
+        return reconstruct(data, cseq, origin) if path is None else nc.reconstruct(data, path, x, z)
+
+    img = build(k)
+    ideal = np.abs(img)
     if snr:
         present = phantom.present_tissues()
         ref = (tissue_signal("muscle", seq, b0) if "muscle" in present
                else max(tissue_signal(t, seq, b0) for t in present))
         # La FFT inversa normalizada reparte el ruido de las N muestras: sigma_img = sigma_k / sqrt(N)
-        sigma = ref / snr * np.sqrt(k.size)
+        sigma = ref / snr * np.sqrt(k.size) if path is None else ref / snr / nc.image_noise(path, x, z)
         k = k + rng.normal(0, sigma, k.shape) + 1j * rng.normal(0, sigma, k.shape)
-    img = reconstruct(k, cseq, origin)
-    x = x_first + np.arange(nx) * dx_img
-    z = z_first + np.arange(nz) * dz_img
+        img = build(k)
     extent = ((x[0] - dx_img / 2) * 1e3, (x[-1] + dx_img / 2) * 1e3, (z[-1] + dz_img / 2) * 1e3,
               (z[0] - dz_img / 2) * 1e3)
     timings = {"campo": t_field - t0, "isocromatos": t1 - t_field, "simulacion": t2 - t1,
                "total": time.perf_counter() - t0}
     shift = FAT_PPM * 1e-6 * GAMMA_BAR * b0 / bandwidth
     return BlochImage(np.abs(img), ideal, seq, b0, dx_img, extent, snr, x, z, img, k, float(bandwidth), readout,
-                      iso.n, timings, field_hz, shift, physics)
+                      iso.n, timings, field_hz, shift, physics, path)

@@ -28,7 +28,7 @@ malla exigiría unos 10¹⁰ puntos por milímetro).
 | **Baja frecuencia** (< 10 MHz) | Régimen cuasi-estático div(σ* ∇φ) = 0 con la admitividad compleja de Gabriel, electrodos ideales o **modelo completo de electrodo (CEM)**, reconstrucción de diferencias de un paso o **Gauss-Newton** (Tikhonov, Laplaciano, NOSER, TV), **GREIT** entrenado con cada cuerpo, precondicionador multigrid (EIT). | `wavesim.em.quasistatic`, `eit`, `multigrid` |
 | **Terahercios, IR, visible, UV** | Transporte de luz: difusión, atenuación balística y **Monte Carlo de fotones** (estilo MCML/MCX, Fresnel, resolución temporal opcional, Numba). | `wavesim.em.optics`, `montecarlo` |
 | **Rayos X y gamma** (10 keV-10 MeV) | Beer-Lambert con NIST/ICRU-44, espectro de tubo con líneas K, efecto ánodo y filtros de Al/Cu; haz paralelo o en abanico (FBP con vuelta completa o *short scan*, OS-SART con TV); radiación dispersa por Monte Carlo (Compton con S(x,Z), Rayleigh) y su corrección en el TAC (`scatter_correction`); detector con MTF y ruido; endurecimiento del haz, ruido de Poisson. | `wavesim.em.xray`, `fanbeam`, `xray_scatter`, `xray_detector` |
-| **Resonancia magnética** | Dos motores: ecuaciones de señal analíticas (por defecto, instantáneo) o **Bloch espacial** (`engine="bloch"`) con isocromatos: desplazamiento químico de la grasa, campo B0 por susceptibilidad, T2*, bobina de superficie y ruido en k-space. Secuencias T1, T2, DP-FS, STIR, GRE y UTE (UTE sólo analítico). | `wavesim.mri` |
+| **Resonancia magnética** | Dos motores: ecuaciones de señal analíticas (por defecto, instantáneo) o **Bloch espacial** (`engine="bloch"`) con isocromatos: desplazamiento químico de la grasa, campo B0 por susceptibilidad, T2*, bobina de superficie y ruido en k-space; lectura cartesiana, radial o espiral. Secuencias T1, T2, DP-FS, STIR, GRE y UTE. | `wavesim.mri` |
 | **Calentamiento** | Calor que dejan el ultrasonido (lo que disipa el propio modelo viscoelástico, con ondas P y S) y las microondas (SAR), ecuación de Pennes con riego por tejido y dosis térmica CEM43. | `wavesim.thermal` |
 
 ### Tejidos
@@ -468,8 +468,8 @@ esas herramientas, sin necesidad de instalarlas.
   fluorescencia ni Doppler; su corrección en el TAC usa el mismo Monte Carlo que
   lo genera, así que es más favorable que con datos reales; sin haz cónico 3D;
   el espectro está ajustado a SpekPy, no a medidas.
-- **RM**: 2D (sin perfil de corte, flujo ni movimiento), spoiling ideal, sólo
-  trayectorias cartesianas, χ de los tejidos blandos ≈ agua, error de 2.6-5.5 %
+- **RM**: 2D (sin perfil de corte, flujo ni movimiento), spoiling ideal, lecturas
+  radial y espiral sin corregir el desvío de frecuencia, χ de los tejidos blandos ≈ agua, error de 2.6-5.5 %
   en el campo B0 con B0 oblicuo a la malla. No se ha comparado con KomaMRI ni
   JEMRIS.
 - **EIT**: 2D con diferencias finitas (sin FEM ni 3D); la imagen de GREIT es
@@ -492,6 +492,6 @@ esas herramientas, sin necesidad de instalarlas.
 - GPU (CuPy, JAX o Numba-CUDA) para el 3D y los B-mode a frecuencias altas.
 - Un p de la M-PML dependiente del material.
 - Haz cónico 3D en rayos X.
-- Radial/espiral y flujo en RM; FEM en EIT; antenas y 3D en Maxwell.
+- Flujo y movimiento en RM; FEM en EIT; antenas y 3D en Maxwell.
 - Otras anatomías, callo endóstico y remodelación; entrenamiento de la red
   neuronal (PyTorch) sobre los datasets generados.
