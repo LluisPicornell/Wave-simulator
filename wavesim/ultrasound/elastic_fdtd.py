@@ -138,6 +138,58 @@ class Receiver:
     quantity: str = "p"  # "p", "vx" o "vz"
 
 
+class _HeatMeter:
+    """Acumula la energía disipada en cada celda a partir de las memorias viscoelásticas.
+
+    Cada mecanismo del GSLS equivale a un muelle ``dM`` en serie con un amortiguador de tiempo ``tau``, y la memoria
+    ``r`` es la tensión de esa rama dividida por ``-tau``. El amortiguador disipa ``tau r · dM⁻¹ · r`` por unidad de
+    tiempo. Así cuentan por igual las ondas P y S, los ecos y los armónicos, sin suponer una onda plana como hace la
+    fórmula habitual ``2 alfa I``.
+    """
+
+    def __init__(self, solver: "ElasticSolver"):
+        s = self.solver = solver
+        # Los coeficientes y las memorias del solver llevan un factor dt cada uno: en la energía por paso se cancelan
+        if s.anisotropic:
+            c11, c33, c13 = s.dt_c11_t, s.dt_c33_t, s.dt_c13_t
+        else:
+            c11 = c33 = s.dt_pi_t
+            c13 = s.dt_pi_t - s.dt_mu2_t
+        tau = np.asarray(s.medium.tau_sigma, dtype=s.dtype)[:, None, None]
+        det = c11 * c33 - c13 * c13
+        solid = s.dt_mu2_t > 0 if not s.anisotropic else det > 1e-6 * c11 * c33
+        with np.errstate(divide="ignore", invalid="ignore"):
+            # Inversa de la matriz 2x2 de cada celda; en un fluido es singular, pero allí rxx = rzz
+            self.xx = np.where(solid, tau * c33 / det, np.where(c11 > 0, tau / c11, 0.0)).astype(s.dtype)
+            self.zz = np.where(solid, tau * c11 / det, 0.0).astype(s.dtype)
+            self.cross = np.where(solid, -2.0 * tau * c13 / det, 0.0).astype(s.dtype)
+            self.shear = np.where(s.dt_mu_t_xz > 0, tau / s.dt_mu_t_xz, 0.0).astype(s.dtype)
+        self.normal, self.tangential = np.zeros(s.grid.shape, s.dtype), np.zeros(s.grid.shape, s.dtype)
+        self.tmp = np.empty(s.grid.shape, s.dtype)
+
+    def add(self) -> None:
+        s, tmp = self.solver, self.tmp
+        if s.backend == "numba":
+            s._nk.add_dissipation(s._mem["rxx"], s._mem["rzz"], s._mem["rxz"], self.xx, self.zz, self.cross,
+                                  self.shear, s._nb_shear_rows, self.normal, self.tangential)
+            return
+        for m in range(s.n_mech):
+            a, b = s.rxx[m], s.rzz[m]
+            for coef, u, v in ((self.xx[m], a, a), (self.zz[m], b, b), (self.cross[m], a, b)):
+                np.multiply(u, v, out=tmp)
+                tmp *= coef
+                self.normal += tmp
+            if s.has_shear:
+                np.multiply(s.rxz[m], s.rxz[m], out=tmp)
+                tmp *= self.shear[m]
+                self.tangential += tmp
+
+    def total(self, every: int) -> np.ndarray:
+        """Energía por unidad de volumen (J/m³); ``every`` son los pasos que hay entre dos medidas."""
+        t = self.tangential  # vive en las esquinas de las celdas
+        return every * (self.normal + 0.25 * (t + _back(t, 0) + _back(t, 1) + _back(_back(t, 0), 1)))
+
+
 @dataclass
 class SimulationResult:
     dt: float
@@ -146,6 +198,7 @@ class SimulationResult:
     snapshots: list[np.ndarray] = field(default_factory=list)
     snapshot_times: list[float] = field(default_factory=list)
     peak_pressure: np.ndarray | None = None
+    heat: np.ndarray | None = None  # energía que los tejidos convierten en calor, en J/m³
     elapsed_s: float = 0.0
 
 
@@ -617,9 +670,15 @@ class ElasticSolver:
         snapshot_field: str = "p",
         snapshot_decimate: int = 1,
         track_peak: bool = True,
+        track_heat: bool = False,
+        heat_from: int = 0,
         progress: Progress = False,
     ) -> SimulationResult:
         """Ejecuta ``nt`` pasos. Devuelve trazas, snapshots y mapa de presión máxima.
+
+        ``track_heat``: suma además el calor depositado por unidad de volumen (ver ``_dissipated``) desde el paso
+        ``heat_from``. Con un pulso es la energía de cada disparo, si la simulación dura hasta que la onda se
+        apaga; con una onda continua, dividida entre el tiempo sumado es la potencia.
 
         ``progress``: ver ``core.progress`` (``True`` lo escribe; una función recibe la fracción hecha).
         """
@@ -631,6 +690,7 @@ class ElasticSolver:
         peak = np.zeros(self.grid.shape, self.dtype) if track_peak else None
         steps_per_period = max(int(1.0 / (self.f0 * self.dt)), 1)
         peak_every = max(steps_per_period // 10, 1)
+        heat = _HeatMeter(self) if track_heat and self.n_mech else None
         t_start = time.time()
         spacing = (self.grid.dx, self.reference_speed) if self.reference_speed else None
         with predistorted(self.sources, nt, self.dt, spacing) if self.dispersion_correction else nullcontext():
@@ -640,6 +700,8 @@ class ElasticSolver:
                     traces[k][:, n] = self._sample(r)
                 if track_peak and n % peak_every == 0:
                     np.maximum(peak, np.abs(self.pressure()), out=peak)
+                if heat and n >= heat_from and n % peak_every == 0:
+                    heat.add()
                 if snapshot_every and n % snapshot_every == 0:
                     res.snapshots.append(self._snapshot(snapshot_field, snapshot_decimate))
                     res.snapshot_times.append(float(res.t[n]))
@@ -651,6 +713,8 @@ class ElasticSolver:
                 traces[k] = correct(traces[k], self.dt, 0.0 if r.quantity == "p" else 0.5, spacing)
         res.traces = traces
         res.peak_pressure = peak
+        if track_heat:
+            res.heat = heat.total(peak_every) if heat else np.zeros(self.grid.shape, self.dtype)
         res.elapsed_s = time.time() - t_start
         return res
 
@@ -683,6 +747,11 @@ def _matched_step(m: ElasticMedium, f0: float, dx: float) -> float:
         return np.inf
     c = float(np.median(m.cp[fluid]))
     return 0.75 * (2.0 * np.pi * f0 * dx / c) * dx / c
+
+
+def _back(a: np.ndarray, axis: int) -> np.ndarray:
+    """Vecino -1 a lo largo del eje (replicando el borde)."""
+    return np.concatenate([a.take([0], axis), a.take(range(a.shape[axis] - 1), axis)], axis)
 
 
 def _shift(a: np.ndarray, axis: int) -> np.ndarray:

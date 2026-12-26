@@ -29,6 +29,7 @@ malla exigiría unos 10¹⁰ puntos por milímetro).
 | **Terahercios, IR, visible, UV** | Transporte de luz: difusión, atenuación balística y **Monte Carlo de fotones** (estilo MCML/MCX, Fresnel, resolución temporal opcional, Numba). | `wavesim.em.optics`, `montecarlo` |
 | **Rayos X y gamma** (10 keV-10 MeV) | Beer-Lambert con NIST/ICRU-44, espectro de tubo con líneas K, efecto ánodo y filtros de Al/Cu; haz paralelo o en abanico (FBP con vuelta completa o *short scan*, OS-SART con TV); radiación dispersa por Monte Carlo (Compton con S(x,Z), Rayleigh) y su corrección en el TAC (`scatter_correction`); detector con MTF y ruido; endurecimiento del haz, ruido de Poisson. | `wavesim.em.xray`, `fanbeam`, `xray_scatter`, `xray_detector` |
 | **Resonancia magnética** | Dos motores: ecuaciones de señal analíticas (por defecto, instantáneo) o **Bloch espacial** (`engine="bloch"`) con isocromatos: desplazamiento químico de la grasa, campo B0 por susceptibilidad, T2*, bobina de superficie y ruido en k-space. Secuencias T1, T2, DP-FS, STIR, GRE y UTE (UTE sólo analítico). | `wavesim.mri` |
+| **Calentamiento** | Calor que dejan el ultrasonido (lo que disipa el propio modelo viscoelástico, con ondas P y S) y las microondas (SAR), ecuación de Pennes con riego por tejido y dosis térmica CEM43. | `wavesim.thermal` |
 
 ### Tejidos
 
@@ -113,7 +114,7 @@ mostrar pierna, eco, rm
 
 ```bash
 wavesim ejecutar escena.onda     # ejecutarla desde la terminal
-wavesim ejemplos                 # trece escenas ya hechas
+wavesim ejemplos                 # catorce escenas ya hechas
 wavesim ayuda ecografia          # todos los parámetros de una instrucción
 ```
 
@@ -314,6 +315,7 @@ wavesim/
                 multigrid), óptica (difusión y Monte Carlo), rayos X (espectro,
                 abanico, SART, scatter, detector), mapa del espectro
   mri/          secuencias analíticas, Bloch espacial, susceptibilidad
+  thermal.py    calentamiento de los tejidos y dosis térmica
   viz/          figuras y animaciones
   datasets/     generación de datos etiquetados
   lang/         lenguaje de escenas: analizador, componentes, simulaciones, ejemplos
@@ -348,6 +350,9 @@ riesgos). Resumen de lo medido:
   ≤ 0.9 % de Fubini hasta el 60 % de la distancia de choque y a ≤ 0.7 % de la
   solución con atenuación hasta 6 cm; haz enfocado de 1 MPa a través de capas a
   ≤ 5 % de k-Wave con 15 celdas por longitud de onda y ≤ 1.5 % con 30.
+- **Calentamiento** ([termico](docs/validacion/termico.md)): calor del ultrasonido
+  a ≤ 1 % del flujo neto de energía (también en hueso, con ondas S); ecuación de
+  Pennes a ≤ 0.3 % de tres soluciones exactas.
 - **Anisotropía** ([anisotropia](docs/validacion/anisotropia.md)): velocidades
   qP y qSV frente a Christoffel a ≤ 0.1 %.
 - **Estabilidad** ([estabilidad](docs/validacion/estabilidad.md)): la cortical
@@ -445,6 +450,9 @@ esas herramientas, sin necesidad de instalarlas.
   de la tibia osteoporótica realista (su cortical cruzaba la CPML) está corregida
   por la M-PML ([estabilidad](docs/validacion/estabilidad.md)). La anisotropía de la cortical sólo está alineada con la
   malla y el valor de c13 no está verificado.
+- **Calentamiento**: 2D (el calor no sale del plano), riego constante y absorción
+  igual a la atenuación; tiende a pecar por exceso. Sin ebullición ni cavitación
+  y sin contrastar con medidas ni con otro programa.
 - **Maxwell**: 2D TM, sin antenas ni fuentes reales; la fuente de onda plana de
   banda ancha debe estar en una zona homogénea; el error de campo fuera del
   cilindro de hueso se queda en ~0.8 % sin origen identificado.

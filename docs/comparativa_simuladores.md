@@ -11,7 +11,7 @@ señalaba, cada una con sus cifras medidas en [`validacion/`](validacion/).
 *de física y de método* (atenuación, interfaz fluido-sólido, ondas guiadas,
 Maxwell dispersivo, Monte Carlo óptico, scatter de rayos X, Bloch espacial,
 EIT con CEM y Gauss-Newton, ultrasonido 3D de dominio pequeño, no linealidad
-acústica). **No** se han
+acústica, calentamiento). **No** se han
 cerrado las de escala y de validación externa: wavesim sigue sin GPU, sin 3D de
 cuerpo entero, sin física completa de partículas,
 y sin validación revisada por pares. La **comparación cruzada directa** sí se
@@ -38,7 +38,8 @@ gprMax, MCML, MCX, ASTRA, SpekPy, XCIST y pyEIT (resumen en §10.0); la RM
 | GPU y escala | **Abierta** | Sólo CPU (Numba). |
 | 3D de cuerpo entero, fantomas segmentados | **Abierta** | Anatomía paramétrica 2D (+ tibia tubular 3D). |
 | No linealidad acústica (US) | **Cerrada en 2D** y tejidos blandos (Westervelt), con imagen armónica; sin choques ni 3D | 2.º armónico: Fubini ≤ 0.9 % (σ ≤ 0.6), con atenuación ≤ 0.7 % a 6 cm, k-Wave ≤ 1.5 % en un haz enfocado a través de capas. [no_lineal](validacion/no_lineal.md) |
-| Terapia (calentamiento, cavitación) | **Abierta** | Sin modelo térmico ni de burbujas. |
+| Calentamiento por ultrasonido y microondas | **Cerrada en 2D**, sin contrastar con otro programa | Calor del ultrasonido a ≤ 1 % del flujo de energía, también en hueso con ondas S; Pennes a ≤ 0.3 % de soluciones exactas. [termico](validacion/termico.md) |
+| Terapia (cavitación, coagulación, planificación) | **Abierta** | Sin modelo de burbujas ni de cambios del tejido. |
 | Física completa de partículas (GATE, MC-GPU) | **Abierta** | Scatter MC sin electrones ni fluorescencia. |
 | Comparación cruzada directa | **Hecha en 5 modalidades** (k-Wave, Devito, gprMax, MCML, MCX, ASTRA, SpekPy, XCIST, pyEIT); abierta en RM, CEM de EIT, FBP de abanico y Field II/SimSonic | §10.0 y `validacion/cruzada_*.md`. |
 | Validación externa revisada por pares | **Abierta** | Toda la validación es interna. |
@@ -192,7 +193,10 @@ Brechas de la primera redacción, con su estado actual:
 - **No linealidad: cerrada en 2D.** Término de Westervelt en los tejidos blandos,
   contrastado con k-Wave ([no_lineal](validacion/no_lineal.md)); sin choques, sin
   hueso no lineal y sin 3D, que k-Wave sí tiene.
-- **Terapia y transductores reales: abierta.** k-Wave, Field II y FOCUS.
+- **Calentamiento: cerrada en 2D** ([termico](validacion/termico.md)). k-Wave lo
+  hace también en 3D, con el calor calculado como en una onda plana salvo que se
+  programe otra cosa; aquí sale de la disipación del modelo, ondas S incluidas.
+- **Cavitación, planificación de terapias y transductores reales: abierta.**
 - **Hueso trabecular desde µCT** (SimSonic): abierta; wavesim lo trata como
   medio efectivo (con red trabecular dibujada en el modo realista).
 - **Validación publicada y revisada por pares: abierta.** k-Wave, Field II,

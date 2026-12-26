@@ -32,6 +32,7 @@ need about 10¹⁰ points per millimetre).
 | **Terahertz, IR, visible, UV** | Light transport: diffusion, ballistic attenuation and **photon Monte Carlo** (MCML/MCX style, Fresnel, optional time resolution, Numba). | `wavesim.em.optics`, `montecarlo` |
 | **X-rays and gamma** (10 keV-10 MeV) | Beer-Lambert with NIST/ICRU-44 data, tube spectrum with K lines, heel effect and Al/Cu filters; parallel or fan beam (FBP with full rotation or short scan, OS-SART with TV); Monte Carlo scatter (Compton with S(x,Z), Rayleigh) and its correction in CT (`scatter_correction`); detector with MTF and noise; beam hardening, Poisson noise. | `wavesim.em.xray`, `fanbeam`, `xray_scatter`, `xray_detector` |
 | **Magnetic resonance** | Two engines: analytic signal equations (default, instantaneous) or **spatial Bloch** (`engine="bloch"`) with isochromats: fat chemical shift, susceptibility B0 field, T2*, surface coil and k-space noise. T1, T2, PD-FS, STIR, GRE and UTE sequences (UTE analytic only). | `wavesim.mri` |
+| **Heating** | Heat deposited by ultrasound (what the viscoelastic model itself dissipates, P and S waves) and microwaves (SAR), Pennes equation with per-tissue perfusion and CEM43 thermal dose. | `wavesim.thermal` |
 
 ### Tissues
 
@@ -114,7 +115,7 @@ mostrar pierna, eco, rm
 
 ```bash
 wavesim ejecutar scene.onda      # run it from the terminal
-wavesim ejemplos                 # thirteen ready-made scenes
+wavesim ejemplos                 # fourteen ready-made scenes
 wavesim ayuda ecografia          # every parameter of an instruction
 ```
 
@@ -319,6 +320,7 @@ wavesim/
                 multigrid), optics (diffusion and Monte Carlo), X-rays
                 (spectrum, fan beam, SART, scatter, detector), spectrum map
   mri/          analytic sequences, spatial Bloch, susceptibility
+  thermal.py    tissue heating and thermal dose
   viz/          figures and animations
   datasets/     labelled data generation
   lang/         scene language: parser, components, simulations, examples
@@ -356,6 +358,9 @@ risks). Summary of what was measured:
   within 0.9 % of Fubini up to 60 % of the shock distance and within 0.7 % of
   the solution with attenuation up to 6 cm; 1 MPa focused beam through layers
   within 5 % of k-Wave with 15 cells per wavelength and 1.5 % with 30.
+- **Heating** ([termico](docs/validacion/termico.md)): ultrasound heat within 1 %
+  of the net energy flux (in bone too, with S waves); Pennes equation within
+  0.3 % of three exact solutions.
 - **Stability** ([estabilidad](docs/validacion/estabilidad.md)): a cortex
   crossing the CPML no longer grows over 40 000 steps (M-PML, automatic in 2D and
   optional in 3D via `pml_ratio`); the price is a −28 dB (amplitude) reflection in
@@ -450,6 +455,9 @@ those tools, without needing to install them.
   osteoporotic tibia (its cortex crossed the CPML) is fixed by the M-PML
   ([estabilidad](docs/validacion/estabilidad.md)). Cortical anisotropy is only
   grid-aligned and the c13 value is unverified.
+- **Heating**: 2D (heat does not leave the plane), constant perfusion and
+  absorption equal to attenuation; it tends to overestimate. No boiling or
+  cavitation, and not checked against measurements or another program.
 - **Maxwell**: 2D TM, no antennas or real sources; the broadband plane-wave
   source must sit in a homogeneous region; the field error outside the bone
   cylinder stays at ~0.8 % with no identified cause.

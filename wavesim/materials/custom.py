@@ -29,6 +29,7 @@ from dataclasses import replace
 from . import dielectric, optical, xray
 from .acoustic import ACOUSTIC
 from .mri import FAT_FRACTION, MRI, SUSCEPTIBILITY_PPM, MRIProps
+from .thermal import THERMAL
 from .tissues import TISSUES, TissueInfo, check_known
 
 #: Mayor número atómico admitido: por encima, el borde K entra en el rango de energías de las tablas.
@@ -48,6 +49,9 @@ def register_material(
     alpha_exponent: float | None = None,
     echogenicity: float | None = None,
     b_over_a: float | None = None,
+    thermal_conductivity: float | None = None,
+    heat_capacity: float | None = None,
+    perfusion: float | None = None,
     permittivity: float | None = None,
     conductivity: float | None = None,
     composition: dict[str, float] | None = None,
@@ -62,8 +66,9 @@ def register_material(
 
     ``density`` en kg/m³ (vale para el ultrasonido y para los rayos X), velocidades en m/s, atenuaciones en
     dB/(cm·MHz^y), ``echogenicity`` como en ``ultrasound.medium.SCATTER_STRENGTH``, ``b_over_a`` es el parámetro
-    de no linealidad B/A (sólo cuenta en los fluidos: ``c_s = 0``), ``conductivity`` en S/m,
-    ``composition`` en porcentaje de masa por elemento, coeficientes ópticos en 1/m, T1 y T2 en ms y
+    de no linealidad B/A (sólo cuenta en los fluidos: ``c_s = 0``), ``thermal_conductivity`` en W/(m·K),
+    ``heat_capacity`` en J/(kg·K), ``perfusion`` en ml de sangre por minuto y kg, ``conductivity`` (la eléctrica) en
+    S/m, ``composition`` en porcentaje de masa por elemento, coeficientes ópticos en 1/m, T1 y T2 en ms y
     susceptibilidad en ppm (SI). Lo que no se da se copia de ``base``.
     """
     given = {k: v for k, v in locals().items() if k not in ("name", "base") and v is not None}
@@ -72,7 +77,7 @@ def register_material(
         raise ValueError("la permitividad y la conductividad van juntas: da las dos o ninguna")
     if (mu_a is None) != (mu_s_reduced is None):
         raise ValueError("los coeficientes ópticos de absorción y de dispersión van juntos: da los dos o ninguno")
-    for key in ("density", "c_p", "permittivity", "t1", "t2"):
+    for key in ("density", "c_p", "permittivity", "t1", "t2", "heat_capacity", "thermal_conductivity"):
         if key in given and given[key] <= 0:
             raise ValueError(f"{key} tiene que ser positivo")
     if composition is not None:
@@ -86,6 +91,8 @@ def register_material(
     acoustic = {"density": density, "c_p": c_p, "c_s": c_s, "alpha_p": alpha_p, "alpha_s": alpha_s,
                 "y": alpha_exponent, "b_over_a": b_over_a}
     ACOUSTIC[key] = replace(ACOUSTIC[base], **{k: float(v) for k, v in acoustic.items() if v is not None})
+    heat = {"conductivity": thermal_conductivity, "heat_capacity": heat_capacity, "perfusion": perfusion}
+    THERMAL[key] = replace(THERMAL[base], **{k: float(v) for k, v in heat.items() if v is not None})
     _register_scattering(key, base, echogenicity)
     if permittivity is not None:
         dielectric.COLE_COLE[key] = dielectric.ColeCole(float(permittivity), (), float(conductivity))

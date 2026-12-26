@@ -205,6 +205,23 @@ def _accumulate(s, ca, ea, cb, eb):
 
 
 @njit(parallel=True, cache=True)
+def add_dissipation(rxx, rzz, rxz, xx, zz, cross, shear, shear_rows, normal, tangential):
+    """Suma la energía que disipan las memorias de todos los mecanismos; ver ``elastic_fdtd._HeatMeter``."""
+    n_mech, nz, nx = rxx.shape
+    for i in prange(nz):
+        for m in range(n_mech):
+            a, b, t, out, out_t = rxx[m, i], rzz[m, i], rxz[m, i], normal[i], tangential[i]
+            c_aa, c_bb, c_ab, c_t = xx[m, i], zz[m, i], cross[m, i], shear[m, i]
+            if not shear_rows[i]:  # sólo fluido: los demás coeficientes son nulos
+                for j in range(nx):
+                    out[j] += c_aa[j] * a[j] * a[j]
+                continue
+            for j in range(nx):
+                out[j] += c_aa[j] * a[j] * a[j] + c_bb[j] * b[j] * b[j] + c_ab[j] * a[j] * b[j]
+                out_t[j] += c_t[j] * t[j] * t[j]
+
+
+@njit(parallel=True, cache=True)
 def pressure_square(sxx, szz, coef, out):
     """``out = coef (sxx + szz)²``: el término no lineal ``(beta/K) p²`` antes del paso de tensiones."""
     for i in prange(sxx.shape[0]):
