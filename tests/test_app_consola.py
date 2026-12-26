@@ -1,5 +1,7 @@
 """Consola (``wavesim.app.shell``), proceso de cálculo (``kernel``) y línea de órdenes (``wavesim.cli``)."""
 
+import subprocess
+import sys
 import time
 
 import matplotlib.pyplot as plt
@@ -194,3 +196,10 @@ def test_cli_console(monkeypatch, capsys, tmp_path):
     assert cli.main(["consola", str(tmp_path)]) == 0
     out = capsys.readouterr()
     assert "40\n41" in out.out and "no conozco «mal»" in out.err and (tmp_path / "resultados" / "01_a.png").exists()
+
+
+def test_output_cut_by_the_reader_is_not_an_error():
+    p = subprocess.Popen([sys.executable, "-m", "wavesim", "ayuda", "ecografia"], stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE)
+    p.stdout.close()  # como «wavesim ayuda ecografia | head -0»
+    assert p.stderr.read() == b"" and p.wait(timeout=60) == 1

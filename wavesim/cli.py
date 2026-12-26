@@ -6,6 +6,7 @@ Sin argumentos abre la aplicación. ``wavesim -h`` enseña el resto.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 import unicodedata
@@ -240,4 +241,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     if not hasattr(args, "action"):
         args = parser().parse_args(["app"])
-    return args.action(args)
+    try:
+        code = args.action(args)
+        sys.stdout.flush()
+        return code
+    except BrokenPipeError:  # quien leía la salida ya se ha ido, como en «wavesim ayuda | head»
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 1
