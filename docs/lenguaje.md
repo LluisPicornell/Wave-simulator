@@ -1,0 +1,319 @@
+# El lenguaje de escenas
+
+Una escena es un archivo de texto `.onda` que describe **qué se examina** (un cuerpo con sus tejidos, fracturas e
+implantes), **con qué** (sondas, emisores, electrodos, tubos de rayos X) y **qué se quiere saber** (simulaciones,
+gráficas, medidas). No hay que programar: se escribe lo que hay y el simulador elige la malla, el paso de tiempo y el
+resto de detalles numéricos.
+
+La lista completa de instrucciones, con todos sus parámetros, está en la [referencia](referencia.md).
+
+- [Primeros pasos](#primeros-pasos)
+- [Componentes](#componentes)
+- [Números con unidades](#números-con-unidades)
+- [Cuerpos](#cuerpos)
+- [Dibujar sobre el cuerpo](#dibujar-sobre-el-cuerpo)
+- [Materiales propios](#materiales-propios)
+- [Simulaciones](#simulaciones)
+- [Ver, guardar y medir](#ver-guardar-y-medir)
+- [Repetir, elegir y reutilizar](#repetir-elegir-y-reutilizar)
+- [Comprobar antes de calcular](#comprobar-antes-de-calcular)
+- [Desde Python](#desde-python)
+- [Límites](#límites)
+- [Gramática](#gramática)
+
+## Primeros pasos
+
+```onda
+# Una tibia con una fisura, vista por ecografía
+cuerpo pierna {
+  anatomia: tibia
+  ancho: 30 mm
+  fractura { tipo: fisura, hueco: 0.4 mm }
+}
+
+ecografia eco {
+  cuerpo: pierna
+  frecuencia: 3 MHz
+}
+
+mostrar pierna, eco
+guardar eco en "eco.png"
+```
+
+Hay tres ideas: un **componente** se define con su tipo, un nombre y sus **parámetros** entre llaves; casi todos los
+parámetros tienen un valor razonable si no se dan, y lo que se define se usa después por su nombre.
+
+Lo que va detrás de `#` es un comentario. Los parámetros se separan con saltos de línea o comas. Las tildes y las
+mayúsculas de los nombres del lenguaje dan igual: `anatomía` y `anatomia` son lo mismo.
+
+## Componentes
+
+```onda
+sonda lineal { frecuencia: 5 MHz, elementos: 96 }          # con nombre, para usarla varias veces
+cuerpo sana { anatomia: antebrazo, ancho: 34 mm }
+ecografia a { cuerpo: sana, sonda: lineal }
+ecografia b { cuerpo: sana, sonda { elementos: 64 } }      # o escrita en su sitio
+```
+
+Para probar una variante no hace falta repetirlo todo. `con` copia un componente y cambia sólo lo que se diga, también
+dentro de lo que lleva dentro:
+
+```onda
+cuerpo rota { anatomia: antebrazo, fractura { tipo: oblicua, hueco: 0.8 mm } }
+cuerpo curandose = rota con { fractura { semanas: 6 semanas } }   # la misma fractura, seis semanas después
+cuerpo sana = rota con { fractura: ninguna }
+ecografia eco { cuerpo: rota }
+ecografia despues = eco con { cuerpo: curandose }
+```
+
+`auto` devuelve un parámetro a su valor automático: `con { frecuencia: auto }`.
+
+Con corchetes se define una **familia**: varios componentes con el mismo nombre y una clave distinta.
+
+```onda
+cuerpo pierna { ancho: 24 mm }
+para f en [2, 3] MHz {
+  ecografia eco[f] { cuerpo: pierna, frecuencia: f }
+}
+mostrar eco[3 MHz], eco                                # una, o todas
+```
+
+## Números con unidades
+
+Las magnitudes llevan su unidad, y el lenguaje no deja mezclarlas mal: sumar milímetros con segundos es un error, y
+`ancho: 30` también, porque falta decir de qué.
+
+```onda
+sea lambda = 1540 m/s / (5 MHz)
+escribir "La longitud de onda es {lambda}"
+escribir [1, 2.5, 4] mm                 # la unidad vale para toda la lista
+escribir 0..20 paso 5 grados            # 0, 5, 10, 15 y 20 grados
+escribir 1..4                           # 1, 2, 3 y 4
+```
+
+- Longitud `nm µm mm cm m`, tiempo `ns µs ms s min h dias semanas`, frecuencia `Hz kHz MHz GHz THz`.
+- Ángulos `grados rad`; decibelios `dB`; porcentajes `%`.
+- Electricidad `V mV A mA µA ohm S`, energía `keV`, campo magnético `T`, presión `Pa kPa MPa`.
+- Compuestas sin espacios: `kg/m3`, `m/s`, `dB/cm/MHz`, `S/m`, `ohm·m2`, `cm^-1`.
+
+`u` vale por `µ` (`us`, `um`). Los decimales van con punto. Las operaciones son `+ - * / ^`, y las comparaciones
+`== != < <= > >=`.
+
+## Cuerpos
+
+El eje **x** es lateral, con el cero en el centro, y **z** es la profundidad, que crece hacia abajo. Hay dos cortes:
+
+- **Longitudinal**, a lo largo del hueso, como en una ecografía. `z = 0` es la superficie donde se apoya la sonda.
+- **Transversal**, de través, como en un TAC. El origen es el centro de la extremidad, así que el lado de la sonda
+  tiene `z` negativa.
+
+```onda
+cuerpo delgada { anatomia: tibia, complexion: delgado, ancho: 40 mm }
+cuerpo a_medida { anatomia: muslo, piel: 1.8 mm, grasa: 12 mm, musculo: 35 mm, cortical: 5 mm }
+cuerpo detallada { anatomia: antebrazo, realismo: realista, semilla: 3 }
+cuerpo corte { anatomia: pierna }
+
+escribir "El hueso empieza a {a_medida.hueso} de la superficie"
+```
+
+`semilla` cambia el azar (rugosidad, moteado, vasos): dos semillas son dos personas con la misma anatomía.
+
+La fractura lleva su `tipo` y, si se quiere, los detalles: anchura del hueco, escalón, hematoma, edema, semanas de
+consolidación. Hay fracturas que no llegan a la superficie (`intracortical`, `cortical_lejana`), lesiones por
+sobrecarga (`estres`) y contusiones que sólo se ven en resonancia (`contusion_osea`).
+
+`cuerpo.intacto` es el mismo cuerpo sin la fractura, para comparar.
+
+## Dibujar sobre el cuerpo
+
+Dentro de un cuerpo se pueden pintar formas de cualquier material. Se pintan en orden, y las que tienen nombre salen
+marcadas en las imágenes. `anatomia: vacio` da un rectángulo de un solo material para dibujar desde cero.
+
+```onda
+usar "implantes"
+
+cuerpo operada {
+  anatomia: antebrazo
+  ancho: 30 mm
+  rectangulo placa { centro: [0, 7.2] mm, ancho: 20 mm, alto: 1.5 mm, material: titanio }
+  para x en [-6, 0, 6] mm {
+    linea { desde: [x, 7 mm], hasta: [x, 12 mm], grosor: 1.5 mm, material: titanio }
+  }
+}
+
+cuerpo bloque {
+  anatomia: vacio
+  relleno: musculo
+  ancho: 30 mm
+  profundidad: 30 mm
+  circulo quiste { centro: [0, 12] mm, radio: 3 mm, material: agua }
+}
+```
+
+`solo_en` limita una forma a algunos tejidos: `solo_en: [grasa, musculo]`.
+
+## Materiales propios
+
+Los tejidos se nombran directamente: `piel`, `grasa`, `musculo`, `hueso_cortical`, `medula`, `sangre`, `agua`,
+`aire`... Un material nuevo parte de otro y cambia lo que haga falta. Vale en todas las simulaciones.
+
+```onda
+material gel_denso {
+  base: agua
+  densidad: 1.05 g/cm3
+  velocidad: 1620 m/s
+  atenuacion: 0.3 dB/cm/MHz
+}
+gel_denso                                # enseña la tabla con sus propiedades
+```
+
+Hay dos bibliotecas: `usar "implantes"` (titanio, acero, cemento óseo, PEEK, polietileno, silicona, yeso) y
+`usar "maniquies"` (agar, hueso sintético, aluminio, nailon). Sus valores son orientativos.
+
+## Simulaciones
+
+| Componente | Qué calcula |
+|---|---|
+| `ecografia` | Imagen en modo B, con la propagación elástica completa (ondas longitudinales y transversales) |
+| `onda` | Propagación con los emisores y receptores que se quieran |
+| `microondas` | Onda electromagnética (Maxwell) y potencia absorbida |
+| `impedancia` | Corrientes de baja frecuencia entre electrodos y tomografía de impedancia |
+| `luz` | Luz visible o infrarroja, por difusión o siguiendo fotones |
+| `radiografia`, `tac` | Rayos X con el espectro del tubo, ruido y radiación dispersa |
+| `resonancia` | Imagen de resonancia magnética, por ecuaciones de señal o simulando los espines |
+| `penetracion` | Pérdida al atravesar el cuerpo según la frecuencia |
+
+```onda
+cuerpo pierna { anatomia: tibia, ancho: 40 mm }
+
+onda viaje {
+  cuerpo: pierna
+  emisor { posicion: [0, 1] mm, ancho: 12 mm, frecuencia: 1 MHz, foco: [0, 25] mm }
+  receptor detras { posicion: [0, 45] mm }
+}
+mostrar viaje
+escribir maximo(viaje.senales["detras"])
+```
+
+Cada simulación tiene sus **resultados**, que se piden con un punto: `eco.imagen`, `eco.pelicula`, `viaje.senales`,
+`corte.imagen`. `mostrar eco` enseña el principal. La lista está en la referencia y en `ayuda ecografia`.
+
+La resolución se elige sola a partir de la frecuencia. Se puede fijar con `resolucion`, y si es demasiado gruesa
+aparece un aviso.
+
+## Ver, guardar y medir
+
+```onda
+cuerpo t { anatomia: pierna, fractura { angulo: 0 grados, hueco: 1.5 mm } }
+tac corte { cuerpo: t }
+
+mostrar corte como "TAC de la pierna"
+guardar corte en "corte.png"
+guardar corte.imagen en "corte.npz"            # los números, para NumPy
+
+sea linea_ct = perfil(corte.imagen, [-15, -28] mm, [15, -28] mm)
+escribir "Densidad del músculo: {media_en(corte.imagen, [0, 10] mm, 5 mm)} HU"
+grafica { curva: linea_ct, titulo: "Perfil a través de la tibia" }
+```
+
+Una expresión suelta en una línea se enseña, igual que con `mostrar`.
+
+Se guarda en `.png`, `.svg` o `.pdf` (figuras), `.gif` (películas), `.csv` (gráficas y tablas) y `.npz` (datos). Los
+archivos van siempre a la carpeta de trabajo: una escena no puede escribir fuera de ella.
+
+`comparacion` enfrenta dos simulaciones iguales, sin y con lesión, y mide cuánto cambia la imagen en esa zona:
+
+```onda
+cuerpo t { anatomia: pierna, fractura { angulo: 0 grados } }
+resonancia sana { cuerpo: t.intacto, secuencia: STIR }
+resonancia rota = sana con { cuerpo: t }
+comparacion c { sana: sana, rota: rota }
+c
+```
+
+## Repetir, elegir y reutilizar
+
+```onda
+cuerpo rota { anatomia: antebrazo, ancho: 24 mm, fractura { tipo: fisura } }
+
+sea frecuencias = [1.5, 2, 3] MHz
+para f en frecuencias {
+  ecografia sana[f] { cuerpo: rota.intacto, frecuencia: f }
+  ecografia eco[f] = sana[f] con { cuerpo: rota }
+}
+
+funcion cambio_en_db(f) {
+  devolver visibilidad(sana[f], eco[f])
+}
+
+grafica { curva: curva(frecuencias, [cambio_en_db(f) para f en frecuencias], "fisura") }
+
+tabla {
+  columnas: ["frecuencia", "visibilidad", "¿se nota?"]
+  para f en frecuencias {
+    sea v = cambio_en_db(f)
+    si v > -6 dB { fila: [f, v, "sí"] } sino { fila: [f, v, "no"] }
+  }
+}
+```
+
+- `sea x = …` crea un valor; `x = …` lo cambia. Lo que se crea dentro de un componente o de una función no sale de él.
+- `[expresión para x en lista si condición]` construye una lista. El primer elemento es `lista[1]`.
+- No hay bucles sin fin: sólo se recorren listas.
+- `usar "mis_cosas"` carga `mis_cosas.onda` de la carpeta de trabajo, para reutilizar materiales y cuerpos.
+- `comprobar condición, "mensaje"` para la escena si algo no se cumple.
+
+## Comprobar antes de calcular
+
+Antes de ejecutar, la escena se revisa entera sin simular nada: salen todos los errores, con su línea y una pista, y
+una estimación del tiempo y la memoria de cada simulación. Es lo que hace la aplicación mientras se escribe.
+
+La estimación es aproximada. Mejora después de la primera simulación de cada tipo, porque se mide lo que tarda en tu
+ordenador. Repetir una escena sin cambiar una simulación no la vuelve a calcular: el resultado se guarda en memoria.
+
+## Desde Python
+
+```python
+from wavesim.lang import Session
+
+s = Session("resultados")                     # la carpeta de trabajo
+revision = s.check(texto)                     # errores, avisos y tiempo previsto
+s.run(texto)
+eco = s.names["eco"]                          # lo que ha definido la escena
+eco.data["envelope"], eco.data["x"]           # los datos, en unidades del SI
+s.run_line("maximo(eco.amplitud)")            # sigue donde se quedó
+```
+
+`Session(carpeta, emit)` llama a `emit(clase, datos)` con cada texto, vista, aviso y progreso.
+
+Las instrucciones se registran en `wavesim/lang` con los decoradores `component` y `function`. Con eso aparecen solas en
+la ayuda, el autocompletado, los formularios, la referencia y el asistente.
+
+## Límites
+
+- Todo son cortes de **dos dimensiones**. El haz no se abre fuera del plano, y una radiografía es una línea.
+- La propagación mecánica es **lineal**: no hay armónicos ni calentamiento.
+- La comparación con el mismo cuerpo sano es ideal: en la práctica no se tiene. `visibilidad` mide cuánta señal deja la
+  lesión, no si un médico la vería.
+- Es una herramienta para aprender e investigar, no un producto sanitario.
+
+## Gramática
+
+```
+escena      = { sentencia fin }                        fin = salto de línea | ";"
+sentencia   = definicion | "sea" NOMBRE "=" expr | NOMBRE "=" expr | expr
+            | "mostrar" expr {"," expr} ["como" expr] | "guardar" expr "en" expr | "escribir" expr {"," expr}
+            | "para" NOMBRE "en" expr bloque | "si" expr bloque {"sino" "si" expr bloque} ["sino" bloque]
+            | "funcion" NOMBRE "(" [NOMBRE ["=" expr] {"," …}] ")" bloque | "devolver" [expr]
+            | "comprobar" expr ["," expr] | "usar" TEXTO
+definicion  = TIPO NOMBRE ["[" expr "]"] (cuerpo | "=" expr)
+cuerpo      = "{" { NOMBRE ":" expr | sentencia } "}"  separados por salto de línea, "," o ";"
+bloque      = "{" { sentencia } "}"
+expr        = logica [".." logica ["paso" logica]]
+logica      = comparaciones unidas con "y", "o", "no"
+comparacion = suma [("==" | "!=" | "<" | "<=" | ">" | ">=") suma]
+suma        = términos con + - * / ^ y signo
+término     = NUMERO [UNIDAD] | TEXTO | "verdadero" | "falso" | NOMBRE | TIPO cuerpo | término "con" cuerpo
+            | "(" expr ")" [UNIDAD] | "[" … "]" [UNIDAD] | "[" expr "para" NOMBRE "en" expr ["si" expr] "]"
+            | NOMBRE "(" argumentos ")" | término "." NOMBRE | término "[" expr "]"
+```

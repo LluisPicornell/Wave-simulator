@@ -1,0 +1,23 @@
+# Resonancia magnética
+# El edema de una contusión ósea no se ve en rayos X. En resonancia depende de la secuencia que se elija.
+
+cuerpo rodilla {
+  anatomia: tibia_metafisis
+  fractura { tipo: contusion_osea }
+}
+
+mostrar rodilla
+
+para s en ["T1", "PD_FS", "STIR"] {
+  resonancia rm[s] { cuerpo: rodilla, secuencia: s, campo: 3 T }
+  resonancia sana[s] = rm[s] con { cuerpo: rodilla.intacto }
+}
+mostrar rm
+
+tabla {
+  titulo: "Cambio en la zona del edema"
+  columnas: ["secuencia", "visibilidad"]
+  para s en ["T1", "PD_FS", "STIR"] {
+    fila: [s, redondear(visibilidad(sana[s], rm[s]), 0.1 dB)]
+  }
+}

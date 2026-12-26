@@ -1,0 +1,23 @@
+# TAC y radiografía
+# El corte de una pierna con una fractura, en un tomógrafo, y la radiografía desde dos direcciones.
+
+cuerpo pierna_rota {
+  anatomia: pierna
+  fractura { angulo: 30 grados, hueco: 1 mm }
+}
+
+tac corte { cuerpo: pierna_rota, proyecciones: 720, ventana: [600, 2400] }
+mostrar corte
+
+# Densidad a lo largo de una línea que cruza la tibia
+mostrar perfil(corte.imagen, [-20, -28] mm, [14, -28] mm) como "Perfil a través de la tibia"
+
+tubo blando { tension: 55 kV, filtro_aluminio: 2.5 mm }
+radiografia de_frente { cuerpo: pierna_rota, tubo: blando }
+radiografia de_lado = de_frente con { angulo: 90 grados }
+
+grafica {
+  curva: [de_frente.perfil, de_lado.perfil]
+  nombres: ["de frente", "de lado"]
+  titulo: "Radiación que llega al detector"
+}

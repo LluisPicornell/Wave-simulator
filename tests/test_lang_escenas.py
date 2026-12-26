@@ -1,0 +1,302 @@
+"""Lenguaje de escenas: cuerpos, materiales y simulaciones."""
+
+import re
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from wavesim.lang import SceneError, Session
+from wavesim.lang.reference import gallery, help_text, libraries, markdown
+from wavesim.lang.registry import COMPONENTS, FUNCTIONS
+from wavesim.lang.units import to_unit
+from wavesim.lang.views import MovieView
+from wavesim.materials.tissues import TISSUES
+from wavesim.phantoms.phantom import TISSUE_INDEX
+
+#: Lo que dan por definido los ejemplos de la referencia.
+CONTEXT = """
+cuerpo pierna { ancho: 24 mm, fractura { tipo: desplazada } }
+cuerpo pierna_transversal { anatomia: pierna }
+cuerpo rota = pierna_transversal con { fractura { angulo: 0 grados } }
+ecografia eco { cuerpo: pierna, frecuencia: 1 MHz }
+ecografia eco_rota = eco
+ecografia eco_sana = eco con { cuerpo: pierna.intacto }
+tac corte { cuerpo: pierna_transversal }
+onda onda_sana { cuerpo: pierna.intacto, emisor { posicion: [0, 4] mm }, receptor { posicion: [0, 20] mm } }
+onda onda_rota { cuerpo: pierna, emisor { posicion: [0, 4] mm }, receptor { posicion: [0, 20] mm } }
+"""
+#: Cuerpo pequeño y resolución gruesa: las simulaciones de estos tests comprueban la conexión, no la física
+SMALL = "cuerpo c { ancho: 14 mm, profundidad: 16 mm, fractura { tipo: desplazada } }\n"
+CROSS = "cuerpo t { anatomia: pierna, resolucion: 0.8 mm, fractura { angulo: 0 grados, hueco: 2 mm } }\n"
+
+
+@pytest.fixture(scope="module")
+def session(tmp_path_factory):
+    s = Session(tmp_path_factory.mktemp("escenas"))
+    s.events = []
+    s.emit = lambda kind, data: s.events.append((kind, data))
+    return s
+
+
+def phantom(session, code: str, dx=0.25e-3, **kw):
+    session.run(code)
+    return session.names["c"].phantom(dx, **kw)
+
+
+def fraction(ph, key: str) -> float:
+    return float(np.mean(ph.labels == TISSUE_INDEX[key]))
+
+
+# --------------------------------------------------------------------------
+# Referencia y ejemplos
+# --------------------------------------------------------------------------
+@pytest.mark.parametrize("spec", [*COMPONENTS.values(), *FUNCTIONS.values()], ids=lambda s: s.name)
+def test_reference_examples_are_valid(session, spec):
+    check = session.check(CONTEXT + spec.example)
+    assert check.ok, check.errors
+
+
+def test_reference_file_is_up_to_date():
+    path = Path(__file__).parents[1] / "docs" / "referencia.md"
+    assert path.read_text(encoding="utf-8") == markdown(), "ejecuta «python -m wavesim.lang.reference»"
+
+
+@pytest.mark.parametrize("item", gallery(), ids=lambda g: g["id"])
+def test_gallery_scenes_are_valid(session, item):
+    assert item["title"] and item["summary"]
+    check = session.check(item["code"])
+    assert check.ok, check.errors
+    assert check.planned
+
+
+def test_scenes_of_the_guide_are_valid(session):
+    text = (Path(__file__).parents[1] / "docs" / "lenguaje.md").read_text(encoding="utf-8")
+    blocks = re.findall(r"```onda\n(.*?)```", text, re.S)
+    assert len(blocks) > 10
+    for block in blocks:
+        check = session.check(block)
+        assert check.ok, (block, check.errors)
+
+
+def test_libraries_load(session):
+    for name, materials in libraries().items():
+        assert materials
+        session.run(f'usar "{name}"\n' + "\n".join(f"{m}.impedancia" for m in materials))
+
+
+def test_help():
+    assert "frecuencia" in help_text("ecografia") and "Obligatorio" in help_text("ecografia")
+    assert "maximo(" in help_text("maximo")
+    assert "ecografia" in help_text() and "ecografia" in help_text("ecografa")
+    assert "Repite" in help_text("para")
+
+
+# --------------------------------------------------------------------------
+# Cuerpos
+# --------------------------------------------------------------------------
+def test_body_fracture_and_derived_bodies(session):
+    ph = phantom(session, "cuerpo c { ancho: 30 mm, fractura { tipo: transversal, hueco: 2 mm } }")
+    assert ph.masks["fracture"].any()
+    z = to_unit(session.names["c"].get("hueso"), "m")
+    j, i = ph.grid.index_of(0.0, z + 1.5e-3)
+    assert TISSUE_INDEX["hematoma"] == ph.labels[j, i]
+    intact = session.names["c"].get("intacto").phantom(0.25e-3)
+    assert "fracture" not in intact.masks or not intact.masks["fracture"].any()
+    assert intact.labels[j, i] == TISSUE_INDEX["cortical_bone"]
+
+
+def test_with_modifies_only_what_it_says(session):
+    session.run("""
+        cuerpo a { ancho: 20 mm, grasa: 6 mm, fractura { tipo: fisura, hueco: 0.4 mm } }
+        cuerpo b = a con { ancho: 24 mm, fractura { semanas: 6 semanas } }
+        cuerpo sin = a con { fractura: ninguna }
+    """)
+    a, b, without = (session.names[k] for k in ("a", "b", "sin"))
+    assert b.args["grasa"] == 6 and b.args["ancho"] == 24 and a.args["ancho"] == 20
+    assert b.fracture.args["tipo"] == "fisura" and b.fracture.args["hueco"] == 0.4
+    assert a.fracture.args["semanas"] is None
+    assert without.fracture is None
+
+
+@pytest.mark.parametrize("shape, area", [
+    ("circulo { centro: [0, 10] mm, radio: 4 mm, material: agua }", np.pi * 16),
+    ("elipse { centro: [0, 10] mm, semiejes: [6, 3] mm, giro: 30 grados, material: agua }", np.pi * 18),
+    ("rectangulo { centro: [0, 10] mm, ancho: 8 mm, alto: 4 mm, giro: 45 grados, material: agua }", 32),
+    ("poligono { puntos: [[-4, 5], [4, 5], [0, 13]] mm, material: agua }", 32),
+    ("linea { desde: [-6, 4] mm, hasta: [6, 13] mm, grosor: 1 mm, material: agua }", 15 + np.pi / 4),
+    ("anillo { centro: [0, 10] mm, radio: 6 mm, grosor: 2 mm, material: agua }", np.pi * 20),
+    ("capa { desde: 5 mm, grosor: 4 mm, material: agua }", 80),
+])
+def test_shapes_have_the_right_area(session, shape, area):
+    body = "cuerpo c { anatomia: vacio, relleno: grasa, ancho: 20 mm, profundidad: 20 mm\n" + shape + " }"
+    assert 400 * fraction(phantom(session, body, 0.05e-3), "water") == pytest.approx(area, rel=0.02)
+
+
+def test_shapes_replace_only_the_given_tissues_and_leave_a_contour(session):
+    ph = phantom(session, """cuerpo c {
+        ancho: 20 mm
+        rectangulo placa { centro: [0, 8] mm, ancho: 10 mm, alto: 6 mm, material: agua, solo_en: [hueso_cortical] }
+    }""")
+    inside = ph.masks["placa"]
+    assert inside.any() and np.all(ph.labels[inside] == TISSUE_INDEX["water"])
+    before = session.names["c"].get("intacto")  # sin fractura es el mismo cuerpo
+    assert before is session.names["c"]
+
+
+def test_outside_changes_but_water_shapes_stay(session):
+    code = "cuerpo c { ancho: 20 mm, circulo { centro: [0, 20] mm, radio: 2 mm, material: agua } }"
+    ph = phantom(session, code, outside="air")
+    j, i = ph.grid.index_of(0.0, 20e-3)
+    assert ph.labels[0, 0] == TISSUE_INDEX["air"] and ph.labels[j, i] == TISSUE_INDEX["water"]
+
+
+def test_custom_material_in_a_body(session):
+    ph = phantom(session, """
+        material gel { base: agua, velocidad: 1700 m/s, densidad: 1.2 g/cm3 }
+        cuerpo c { anatomia: vacio, relleno: gel }
+        comprobar gel.impedancia == 1700 m/s * 1200 kg/m3
+    """)
+    assert [TISSUES[k].name for k in ph.present_tissues()] == ["gel"]
+
+
+def test_impossible_bodies_are_explained(session):
+    for code, message in (
+        ("cuerpo c { anatomia: tibia, corte: transversal }", "sólo está en corte longitudinal"),
+        ("cuerpo c { anatomia: vacio, fractura { } }", "no tiene hueso"),
+        ("cuerpo c { anatomia: pierna, fractura { escalon: 1 mm } }", "corte longitudinal"),
+        ("material m { composicion: \"Xx 100\" }", "Xx"),
+        ("cuerpo c { ancho: 500 mm, resolucion: 0.005 mm }\nluz { cuerpo: c }", "millones de celdas"),
+    ):
+        with pytest.raises(SceneError, match=message):
+            session.run(code)
+
+
+# --------------------------------------------------------------------------
+# Simulaciones
+# --------------------------------------------------------------------------
+@pytest.mark.filterwarnings("ignore")
+@pytest.mark.parametrize("code, results", [
+    (SMALL + "ecografia s { cuerpo: c, frecuencia: 1 MHz }", ["imagen", "amplitud", "pelicula", "presion_maxima"]),
+    (CROSS + "ecografia s { cuerpo: t con { resolucion: auto }, frecuencia: 0.8 MHz, sonda { elementos: 16 } }",
+     ["imagen"]),
+    (SMALL + "ecografia s { cuerpo: c, frecuencia: 1 MHz, emision: sintetica, salto: 4, ruido: -40 dB }", ["imagen"]),
+    (SMALL + """onda s { cuerpo: c, emisor { posicion: [0, 1] mm, ancho: 6 mm, angulo: 10 grados }
+        receptor r { posicion: [0, 12] mm }, receptor { posicion: [2, 12] mm, mide: velocidad_z } }""",
+     ["pelicula", "presion_maxima", "senales"]),
+    (SMALL + "microondas s { cuerpo: c, frecuencia: 5 GHz, resolucion: 0.6 mm }", ["campo", "onda", "sar"]),
+    (CROSS + "impedancia s { cuerpo: t, referencia: t.intacto }",
+     ["corriente", "potencial", "tensiones", "cambio", "reconstruccion"]),
+    (SMALL + "luz s { cuerpo: c }", ["fluencia"]),
+    (SMALL + "luz s { cuerpo: c, metodo: montecarlo, fotones: 2000, fuente: [0, 6] mm }", ["fluencia"]),
+    (SMALL + "radiografia s { cuerpo: c, tubo: tubo { energia: 60 keV } }", ["perfil", "atenuacion"]),
+    (CROSS + "tac s { cuerpo: t, proyecciones: 60 }", ["imagen"]),
+    (CROSS + "tac s { cuerpo: t, proyecciones: 40, haz: abanico, reconstruccion: iterativa, iteraciones: 2 }",
+     ["imagen"]),
+    (SMALL + "resonancia s { cuerpo: c, secuencia: STIR }", ["imagen"]),
+    (SMALL + "resonancia s { cuerpo: c, voxel: 1 mm, motor: bloch, secuencia: GRE }", ["imagen"]),
+    (SMALL + "penetracion s { cuerpo: c, puntos: 5 }", ["perdida"]),
+], ids=lambda v: re.search(r"\n(\w+) s", v)[1] if isinstance(v, str) else "")
+def test_simulations_give_their_results(session, code, results):
+    assert session.check(code).ok
+    session.run(code)
+    sim = session.names["s"]
+    assert sim.views()
+    for name in results:
+        value = sim.get(name)
+        for item in value.values() if hasattr(value, "values") else [value]:
+            for view in item.views():
+                payload = view.payload()
+                assert payload["kind"] and payload["title"]
+                numbers = [a for a in view.arrays().values() if a.dtype.kind == "f"]
+                assert numbers and all(np.isfinite(a).any() for a in numbers), name
+
+
+def test_wave_travels_at_the_speed_of_sound(session):
+    """Retardo entre dos receptores en agua: distancia entre la velocidad del agua."""
+    session.run("""
+        cuerpo c { anatomia: vacio, ancho: 20 mm, profundidad: 24 mm }
+        onda s { cuerpo: c, moteado: falso
+          emisor { posicion: [0, 1] mm, ancho: 18 mm, frecuencia: 1 MHz }
+          receptor a { posicion: [0, 5] mm }, receptor b { posicion: [0, 17] mm } }
+        sea v = 12 mm / retardo(s.senales["a"], s.senales["b"])
+    """)
+    expected = to_unit(session.run_line("agua.velocidad"), "m/s")
+    assert to_unit(session.names["v"], "m/s") == pytest.approx(expected, rel=0.01)
+
+
+def test_movie_leaves_out_the_absorbing_border(session):
+    session.run(SMALL + "onda s { cuerpo: c, duracion: 5 us, emisor { posicion: [0, 1] mm } }")
+    movie = session.names["s"].views()[0]
+    assert isinstance(movie, MovieView)
+    assert movie.frames.shape[1:] == movie.background.shape
+    assert movie.extent_mm == pytest.approx((-7, 7, 0, 16), abs=0.6)
+
+
+def test_results_are_reused(session):
+    code = SMALL + "luz s { cuerpo: c, longitud_onda: 810 nm }"
+    session.run(code)
+    session.events.clear()
+    assert session.check(code).planned[0].cached
+    session.run("# un comentario\n" + code.replace("luz s", "luz otra"))
+    states = [d["state"] for kind, d in session.events if kind == "simulacion"]
+    assert states == ["repetida"]
+
+
+def test_check_does_not_simulate_and_estimates_cost(session):
+    check = session.check(SMALL + """
+        ecografia e { cuerpo: c, frecuencia: 7 MHz }
+        sea p = posicion_maximo(e.amplitud)
+        si maximo(e.amplitud) > 1 { luz a { cuerpo: c } } sino { luz b { cuerpo: c } }
+        tabla { columnas: ["x"], fila: [p[1]] }
+        ecografia seguida { cuerpo: c, foco: p[2], emision: focalizada }
+    """)
+    assert check.ok, check.errors
+    assert [p.type for p in check.planned] == ["ecografia", "luz", "luz", "ecografia"]
+    assert check.planned[0].seconds > 0.5 and check.planned[0].memory_mb > 1
+    assert "anterior" in check.planned[-1].detail
+
+
+def test_comparison_measures_the_lesion(session):
+    session.run(CROSS + """
+        resonancia sana { cuerpo: t.intacto, secuencia: STIR, voxel: 0.8 mm }
+        resonancia rota = sana con { cuerpo: t }
+        comparacion k { sana: sana, rota: rota }
+        sea v = k.visibilidad
+    """)
+    assert to_unit(session.names["v"], "dB") > 10  # el hematoma brilla en STIR
+    assert len(session.names["k"].views()) == 4
+    with pytest.raises(SceneError, match="ninguna lesión"):
+        session.run_line("comparacion { sana: rota, rota: sana }")
+
+
+@pytest.mark.parametrize("name", ["a.png", "a.npz", "carpeta/a.svg"])
+def test_save_image(session, name):
+    session.run(SMALL + f'luz s {{ cuerpo: c }}\nguardar s.fluencia en "{name}"')
+    assert (session.workdir / name).stat().st_size > 1000
+
+
+def test_save_table_and_curve(session):
+    session.run("""
+        guardar tabla { columnas: ["a", "b"], fila: ["x", 2 mm] } en "t.csv"
+        guardar curva([1, 2] MHz, [3, 4] dB) en "c.csv"
+    """)
+    assert "x" in (session.workdir / "t.csv").read_text(encoding="utf-8")
+    assert len((session.workdir / "c.csv").read_text(encoding="utf-8").splitlines()) == 3
+
+
+def test_analysis_functions(session):
+    session.run("""
+        sea x = repartir(0 us, 10 us, 401)
+        sea fase = [2 * pi * t * (2 MHz) para t en x]
+        sea c = curva(x, [sen(f) para f en fase])
+        sea f0 = posicion_maximo(espectro(c))
+        sea pico = curva([0, 1, 2, 3, 4] mm, [0, 0, 2, 0, 0])
+    """)
+    assert to_unit(session.names["f0"], "MHz") == pytest.approx(2, abs=0.05)
+    assert to_unit(session.run_line("anchura(pico)"), "mm") == pytest.approx(1)
+    assert to_unit(session.run_line("valor(pico, 1.5 mm)"), "") == pytest.approx(1)
+    assert session.run_line("reflexion(musculo, musculo)") == 0
+    assert to_unit(session.run_line("longitud_de_onda(agua, 1.5 MHz)"), "mm") == pytest.approx(1, rel=0.03)
+
+

@@ -1,0 +1,35 @@
+# Maniquí de hilos
+# Un medio dibujado desde cero para medir la nitidez de una ecografía: hilos de nailon en agar.
+
+usar "maniquies"
+
+cuerpo maniqui {
+  anatomia: vacio
+  relleno: agar
+  ancho: 26 mm
+  profundidad: 22 mm
+
+  para k en 1..4 {
+    circulo { centro: [-7.5 mm + k * 3 mm, k * 4.5 mm], radio: 0.1 mm, material: nailon }
+  }
+}
+mostrar maniqui
+
+ecografia una { cuerpo: maniqui, frecuencia: 3 MHz }
+ecografia cinco = una con { angulos: -10..10 paso 5 grados }
+mostrar una como "Una onda plana"
+mostrar cinco como "Cinco ondas planas inclinadas y sumadas"
+
+funcion nitidez(eco, k) {
+  sea x = -7.5 mm + k * 3 mm
+  sea z = k * 4.5 mm
+  devolver redondear(anchura(perfil(eco.amplitud, [x - 1.45 mm, z], [x + 1.45 mm, z])), 0.01 mm)
+}
+
+tabla {
+  titulo: "Anchura lateral de cada hilo"
+  columnas: ["profundidad", "una onda", "cinco ondas"]
+  para k en 1..4 {
+    fila: [k * 4.5 mm, nitidez(una, k), nitidez(cinco, k)]
+  }
+}

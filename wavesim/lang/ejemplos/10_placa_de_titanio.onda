@@ -1,0 +1,24 @@
+# Placa de titanio
+# Una fractura fijada con una placa atornillada: qué se ve por ecografía y qué por rayos X.
+
+usar "implantes"
+
+cuerpo operada {
+  anatomia: antebrazo
+  ancho: 32 mm
+  fractura { tipo: oblicua, hueco: 0.8 mm }
+
+  # La placa va apoyada en el hueso, que empieza a la profundidad que da «hueso»
+  sea arriba = 8 mm
+  rectangulo placa { centro: [0 mm, arriba - 1 mm], ancho: 26 mm, alto: 1.6 mm, material: titanio }
+  para x en [-10, -5, 5, 10] mm {
+    linea { desde: [x, arriba - 1.5 mm], hasta: [x, arriba + 5 mm], grosor: 1.6 mm, material: titanio }
+  }
+}
+
+mostrar operada
+ecografia eco { cuerpo: operada, frecuencia: 3 MHz }
+mostrar eco
+
+radiografia placa_rx { cuerpo: operada, tubo: tubo { tension: 60 kV } }
+mostrar placa_rx.atenuacion

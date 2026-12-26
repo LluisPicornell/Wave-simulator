@@ -1,0 +1,730 @@
+# Referencia del lenguaje de escenas
+
+<!-- Generado con «python -m wavesim.lang.reference». No lo edites a mano: cambia el registro. -->
+
+Todas las instrucciones, con sus parámetros, unidades y valores por defecto. Para aprender el lenguaje empieza por la [guía](lenguaje.md). Desde la consola, `ayuda nombre` enseña lo mismo.
+
+- [Sentencias](#sentencias)
+- [Anatomía](#anatomía): [`material`](#material), [`fractura`](#fractura), [`cuerpo`](#cuerpo)
+- [Formas](#formas): [`circulo`](#circulo), [`elipse`](#elipse), [`rectangulo`](#rectangulo), [`poligono`](#poligono), [`linea`](#linea), [`capa`](#capa), [`anillo`](#anillo)
+- [Equipo](#equipo): [`sonda`](#sonda), [`emisor`](#emisor), [`receptor`](#receptor), [`tubo`](#tubo), [`electrodos`](#electrodos)
+- [Simulaciones](#simulaciones): [`ecografia`](#ecografia), [`onda`](#onda), [`microondas`](#microondas), [`impedancia`](#impedancia), [`luz`](#luz), [`radiografia`](#radiografia), [`tac`](#tac), [`resonancia`](#resonancia), [`penetracion`](#penetracion)
+- [Resultados](#resultados): [`grafica`](#grafica), [`tabla`](#tabla), [`comparacion`](#comparacion)
+- [Funciones](#funciones)
+- [Materiales](#materiales)
+
+## Sentencias
+
+| Forma | Qué hace | Ejemplo |
+|---|---|---|
+| `tipo nombre { … }` | Define un componente. | `cuerpo pierna { anatomia: tibia, ancho: 30 mm }` |
+| `tipo nombre = otro con { … }` | Copia un componente cambiando algunos parámetros. | `cuerpo rota = pierna con { fractura { tipo: fisura } }` |
+| `tipo nombre[clave] { … }` | Define uno de una familia; luego se usa como nombre[clave]. | `cuerpo caso[3 semanas] { fractura { semanas: 3 semanas } }` |
+| `sea nombre = valor` | Guarda un valor con nombre. Para cambiarlo después: nombre = valor. | `sea f = 5 MHz` |
+| `mostrar a, b como "título"` | Enseña componentes y resultados. Una expresión suelta también se enseña. | `mostrar pierna como "La pierna sana"` |
+| `guardar valor en "archivo"` | Guarda en .png, .svg, .pdf, .gif (películas), .csv (gráficas y tablas) o .npz (datos). | `guardar pierna en "pierna.png"` |
+| `escribir a, "texto {b}"` | Escribe textos y valores. Entre llaves va cualquier expresión. | `escribir "λ = {longitud_de_onda(musculo, f)}"` |
+| `para x en lista { … }` | Repite para cada elemento de una lista o una familia. | `para f en [1, 2, 5] MHz { escribir f }` |
+| `si condición { … } sino { … }` | Elige según una condición. Se combinan con y, o, no. | `si f > 3 MHz y f < 10 MHz { escribir "frecuencia alta" }` |
+| `funcion f(a, b = 2) { devolver … }` | Define una función. | `funcion doble(x) { devolver 2 * x }` |
+| `comprobar condición, "mensaje"` | Para la escena con un error si no se cumple. | `comprobar f < 10 MHz, "demasiada frecuencia"` |
+| `usar "biblioteca"` | Carga una biblioteca incluida u otro archivo .onda de la carpeta de trabajo. | `usar "implantes"` |
+
+## Anatomía
+
+### `material`
+
+Material propio: un implante, un gel, un maniquí o un tejido modificado.
+
+```onda
+material titanio {
+  base: hueso_cortical
+  densidad: 4430 kg/m3
+  velocidad: 6100 m/s
+  velocidad_cizalla: 3120 m/s
+  atenuacion: 0.01 dB/cm/MHz
+  composicion: "Ti 90, Al 6, V 4"
+}
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `base` | material | agua | Tejido o material del que se copia todo lo que no se diga. |
+| `color` | texto | el de la base | Color en las figuras, como «#a0a0a0». |
+| `densidad` | kg/m3 | la de la base | Densidad de masa (mínimo 1, máximo 25000). |
+| `velocidad` | m/s | la de la base | Velocidad de las ondas longitudinales (mínimo 100, máximo 15000). |
+| `velocidad_cizalla` | m/s | la de la base | Velocidad de las ondas transversales; 0 en un fluido (mínimo 0, máximo 10000). |
+| `atenuacion` | dB/cm/MHz | la de la base | Atenuación de las ondas longitudinales a 1 MHz (mínimo 0). |
+| `atenuacion_cizalla` | dB/cm/MHz | la de la base | Atenuación de las ondas transversales a 1 MHz (mínimo 0). |
+| `exponente_atenuacion` | número | el de la base | Exponente de la ley de potencia de la atenuación con la frecuencia (mínimo 0, máximo 2). |
+| `ecogenicidad` | número | la de la base | Variación relativa de la impedancia dentro del material (0 = sin moteado) (mínimo 0, máximo 0.3). |
+| `permitividad` | número | la de la base | Permitividad relativa, constante con la frecuencia (mínimo 1). |
+| `conductividad` | S/m | la de la base | Conductividad eléctrica, constante con la frecuencia (mínimo 0). |
+| `composicion` | texto | la de la base | Elementos y tanto por ciento de masa, para los rayos X (hasta Z = 30). |
+| `absorcion_luz` | cm^-1 | el de la base | Coeficiente de absorción óptica (mínimo 0). |
+| `dispersion_luz` | cm^-1 | el de la base | Coeficiente de dispersión óptica reducido (mínimo 0). |
+| `densidad_protones` | número | la de la base | Densidad de protones relativa al agua, para la resonancia (mínimo 0, máximo 2). |
+| `t1` | ms | el de la base | Tiempo de relajación longitudinal (mínimo 0.001). |
+| `t2` | ms | el de la base | Tiempo de relajación transversal (mínimo 0.0001). |
+| `susceptibilidad` | ppm | la de la base | Susceptibilidad magnética en volumen. |
+
+| Propiedad | Qué da |
+|---|---|
+| `.densidad` | Densidad de masa |
+| `.velocidad` | Velocidad longitudinal del sonido |
+| `.velocidad_cizalla` | Velocidad transversal del sonido |
+| `.atenuacion` | Atenuación longitudinal a 1 MHz |
+| `.impedancia` | Impedancia acústica (densidad por velocidad) |
+
+Los tejidos de la tabla se escriben con su nombre: agua, aire, piel, grasa, musculo, sangre, hueso_cortical, hueso_trabecular, medula, hematoma, edema, fascia, periostio, callo_blando.
+
+### `fractura`
+
+Fractura del hueso: tipo, geometría, hematoma, edema y semanas de consolidación.
+
+```onda
+fractura { tipo: oblicua, angulo: 30 grados, hueco: 0.6 mm, semanas: 4 semanas }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `tipo` | transversal · oblicua · fisura · conminuta · incompleta · desplazada · intracortical · cortical_lejana · contusion_osea · estres | transversal | Clase de fractura; fija los valores que no se den. |
+| `posicion` | mm | 0 mm | Coordenada x del centro de la grieta (corte longitudinal). |
+| `angulo` | grados | según el tipo | Longitudinal: inclinación respecto a la perpendicular al hueso; transversal: dirección de la grieta (0 = hacia la sonda, 180 = cortical lejana). |
+| `hueco` | mm | según el tipo | Anchura de la grieta, llena de hematoma; como poco se dibuja una celda (mínimo 0, máximo 20). |
+| `escalon` | mm | según el tipo | Desplazamiento en profundidad del fragmento de la derecha (mínimo -20, máximo 20). |
+| `profundidad` | % | según el tipo | Parte del grosor del hueso que atraviesa la grieta (mínimo 0, máximo 100). |
+| `tramo` | lista de: número | según el tipo | Capas del hueso que cruza, [inicio, fin]: 0 periostio cercano, 1 endostio cercano, 2 endostio lejano, 3 periostio lejano. |
+| `rugosidad` | mm | 0.08 mm | Irregularidad de la superficie de fractura (valor eficaz) (mínimo 0, máximo 2). |
+| `hematoma` | mm | según el tipo | Grosor del hematoma sobre el periostio (mínimo 0, máximo 20). |
+| `longitud_hematoma` | mm | según el tipo | Longitud del hematoma sobre el hueso (mínimo 0, máximo 100). |
+| `edema` | mm | según el tipo | Longitud del edema de la médula (mínimo 0, máximo 100). |
+| `profundidad_edema` | mm | según el tipo | Cuánto entra el edema en la médula desde el endostio (mínimo 0, máximo 50). |
+| `fraccion_edema` | % | según el tipo | Parte de la médula de esa zona que tiene edema (mínimo 0, máximo 100). |
+| `microfracturas` | entero | según el tipo | Número de microfracturas del hueso trabecular (mínimo 0, máximo 200). |
+| `longitud_microfractura` | mm | 1.5 mm | Longitud de cada microfractura (mínimo 0, máximo 20). |
+| `grietas_extra` | entero | según el tipo | Grietas adicionales alrededor de la principal (mínimo 0, máximo 8). |
+| `reaccion_periostica` | mm | según el tipo | Grosor del hueso nuevo sobre el periostio (mínimo 0, máximo 10). |
+| `reaccion_endostica` | mm | según el tipo | Engrosamiento del hueso hacia la médula (mínimo 0, máximo 10). |
+| `longitud_reaccion` | mm | según el tipo | Longitud de la reacción ósea (mínimo 0, máximo 100). |
+| `semanas` | semanas | fractura reciente | Tiempo desde la fractura: el hematoma da paso al callo y éste al hueso (mínimo 0, máximo 520). |
+| `callo_maximo` | mm | 4 mm | Grosor que alcanza el callo (mínimo 0, máximo 20). |
+| `hueso` | entero | el principal | En un corte transversal con varios huesos, cuál se rompe (1 = el principal) (mínimo 1, máximo 4). |
+
+### `cuerpo`
+
+Parte del cuerpo que se examina, con o sin fractura, o un medio vacío que dibujar.
+
+```onda
+cuerpo pierna_rota {
+  anatomia: tibia
+  complexion: sobrepeso
+  fractura { tipo: desplazada, escalon: 1 mm }
+}
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `anatomia` | tibia · tibia_metafisis · antebrazo · muslo · pierna · vacio | tibia | Zona del cuerpo; «vacio» es un rectángulo de un solo material. |
+| `corte` | longitudinal · transversal | longitudinal, salvo en «pierna» | Longitudinal (a lo largo del hueso, como en una ecografía) o transversal (de través, como en un TAC). |
+| `complexion` | delgado · normal · sobrepeso · obeso · musculoso · anciano_osteoporotico | normal | Tipo de cuerpo: cambia piel, grasa, músculo y hueso. |
+| `realismo` | basico · realista | basico | «realista» añade poros, trabéculas, fascias y periostio. |
+| `fractura` | fractura | ninguna | La fractura; «ninguna» para quitarla. |
+| `ancho` | mm | 40 mm; en un corte transversal, el de la anatomía | Longitud de hueso que se simula (corte longitudinal o vacío) (mínimo 2, máximo 500). |
+| `profundidad` | mm | toda la extremidad; 40 mm si está vacío | Profundidad que se simula (mínimo 2, máximo 500). |
+| `piel` | mm | el de la anatomía | Grosor de la piel (mínimo 0.1, máximo 10). |
+| `grasa` | mm | el de la anatomía | Grosor de la grasa bajo la piel (mínimo 0, máximo 120). |
+| `musculo` | mm | el de la anatomía | Grosor del músculo sobre el hueso (longitudinal) (mínimo 0, máximo 150). |
+| `cortical` | mm | el de la anatomía | Grosor de la pared del hueso (mínimo 0.2, máximo 20). |
+| `medula` | mm | el de la anatomía | Diámetro de la cavidad medular (longitudinal) (mínimo 0.5, máximo 80). |
+| `gel` | mm | 3 mm | Gel entre la sonda y la piel (longitudinal) (mínimo 0.5, máximo 50). |
+| `inclinacion` | grados | 0 grados | Inclinación del hueso respecto a la sonda (longitudinal) (mínimo -30, máximo 30). |
+| `relleno` | material | agua | De qué está hecho un cuerpo «vacio». |
+| `resolucion` | mm | la que necesite cada simulación | Tamaño de celda; mejor dejar que cada simulación elija el suyo (mínimo 0.005, máximo 5). |
+| `semilla` | entero | 0 | Variante anatómica: la misma semilla da siempre el mismo cuerpo (mínimo 0, máximo 2.14748e+09). |
+
+Dentro lleva: `circulo`, forma que se pinta encima, en el orden en que aparece (uno o varios); `elipse`, forma que se pinta encima, en el orden en que aparece (uno o varios); `rectangulo`, forma que se pinta encima, en el orden en que aparece (uno o varios); `poligono`, forma que se pinta encima, en el orden en que aparece (uno o varios); `linea`, forma que se pinta encima, en el orden en que aparece (uno o varios); `capa`, forma que se pinta encima, en el orden en que aparece (uno o varios); `anillo`, forma que se pinta encima, en el orden en que aparece (uno o varios).
+
+| Propiedad | Qué da |
+|---|---|
+| `.hueso` | Profundidad de la superficie del hueso |
+| `.endostio` | Profundidad a la que empieza la médula |
+| `.hueso_lejano` | Profundidad a la que acaba el hueso |
+| `.tamano` | [ancho, profundidad] |
+| `.intacto` | El mismo cuerpo sin la fractura |
+
+Las coordenadas son [x, z]: x = 0 es el centro y z es la profundidad desde la sonda. En un corte transversal el centro de la extremidad es [0, 0] y la sonda queda arriba, en z negativa.
+
+
+## Formas
+
+### `circulo`
+
+Círculo relleno.
+
+```onda
+circulo quiste { centro: [0, 12] mm, radio: 3 mm, material: agua }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `centro` | [x, z] en mm | obligatorio | Centro [x, z]: x es lateral y z la profundidad. |
+| `radio` | mm | obligatorio | Radio (mínimo 0). |
+| `material` | material | obligatorio | De qué está hecha. |
+| `solo_en` | lista de: material | en todas partes | Pinta sólo donde haya estos materiales. |
+
+### `elipse`
+
+Elipse rellena.
+
+```onda
+elipse { centro: [2, 15] mm, semiejes: [6, 3] mm, giro: 20 grados, material: hematoma }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `centro` | [x, z] en mm | obligatorio | Centro [x, z]: x es lateral y z la profundidad. |
+| `semiejes` | [x, z] en mm | obligatorio | Semiejes [horizontal, vertical] antes de girar. |
+| `giro` | grados | 0 grados | Giro en el sentido de las agujas del reloj. |
+| `material` | material | obligatorio | De qué está hecha. |
+| `solo_en` | lista de: material | en todas partes | Pinta sólo donde haya estos materiales. |
+
+### `rectangulo`
+
+Rectángulo relleno, por ejemplo una placa o un clavo.
+
+```onda
+usar "implantes"
+rectangulo placa { centro: [0, 6.7] mm, ancho: 25 mm, alto: 1.5 mm, material: titanio }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `centro` | [x, z] en mm | obligatorio | Centro [x, z]: x es lateral y z la profundidad. |
+| `ancho` | mm | obligatorio | Lado horizontal antes de girar (mínimo 0). |
+| `alto` | mm | obligatorio | Lado vertical antes de girar (mínimo 0). |
+| `giro` | grados | 0 grados | Giro en el sentido de las agujas del reloj. |
+| `material` | material | obligatorio | De qué está hecha. |
+| `solo_en` | lista de: material | en todas partes | Pinta sólo donde haya estos materiales. |
+
+### `poligono`
+
+Polígono relleno definido por sus vértices.
+
+```onda
+poligono { puntos: [[-4, 6], [4, 6], [0, 12]] mm, material: grasa }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `puntos` | lista de: [x, z] en mm | obligatorio | Vértices [x, z], en orden. |
+| `material` | material | obligatorio | De qué está hecha. |
+| `solo_en` | lista de: material | en todas partes | Pinta sólo donde haya estos materiales. |
+
+### `linea`
+
+Segmento con grosor: una grieta, un hilo, un tornillo.
+
+```onda
+linea aguja { desde: [-15, 0] mm, hasta: [0, 14] mm, grosor: 0.8 mm, material: hueso_cortical }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `desde` | [x, z] en mm | obligatorio | Un extremo [x, z]. |
+| `hasta` | [x, z] en mm | obligatorio | El otro extremo [x, z]. |
+| `grosor` | mm | obligatorio | Grosor; como poco se dibuja una celda (mínimo 0). |
+| `material` | material | obligatorio | De qué está hecha. |
+| `solo_en` | lista de: material | en todas partes | Pinta sólo donde haya estos materiales. |
+
+### `capa`
+
+Capa horizontal que cruza todo el cuerpo.
+
+```onda
+capa { desde: 5 mm, grosor: 4 mm, material: hueso_cortical }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `desde` | mm | obligatorio | Profundidad a la que empieza. |
+| `grosor` | mm | obligatorio | Grosor (mínimo 0). |
+| `material` | material | obligatorio | De qué está hecha. |
+| `solo_en` | lista de: material | en todas partes | Pinta sólo donde haya estos materiales. |
+
+### `anillo`
+
+Corona circular: un tubo, una férula o un hueso visto de frente.
+
+```onda
+anillo { centro: [0, 20] mm, radio: 11 mm, grosor: 4 mm, material: hueso_cortical }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `centro` | [x, z] en mm | obligatorio | Centro [x, z]: x es lateral y z la profundidad. |
+| `radio` | mm | obligatorio | Radio exterior (mínimo 0). |
+| `grosor` | mm | obligatorio | Grosor de la pared (mínimo 0). |
+| `material` | material | obligatorio | De qué está hecha. |
+| `solo_en` | lista de: material | en todas partes | Pinta sólo donde haya estos materiales. |
+
+
+## Equipo
+
+### `sonda`
+
+Sonda lineal de ecografía.
+
+```onda
+sonda lineal { frecuencia: 7.5 MHz, elementos: 128, paso: 0.2 mm }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `frecuencia` | MHz | 5 MHz | Frecuencia central (mínimo 0.05, máximo 30). |
+| `elementos` | entero | los que quepan en el cuerpo | Número de elementos (mínimo 2, máximo 1024). |
+| `paso` | mm | media longitud de onda | Distancia entre elementos (mínimo 0.01, máximo 10). |
+| `ancho_elemento` | mm | el 85 % del paso | Anchura de cada elemento (mínimo 0.005, máximo 10). |
+| `ancho_banda` | % | 60 % | Ancho de banda a -6 dB respecto a la frecuencia central (mínimo 5, máximo 150). |
+| `posicion` | mm | 0 mm | Coordenada x del centro de la sonda. |
+
+### `emisor`
+
+Fuente de ondas mecánicas para la simulación «onda».
+
+```onda
+emisor plano { posicion: [0, 2] mm, ancho: 20 mm, frecuencia: 2 MHz }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `posicion` | [x, z] en mm | obligatorio | Centro del emisor [x, z]. |
+| `frecuencia` | MHz | 1 MHz | Frecuencia central (mínimo 0.01, máximo 30). |
+| `ancho` | mm | 0 mm | Longitud del emisor; 0 es un punto (mínimo 0, máximo 500). |
+| `orientacion` | horizontal · vertical | horizontal | Cómo está colocado. |
+| `tipo` | presion · fuerza_x · fuerza_z | presion | Qué aplica sobre el medio: presión o una fuerza en x o en z. |
+| `senal` | pulso · continua | pulso | Pulso corto o seno continuo. |
+| `ancho_banda` | % | 60 % | Ancho de banda del pulso a -6 dB (mínimo 5, máximo 150). |
+| `angulo` | grados | 0 grados | Inclina el haz respecto a la perpendicular al emisor (mínimo -80, máximo 80). |
+| `foco` | [x, z] en mm | sin enfocar | Punto [x, z] en el que se concentra el haz. |
+| `retardo` | us | 0 us | Cuánto tarda en empezar (mínimo 0). |
+| `amplitud` | kPa | 1 kPa | Presión emitida (el medio es lineal: todo el campo escala con ella). |
+
+### `receptor`
+
+Punto o tramo que registra la señal en la simulación «onda».
+
+```onda
+receptor detras { posicion: [0, 35] mm, ancho: 5 mm }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `posicion` | [x, z] en mm | obligatorio | Centro del receptor [x, z]. |
+| `ancho` | mm | 0 mm | Longitud sobre la que se promedia; 0 es un punto (mínimo 0, máximo 500). |
+| `orientacion` | horizontal · vertical | horizontal | Cómo está colocado. |
+| `mide` | presion · velocidad_x · velocidad_z | presion | Qué registra. |
+
+### `tubo`
+
+Tubo de rayos X con ánodo de wolframio.
+
+```onda
+tubo blando { tension: 45 kV, filtro_aluminio: 2 mm }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `tension` | kV | 60 kV en radiografía, 120 kV en TAC | Tensión de pico (mínimo 20, máximo 150). |
+| `filtro_aluminio` | mm | 2.5 mm en radiografía, 6 mm en TAC | Filtración de aluminio (mínimo 0, máximo 50). |
+| `filtro_cobre` | mm | 0 mm | Filtración adicional de cobre (mínimo 0, máximo 5). |
+| `energia` | keV | el espectro del tubo | Haz de una sola energía, en lugar del espectro del tubo (mínimo 10, máximo 1000). |
+
+### `electrodos`
+
+Electrodos sobre la piel para medir impedancia.
+
+```onda
+electrodos corona { numero: 32, ancho: 5 mm }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `numero` | entero | 16 | Cuántos hay, repartidos por igual (mínimo 4, máximo 64). |
+| `ancho` | mm | 8 mm | Anchura de cada uno (mínimo 0.5, máximo 100). |
+| `corriente` | mA | 1 mA | Corriente inyectada por metro de extremidad (mínimo 0). |
+| `contacto` | ohm·m2 | contacto ideal | Impedancia de contacto con la piel (mínimo 0, máximo 10). |
+
+
+## Simulaciones
+
+### `ecografia`
+
+Ecografía en modo B con propagación elástica completa.
+
+```onda
+ecografia eco { cuerpo: pierna, frecuencia: 5 MHz, angulos: [-8, 0, 8] grados }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `cuerpo` | cuerpo | obligatorio | Lo que se examina. |
+| `sonda` | sonda | lineal, tan ancha como quepa | La sonda. |
+| `frecuencia` | MHz | la de la sonda o 5 MHz | Frecuencia central; manda sobre la de la sonda (mínimo 0.05, máximo 30). |
+| `emision` | plana · focalizada · sintetica | plana | Ondas planas (rápida), haz focalizado línea a línea (como un ecógrafo clásico) o apertura sintética (la más nítida y la más lenta). |
+| `angulos` | lista de: grados | [0] grados | Inclinaciones de las ondas planas que se suman (mínimo -45, máximo 45). |
+| `foco` | mm | el centro de la imagen | Profundidad del foco de emisión (mínimo 0.5). |
+| `salto` | entero | 2 | Emite uno de cada tantos elementos (focalizada y sintética) (mínimo 1, máximo 64). |
+| `profundidad` | mm | 8 mm bajo la pared del hueso | Hasta dónde se ve (mínimo 3, máximo 300). |
+| `formador` | das · cf · dmas · slsc | das | Cómo se combinan los canales: das (retardar y sumar), cf (coherencia), dmas (retardar, multiplicar y sumar) o slsc (coherencia espacial). |
+| `rango` | dB | 60 dB | Rango dinámico de la imagen (mínimo 10, máximo 120). |
+| `ganancia` | dB/cm | 0.5 dB/cm por MHz | Compensación de la atenuación con la profundidad (mínimo 0, máximo 20). |
+| `ruido` | dB | sin ruido | Ruido electrónico respecto al pulso emitido (mínimo -200, máximo 0). |
+| `hueso_anisotropo` | verdadero o falso | falso | El sonido va más deprisa a lo largo del hueso. |
+| `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
+| `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
+
+| Propiedad | Qué da |
+|---|---|
+| `.imagen` | Imagen en modo B (dB) |
+| `.amplitud` | Amplitud del eco sin comprimir |
+| `.pelicula` | El pulso propagándose (primera emisión) |
+| `.presion_maxima` | Presión máxima en cada punto |
+| `.senales` | Señal que recibe cada elemento en la primera emisión |
+
+Resuelve las ondas longitudinales y transversales, con atenuación, dentro de un corte: el haz no se abre ni se enfoca fuera del plano y la propagación es lineal.
+
+### `onda`
+
+Propagación de ondas mecánicas con los emisores y receptores que se quieran.
+
+```onda
+onda transmision {
+  cuerpo: pierna
+  emisor { posicion: [0, 2] mm, ancho: 15 mm, frecuencia: 1 MHz }
+  receptor detras { posicion: [0, 40] mm }
+}
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `cuerpo` | cuerpo | obligatorio | Lo que se examina. |
+| `duracion` | us | lo que tarda en cruzar el cuerpo | Tiempo que se simula (mínimo 0.01). |
+| `campo` | presion · velocidad_x · velocidad_z · velocidad | presion | Qué magnitud sale en la película. |
+| `moteado` | verdadero o falso | verdadero | Microestructura de los tejidos, que dispersa el sonido. |
+| `hueso_anisotropo` | verdadero o falso | falso | El sonido va más deprisa a lo largo del hueso. |
+| `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
+
+Dentro lleva: `emisor`, fuente de la onda (uno o varios); `receptor`, punto de medida (uno o varios).
+
+| Propiedad | Qué da |
+|---|---|
+| `.pelicula` | La onda propagándose |
+| `.senales` | Lo que mide cada receptor: senales[1] o senales["nombre"] |
+| `.presion_maxima` | Presión máxima en cada punto |
+
+Los bordes absorben la onda. El modelo es bidimensional y lineal.
+
+### `microondas`
+
+Onda electromagnética plana que incide desde arriba (Maxwell completo).
+
+```onda
+microondas horno { cuerpo: pierna, frecuencia: 2.45 GHz }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `cuerpo` | cuerpo | obligatorio | Lo que se examina. |
+| `frecuencia` | GHz | 2.45 GHz | Frecuencia (mínimo 0.05, máximo 100). |
+| `exterior` | aire · agua | aire | Lo que rodea al cuerpo: aire, o agua para acoplar mejor la onda. |
+| `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
+
+| Propiedad | Qué da |
+|---|---|
+| `.campo` | Amplitud del campo eléctrico (dB respecto a la onda incidente) |
+| `.onda` | El campo en un instante, con su signo |
+| `.sar` | Potencia absorbida por kilo para 1 V/m incidente |
+
+Por debajo de unos 50 MHz la onda es mucho mayor que el cuerpo: usa «impedancia».
+
+### `impedancia`
+
+Corrientes de baja frecuencia entre electrodos y su tomografía.
+
+```onda
+impedancia z { cuerpo: rota, referencia: rota.intacto, frecuencia: 50 kHz }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `cuerpo` | cuerpo | obligatorio | Lo que se examina. |
+| `electrodos` | electrodos | 16 de 8 mm | Los electrodos. |
+| `frecuencia` | kHz | 50 kHz | Frecuencia de la corriente (mínimo 0.01, máximo 10000). |
+| `referencia` | cuerpo | sin comparar | Cuerpo sano con el que comparar: se reconstruye dónde cambia la impedancia. |
+| `inyeccion` | entero | 1 | Electrodo desde el que se enseña la corriente (mínimo 1, máximo 64). |
+| `suavizado` | número | 0.01 | Regularización de la tomografía: más alto, más borroso y más estable (mínimo 1e-08, máximo 100). |
+| `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
+
+| Propiedad | Qué da |
+|---|---|
+| `.corriente` | Densidad de corriente de una inyección |
+| `.potencial` | Potencial de una inyección |
+| `.tensiones` | Tensión medida entre cada par de electrodos |
+| `.cambio` | Cambio de las tensiones respecto a la referencia |
+| `.reconstruccion` | Imagen del cambio de admitancia (necesita «referencia») |
+
+La corriente se inyecta entre electrodos vecinos y se mide entre los demás pares de vecinos.
+
+### `luz`
+
+Luz visible o infrarroja dentro del tejido.
+
+```onda
+luz infrarrojo { cuerpo: pierna, longitud_onda: 800 nm }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `cuerpo` | cuerpo | obligatorio | Lo que se examina. |
+| `longitud_onda` | nm | 800 nm | Longitud de onda (mínimo 450, máximo 1100). |
+| `metodo` | difusion · montecarlo | difusion | «difusion» es rápido y vale lejos de la superficie; «montecarlo» sigue fotones uno a uno y vale en todas partes. |
+| `fotones` | entero | 200000 | Fotones del método de Monte Carlo (mínimo 100, máximo 1e+09). |
+| `fuente` | [x, z] en mm | haz ancho desde arriba | Fibra óptica dentro del tejido [x, z]. |
+| `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
+| `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
+
+| Propiedad | Qué da |
+|---|---|
+| `.fluencia` | Luz que llega a cada punto (dB respecto a la incidente) |
+| `.transmision` | Fracción de la luz que sale por el lado opuesto |
+
+### `radiografia`
+
+Radiografía del corte: un perfil de la radiación que lo atraviesa.
+
+```onda
+radiografia placa { cuerpo: pierna, tubo: tubo { tension: 55 kV } }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `cuerpo` | cuerpo | obligatorio | Lo que se examina. |
+| `tubo` | tubo | el habitual en clínica | El tubo de rayos X. |
+| `angulo` | grados | 0 grados | Dirección del haz (0 = desde arriba). |
+| `fotones` | número | 100000 | Fotones por elemento de detector; menos es menos dosis y más ruido (mínimo 1, máximo 1e+12). |
+| `dispersa` | verdadero o falso | falso | Añade la radiación dispersa, calculada por Monte Carlo. |
+| `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
+| `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
+
+| Propiedad | Qué da |
+|---|---|
+| `.perfil` | Radiación que llega a cada punto del detector |
+| `.atenuacion` | Lo mismo en escala logarítmica |
+
+El cuerpo es un corte de dos dimensiones, así que la placa es una línea y no una imagen.
+
+### `tac`
+
+Tomografía de rayos X con reconstrucción de la imagen en unidades Hounsfield.
+
+```onda
+tac corte { cuerpo: pierna_transversal, proyecciones: 720, ventana: [400, 2000] }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `cuerpo` | cuerpo | obligatorio | Lo que se examina. |
+| `tubo` | tubo | el habitual en clínica | El tubo de rayos X. |
+| `proyecciones` | entero | 360 | Número de ángulos (mínimo 8, máximo 5000). |
+| `fotones` | número | 100000 | Fotones por elemento de detector; menos es menos dosis y más ruido (mínimo 1, máximo 1e+12). |
+| `haz` | paralelo · abanico | paralelo | Paralelo o en abanico desde un foco, como en un escáner. |
+| `reconstruccion` | filtrada · iterativa | filtrada | Retroproyección filtrada (rápida) o iterativa (aguanta pocos ángulos). |
+| `iteraciones` | entero | 10 | Pasadas de la reconstrucción iterativa (mínimo 1, máximo 500). |
+| `ventana` | lista de: número | [400, 2000] | [centro, ancho] de la escala de grises, en HU. |
+| `dispersa` | verdadero o falso | falso | Añade la radiación dispersa, calculada por Monte Carlo. |
+| `corregir_dispersa` | verdadero o falso | falso | Estima la radiación dispersa y la resta. |
+| `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
+| `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
+
+| Propiedad | Qué da |
+|---|---|
+| `.imagen` | La imagen en unidades Hounsfield |
+
+### `resonancia`
+
+Imagen de resonancia magnética.
+
+```onda
+resonancia edema { cuerpo: pierna, secuencia: STIR, campo: 3 T }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `cuerpo` | cuerpo | obligatorio | Lo que se examina. |
+| `secuencia` | T1 · T2 · PD · PD_FS · T2_FS · STIR · GRE · UTE | T1 | Contraste: T1 y PD para la anatomía, T2, STIR y las de grasa suprimida (FS) para el edema, GRE y UTE para el hueso. |
+| `campo` | T | 1.5 T | Campo magnético (mínimo 0.05, máximo 10). |
+| `voxel` | mm | 0.4 mm | Tamaño de píxel (mínimo 0.05, máximo 10). |
+| `senal_ruido` | número | 40 | Relación señal a ruido en el músculo; 0 = sin ruido (mínimo 0, máximo 1e+06). |
+| `motor` | ecuacion · bloch | ecuacion | «ecuacion» usa la señal de cada tejido; «bloch» simula los espines, con los artefactos de susceptibilidad y desplazamiento químico. |
+| `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
+| `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
+
+| Propiedad | Qué da |
+|---|---|
+| `.imagen` | La imagen de resonancia |
+
+### `penetracion`
+
+Cuánta señal se pierde al atravesar el cuerpo según la frecuencia.
+
+```onda
+penetracion p { cuerpo: pierna, onda: electromagnetica, desde: 100 MHz, hasta: 10 GHz }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `cuerpo` | cuerpo | obligatorio | Lo que se examina. |
+| `onda` | ultrasonido · electromagnetica | ultrasonido | Tipo de onda. |
+| `desde` | Hz | 0.1 MHz en ultrasonido, 1 MHz en las demás | Frecuencia menor (mínimo 1). |
+| `hasta` | Hz | 20 MHz en ultrasonido, 100 GHz en las demás | Frecuencia mayor (mínimo 1). |
+| `puntos` | entero | 60 | Cuántas frecuencias se calculan (mínimo 2, máximo 5000). |
+| `posicion` | mm | 0 mm | Coordenada x de la línea que se atraviesa. |
+| `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
+
+| Propiedad | Qué da |
+|---|---|
+| `.perdida` | Pérdida en dB para cada frecuencia |
+
+
+## Resultados
+
+### `grafica`
+
+Varias curvas en los mismos ejes.
+
+```onda
+grafica {
+  curva: curva([1, 2, 3] MHz, [2, 3.9, 6.1] dB, "medido")
+  titulo: "Pérdida en la pierna"
+}
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `curva` | lista de: valor | obligatorio | Curva, o lista de curvas; se puede repetir. Se puede repetir. |
+| `nombres` | lista de: texto | los de las curvas | Nombre de cada curva en la leyenda. |
+| `titulo` | texto | el de la magnitud | Título. |
+| `eje_x` | texto | la magnitud | Rótulo del eje horizontal. |
+| `eje_y` | texto | la magnitud | Rótulo del eje vertical. |
+| `escala_x` | lineal · logaritmica | lineal | Escala horizontal. |
+| `escala_y` | lineal · logaritmica | lineal | Escala vertical. |
+| `puntos` | verdadero o falso | falso | Dibuja puntos en lugar de líneas. |
+| `marca` | valor | ninguno | Línea vertical con rótulo: [posición, "texto"]; se puede repetir. Se puede repetir. |
+
+### `tabla`
+
+Tabla que se rellena fila a fila, normalmente dentro de un «para».
+
+```onda
+tabla velocidades {
+  columnas: ["tejido", "velocidad"]
+  para m en [grasa, musculo, hueso_cortical] { fila: ["{m}", m.velocidad] }
+}
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `columnas` | lista de: texto | obligatorio | Cabecera de cada columna. |
+| `fila` | lista de: valor | obligatorio | Valores de una fila; se repite una vez por fila. Se puede repetir. |
+| `titulo` | texto | el nombre de la tabla | Título. |
+
+### `comparacion`
+
+Dos simulaciones iguales, sin y con lesión, y lo que cambia entre ellas.
+
+```onda
+comparacion c { sana: eco_sana, rota: eco_rota }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `sana` | ecografia, microondas, impedancia, luz, tac o resonancia | obligatorio | Simulación del cuerpo sano. |
+| `rota` | ecografia, microondas, impedancia, luz, tac o resonancia | obligatorio | La misma simulación con la lesión. |
+| `margen` | mm | 1 mm | Cuánto se amplía la zona de la lesión (mínimo 0). |
+
+| Propiedad | Qué da |
+|---|---|
+| `.visibilidad` | Energía de lo que cambia respecto a la de la imagen sana, en la zona de la lesión (dB) |
+| `.diferencia` | Imagen de la diferencia |
+
+Es la comparación ideal con la misma persona sana, que en la clínica no se tiene: mide cuánta señal deja la lesión, no si un médico la vería. Una visibilidad de 0 dB significa que cambia tanto como lo que ya había.
+
+## Funciones
+
+### Análisis
+
+| Función | Qué da | Ejemplo |
+|---|---|---|
+| `maximo(lista, curva o imagen)` | Valor más alto de una lista, una curva o una imagen. | `maximo([3, 1, 2] mm)` |
+| `minimo(lista, curva o imagen)` | Valor más bajo de una lista, una curva o una imagen. | `minimo([3, 1, 2] mm)` |
+| `media(lista, curva o imagen)` | Valor medio de una lista, una curva o una imagen. | `media([3, 1, 2] mm)` |
+| `suma(lista, curva o imagen)` | Suma de una lista, una curva o una imagen. | `suma([3, 1, 2] mm)` |
+| `desviacion(lista, curva o imagen)` | Desviación típica de una lista, una curva o una imagen. | `desviacion([3, 1, 2] mm)` |
+| `posicion_maximo(curva o imagen)` | Dónde está el máximo: x en una curva, [x, z] en una imagen. | `posicion_maximo(curva([1, 2, 3] mm, [0, 5, 1]))` |
+| `valor(imagen, [x, z]) o valor(curva, x)` | Valor en un punto. | `valor(curva([1, 2, 3] mm, [0, 5, 1]), 1.5 mm)` |
+| `media_en(imagen, [x, z], radio)` | Media de la imagen dentro de un círculo. | `media_en(corte.imagen, [0, -28] mm, 2 mm)` |
+| `desviacion_en(imagen, [x, z], radio)` | Desviación típica dentro de un círculo: el ruido, si la zona es uniforme. | `desviacion_en(corte.imagen, [0, 20] mm, 5 mm)` |
+| `perfil(imagen, desde, hasta, puntos = 300)` | Curva con los valores de una imagen a lo largo de un segmento. | `perfil(corte.imagen, [-20, -28] mm, [20, -28] mm)` |
+| `recortar(curva, desde, hasta)` | Parte de una curva entre dos posiciones. | `recortar(curva([1, 2, 3] mm, [0, 5, 1]), 1.5 mm, 3 mm)` |
+| `anchura(curva, nivel = 0.5)` | Anchura del pico más alto a una fracción de su altura (0.5 = a media altura). | `anchura(curva([0, 1, 2, 3, 4] mm, [0, 1, 4, 1, 0]))` |
+| `envolvente(curva)` | Amplitud instantánea de una señal que oscila. | `envolvente(eco.senales[1])` |
+| `espectro(curva)` | Amplitud de cada frecuencia de una señal en el tiempo. | `espectro(eco.senales[1])` |
+| `retardo(referencia, otra)` | Cuánto llega más tarde la segunda señal que la primera (correlación cruzada). | `retardo(onda_sana.senales[1], onda_rota.senales[1])` |
+| `cambio(referencia, otra)` | Energía de la diferencia entre dos curvas respecto a la de la primera, en dB. | `cambio(onda_sana.senales[1], onda_rota.senales[1])` |
+| `visibilidad(sana, rota, margen = 1 mm)` | Cuánto cambia la imagen en la zona de la lesión, en dB (ver el componente «comparacion»). | `visibilidad(eco_sana, eco_rota)` |
+| `curva(x, y, nombre = "")` | Curva a partir de dos listas de números. | `curva([1, 2, 3] MHz, [0.5, 1.1, 1.6] dB, "grasa")` |
+
+### Física
+
+| Función | Qué da | Ejemplo |
+|---|---|---|
+| `longitud_de_onda(material, frecuencia, onda = "ultrasonido")` | Longitud de onda en un material. | `longitud_de_onda(musculo, 5 MHz)` |
+| `profundidad_de_penetracion(material, frecuencia, onda = "ultrasonido")` | Profundidad a la que la intensidad cae al 37 %. | `profundidad_de_penetracion(musculo, 2.45 GHz, "electromagnetica")` |
+| `reflexion(material_1, material_2, onda = "ultrasonido", frecuencia = 1 GHz)` | Fracción de la energía que se refleja al pasar de un material a otro, de frente. | `reflexion(musculo, hueso_cortical)` |
+| `atenuacion(material, frecuencia, onda = "ultrasonido")` | Pérdida por centímetro recorrido. | `atenuacion(hueso_cortical, 3 MHz)` |
+
+### Listas
+
+| Función | Qué da | Ejemplo |
+|---|---|---|
+| `longitud(lista)` | Número de elementos de una lista. | `longitud([4, 5, 6])` |
+| `repartir(desde, hasta, cuantos)` | Números igual de separados, extremos incluidos. | `repartir(1 MHz, 5 MHz, 9)` |
+| `repartir_log(desde, hasta, cuantos)` | Números cuya proporción entre vecinos es constante. | `repartir_log(1 kHz, 1 GHz, 7)` |
+| `ordenar(lista)` | Los números de menor a mayor. | `ordenar([3, 1, 2])` |
+| `invertir(lista)` | La lista del revés. | `invertir([1, 2, 3])` |
+| `aleatorios(desde, hasta, cuantos, semilla = 0)` | Números al azar entre dos límites; la misma semilla da los mismos números. | `aleatorios(-5 mm, 5 mm, 10)` |
+
+### Matemáticas
+
+| Función | Qué da | Ejemplo |
+|---|---|---|
+| `abs(x)` | Valor absoluto. | `abs(-3 mm)` |
+| `raiz(x)` | Raíz cuadrada. | `raiz(9 mm2)` |
+| `exp(x)` | Exponencial. | `exp(1)` |
+| `ln(x)` | Logaritmo natural. | `ln(2.718)` |
+| `log10(x)` | Logaritmo en base 10. | `log10(1000)` |
+| `sen(angulo)` | Seno. | `sen(30 grados)` |
+| `cos(angulo)` | Coseno. | `cos(30 grados)` |
+| `tan(angulo)` | Tangente. | `tan(30 grados)` |
+| `atan2(y, x)` | Ángulo del vector [x, y]. | `atan2(3 mm, 4 mm)` |
+| `db(cociente)` | Cociente de amplitudes en decibelios: 20·log10. | `db(0.5)` |
+| `redondear(x, unidad = 1)` | Redondea al múltiplo más cercano de la unidad. | `redondear(12.37 mm, 0.5 mm)` |
+
+## Materiales
+
+Siempre disponibles: `agua`, `aire`, `piel`, `grasa`, `musculo`, `sangre`, `hueso_cortical`, `hueso_trabecular`, `medula`, `hematoma`, `edema`, `fascia`, `periostio`, `callo_blando`.
+
+Con `usar "implantes"`: `titanio`, `acero`, `cemento_oseo`, `peek`, `polietileno`, `silicona`, `yeso`.
+
+Con `usar "maniquies"`: `agar`, `hueso_sintetico`, `aluminio`, `nailon`.

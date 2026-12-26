@@ -1,0 +1,17 @@
+# Luz infrarroja
+# La luz de 800 nm dentro del antebrazo, con el método rápido y siguiendo fotones uno a uno.
+
+cuerpo brazo { anatomia: antebrazo, ancho: 30 mm }
+
+luz difusa { cuerpo: brazo, longitud_onda: 800 nm }
+luz fotones { cuerpo: brazo, longitud_onda: 800 nm, metodo: montecarlo, fotones: 100000 }
+
+mostrar difusa como "Aproximación de difusión"
+mostrar fotones como "Monte Carlo"
+
+sea vertical = [perfil(l.fluencia, [0, 2] mm, [0, 14] mm) para l en [difusa, fotones]]
+grafica {
+  curva: vertical
+  nombres: ["difusión", "Monte Carlo"]
+  titulo: "Luz que queda según la profundidad"
+}
