@@ -4,9 +4,9 @@ Imprime las tablas de ``docs/validacion/eit.md``.
 
 Uso (desde la raíz del repositorio, con ``NUMBA_NUM_THREADS=1`` si hay otros procesos):
 
-    python benchmarks/eit_validation.py analytic   # disco homogéneo frente a las soluciones analíticas  (~3 min)
-    python benchmarks/eit_validation.py disc       # inclusión en un disco: un paso frente a Gauss-Newton  (~10 min)
-    python benchmarks/eit_validation.py leg        # pierna con fractura, ideal frente a CEM            (~30 min)
+    python benchmarks/eit_validation.py analytic   # disco homogéneo frente a las soluciones analíticas  (~5 s)
+    python benchmarks/eit_validation.py disc       # inclusión en un disco: un paso frente a Gauss-Newton  (~50 s)
+    python benchmarks/eit_validation.py leg        # pierna con fractura, ideal frente a CEM            (~40 s)
     python benchmarks/eit_validation.py            # las tres
 """
 

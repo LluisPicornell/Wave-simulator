@@ -505,15 +505,24 @@ def tissue_arrivals(t, p):
     return np.array([peak(t, x)[0] for x in p[TISSUE["n_rec"]:]])
 
 
-def case_tissue(dx, backend, cfls=(0.9, 0.3)):
+#: (CFL, argumentos de la corrección de la dispersión) de cada ejecución de wavesim del caso C
+TISSUE_RUNS = {
+    "wavesim CFL 0.9": (0.9, {}),
+    "wavesim CFL 0.9, corrección temporal": (0.9, dict(dispersion_correction=True)),
+    "wavesim CFL 0.9, corrección completa": (0.9, dict(dispersion_correction=True, reference_speed=1540.0)),
+    "wavesim CFL 0.3": (0.3, {}),
+}
+
+
+def case_tissue(dx, backend):
     g = TISSUE
     s = tissue_setup(dx)
     runs = {}
     tk, pk, dtk, elk = kw_run(s["rho"], s["cp"], dx, s["src_mask"], s["rec"], g["t_end"], backend=backend)
     runs["k-Wave"] = (tk, pk, elk)
-    for cfl in cfls:
-        tw, pw, dtw, elw = ws_run(s["rho"], s["cp"], dx, s["src"], s["rec"], g["t_end"], cfl=cfl)
-        runs[f"wavesim CFL {cfl}"] = (tw, pw, elw)
+    for name, (cfl, correction) in TISSUE_RUNS.items():
+        tw, pw, dtw, elw = ws_run(s["rho"], s["cp"], dx, s["src"], s["rec"], g["t_end"], cfl=cfl, **correction)
+        runs[name] = (tw, pw, elw)
     Ke, Kt = tissue_spectra(tk, pk, s["t_direct"])
     t_k = tissue_arrivals(tk, pk)
     out = {}

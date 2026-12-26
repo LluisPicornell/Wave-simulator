@@ -7,7 +7,7 @@ un entorno aparte (`venv_<nombre>` en el directorio de trabajo); ninguna está e
 
 | herramienta | versión | resultado de la instalación |
 |---|---|---|
-| ASTRA Toolbox | 2.5.0 (`pip install astra-toolbox`) | funciona en CPU (`astra.use_cuda() == False`) |
+| ASTRA Toolbox | 2.5.0 (`pip install astra-toolbox`) | funciona en CPU (`astra.use_cuda() == False`); la 2.6.0 da los mismos datos bit a bit |
 | SpekPy | 2.5.4 (`pip install spekpy`) | funciona |
 | XCIST (gecatsim) | 1.6.9 | `pip install gecatsim` **falla** (los scripts de compilación del sdist tienen finales de línea CRLF: `BuildLinux64: line 2: $'\r': command not found`); funciona tras descargar el sdist, convertir a LF los ficheros de `clib_build` y `reconstruction` e instalar desde la carpeta |
 | TIGRE | pytigre | **no instala**: `OSError: The CUDA path could not be located in $PATH or $CUDAHOME` (necesita `nvcc`; esta máquina no tiene GPU ni CUDA). No se ha comparado |

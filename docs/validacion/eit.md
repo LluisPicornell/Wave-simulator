@@ -3,8 +3,8 @@
 Código: `wavesim/em/quasistatic.py` (problema directo, CEM, jacobiano), `wavesim/em/eit.py`
 (soluciones analíticas del disco, `EITModel`, `gauss_newton`, regularizadores, curva L, discrepancia, métricas
 GREIT). Tests rápidos: `tests/test_eit_cem.py`. Tablas: `python benchmarks/eit_validation.py [analytic|disc|leg]`
-(~15 min, ~10 min y ~30 min de CPU en una máquina cargada; el caso de la pierna es lento porque la piel, con
-conductividad 10⁻³ veces la del músculo, empeora mucho el condicionamiento de COCG en la malla de 0.5 mm).
+(5, 50 y 40 s con Numba y un hilo; sin el multigrid de `wavesim/em/multigrid.py` el caso de la pierna tardaba ~30 min,
+porque la piel, con conductividad 10⁻³ veces la del músculo, empeora mucho el condicionamiento de COCG).
 
 Con los parámetros por defecto nada cambia: `simulate_eit` sigue usando electrodos ideales
 (`contact_impedance=None`) y la suite anterior pasa sin modificar.
@@ -124,7 +124,7 @@ protocolo de diferencias, λ = 3e-2 (NOSER) o 3e-2 (Laplaciano), 8 iteraciones. 
 | CEM 0.003 | CEM 0.003 | GN Laplaciano | 4.3 | 0.08 | 0.180 |
 | CEM 0.03 | CEM 0.03 | un paso | 7.2 | 0.00 | 0.141 |
 | CEM 0.03 | CEM 0.03 | GN NOSER | 8.4 | 0.91 | 0.084 |
-| CEM 0.03 | CEM 0.03 | GN Laplaciano | 4.3 | 0.08 | 0.184 |
+| CEM 0.03 | CEM 0.03 | GN Laplaciano | 4.3 | 0.07 | 0.184 |
 | CEM 0.03 | ideal (desajuste) | un paso | 27.4 | 0.01 | 0.114 |
 | CEM 0.03 | ideal (desajuste) | GN NOSER | 27.4 | 0.87 | 0.085 |
 | CEM 0.03 | ideal (desajuste) | GN Laplaciano | 4.3 | 0.08 | 0.187 |

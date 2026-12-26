@@ -39,8 +39,8 @@ La solución coincide con la de Jacobi en 3e-12 (relativo). Robustez probada en 
 antebrazo, 50 kHz-1 MHz, electrodo ideal y CEM: 12-16 iteraciones siempre. Hace falta regularizar el nivel grueso del
 caso de Neumann puro (singular) con un término a tierra de 1e-8 de la diagonal; sin él, sobrecorrección >1 diverge.
 
-No se ha medido el benchmark `eit_validation.py leg` completo (30 min antes) ni el ejemplo 10 de punta a punta;
-la mejora por solve anterior es la medida disponible.
+El benchmark `eit_validation.py leg` completo baja de ~30 min a 40 s (1 hilo) con las mismas cifras. El ejemplo 10 no se
+ha medido de punta a punta.
 
 ## 3. Difusión óptica, proyectores de rayos X y Monte Carlo (4 hilos, Numba ya compilado)
 
