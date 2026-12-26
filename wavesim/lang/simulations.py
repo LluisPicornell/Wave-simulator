@@ -13,6 +13,7 @@ from ..em import (QuasiStaticSolver, reconstruct_difference, ring_electrodes, se
 from ..em import montecarlo, optics, xray
 from ..em.fanbeam import FanGeometry
 from ..em.fdtd_tm import recommended_dx
+from ..em.eit import reconstruct_greit
 from ..em.quasistatic import surface_electrodes
 from ..em.spectrum import column_layers, through_transmission_db
 from ..em.xray_scatter import ScatterOptions
@@ -758,8 +759,15 @@ class Impedance(Simulation):
             _, ref = self._solve(self.args["referencia"])
             progress(0.8)
             sens = sensitivity_matrix(ref, factor=max(int(round(3e-3 / self.dx)), 1))
-            change = sens.to_image(reconstruct_difference(sens, eit.voltages - ref.voltages, self.args["suavizado"]),
-                                   np.nan)
+            dv = eit.voltages - ref.voltages
+            if self.args["metodo"] == "greit":
+                try:
+                    values = reconstruct_greit(sens, dv, noise_figure=self.args["cifra_ruido"])
+                except ValueError as e:
+                    raise _param_error(str(e), "cifra_ruido") from None
+            else:
+                values = reconstruct_difference(sens, dv, self.args["suavizado"])
+            change = sens.to_image(values, np.nan)
             cell = sens.factor * self.dx
             g = ph.grid
             out.update(v_ref=ref.voltages, change=change,
@@ -812,8 +820,13 @@ class Impedance(Simulation):
           types=("cuerpo",), auto="sin comparar"),
     Param("inyeccion", "entero", "electrodo desde el que se enseña la corriente", default=1, low=1, high=64,
           advanced=True),
-    Param("suavizado", "cantidad", "regularización de la tomografía: más alto, más borroso y más estable",
+    Param("metodo", "opcion", "cómo se reconstruye la tomografía: «greit» se entrena con el cuerpo de referencia y da "
+          "una imagen limpia y pareja; «noser» afina más, con ondas y puntos sueltos alrededor", default="greit",
+          options=("greit", "noser")),
+    Param("suavizado", "cantidad", "regularización de «noser»: más alto, más borroso y más estable",
           default=0.01, low=1e-8, high=100.0, advanced=True),
+    Param("cifra_ruido", "cantidad", "cuánto ruido deja pasar «greit»: más alta, más nitidez y más ruido",
+          low=1e-3, high=100.0, auto="1, o el doble del mínimo que admita el cuerpo", advanced=True),
     _RESOLUTION,
 ], example="impedancia z { cuerpo: rota, referencia: rota.intacto, frecuencia: 50 kHz }", properties={
     "corriente": "densidad de corriente de una inyección", "potencial": "potencial de una inyección",

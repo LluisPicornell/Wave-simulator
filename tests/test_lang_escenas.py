@@ -189,6 +189,7 @@ def test_impossible_bodies_are_explained(session):
     (SMALL + "microondas s { cuerpo: c, frecuencia: 5 GHz, resolucion: 0.6 mm }", ["campo", "onda", "sar"]),
     (CROSS + "impedancia s { cuerpo: t, referencia: t.intacto }",
      ["corriente", "potencial", "tensiones", "cambio", "reconstruccion"]),
+    (CROSS + "impedancia s { cuerpo: t, referencia: t.intacto, metodo: noser }", ["reconstruccion"]),
     (SMALL + "luz s { cuerpo: c }", ["fluencia"]),
     (SMALL + "luz s { cuerpo: c, metodo: montecarlo, fotones: 2000, fuente: [0, 6] mm }", ["fluencia"]),
     (SMALL + "radiografia s { cuerpo: c, tubo: tubo { energia: 60 keV } }", ["perfil", "atenuacion"]),
