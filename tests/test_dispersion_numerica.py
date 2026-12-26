@@ -10,7 +10,7 @@ from wavesim.core.signals import gaussian_pulse
 from wavesim.phantoms.limb3d import Grid3D, homogeneous_phantom
 from wavesim.phantoms.phantom import TISSUE_INDEX, Phantom
 from wavesim.ultrasound import ElasticSolver, Receiver, Source
-from wavesim.ultrasound.dispersion import correct, predistort
+from wavesim.ultrasound.dispersion import _fourier_at, correct, predistort
 from wavesim.ultrasound.elastic3d import ElasticSolver3D, Receiver3D, Source3D
 from wavesim.ultrasound.medium import ElasticMedium
 
@@ -114,3 +114,11 @@ def test_predistort_y_correct_son_inversas(spacing):
     back = correct(predistort(x, dt, 0.0, spacing), dt, 0.0, spacing)
     assert np.abs(back - x).max() < 1e-4
     assert not predistort(np.zeros((2, 50)), dt, 0.5).any()
+
+
+@pytest.mark.parametrize("n", [1, 2, 7, 100, 1001])
+def test_transformada_no_uniforme_es_la_suma_directa(n):
+    rng = np.random.default_rng(n)
+    x, theta = rng.standard_normal((3, n)), np.sort(rng.uniform(0, np.pi, 40))
+    direct = x @ np.exp(-1j * np.outer(np.arange(n), theta))
+    assert np.abs(_fourier_at(x, theta) - direct).max() < 1e-11 * np.abs(direct).max()

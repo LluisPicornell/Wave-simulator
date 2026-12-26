@@ -39,7 +39,8 @@ from .analytic import _stencil
 
 #: Contenido (relativo al máximo) que se da por nulo: el redondeo de los campos float32 está en ~1e-7
 _FLOOR = 1e-7
-_ROW, _FREQS = 64, 256  # muestras por fila y frecuencias por bloque en la transformada de ``_rescale``
+#: Anchura del núcleo de Kaiser-Bessel de ``_fourier_at``: con sobremuestreo 2 y 14 puntos el error es ~1e-12
+_KERNEL = 14
 
 
 def _frequency_maps(dt: float, spacing: tuple[float, float] | None):
@@ -92,13 +93,35 @@ def predistorted(sources, nt: int, dt: float, spacing: tuple[float, float] | Non
             s.signals = signals
 
 
+def _fourier_at(x: np.ndarray, theta: np.ndarray) -> np.ndarray:
+    """``sum_n x[..., n] exp(-i theta_k n)`` en frecuencias ``theta`` (rad por muestra) que no están igual de separadas.
+
+    Es una transformada rápida con sobremuestreo e interpolación (NUFFT de tipo 2; Fessler & Sutton, IEEE Trans.
+    Signal Process. 51:560, 2003): la suma directa tardaba tanto como la propia simulación.
+    """
+    n = x.shape[-1]
+    m, half = max(2 * n, 2 * _KERNEL), n // 2
+    beta = np.pi * _KERNEL * (1.0 - 0.5 * n / m)
+    centered = np.arange(n) - half  # el núcleo sólo es preciso si las muestras están centradas en 0
+    root = np.sqrt(beta**2 - (np.pi * _KERNEL * centered / m) ** 2)
+    padded = np.zeros((*x.shape[:-1], m))
+    padded[..., centered % m] = x * root / (_KERNEL * np.sinh(root))
+    fine = np.fft.fft(padded, axis=-1)
+    u = theta * m / (2.0 * np.pi)
+    first = np.floor(u).astype(int) - _KERNEL // 2 + 1
+    out = np.zeros((*x.shape[:-1], theta.size), complex)
+    for j in range(_KERNEL):
+        s = 2.0 * (u - first - j) / _KERNEL
+        out += fine[..., (first + j) % m] * np.i0(beta * np.sqrt(np.maximum(1.0 - s**2, 0.0)))
+    return out * np.exp(-1j * theta * half)
+
+
 def _rescale(x: np.ndarray, dt: float, source_omega, offset_in: float, offset_out: float,
              w_limit: float = np.inf) -> np.ndarray:
     """``y`` con espectro ``Y(w) = X(source_omega(w))``.
 
-    ``x[:, n]`` está en ``(n + 1 - offset_in) dt`` e ``y[:, n]`` en ``(n + 1 - offset_out) dt``. El cambio de
-    escala no es uniforme, así que la transformada directa es una suma explícita; se limita a la banda con
-    contenido, que en estas simulaciones (20-40 muestras por periodo) es una fracción pequeña del total.
+    ``x[:, n]`` está en ``(n + 1 - offset_in) dt`` e ``y[:, n]`` en ``(n + 1 - offset_out) dt``. Sólo se calcula
+    la banda con contenido.
     """
     x = np.asarray(x, float)
     nt = x.shape[-1]
@@ -112,18 +135,8 @@ def _rescale(x: np.ndarray, dt: float, source_omega, offset_in: float, offset_ou
     w_top = w[np.nonzero(amp > _FLOOR * amp.max())[0][-1]]
     w_in = source_omega(w)
     keep = np.nonzero((w_in <= w_top) & (w < w_limit))[0]
-    # exp(-i w t) se parte en (inicio de la fila) x (posición en ella) con las muestras en filas de _ROW: casi todo
-    # el trabajo queda en productos de matrices reales. Las frecuencias van por bloques para acotar la memoria
-    n_rows = -(-n_used // _ROW)
-    rows = np.zeros((*x.shape[:-1], n_rows, _ROW))
-    rows.reshape(*x.shape[:-1], -1)[..., :n_used] = x[..., :n_used]
-    t_inner, t_outer = (np.arange(_ROW) + 1 - offset_in) * dt, np.arange(n_rows) * _ROW * dt
     spec = np.zeros((*x.shape[:-1], w.size), complex)
-    for a in range(0, keep.size, _FREQS):
-        k = keep[a:a + _FREQS]
-        inner, outer = np.outer(t_inner, w_in[k]), np.outer(t_outer, w_in[k])
-        re, im = rows @ np.cos(inner), rows @ np.sin(inner)
-        co, si = np.cos(outer), np.sin(outer)
-        spec[..., k] = (re * co - im * si).sum(axis=-2) - 1j * (re * si + im * co).sum(axis=-2)
+    # La muestra 0 está en (1 - offset_in) dt
+    spec[..., keep] = _fourier_at(x[..., :n_used], w_in[keep] * dt) * np.exp(-1j * w_in[keep] * (1 - offset_in) * dt)
     spec *= np.exp(-1j * w * offset_out * dt)
     return np.fft.irfft(spec, m, axis=-1)[..., 1:nt + 1]
