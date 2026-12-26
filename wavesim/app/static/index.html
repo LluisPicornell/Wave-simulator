@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wavesim</title>
+  <link rel="icon" href="/static/icono.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css">
+  <script type="module" src="/static/main.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><img src="/static/icono.svg" alt="" width="22" height="22"> Wavesim</div>
+    <div class="file">
+      <span id="file-name">Sin título</span><span id="file-dirty" title="Hay cambios sin guardar" hidden>●</span>
+      <button id="new" class="quiet">Nueva</button>
+      <button id="save" class="quiet" title="Ctrl+S">Guardar</button>
+    </div>
+    <div id="status" class="status" role="status" aria-live="polite"></div>
+    <button id="theme" class="quiet" aria-label="Cambiar entre tema claro y oscuro" title="Tema claro u oscuro"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path class="solid" d="M12 4a8 8 0 0 1 0 16z"/></svg></button>
+    <button id="stop" class="danger" hidden>Parar</button>
+    <button id="run" class="primary" title="Ctrl+Intro">▶ Ejecutar <span id="estimate"></span></button>
+  </header>
+
+  <nav class="rail" role="tablist" aria-orientation="vertical" aria-label="Paneles">
+    <button role="tab" data-panel="scene"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM16.500 13v6M13.500 16h6"/></svg>Escena</button>
+    <button role="tab" data-panel="examples"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5zM8 9h8M8 13h8M8 17h5"/></svg>Ejemplos</button>
+    <button role="tab" data-panel="files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg>Archivos</button>
+    <button role="tab" data-panel="assistant"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H11l-5 4v-4H4zM8 9h8M8 12h5"/></svg>Asistente</button>
+    <button role="tab" data-panel="help"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.7.300-1 .8-1 1.700M12 16.500v.2"/></svg>Ayuda</button>
+  </nav>
+
+  <aside class="panel">
+    <section id="panel-scene" role="tabpanel" aria-label="Escena"></section>
+    <section id="panel-examples" role="tabpanel" aria-label="Ejemplos" hidden></section>
+    <section id="panel-files" role="tabpanel" aria-label="Archivos" hidden></section>
+    <section id="panel-assistant" role="tabpanel" aria-label="Asistente" hidden></section>
+    <section id="panel-help" role="tabpanel" aria-label="Ayuda" hidden></section>
+  </aside>
+  <div class="split" data-split="side" role="separator" aria-label="Anchura del panel" tabindex="0"></div>
+
+  <main class="center">
+    <div id="editor"></div>
+    <div id="problems" class="problems"></div>
+    <div class="split row" data-split="terminal" role="separator" aria-label="Altura de la consola" tabindex="0"></div>
+    <div id="terminal"></div>
+  </main>
+  <div class="split" data-split="results" role="separator" aria-label="Anchura de los resultados" tabindex="0"></div>
+
+  <section class="results">
+    <div class="tabs" role="tablist" aria-label="Montaje y resultados">
+      <button role="tab" data-view="preview">Montaje</button>
+      <button role="tab" data-view="results">Resultados <span id="result-count"></span></button>
+    </div>
+    <div id="view-preview" role="tabpanel" aria-label="Montaje"></div>
+    <div id="view-results" role="tabpanel" aria-label="Resultados" hidden></div>
+  </section>
+
+  <dialog id="dialog"></dialog>
+  <div id="toast" class="toast" role="alert" hidden></div>
+</body>
+</html>
