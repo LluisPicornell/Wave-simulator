@@ -1,0 +1,261 @@
+"""Haz cónico: radiografías de un volumen 3D y TAC con detector plano (reconstrucción FDK).
+
+Es la extensión a 3D de ``fanbeam`` con detector plano, con los mismos convenios. El conjunto fuente-detector gira
+alrededor del eje de la extremidad (``axis``, ``"x"`` en ``leg_segment`` e ``"y"`` al extruir un corte transversal).
+Con ``t`` la otra dirección lateral, para el ángulo ``theta`` el rayo central va en la dirección
+``d = (sin θ, cos θ)`` en ``(t, z)``, las columnas del detector avanzan en ``n = (cos θ, -sin θ)`` y las filas, a lo
+largo del eje. El isocentro es el centro de la malla.
+
+Más allá de los extremos de la malla la extremidad continúa como su última rebanada. Un segmento cortado al aire daría
+en las filas de los bordes una atenuación que ningún paciente tiene.
+
+Reconstrucción de Feldkamp, Davis y Kress (J Opt Soc Am A 1:612, 1984): coseno, rampa a lo largo de cada fila y
+retroproyección cónica con peso ``sid²/U²``. Es exacta en el plano central y en todo objeto que no cambie a lo largo
+del eje. Fuera de ese plano una órbita circular no mide todo lo necesario: las caras perpendiculares al eje (una
+fractura transversal, por ejemplo) pierden contraste al alejarse del centro. Es un límite de la medida, no del método.
+
+No incluye radiación dispersa, que con haz cónico es mayor que en abanico, ni el desenfoque del detector.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from ..core.grid3d import Grid3D
+from ..materials import xray as xd
+from ..phantoms.limb3d import Phantom3D
+from .fanbeam import FanGeometry, _filter_rows, parker_weights
+from .projection import _resolve_backend
+from .xray import CLINICAL_TUBE, XraySpectrum, basis_coefficients, transmission, tube_spectrum, water_linearize
+
+#: Orden de los ejes de un volumen ``(z, y, x)`` que lo deja como ``(z, t, eje)``; cada uno es su propio inverso.
+_ORDER = {"x": (0, 1, 2), "y": (0, 2, 1)}
+
+
+@dataclass(frozen=True)
+class ConeGeometry:
+    """Fuente puntual a ``sid`` del isocentro y detector plano a ``sdd`` de la fuente.
+
+    ``n_u`` columnas y ``n_v`` filas (estas, a lo largo del eje de giro) de píxeles cuadrados de lado ``det_spacing``.
+    """
+
+    sid: float
+    sdd: float
+    n_u: int
+    n_v: int
+    det_spacing: float
+
+    def __post_init__(self):
+        if not 0 < self.sid < self.sdd:
+            raise ValueError("Se exige 0 < sid < sdd")
+
+    @classmethod
+    def covering(cls, grid: Grid3D, sid: float = 0.4, sdd: float = 0.6, axis: str = "x",
+                 oversample: float = 1.0) -> "ConeGeometry":
+        """Geometría que ve toda la malla en cualquier ángulo; el píxel es la celda proyectada al detector."""
+        nz, nt, na = np.array(grid.shape)[list(_order(axis))]
+        radius = 0.5 * np.hypot(nt, nz) * grid.dx
+        if radius >= sid:
+            raise ValueError("La fuente debe estar fuera del cilindro que circunscribe a la malla")
+        spacing = grid.dx * sdd / sid / oversample
+        half_u = sdd * np.tan(np.arcsin(radius / sid))
+        half_v = 0.5 * na * grid.dx * sdd / (sid - radius)  # la celda del borde vista desde lo más cerca
+        return cls(sid, sdd, int(np.ceil(2 * half_u / spacing)) | 1, int(np.ceil(2 * half_v / spacing)) | 1, spacing)
+
+    @property
+    def u(self) -> np.ndarray:
+        return (np.arange(self.n_u) - (self.n_u - 1) / 2) * self.det_spacing
+
+    @property
+    def v(self) -> np.ndarray:
+        return (np.arange(self.n_v) - (self.n_v - 1) / 2) * self.det_spacing
+
+    @property
+    def central_fan(self) -> FanGeometry:
+        """El abanico del plano central."""
+        return FanGeometry(self.sid, self.sdd, self.n_u, self.det_spacing, curved=False)
+
+
+@dataclass
+class ConeProjections:
+    """Radiografías ``(n_ángulos, n_v, n_u)``: ``line_integrals`` es ``-ln(I/I0)`` medido, con ruido."""
+
+    angles_deg: np.ndarray
+    line_integrals: np.ndarray
+    spectrum: XraySpectrum
+    geometry: ConeGeometry
+    axis: str
+
+
+@dataclass
+class CBCTImage:
+    """Volumen reconstruido, en la malla y con los ejes ``(z, y, x)`` del fantoma."""
+
+    mu: np.ndarray  # 1/m
+    hu: np.ndarray
+    projections: ConeProjections
+
+
+def _order(axis: str) -> tuple[int, int, int]:
+    if axis not in _ORDER:
+        raise ValueError(f"eje de giro desconocido '{axis}' (use 'x' o 'y')")
+    return _ORDER[axis]
+
+
+def _blend(columns: np.ndarray, j: np.ndarray, i: np.ndarray) -> np.ndarray:
+    """Columnas ``columns[j, i, :]`` en índices fraccionarios, con interpolación bilineal en ``(j, i)``."""
+    j0, i0 = j.astype(int), i.astype(int)
+    fj, fi = (j - j0)[:, None], (i - i0)[:, None]
+    return ((1 - fj) * ((1 - fi) * columns[j0, i0] + fi * columns[j0, i0 + 1])
+            + fj * ((1 - fi) * columns[j0 + 1, i0] + fi * columns[j0 + 1, i0 + 1]))
+
+
+def _along(columns: np.ndarray, pos: np.ndarray) -> np.ndarray:
+    """Interpola cada fila de ``columns`` en sus posiciones fraccionarias ``pos``."""
+    k = np.minimum(pos.astype(int), columns.shape[1] - 2)
+    f = pos - k
+    return (1 - f) * np.take_along_axis(columns, k, 1) + f * np.take_along_axis(columns, k + 1, 1)
+
+
+def cone_project(maps: np.ndarray, grid: Grid3D, geom: ConeGeometry, angles_deg, axis: str = "x",
+                 step: float | None = None, backend: str = "auto") -> np.ndarray:
+    """Integrales de línea de uno o varios volúmenes: ``(n_mapas, n_ángulos, n_v, n_u)``.
+
+    Muestreo trilineal, con el paso ``step`` medido en el plano de giro. Los rayos de una misma columna del detector
+    pasan por los mismos puntos de ese plano y sólo cambian de altura: se interpola en el plano una vez para todos.
+    """
+    maps = maps if maps.ndim == 4 else maps[None]
+    order = _order(axis)
+    # Borde de una celda: ceros alrededor y, a lo largo del eje, la última rebanada repetida
+    padded = [np.pad(np.pad(m.transpose(order), ((1, 1), (1, 1), (0, 0))), ((0, 0), (0, 0), (1, 1)), "edge")
+              for m in maps]
+    padded = np.ascontiguousarray(np.stack(padded))
+    nz, nt, na = (n - 2 for n in padded.shape[1:])
+    step = step or grid.dx / 1.5
+    radius = 0.5 * np.hypot(nt, nz) * grid.dx
+    n = int(np.ceil(2 * radius / step)) + 1
+    gamma = np.arctan(geom.u / geom.sdd)
+    first = geom.sid * np.cos(gamma) - radius  # de la fuente a la primera muestra, en el plano
+    slope = np.cos(gamma)[:, None] * geom.v / geom.sdd  # subida por unidad de recorrido en el plano
+    length = step * np.sqrt(1 + slope**2)
+    use_numba = _resolve_backend(backend) == "numba"
+    angles = np.radians(np.atleast_1d(np.asarray(angles_deg, float)))
+    out = np.empty((len(maps), angles.size, geom.n_v, geom.n_u), padded.dtype)
+    for a, th in enumerate(angles):
+        # Rayo de la columna u en el plano, en celdas y con el borde ya sumado: posición inicial y avance
+        dt, dz = np.sin(th + gamma), np.cos(th + gamma)
+        t0 = (first * dt - geom.sid * np.sin(th)) / grid.dx + (nt - 1) / 2 + 1
+        z0 = (first * dz - geom.sid * np.cos(th)) / grid.dx + (nz - 1) / 2 + 1
+        rise0, rise = first[:, None] * slope / grid.dx + (na - 1) / 2 + 1, slope * step / grid.dx
+        dz, dt = dz * step / grid.dx, dt * step / grid.dx
+        if use_numba:
+            from . import _numba_proj
+
+            sums = _numba_proj.project_cone(padded, z0, t0, dz, dt, rise0, rise, n)
+        else:
+            sums = np.zeros((len(maps), geom.n_u, geom.n_v), padded.dtype)
+            for u in range(geom.n_u):
+                k = np.arange(n)
+                j, i = z0[u] + k * dz[u], t0[u] + k * dt[u]
+                ok = (j >= 0) & (j < nz + 1) & (i >= 0) & (i < nt + 1)
+                if ok.any():
+                    height = np.clip(rise0[u] + k[ok, None] * rise[u], 0, na + 1)
+                    for m, volume in enumerate(padded):
+                        sums[m, u] = _along(_blend(volume, j[ok], i[ok]), height).sum(axis=0)
+        out[:, a] = (sums * length).transpose(0, 2, 1)
+    return out
+
+
+def fdk(projections: np.ndarray, angles_deg, geom: ConeGeometry, grid: Grid3D, axis: str = "x",
+        window: str = "shepp-logan", short_scan: bool = False, backend: str = "auto") -> np.ndarray:
+    """Reconstrucción FDK de ``(n_ángulos, n_v, n_u)`` en ``grid``, con ejes ``(z, y, x)``.
+
+    Ángulos uniformes en 360° o, con ``short_scan``, en ``geom.central_fan.short_scan_deg``. Los pesos de Parker son
+    los del plano central, lo habitual; fuera de él son una aproximación.
+    """
+    angles = np.radians(np.asarray(angles_deg, float))
+    weight = np.pi / angles.size
+    parker = None
+    if short_scan:
+        parker = parker_weights(angles_deg, geom.central_fan)
+        weight = angles[1] - angles[0]
+    scale = geom.sid / geom.sdd  # todo se refiere al plano que pasa por el isocentro
+    ds = geom.det_spacing * scale
+    cosine = geom.sid / np.sqrt(geom.sid**2 + (geom.u * scale) ** 2 + (geom.v[:, None] * scale) ** 2)
+    nz, nt, na = np.array(grid.shape)[list(_order(axis))]
+    t, z, height = ((np.arange(m) - (m - 1) / 2) * grid.dx for m in (nt, nz, na))
+    use_numba = _resolve_backend(backend) == "numba"
+    image = np.zeros((nz, nt, na), projections.dtype)
+    for a, th in enumerate(angles):
+        view = projections[a] * cosine
+        if parker is not None:
+            view = view * parker[a]
+        view = np.ascontiguousarray(_filter_rows(view, np.ones_like, ds, window).T.astype(image.dtype))
+        if use_numba:
+            from . import _numba_proj
+
+            _numba_proj.backproject_cone(image, view, np.cos(th), np.sin(th), t, z, height, geom.sid, ds)
+            continue
+        tt, zz = np.meshgrid(t, z)
+        magnify = (geom.sid / (geom.sid + tt * np.sin(th) + zz * np.cos(th))).ravel()
+        col = (tt * np.cos(th) - zz * np.sin(th)).ravel() * magnify / ds + (geom.n_u - 1) / 2
+        row = magnify[:, None] * height / ds + (geom.n_v - 1) / 2
+        seen = (col >= 0) & (col <= geom.n_u - 1)
+        col = np.clip(col, 0, geom.n_u - 1)
+        k = np.minimum(col.astype(int), geom.n_u - 2)
+        f = (col - k)[:, None]
+        columns = (1 - f) * view[k] + f * view[k + 1]
+        inside = seen[:, None] & (row >= 0) & (row <= geom.n_v - 1)
+        values = _along(columns, np.clip(row, 0, geom.n_v - 1)) * magnify[:, None] ** 2
+        image += np.where(inside, values, 0.0).reshape(image.shape)
+    return (image * weight).transpose(_order(axis))
+
+
+def acquire(phantom: Phantom3D, angles_deg, spectrum: XraySpectrum | None = None, photons: float | None = 1e4,
+            geometry: ConeGeometry | None = None, axis: str | None = None,
+            rng: np.random.Generator | None = None) -> ConeProjections:
+    """Radiografías de un volumen, una por ángulo. ``photons``: por píxel y vista sin objeto (None = sin ruido)."""
+    spectrum = spectrum or tube_spectrum(90.0, 2.5, **CLINICAL_TUBE)
+    axis = axis or phantom.meta.get("bone_axis") or "x"
+    geometry = geometry or ConeGeometry.covering(phantom.grid, axis=axis)
+    rng = rng or np.random.default_rng(0)
+    coef = {k: basis_coefficients(k, spectrum) for k in phantom.present_tissues()}
+    maps = np.stack([phantom.property_map(lambda k: coef[k][b]) for b in (0, 1)])
+    angles = np.atleast_1d(np.asarray(angles_deg, float))
+    out = np.empty((angles.size, geometry.n_v, geometry.n_u), np.float32)
+    for a, th in enumerate(angles):  # vista a vista: con todas las energías a la vez no cabría en memoria
+        water, bone = cone_project(maps, phantom.grid, geometry, th, axis)[:, 0]
+        intensity = transmission(water, bone, spectrum)
+        if photons is not None:
+            intensity = np.maximum(rng.poisson(intensity * photons), 1) / photons
+        out[a] = -np.log(intensity)
+    return ConeProjections(angles, out, spectrum, geometry, axis)
+
+
+def radiograph(phantom: Phantom3D, angle_deg: float = 0.0, spectrum: XraySpectrum | None = None,
+               **kw) -> ConeProjections:
+    """Una radiografía del volumen (por defecto 60 kVp, típico de extremidades)."""
+    return acquire(phantom, [angle_deg], spectrum or tube_spectrum(60.0, 2.5, **CLINICAL_TUBE), **kw)
+
+
+def cbct_scan(phantom: Phantom3D, n_angles: int = 360, spectrum: XraySpectrum | None = None,
+              photons: float | None = 1e4, geometry: ConeGeometry | None = None, axis: str | None = None,
+              short_scan: bool = False, beam_hardening_correction: bool = True, window: str = "shepp-logan",
+              rng: np.random.Generator | None = None) -> CBCTImage:
+    """TAC de haz cónico: ``n_angles`` radiografías en 360° (o media vuelta más el abanico) y FDK.
+
+    ``beam_hardening_correction`` linealiza las proyecciones para agua, como en ``xray.ct_scan``.
+    """
+    axis = axis or phantom.meta.get("bone_axis") or "x"
+    geometry = geometry or ConeGeometry.covering(phantom.grid, axis=axis)
+    arc = geometry.central_fan.short_scan_deg if short_scan else 360.0
+    proj = acquire(phantom, np.arange(n_angles) * arc / n_angles, spectrum, photons, geometry, axis, rng)
+    e_ref = float(np.clip(proj.spectrum.mean_energy, xd.ENERGIES_KEV[0], xd.ENERGIES_KEV[-1]))
+    mu_water = float(xd.linear_attenuation("water", e_ref))
+    sino = proj.line_integrals
+    if beam_hardening_correction and proj.spectrum.energies_kev.size > 1:
+        sino = water_linearize(sino, proj.spectrum, mu_water).astype(np.float32)
+    mu = fdk(sino, proj.angles_deg, geometry, phantom.grid, axis, window, short_scan)
+    return CBCTImage(mu, xd.hounsfield(mu, mu_water, 0.0), proj)

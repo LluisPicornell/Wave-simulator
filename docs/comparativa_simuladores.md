@@ -32,7 +32,7 @@ gprMax, MCML, MCX, ASTRA, SpekPy, XCIST y pyEIT (resumen en §10.0); la RM
 | Sonda realista, STA, formadores de haz (US) | **Cerrada** en la cadena, con imagen armónica; sin sondas reales | Lateral ≤ 13 % de la teoría; **axial +6 a +13 % (cumple el 10 % sólo con onda plana)**; SNR de speckle 1.85 vs 1.91. [imagen_ultrasonido](validacion/imagen_ultrasonido.md) |
 | Maxwell de banda estrecha (EM) | **Cerrada**: Debye multipolo (ADE), banda ancha, Numba | Debye ≤ 0.7 %; β ≤ 0.23 %, α ≤ 1.6 %; losa ≤ 0.31 dB; Mie 1.7-3.3 %. Sigue 2D TM, sin antenas. [maxwell](validacion/maxwell.md) |
 | Monte Carlo óptico (óptica) | **Cerrada** (índice único por tejido) | van de Hulst ≤ 1.6 σ; Fresnel 1e-7; balístico ≤ 1.2 σ; la difusión da ×1.27 menos fluencia cerca de la piel. [optica](validacion/optica.md) |
-| Scatter, líneas K, abanico, iterativo, detector (rayos X) | **Parcialmente cerrada** | Abanico = paralelo; OS-SART −25-32 % de RMSE con 30-60 vistas; *short scan* con pesos de Parker; corrección de scatter por Monte Carlo sobre la imagen segmentada; HVL vs SpekPy 0.4 % de media (máx. 1.2 %) en 14 casos reservados; sin cono 3D. [rayos_x](validacion/rayos_x.md) |
+| Scatter, líneas K, abanico, haz cónico, iterativo, detector (rayos X) | **Parcialmente cerrada** | Abanico = paralelo; OS-SART −25-32 % de RMSE con 30-60 vistas; *short scan* con pesos de Parker; corrección de scatter por Monte Carlo sobre la imagen segmentada; HVL vs SpekPy 0.4 % de media (máx. 1.2 %) en 14 casos reservados; sin cono 3D. [rayos_x](validacion/rayos_x.md) |
 | RM: Bloch espacial y artefactos | **Cerrada** en 2D, con lecturas cartesiana, radial y espiral | Señal vs analítico 1e-11 o mejor; radial y espiral ≤ 1.5 %; desplazamiento químico exacto; cilindro de susceptibilidad ≤ 0.7 % (B0 alineado). Sin comparar con KomaMRI/JEMRIS. [rm](validacion/rm.md) |
 | EIT: CEM, Gauss-Newton, solver rápido | **Cerrada** en 2D; sin FEM ni 3D | CEM vs Fourier ≤ 1.5 %; GN-TV 0.08 mm en el disco; GREIT a 2.2 mm de la fractura con 20 ruidos; multigrid 922 → 13-16 iteraciones. [eit](validacion/eit.md), [rendimiento_em](validacion/rendimiento_em.md) |
 | GPU y escala | **Abierta** | Sólo CPU (Numba). |
@@ -82,7 +82,7 @@ modalidades:
 | Ultrasonido 3D | `ElasticSolver3D` (9 campos, CPML, GSLS, cortical anisótropa opcional, corrección de interfaz) y tibia tubular | Dominios de pocos cm a ≲ 1 MHz (~40 Mceldas·paso/s por hilo); CPML clásica por defecto (cortical anisótropa sin atenuación inestable en la capa) o M-PML con `pml_ratio`; sin speckle ni porosidad |
 | Maxwell | FDTD de Yee 2D modo TM, CPML; banda estrecha o **banda ancha** con Debye multipolo (ADE), promedio sub-celda, Numba; SAR | 2D TM, sin antenas ni fuentes realistas; Debye sólo vale dentro de la banda ajustada |
 | Óptica | Difusión estacionaria (FD + gradiente conjugado), atenuación balística y **Monte Carlo de fotones** (MCML/MCX en 2D extruido, Fresnel, resolución temporal, Numba) | n único por tejido y g = 0.9 para todos (no verificado); superficie curva en escalera; sin fluorescencia |
-| Rayos X/TAC | Beer-Lambert NIST/ICRU-44, espectro de tubo con líneas K, ánodo y filtros, haz paralelo y en abanico (FBP con *short scan*, OS-SART con TV), scatter Monte Carlo y su corrección, detector (MTF, NPS) | 2D; scatter sin electrones ni fluorescencia; sin cono 3D |
+| Rayos X/TAC | Beer-Lambert NIST/ICRU-44, espectro de tubo con líneas K, ánodo y filtros, haz paralelo, en abanico (FBP con *short scan*, OS-SART con TV) y cónico (FDK), scatter Monte Carlo y su corrección, detector (MTF, NPS) | 2D; scatter sin electrones ni fluorescencia; sin cono 3D |
 | RM | Ecuaciones de señal analíticas (rápidas, por defecto) o **Bloch espacial** (isocromatos, desplazamiento químico, B0 por susceptibilidad, T2*, bobina, ruido en k-space) | 2D, spoiling ideal, sin flujo ni movimiento, sin comparar con KomaMRI/JEMRIS |
 | EIT | Cuasi-estático div(σ*∇φ) = 0 con la admitividad de Gabriel, COCG con multigrid, electrodos ideales o **CEM**, matriz de sensibilidad, reconstrucción de un paso y **Gauss-Newton** (Tikhonov, Laplaciano, NOSER, TV), GREIT entrenado con cada cuerpo y sus métricas | 2D con diferencias finitas (sin FEM ni 3D); impedancia de contacto sin valor de referencia verificado |
 
@@ -342,8 +342,10 @@ inversión (NIRFAST o Toast++).
   Abanico curvo y plano con FBP exacta (RMSE del disco 0.014-0.016, igual al haz
   paralelo) y OS-SART con TV: con 30-60 vistas el RMSE baja un 25-32 % respecto de
   FBP, pero con 180 vistas ya no gana. *Short scan* con pesos de Parker: el mismo
-  RMSE que la vuelta completa. **Siguen abiertos** el haz cónico 3D y los
-  proyectores en GPU de ASTRA/TIGRE.
+  RMSE que la vuelta completa. Haz cónico con FDK sobre segmentos 3D: igual al
+  abanico en objetos extruidos (1e-11) y HU exactas con una sola energía, pero
+  sin radiación dispersa ni comparación con ASTRA/TIGRE. **Siguen abiertos** los
+  proyectores en GPU de esos dos.
 - **Detector y calidad de imagen: cerrada en lo básico.** MTF por el método
   del borde (error ≤ 0.027 hasta MTF ≈ 0.6) y NPS del TAC (Parseval al 0.3 %); no hay
   referencia cuantitativa verificada para la forma del NPS.

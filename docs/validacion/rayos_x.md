@@ -1,8 +1,8 @@
 # Validación de rayos X / TAC
 
-Resultados de `benchmarks/xray_validation.py` (completo: unos 4.5 minutos con Numba y un hilo; las secciones
+Resultados de `benchmarks/xray_validation.py` (completo: unos 5.5 minutos con Numba y un hilo; las secciones
 `hvl` y `fan` tardan unos 20 s). Código: `wavesim/em/xray.py` (espectro, `acquire`, `ct_scan`),
-`fanbeam.py` (abanico, FBP, SART), `xray_phantoms.py` (Shepp-Logan exacto), `xray_scatter.py` y
+`fanbeam.py` (abanico, FBP, SART), `conebeam.py` (haz cónico, FDK), `xray_phantoms.py` (Shepp-Logan exacto), `xray_scatter.py` y
 `_numba_xray.py` (Monte Carlo), `xray_detector.py` (detector, MTF, NPS) y
 `materials/xray_processes.py` (secciones eficaces por proceso). Tests rápidos: `tests/test_xray_*.py`.
 
@@ -252,6 +252,55 @@ Parseval se cumple al 0.3 % y el cociente de varianzas con 4 veces más fotones 
 NPS (sube con la frecuencia, ramp, y cae por la ventana de Shepp-Logan y el *interpolation* de la retroproyección)
 es la típica del FBP; no hay una referencia verificada con la que compararla cuantitativamente.
 
+## 5. Haz cónico
+
+`conebeam.py`: radiografías de un volumen 3D (`radiograph`) y TAC de haz cónico con detector plano (`cbct_scan`,
+reconstrucción FDK). El volumen es un `Phantom3D`, por ejemplo `leg_segment`, y la órbita gira alrededor del hueso.
+Tablas de `benchmarks/xray_validation.py --only cone` (~1 min).
+
+En un objeto que no cambia a lo largo del eje, todas las filas de la proyección y todas las rebanadas de la FDK
+coinciden con el abanico 2D de §2 a 1e-11 (en los tests). Donde sí cambia:
+
+**(a) Proyección de una bola de 8 mm descentrada** frente a la cuerda exacta de cada rayo:
+
+| celda (mm) | error RMS / diámetro | suma / suma exacta |
+|---|---|---|
+| 1 | 2.17 % | 1.0314 |
+| 0.5 | 1.03 % | 1.0070 |
+| 0.25 | 0.47 % | 1.0006 |
+
+**(b) HU medias en una tibia tubular** (celda de 0.25 mm, 360 vistas, sin ruido):
+
+| tejido | valor a 50 keV | cono a 50 keV | cono a 90 kVp | abanico 2D a 90 kVp |
+|---|---|---|---|---|
+| médula | -104 | -104 | 30 | 30 |
+| cortical | 2590 | 2590 | 2646 | 2646 |
+| músculo | 47 | 47 | 54 | 54 |
+| grasa | -126 | -126 | -174 | -174 |
+
+Con una sola energía cada tejido sale en su valor. A 90 kVp la médula lee 134 HU de más por el endurecimiento del haz
+en el anillo de hueso, que la corrección para agua no quita; el abanico da lo mismo. Los valores son iguales en la
+rebanada central y en la del extremo.
+
+**(c) Fractura transversal completa de 1 mm** (celda de 0.5 mm, fuente a 40 cm), a varias distancias del plano central:
+
+| distancia (mm) | ángulo del cono (°) | contraste / contraste real |
+|---|---|---|
+| 0 | 0.0 | 0.75 |
+| 10 | 1.4 | 0.75 |
+| 20 | 2.9 | 0.74 |
+| 30 | 4.3 | 0.70 |
+| 40 | 5.7 | 0.66 |
+
+En el centro ya se pierde un 25 % porque la grieta ocupa dos celdas. A 40 mm se pierde otro 12 %: una órbita circular
+no mide bien las caras perpendiculares al eje fuera de su plano. Es un límite de la medida, no de la FDK; al
+planificar, conviene centrar la fractura.
+
+**(d) Tiempo**: 152 × 148 × 120 celdas y 360 vistas de 129 × 213 píxeles, 35 s con un hilo.
+
+No incluye radiación dispersa, que con haz cónico es mayor que en abanico, ni el desenfoque del detector: las HU de un
+equipo real serán peores. Los segmentos 3D son tubos de capas homogéneas.
+
 ## Pendientes y limitaciones
 
 - El Monte Carlo trata el objeto como infinito en $y$ y no incluye fluorescencia, transporte de electrones,
@@ -261,5 +310,5 @@ es la típica del FBP; no hay una referencia verificada con la que compararla cu
   para componentes de baja frecuencia, no resuelve estructura fina del scatter.
 - La corrección de scatter usa el mismo Monte Carlo que lo genera, así que no mide el error que tendría un escáner
   real por no conocer bien la física o la geometría; sólo el de segmentar mal el objeto y el ruido de la estimación.
-- Falta el haz cónico 3D.
+- Haz cónico (§5): sin radiación dispersa ni modelo de detector; sólo órbita circular y FDK.
 - El tiempo del benchmark completo y de los tests se recoge en el informe final de la sesión.

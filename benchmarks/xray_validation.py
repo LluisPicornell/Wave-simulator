@@ -10,7 +10,8 @@ Imprime las tablas de ``docs/validacion/rayos_x.md``. Secciones (``--only``):
   hvl      espectro: HVL frente a las calidades IEC 61267 (RQR) y a valores de SpekPy 2.5.4;
   fan      FBP de abanico frente a haz paralelo y al objeto exacto (disco y Shepp-Logan) y SART frente a FBP;
   scatter  Monte Carlo: primaria frente a Beer-Lambert, Compton y Rayleigh, balance, SPR y efecto en el TAC;
-  quality  detector, MTF por el borde y NPS.
+  quality  detector, MTF por el borde y NPS;
+  cone     haz cónico: bola exacta, HU por tejido frente al abanico, contraste de una fractura fuera del plano central.
 """
 
 from __future__ import annotations
@@ -21,6 +22,8 @@ import time
 import numpy as np
 
 from wavesim.core.grid import Grid2D
+from wavesim.core.grid3d import Grid3D
+from wavesim.em import conebeam as cb
 from wavesim.em import fanbeam as fb
 from wavesim.em import xray, xray_detector as xdet, xray_phantoms as xp
 from wavesim.em import xray_scatter as xs
@@ -28,6 +31,7 @@ from wavesim.em.projection import detector_axis, fbp
 from wavesim.materials import xray as xd
 from wavesim.materials import xray_processes as xpr
 from wavesim.phantoms import TISSUE_INDEX, Phantom
+from wavesim.phantoms.limb3d import TransverseFracture3D, leg_segment
 
 # IEC 61267:2005, calidades RQR: (kVp, 1.ª HVL en mm Al), como las reproduce una presentación del IAEA
 # basada en IEC 61267 / TRS-457 (RQR3, 5, 8, 9 comprobadas con una búsqueda; 6, 7 y 10 también)
@@ -342,13 +346,96 @@ def section_quality(quick):
     print(f"Cociente de varianzas entre 2e4 y 8e4 fotones: {ratio:.2f} (esperado 4).\n")
 
 
+# --------------------------------------------------------------------------
+# Haz cónico
+# --------------------------------------------------------------------------
+def section_cone(quick):
+    title("Haz cónico y FDK")
+    # (a) Bola descentrada: cuerda exacta de cada rayo
+    center, radius, angles = np.array([5e-3, -3e-3, 3e-3]), 4e-3, np.arange(0.0, 360.0, 60.0)  # (y, z, x)
+    res = []
+    for dx in (1e-3, 0.5e-3) if quick else (1e-3, 0.5e-3, 0.25e-3):
+        g = Grid3D.from_size(20e-3, 36e-3, 30e-3, dx, -10e-3 + dx / 2, -18e-3 + dx / 2, -15e-3 + dx / 2)
+        r = np.sqrt((g.z[:, None, None] - center[1]) ** 2 + (g.y[:, None] - center[0]) ** 2 + (g.x - center[2]) ** 2)
+        geom = cb.ConeGeometry.covering(g)
+        got = cb.cone_project(np.clip((radius - r) / dx + 0.5, 0, 1), g, geom, angles)[0]
+        exact = np.empty_like(got)
+        for a, th in enumerate(np.radians(angles)):
+            d, n = np.array([np.sin(th), np.cos(th), 0]), np.array([np.cos(th), -np.sin(th), 0])
+            ray = geom.sdd * d + geom.u[:, None] * n + geom.v[:, None, None] * np.array([0, 0, 1.0])
+            ray /= np.linalg.norm(ray, axis=-1, keepdims=True)
+            to = center + geom.sid * d
+            exact[a] = 2 * np.sqrt(np.maximum(radius**2 - np.sum(to**2) + (ray @ to) ** 2, 0))
+        rms = np.sqrt(np.mean((got - exact) ** 2)) / (2 * radius)
+        res.append((f"{dx * 1e3:g}", f"{100 * rms:.2f} %", f"{got.sum() / exact.sum():.4f}"))
+    print("(a) Proyección de una bola de 8 mm descentrada frente a las cuerdas exactas:\n")
+    rows(["celda (mm)", "error RMS / diámetro", "suma / suma exacta"], res)
+
+    # (b) HU de cada tejido en una pierna sin fractura, frente a la FBP de abanico del mismo corte
+    leg = leg_segment("tibia", length=4e-3, dx=0.25e-3)
+    g, sp = leg.grid, leg.meta["spec"]
+    geom = cb.ConeGeometry.covering(g)
+    flat = leg.slice_x()
+    r = r_plane(leg)
+    outer, muscle = sp["outer_radius"], sp["outer_radius"] + sp["muscle"]
+    edge = 0.7e-3
+    areas = {"marrow": (0, outer - sp["cortex"]), "cortical_bone": (outer - sp["cortex"], outer),
+             "muscle": (outer, muscle), "fat": (muscle, muscle + sp["fat"])}
+    n, res = 180 if quick else 360, []
+    spectra = {"50 keV": xray.monoenergetic(50.0), "90 kVp": xray.tube_spectrum(90.0, 2.5, **xray.CLINICAL_TUBE)}
+    for name, spectrum in spectra.items():
+        cone = cb.cbct_scan(leg, n, spectrum, None).hu
+        fan = xray.ct_scan(flat, n, spectrum, None, geometry=geom.central_fan).hu
+        for tissue, (r0, r1) in areas.items():
+            area = (r > r0 + edge * (r0 > 0)) & (r < r1 - edge)
+            true = xd.hounsfield(*(xd.linear_attenuation(k, 50.0) for k in (tissue, "water")))
+            res.append((name, tissue, f"{true:.0f}", *(f"{im[area].mean():.0f}" for im in (cone[:, :, g.nx // 2],
+                                                                                         cone[:, :, 0], fan))))
+    print("(b) HU medias por tejido, sin ruido:\n")
+    rows(["haz", "tejido", "a 50 keV", "cono, centro", "cono, extremo", "abanico 2D"], res)
+
+    # (c) Fracturas transversales a distintas alturas: la órbita circular no las mide igual de bien
+    dx, heights = 0.5e-3, np.array([0.0, 10.0, 20.0, 30.0, 40.0]) * 1e-3
+    kw = dict(length=90e-3, dx=dx)
+    broken = leg_segment("tibia", None, **kw)
+    fracture = np.zeros_like(broken.labels, bool)
+    for h in heights:
+        fracture |= leg_segment("tibia", TransverseFracture3D(gap=1e-3, position=h), **kw).fracture_mask
+    bone = broken.masks["cortical"][:, :, 0] & (np.abs(r_plane(broken) - 0.5 * (2 * outer - sp["cortex"])) < 0.8e-3)
+    broken.labels[fracture] = TISSUE_INDEX["hematoma"]
+    hu = cb.cbct_scan(broken, n, xray.monoenergetic(50.0), None).hu[bone].mean(axis=0)
+    ideal = np.subtract(*(1000 * xd.linear_attenuation(k, 50.0) / xd.linear_attenuation("water", 50.0)
+                          for k in ("cortical_bone", "hematoma")))
+    x = broken.grid.x
+    res = []
+    for h in heights:
+        near, gap = np.abs(x - h) < 4e-3, np.abs(x - h) < 0.6e-3
+        around = np.median(hu[near & (np.abs(x - h) > 2e-3)])
+        res.append((f"{h * 1e3:.0f}", f"{np.degrees(np.arctan(h / 0.4)):.1f}",
+                    f"{(around - hu[gap].mean()) / ideal:.2f}"))
+    print("(c) Fractura transversal completa de 1 mm en celdas de 0.5 mm, sin ruido: contraste / contraste real:\n")
+    rows(["distancia al plano central (mm)", "ángulo del cono (°)", "contraste recuperado"], res)
+
+    # (d) Tiempo de un estudio completo
+    leg = leg_segment("tibia", TransverseFracture3D(gap=1e-3, arc_deg=150.0), length=30e-3, dx=0.25e-3)
+    geom = cb.ConeGeometry.covering(leg.grid)
+    t0 = time.time()
+    cb.cbct_scan(leg, n)
+    print(f"(d) TAC de {leg.grid.shape} celdas, {n} vistas de {geom.n_v} x {geom.n_u}: {time.time() - t0:.0f} s\n")
+
+
+def r_plane(leg):
+    """Distancia al eje del hueso en el plano transversal ``(z, y)``."""
+    return np.hypot(*np.meshgrid(leg.grid.y, leg.grid.z - leg.meta["axis_depth"]))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--quick", action="store_true")
-    ap.add_argument("--only", nargs="*", choices=["hvl", "fan", "scatter", "quality"])
+    ap.add_argument("--only", nargs="*", choices=["hvl", "fan", "scatter", "quality", "cone"])
     args = ap.parse_args()
     t0 = time.time()
-    todo = args.only or ["hvl", "fan", "scatter", "quality"]
+    todo = args.only or ["hvl", "fan", "scatter", "quality", "cone"]
     if "hvl" in todo:
         section_hvl()
     if "fan" in todo:
@@ -357,6 +444,8 @@ def main():
         section_scatter(args.quick)
     if "quality" in todo:
         section_quality(args.quick)
+    if "cone" in todo:
+        section_cone(args.quick)
     print(f"\nTiempo total: {time.time() - t0:.0f} s")
 
 

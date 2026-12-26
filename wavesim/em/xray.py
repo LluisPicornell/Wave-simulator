@@ -180,6 +180,14 @@ def basis_coefficients(tissue: str, spectrum: XraySpectrum) -> tuple[float, floa
     return float(sol[0]), float(sol[1])
 
 
+def transmission(water: np.ndarray, bone: np.ndarray, spectrum: XraySpectrum) -> np.ndarray:
+    """``I/I0`` tras longitudes equivalentes de agua y de hueso (m), sumada en energías."""
+    e = spectrum.energies_kev
+    expo = np.exp(-(water[..., None] * xd.linear_attenuation("water", e)
+                    + bone[..., None] * xd.linear_attenuation("cortical_bone", e)))
+    return np.sum(spectrum.weights * expo, axis=-1)
+
+
 @dataclass
 class Projections:
     angles_deg: np.ndarray
@@ -217,11 +225,7 @@ def acquire(phantom: Phantom, angles_deg, spectrum: XraySpectrum | None = None, 
         lw, lb = project(maps, g, angles_deg, det)  # longitudes equivalentes de agua y hueso (m)
     else:
         lw, lb = fan_project(maps, g, geometry, angles_deg)
-    e = spectrum.energies_kev
-    mu_w = xd.linear_attenuation("water", e)
-    mu_b = xd.linear_attenuation("cortical_bone", e)
-    expo = np.exp(-(lw[..., None] * mu_w + lb[..., None] * mu_b))
-    intensity = np.sum(spectrum.weights * expo, axis=-1)
+    intensity = transmission(lw, lb, spectrum)
     primary = scattered = None
     if scatter is not None:
         primary = intensity
