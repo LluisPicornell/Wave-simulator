@@ -253,16 +253,17 @@ noise-free simulation.
 ### How many transmitters and receivers does a portable device need?
 
 [docs/estudio_emisores_receptores.md](docs/estudio_emisores_receptores.md)
-(`benchmarks/estudio_emisores_receptores.py`, 281 simulations with electronic
+(`benchmarks/estudio_emisores_receptores.py`, 893 simulations with electronic
 noise and different healthy legs as negatives) compares everything from a
 single transducer up to a 32 × 32 probe. In 3 MHz imaging, detection of a
-displaced fracture grows with transmitters × receivers (AUC 0.44 with 1 × 1,
-0.96 with 8 × 8), and firing all elements at once gives the best return per
-channel. In axial transmission at 0.5-1 MHz, one transmitter + one receiver is
-enough with good electronics (AUC 0.84-0.94); more receivers only add
-robustness to noise, and the technique fails in the obese body. Small sample
-(6 healthy legs vs 2-3 of each lesion): these are trends, not sensitivity
-figures.
+displaced fracture grows with transmitters × receivers (in the normal body, AUC
+0.37 with 1 × 1, 0.72 with 8 × 8 and 0.95 with 16 × 16), and firing all
+elements at once gives the best return per channel. In axial transmission at
+0.5-1 MHz, one receiver per transmitter is enough with good electronics (AUC
+0.79-0.94); more receivers only add robustness to noise, and the technique is
+not reliable in the obese body. Among the subtle lesions, the only one with a signal
+in both bodies is the stress fracture, in through-transmission. With 18 healthy legs vs 8-9
+of each lesion these are trends, not sensitivity figures.
 
 ### Realistic mode: porous bone, trabeculae and fasciae
 
@@ -337,7 +338,7 @@ docs/           guides, language reference, comparison and validation results
 
 ## Validation
 
-`pytest` (884 tests) compares each solver
+`pytest` (943 tests) compares each solver
 with analytic solutions and checks the phantoms and datasets. The scripts in
 `benchmarks/` repeat the comparisons at higher resolution and write their
 tables to [`docs/validacion/`](docs/validacion/) (one document per topic, with

@@ -8,8 +8,8 @@ Uso (desde la raíz del repositorio; sólo numpy y matplotlib, numba opcional):
     ... --cuerpos normal      sólo un tipo de cuerpo
 
 Coste medido (1 núcleo, Numba): una emisión a 3 MHz ~4 s (cuerpo normal) y ~7 s (obeso); una FMC
-de 32 emisiones, 2-5 min; una simulación de baja frecuencia, 7-47 s. Todo el estudio son unas 3.4 h de
-núcleo (~50 min con 4 procesos) más ~3 min de análisis.
+de 32 emisiones, 2-5 min; una simulación de baja frecuencia, 12-20 s. Todo el estudio son 893 simulaciones,
+unas 13 h de núcleo, más ~25 min de núcleo de análisis (8 min con 3 procesos).
 
 Diseño (detalles y resultados en docs/estudio_emisores_receptores.md):
 
@@ -80,7 +80,8 @@ LESIONS_HI = ("control_desplazada", "fisura_superficial", "intracortical", "estr
 LESIONS_LOW = LESIONS_HI + ("cortical_lejana",)
 POS_HI = {"normal": (-2e-3, 0.0, 2e-3), "obeso": (-2e-3, 2e-3)}
 POS_LOW = {"normal": (-6e-3, 0.0, 6e-3), "obeso": (-6e-3, 6e-3)}
-N_NEG = {"tibia": 6, "tibia_metafisis": 4}
+N_NEG = {"tibia": 18, "tibia_metafisis": 12}
+N_POS = {"normal": 9, "obeso": 8}  # anatomías distintas por lesión, repartidas entre las posiciones de arriba
 
 
 # --------------------------------------------------------------------------
@@ -99,7 +100,7 @@ def samples(body: str) -> dict:
             out[f"{preset}_sana{k}"] = (preset, None, -1, base + k, None)
     for li, case in enumerate(LESIONS_LOW):
         preset = CASES[case][0]
-        for k in range(len(POS_HI[body])):
+        for k in range(N_POS[body]):
             out[f"{case}_p{k}"] = (preset, case, k, 3000 + 100 * li + k, None)
     if body == "normal":
         for case in LESIONS_HI:
@@ -126,11 +127,11 @@ def build(body: str, name: str, technique: str):
     spec = anatomy(preset, seed, body)
     tilt = abs(np.tan(np.radians(spec.bone_tilt_deg)))
     if technique == "fmc3":
-        pos = POS_HI[body][k] if k >= 0 and case is not None else 0.0
+        pos = POS_HI[body][k % len(POS_HI[body])] if case is not None else 0.0
         depth = _near_endosteum(spec) + (8e-3 if spec.trabecular else 6e-3) + tilt * WIDTH_HI / 2 + (NPML + 3) * DX_HI
         return longitudinal_limb(spec, lesion(case, pos), width=WIDTH_HI, dx=DX_HI, depth=depth, seed=seed,
                                  realism="realista")
-    pos = POS_LOW[body][k] if k >= 0 and case is not None else 0.0
+    pos = POS_LOW[body][k % len(POS_LOW[body])] if case is not None else 0.0
     if technique.startswith("at"):
         depth = _near_endosteum(spec) + (12e-3 if spec.trabecular else 8e-3) + tilt * AT_WIDTH / 2 + (NPML + 3) * DX_LOW
         return longitudinal_limb(spec, lesion(case, pos), width=AT_WIDTH, dx=DX_LOW, depth=depth, seed=seed,
@@ -468,7 +469,8 @@ def ascan_stats(iq: np.ndarray, fmc: FMCData) -> np.ndarray:
     k = int(np.argmax(np.where(ok, env, 0.0)))
     A = 20 * np.log10(env[k] + 1e-30)
     band = (t > t[k] + 2 * 0.75e-3 / C0) & (t < t[k] + 2 * 4e-3 / C0)
-    sub = 10 * np.log10(np.mean(env[band] ** 2) + 1e-60) - A
+    # sin nada por debajo cuando el máximo, puro ruido, cae al final de la traza
+    sub = 10 * np.log10(np.mean(env[band] ** 2) + 1e-60) - A if band.any() else np.nan
     return np.array([-A, np.nan, np.nan, sub])
 
 
@@ -707,7 +709,8 @@ def _at_dir(stack_tof: float, tof, amp, off, idx) -> np.ndarray:
         return np.array([stack_tof, np.nan, np.nan, -amp[idx[0]]])
     slope, res = _fit(off[idx], tof[idx])
     aslope, _ = _fit(off[idx], amp[idx])
-    jump = np.nanmax(np.abs(np.diff(res))) if idx.size >= 4 and np.isfinite(res).sum() >= 3 else np.nan
+    steps = np.abs(np.diff(res))  # todo NaN si no hay dos receptores seguidos con primer arribo
+    jump = np.nanmax(steps) if idx.size >= 4 and np.isfinite(steps).any() and np.isfinite(res).sum() >= 3 else np.nan
     return np.array([stack_tof, slope, jump, -aslope])
 
 
