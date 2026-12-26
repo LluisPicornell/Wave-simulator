@@ -53,7 +53,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ..core.pml import cpml_coefficients
+from ..core.pml import cpml_coefficients, cpml_profiles, recursion_coefficients
 from ..materials.acoustic import ACOUSTIC, CORTICAL_STIFFNESS
 from ..phantoms.limb3d import Phantom3D
 from ..phantoms.phantom import TISSUE_INDEX
@@ -288,9 +288,74 @@ class CPML3D:
                 d += psi
 
     def pack(self) -> tuple:
-        """Tupla para los kernels Numba: coeficientes 1D a lo largo del eje y ``psi`` in situ."""
+        """Tupla para los kernels Numba: coeficientes 1D a lo largo del eje y ``psi`` in situ (más la M-PML, vacía)."""
         return (self.nl, self.nr_start, self.a_l.ravel(), self.b_l.ravel(), self.a_r.ravel(), self.b_r.ravel(),
-                self.psi_l, self.psi_r)
+                self.psi_l, self.psi_r, *_EMPTY_MPML)
+
+
+#: Parte M-PML de la tupla de los kernels cuando no se usa (los tipos deben coincidir con ``MPML3D.pack``)
+_EMPTY_MPML = (False, np.zeros(0, np.int64), np.zeros(0, np.int64), np.zeros((0, 0, 0), np.float32),
+               np.zeros((0, 0, 0), np.float32), np.zeros((0, 0), np.int64), np.zeros((0, 0), np.float32),
+               np.zeros((0, 0), np.float32), 0, 0)
+
+
+class MPML3D:
+    """M-PML de una derivada en 3D: se amortigua también en las capas normales a los otros dos ejes.
+
+    Dentro de cada capa, el amortiguamiento es ``d_propio + ratio (d_otro1 + d_otro2)`` y el ``alpha`` es
+    el de la capa propia o, fuera de ella, el de las otras: con capas en sólo dos ejes es la M-PML de
+    ``core.pml.CPMLDerivative``. ``staggered``: si el nodo está desplazado media celda, por eje (z, y, x).
+
+    Los coeficientes sólo dependen de la profundidad en cada capa: se guardan para las combinaciones
+    distintas de (z, y) y todo x. ``psi`` ocupa las filas que caen en una capa de z o de y enteras y, en
+    las demás, los extremos de x.
+    """
+
+    def __init__(self, shape, axis: int, staggered: tuple[bool, bool, bool], npml: tuple[int, int, int], ratio: float,
+                 dx: float, dt: float, c_max: float, f_ref: float, dtype=np.float32):
+        self.axis, self.ratio = axis, float(ratio)
+        prof = [cpml_profiles(np.arange(n) + (0.5 if st else 0.0), n, m, dx, c_max, f_ref)
+                for n, st, m in zip(shape, staggered, npml)]
+        # Profundidades distintas a lo largo de z y de y, y a cuál corresponde cada plano o fila
+        (dz, az), (dy, ay), (dx_, ax) = prof
+        self.kz, self.ky = (np.unique(p, axis=1, return_inverse=True)[1].ravel() for p in prof[:2])
+        first_z, first_y = (np.unique(c, return_index=True)[1] for c in (self.kz, self.ky))
+        d = [dz[first_z, None, None], dy[None, first_y, None], dx_[None, None, :]]
+        al = [az[first_z, None, None], ay[None, first_y, None], ax[None, None, :]]
+        others = [a for a in range(3) if a != axis]
+        total = d[axis] + self.ratio * (d[others[0]] + d[others[1]])
+        alpha = np.where(d[axis] > 0, al[axis], np.maximum(al[others[0]], al[others[1]]))
+        a, b = recursion_coefficients(total, np.broadcast_to(alpha, total.shape), dt)
+        self.a, self.b = a.astype(dtype), b.astype(dtype)
+        self.shape, self.dtype = tuple(shape), dtype
+        self.full = (dz > 0)[:, None] | (dy > 0)[None, :]
+        inside = np.nonzero(dx_ > 0)[0]
+        left, right = inside[inside < shape[2] // 2], inside[inside >= shape[2] // 2]
+        self.nl = int(left.max() + 1) if left.size else 0
+        self.nr_start = int(right.min()) if right.size else shape[2]
+        self.psi = None  # sólo NumPy: un array completo
+        self.psi_rows = self.psi_ends = np.zeros((0, 0), dtype)
+
+    def apply(self, deriv: np.ndarray) -> None:
+        """Corrige ``deriv`` (array completo) in situ dentro de las capas."""
+        if self.psi is None:
+            self.psi = np.zeros(self.shape, self.dtype)
+        cells = np.ix_(self.kz, self.ky)
+        self.psi *= self.b[cells]
+        self.psi += self.a[cells] * deriv
+        deriv += self.psi
+
+    def pack(self) -> tuple:
+        """Tupla para los kernels Numba: la de ``CPML3D`` con las franjas vacías, más las tablas y ``psi`` por filas."""
+        n_ends = self.nl + self.shape[2] - self.nr_start
+        slot = np.where(self.full, np.cumsum(self.full).reshape(self.full.shape),
+                        np.cumsum(~self.full).reshape(self.full.shape)) - 1
+        self.psi_rows = np.zeros((int(self.full.sum()), self.shape[2]), self.dtype)
+        self.psi_ends = np.zeros((int((~self.full).sum()), n_ends), self.dtype)
+        e1, e3 = np.zeros(0, self.dtype), np.zeros((0, 0, 0), self.dtype)
+        rows = np.where(self.full, slot, -1 - slot)  # negativo: sólo los extremos de x
+        return (0, self.shape[self.axis], e1, e1, e1, e1, e3, e3, True, self.kz, self.ky, self.a, self.b, rows,
+                self.psi_rows, self.psi_ends, self.nl, self.nr_start)
 
 
 # ----------------------------------------------------------------------------
@@ -309,6 +374,9 @@ class ElasticSolver3D:
       - ``interface_correction``: corrección de la cizalla junto a interfaces
         fluido-sólido (``_slip_terms``). Desactivarla sólo sirve para comparar
         con un solver que no la tenga.
+      - ``pml_ratio``: cociente de la M-PML (``MPML3D``). Por defecto 0, la CPML clásica, que absorbe mejor
+        pero amplifica poco a poco las ondas de un hueso que la atraviesa si no hay atenuación. En simulaciones
+        de más de ~5000 pasos sin atenuación, 0.1 basta para un tubo (``docs/validacion/elastico3d.md``).
       - ``track_peak`` de ``run`` está desactivado por defecto: el mapa de
         presión máxima ocupa un array 3D más.
     """
@@ -329,6 +397,7 @@ class ElasticSolver3D:
         interface_correction: bool = True,
         dispersion_correction: bool = False,
         reference_speed: float | None = None,
+        pml_ratio: float = 0.0,
     ):
         self.backend = ElasticSolver._resolve_backend(backend, dtype)
         self.dispersion_correction, self.reference_speed = dispersion_correction, reference_speed
@@ -419,12 +488,20 @@ class ElasticSolver3D:
         self.sxy, self.sxz, self.syz = z(), z(), z()
         self.mem = {s: np.zeros((L, *shape), dtype) for s in ("sxx", "syy", "szz", "sxy", "sxz", "syz")}
 
+        self.pml_ratio = float(pml_ratio)
         cp_kw = dict(dx=dx, dt=dt, c_max=cp_u_max, f_ref=f0, dtype=dtype)
         self.pml = {}
-        for name, (_, axis, fwd, _) in VELOCITY_DERIVS.items():
-            self.pml[name] = CPML3D(shape, axis, fwd, self.npml[axis], **cp_kw)
-        for name, (_, axis, fwd) in STRESS_DERIVS.items():
-            self.pml[name] = CPML3D(shape, axis, fwd, self.npml[axis], **cp_kw)
+        # Cada derivada vive en los nodos de la componente que actualiza, desplazados media celda en estos ejes
+        shifted = {"vx": (2,), "vy": (1,), "vz": (0,), "exx": (), "eyy": (), "ezz": (),
+                   **{d: axes for _, da, db, axes in SHEAR for d in (da, db)}}
+        derivs = [(name, axis, fwd, shifted[comp]) for name, (_, axis, fwd, comp) in VELOCITY_DERIVS.items()]
+        derivs += [(name, axis, fwd, shifted[name]) for name, (_, axis, fwd) in STRESS_DERIVS.items()]
+        for name, axis, fwd, half in derivs:
+            if self.pml_ratio > 0:
+                self.pml[name] = MPML3D(shape, axis, tuple(a in half for a in range(3)), self.npml, self.pml_ratio,
+                                        **cp_kw)
+            else:
+                self.pml[name] = CPML3D(shape, axis, fwd, self.npml[axis], **cp_kw)
 
         self._slip = {}
         if interface_correction and self.has_shear:
@@ -513,8 +590,8 @@ class ElasticSolver3D:
                 return sum(size(v) for v in obj.values())
             if isinstance(obj, (list, tuple)):
                 return sum(size(v) for v in obj)
-            if isinstance(obj, CPML3D):
-                return size(obj.psi_l) + size(obj.psi_r)
+            if isinstance(obj, (CPML3D, MPML3D)):
+                return size(vars(obj))
             return 0
 
         pml = sum(size(p) for p in self.pml.values())

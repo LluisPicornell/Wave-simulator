@@ -47,7 +47,7 @@ def cpml_profiles(
     return d0 * pen**order, np.where(pen > 0, alpha_max * (1.0 - pen), 0.0)
 
 
-def _recursion(d: np.ndarray, alpha: np.ndarray, dt: float) -> tuple[np.ndarray, np.ndarray]:
+def recursion_coefficients(d: np.ndarray, alpha: np.ndarray, dt: float) -> tuple[np.ndarray, np.ndarray]:
     """``(a, b)`` de la convolución recursiva ``psi <- b psi + a df`` para un amortiguamiento ``d`` y un ``alpha``."""
     b = np.exp(-(d + alpha) * dt)
     with np.errstate(invalid="ignore", divide="ignore"):
@@ -70,7 +70,7 @@ def cpml_coefficients(
     if npml <= 0:
         z = np.zeros_like(positions, dtype=float)
         return z, np.ones_like(positions, dtype=float)
-    return _recursion(*cpml_profiles(positions, n, npml, dx, c_max, f_ref, reflection, order), dt)
+    return recursion_coefficients(*cpml_profiles(positions, n, npml, dx, c_max, f_ref, reflection, order), dt)
 
 
 def _bands(active: np.ndarray, n: int) -> tuple[int, int]:
@@ -136,13 +136,13 @@ class CPMLDerivative:
             zero = np.zeros(other)
             d2 = oriented(d_own, self.ratio * d_oth)
             al2 = oriented(al_own, zero)
-            a2, b2 = _recursion(d2, al2, dt)
+            a2, b2 = recursion_coefficients(d2, al2, dt)
             sl = (slice(None), slice(0, nl)) if axis == 1 else (slice(0, nl), slice(None))
             sr = (slice(None), slice(nr, n)) if axis == 1 else (slice(nr, n), slice(None))
             self.a_l, self.b_l = a2[sl].astype(dtype), b2[sl].astype(dtype)
             self.a_r, self.b_r = a2[sr].astype(dtype), b2[sr].astype(dtype)
             # Franjas de la otra dirección (fuera de las propias): sólo ratio·d_otro, con el alpha de esa capa
-            ac, bc = _recursion(self.ratio * d_oth, al_oth, dt)
+            ac, bc = recursion_coefficients(self.ratio * d_oth, al_oth, dt)
             self.ml, self.mr_start = _bands(ac != 0.0, other)
             ml, mr = self.ml, self.mr_start
 

@@ -1,7 +1,7 @@
 # Estabilidad a tiempos largos del solver elástico
 
 Dos inestabilidades que encontró la validación (`elastico.md` §6) y su arreglo.
-Tests: `tests/test_estabilidad.py` (5 tests, ~20 s, NumPy y Numba; fallan con
+Tests: `tests/test_estabilidad.py` (7 tests, ~20 s, NumPy y Numba; fallan con
 el código anterior).
 
 ## Diagnóstico
@@ -48,8 +48,9 @@ defecto (`pml_ratio=None`) `PML_RATIO = 0.5` sólo si en alguna franja CPML hay
 una capa sólida con fluido a ambos lados (`_layer_crosses_pml`: placas,
 cortical de los fantomas de extremidad); si no, la CPML de antes, idéntica bit
 a bit (tejido blando, sólido homogéneo, semiespacio: estables y sin coste).
-Maxwell y el solver 3D no cambian (el 3D conserva la CPML clásica: el test que
-compara 2D y 3D fija `pml_ratio=0`).
+Maxwell no cambia. El solver 3D conserva la CPML clásica por defecto y admite la
+M-PML con `pml_ratio` ([elastico3d](elastico3d.md)); los tests que comparan 2D y 3D
+fijan el mismo valor en los dos.
 
 Elección de p (autovalores, placa en agua, máx Re λ en 1/s):
 
@@ -89,5 +90,6 @@ usar `pml_ratio=0`: la M-PML amortiguaría la propia onda plana.
   M-PML se activa porque la cortical cruza la CPML): diferencia L2 de la
   envolvente 1.3 %; píxeles por encima de −30 dB: p95 de |Δ| 0.69 dB, máx
   2.5 dB (bordes laterales). El test de absorción de la CPML (agua) no cambia.
-- El solver 3D (`elastic3d.py`) sigue con la CPML clásica y tendría la misma
-  inestabilidad con una placa que cruce su capa.
+- El solver 3D (`elastic3d.py`) tiene la M-PML como opción (`pml_ratio`), pero
+  no la activa solo: refleja más que la CPML y su inestabilidad sólo aparece en
+  simulaciones largas sin atenuación ([elastico3d](elastico3d.md)).

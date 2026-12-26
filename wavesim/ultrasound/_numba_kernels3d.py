@@ -47,6 +47,29 @@ def _cpml_row(out, psi_row, a, b):
 
 
 @njit(cache=True)
+def _mpml_row(out, k, j, p):
+    """M-PML (``elastic3d.MPML3D``) de la fila ``(k, j)`` de una derivada: la fila entera o sólo los extremos de x."""
+    a, b, row = p[11][p[9][k], p[10][j]], p[12][p[9][k], p[10][j]], p[13][k, j]
+    if row >= 0:
+        psi_row = p[14][row]
+        for i in range(out.shape[0]):
+            psi = b[i] * psi_row[i] + a[i] * out[i]
+            psi_row[i] = psi
+            out[i] += psi
+        return
+    psi_row = p[15][-1 - row]
+    for i in range(p[16]):
+        psi = b[i] * psi_row[i] + a[i] * out[i]
+        psi_row[i] = psi
+        out[i] += psi
+    for i in range(p[17], out.shape[0]):
+        q = p[16] + i - p[17]
+        psi = b[i] * psi_row[q] + a[i] * out[i]
+        psi_row[q] = psi
+        out[i] += psi
+
+
+@njit(cache=True)
 def _dx(f, out, k, j, forward, c1, c2, p):
     """Derivada en x de la fila ``(k, j)`` de ``f`` en ``out`` con CPML (0 donde NumPy no escribe)."""
     nx = out.shape[0]
@@ -68,6 +91,8 @@ def _dx(f, out, k, j, forward, c1, c2, p):
         psi = p[5][q] * p[7][k, j, q] + p[4][q] * out[i]
         p[7][k, j, q] = psi
         out[i] += psi
+    if p[8]:
+        _mpml_row(out, k, j, p)
 
 
 @njit(cache=True)
@@ -90,6 +115,8 @@ def _dy(f, out, k, j, forward, c1, c2, p):
     elif j >= p[1]:
         q = j - p[1]
         _cpml_row(out, p[7][k, q], p[4][q], p[5][q])
+    if p[8]:
+        _mpml_row(out, k, j, p)
 
 
 @njit(cache=True)
@@ -112,6 +139,8 @@ def _dz(f, out, k, j, forward, c1, c2, p):
     elif k >= p[1]:
         q = k - p[1]
         _cpml_row(out, p[7][q, j], p[4][q], p[5][q])
+    if p[8]:
+        _mpml_row(out, k, j, p)
 
 
 @njit(cache=True, inline="always")

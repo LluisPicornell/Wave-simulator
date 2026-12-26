@@ -13,10 +13,13 @@ import numpy as np
 import pytest
 
 from wavesim.core.grid import Grid2D
+from wavesim.core.grid3d import Grid3D
 from wavesim.core.signals import gaussian_pulse
 from wavesim.phantoms import Fracture, longitudinal_limb
+from wavesim.phantoms.limb3d import homogeneous_phantom
 from wavesim.phantoms.phantom import Phantom
 from wavesim.ultrasound import ElasticMedium, ElasticSolver, LinearArray, Source
+from wavesim.ultrasound.elastic3d import ElasticMedium3D, ElasticSolver3D, Source3D
 
 sin_numba = pytest.mark.skipif(find_spec("numba") is None, reason="Numba no está instalado")
 BACKENDS = [pytest.param("numba", marks=sin_numba), "numpy"]
@@ -91,3 +94,32 @@ def test_tibia_realista_osteoporotica_sin_atenuacion_no_crece(backend):
     e = _historia(s, nt, 1000)
     assert np.isfinite(e).all()
     assert e[-1] < 1e-3 * e.max() and e[-1] <= 1.5 * e[len(e) // 2]
+
+
+@pytest.mark.parametrize("ratio, crece", [(0.0, True), (0.5, False)], ids=["CPML", "M-PML"])
+def test_placa_que_entra_en_la_cpml_del_solver_3d(ratio, crece):
+    """La placa de ``_placa`` extruida (4 celdas en y): crece con la CPML clásica y decae con la M-PML."""
+    dx, f0, npml, shape = 0.15e-3, 300e3, 20, (70, 4, 90)
+    vals = [np.full(shape, v) for v in (1000.0, 1500.0, 0.0)]
+    for a, v in zip(vals, (1908.0, 3500.0, 1800.0)):
+        a[30:40] = v
+    none = np.zeros((0, *shape))
+    g = Grid3D(shape[2], shape[1], shape[0], dx)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        s = ElasticSolver3D(homogeneous_phantom(g), f0, npml=(npml, 0, npml), pml_ratio=ratio,
+                            medium=ElasticMedium3D(*vals, none, none, np.zeros(0), f0))
+    nt = 4000
+    k, j = (a.ravel() for a in np.meshgrid(np.arange(30, 40), np.arange(4), indexing="ij"))
+    pulse = gaussian_pulse(s.time_axis(nt), f0, 1.2)[None, :]
+    for kind in ("force_x", "force_z"):
+        s.add_source(Source3D(k, j, np.full(k.size, 45), np.zeros(k.size, int), pulse, kind))
+    e = []
+    for n in range(nt):
+        s.step(n)
+        if n % 500 == 499:
+            e.append(float(np.sum(s.vx.astype(float) ** 2 + s.vz.astype(float) ** 2)))
+    if crece:
+        assert e[-1] > 100 * min(e)
+    else:
+        assert e[-1] <= 1.05 * min(e) and e[-1] < 1e-2 * max(e)
