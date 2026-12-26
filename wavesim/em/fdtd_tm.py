@@ -28,6 +28,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..core.pml import CPMLDerivative
+from ..core.progress import Progress, report
 from ..core.signals import ramped_sine
 from ..materials import dielectric
 from ..materials.acoustic import ACOUSTIC
@@ -205,7 +206,7 @@ class MaxwellTMSolver(YeeTMGrid):
         eta = ETA0 / np.sqrt(eps)
         self._src_scale = self.cb[self._src_j, self._src_i] * 2.0 * e0 / (eta * self.grid.dx)
 
-    def run(self, n_periods_steady: float = 4.0, settle_time: float | None = None, progress: bool = False) -> EMResult:
+    def run(self, n_periods_steady: float = 4.0, settle_time: float | None = None, progress: Progress = False) -> EMResult:
         """Emite una onda continua hasta el régimen estacionario y extrae el fasor a f0."""
         if self._src_j is None:
             self.set_plane_wave_source()
@@ -246,15 +247,14 @@ class MaxwellTMSolver(YeeTMGrid):
                 else:
                     acc += self.ey * ph
                 n_acc += 1
-            if progress and n % max(nt // 10, 1) == 0:
-                print(f"  paso {n}/{nt}", flush=True)
+            report(progress, n, nt)
         phasor = 2.0 * acc / max(n_acc, 1)
         rho = self.phantom.property_map(lambda k: ACOUSTIC[k].density, physics="acoustic")
         sar = self.sigma * np.abs(phasor) ** 2 / (2.0 * rho)
         return EMResult(self.f0, phasor, self.eps_r, self.sigma, sar, self.dt, nt, time.time() - t0)
 
 
-def simulate_em_plane_wave(phantom: Phantom, f0: float, npml: int = 20, progress: bool = False) -> EMResult:
+def simulate_em_plane_wave(phantom: Phantom, f0: float, npml: int = 20, progress: Progress = False) -> EMResult:
     """Onda plana de 1 V/m que incide desde arriba sobre el fantoma."""
     solver = MaxwellTMSolver(phantom, f0, npml=npml)
     solver.set_plane_wave_source()

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from ..core.progress import Progress
 from ..phantoms.phantom import Phantom
 from .beamforming import BModeImage, Transmit, TwoLayerSpeed, bmode, bmode_channels
 from .elastic_fdtd import ElasticSolver, SimulationResult
@@ -76,7 +77,7 @@ def simulate_scan(
     pixel: float | None = None,
     tgc_db_per_cm: float | None = None,
     record_transmission: bool = False,
-    progress: bool = False,
+    progress: Progress = False,
     anisotropic_bone: bool = False,
     f_number: float = 1.5,
     rx_window: str = "hann",
@@ -180,7 +181,7 @@ def simulate_scan(
         solver.add_receiver("rf", array.receiver(g))
         if record_transmission and k == 0:
             solver.add_receiver("tx", line_receiver(g, bottom))
-        if progress:
+        if progress is True:
             print(f"Emisión {k + 1}/{len(plan)} ({tx.kind}): {nt} pasos, malla {g.nz}x{g.nx}", flush=True)
         res = solver.run(
             nt,
@@ -188,7 +189,7 @@ def simulate_scan(
             snapshot_decimate=snapshot_decimate,
             snapshot_field=snapshot_field,
             track_peak=(k == 0),
-            progress=progress,
+            progress=_scan_progress(progress, k, len(plan)),
         )
         t_sim += res.elapsed_s
         # Se borra el pulso emitido que cada elemento registra al disparar
@@ -218,6 +219,11 @@ def simulate_scan(
     return UltrasoundScan(img, array, angles_out, t, rf_list, results, transmitted, transmits, t_sim, noise_rms)
 
 
+def _scan_progress(progress: Progress, k: int, n: int) -> Progress:
+    """El progreso de la emisión ``k`` de ``n`` dentro del total de la ecografía."""
+    return (lambda fraction: progress((k + fraction) / n)) if callable(progress) else progress
+
+
 def _image_axes(array: LinearArray, max_depth: float, pixel: float | None, c0: float, f0: float):
     px = pixel or c0 / f0 / 4.0
     ex = array.element_x
@@ -240,7 +246,7 @@ def simulate_bmode(
     pixel: float | None = None,
     tgc_db_per_cm: float | None = None,
     record_transmission: bool = False,
-    progress: bool = False,
+    progress: Progress = False,
     anisotropic_bone: bool = False,
     **options,
 ) -> UltrasoundScan:

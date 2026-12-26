@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..core.pml import CPMLDerivative
+from ..core.progress import Progress, report
 from ..phantoms.phantom import Phantom
 from . import attenuation as att
 from .dispersion import correct, predistorted
@@ -566,9 +567,12 @@ class ElasticSolver:
         snapshot_field: str = "p",
         snapshot_decimate: int = 1,
         track_peak: bool = True,
-        progress: bool = False,
+        progress: Progress = False,
     ) -> SimulationResult:
-        """Ejecuta ``nt`` pasos. Devuelve trazas, snapshots y mapa de presión máxima."""
+        """Ejecuta ``nt`` pasos. Devuelve trazas, snapshots y mapa de presión máxima.
+
+        ``progress``: ver ``core.progress`` (``True`` lo escribe; una función recibe la fracción hecha).
+        """
         for s in self.sources:
             if s.signals.shape[1] < nt:
                 raise ValueError("Las señales de la fuente son más cortas que la simulación")
@@ -591,8 +595,7 @@ class ElasticSolver:
                     res.snapshot_times.append(float(res.t[n]))
                 if n % 200 == 0 and not np.isfinite(self.vx[::8, ::8]).all():
                     raise FloatingPointError(f"La simulación se ha vuelto inestable en el paso {n}")
-                if progress and n % max(nt // 10, 1) == 0:
-                    print(f"  paso {n}/{nt} ({100 * n / nt:.0f} %)", flush=True)
+                report(progress, n, nt)
         if self.dispersion_correction:
             for k, r in self.receivers.items():
                 traces[k] = correct(traces[k], self.dt, 0.0 if r.quantity == "p" else 0.5, spacing)
