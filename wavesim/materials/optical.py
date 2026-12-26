@@ -105,6 +105,7 @@ class OpticalComposition:
     scat_b: float = 1.0
     baseline: bool = True
     anisotropy: float = 0.9  # g
+    absorption: float | None = None  # mu_a fijo [cm⁻¹], en lugar de la composición (``materials.custom``)
 
 
 OPTICAL: dict[str, OpticalComposition] = {
@@ -130,6 +131,8 @@ OPTICAL: dict[str, OpticalComposition] = {
 def mu_a(key: str, lam_nm):
     """Coeficiente de absorción en 1/m."""
     c = OPTICAL[key]
+    if c.absorption is not None:
+        return np.full(np.shape(lam_nm), c.absorption * 100.0)
     val = (
         c.blood * mu_a_blood(lam_nm, c.so2)
         + c.water * mu_a_water(lam_nm)

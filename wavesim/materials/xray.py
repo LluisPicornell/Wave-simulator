@@ -49,6 +49,10 @@ ATOMIC = {  # Z, masa atómica
     "H": (1, 1.008), "C": (6, 12.011), "N": (7, 14.007), "O": (8, 15.999), "Na": (11, 22.990),
     "Mg": (12, 24.305), "P": (15, 30.974), "S": (16, 32.06), "Cl": (17, 35.45), "K": (19, 39.098),
     "Ca": (20, 40.078), "Fe": (26, 55.845),
+    # sólo para materiales propios (``materials.custom``): implantes, plásticos, cerámicas y filtros
+    "F": (9, 18.998), "Al": (13, 26.982), "Si": (14, 28.085), "Ti": (22, 47.867), "V": (23, 50.942),
+    "Cr": (24, 51.996), "Mn": (25, 54.938), "Co": (27, 58.933), "Ni": (28, 58.693), "Cu": (29, 63.546),
+    "Zn": (30, 65.38),
 }
 
 # Composición elemental en % de masa (ICRU-44; médula: Woodard & White 1986;
