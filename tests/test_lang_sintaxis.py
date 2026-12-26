@@ -4,7 +4,7 @@ import math
 
 import pytest
 
-from wavesim.lang import SceneError, Session
+from wavesim.lang import SceneError, Session, units
 from wavesim.lang.parser import parse
 from wavesim.lang.units import parse_unit, split, to_unit
 
@@ -143,3 +143,10 @@ def test_loose_expression_is_shown(session):
     session.run("2 + 2\ncuerpo c { }\nc")
     assert texts(session) == ["4"]
     assert [d["view"].title for kind, d in session.events if kind == "vista"] == ["c"]
+
+
+@pytest.mark.parametrize("dim, names", units._DISPLAY.items(), ids=lambda v: v[0] if isinstance(v[0], str) else "")
+def test_display_units_can_be_written_back(dim, names):
+    factors = [units.parse_unit(name) for name in names]
+    assert all(d == dim for _, d in factors)
+    assert [f for f, _ in factors] == sorted(f for f, _ in factors)
