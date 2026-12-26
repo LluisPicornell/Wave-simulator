@@ -115,9 +115,16 @@ class Fracture:
       esclerótico hacia la médula, modelado como cortical), típicas de la
       fractura por estrés. ``reaction_length``: su extensión axial. Se ponen
       en el lado (cercano o lejano) donde está la grieta.
+    - ``callus``, ``callus_length``, ``ossification``: consolidación. Con
+      ``callus > 0`` (grosor máximo, m) el hematoma se sustituye por un callo
+      externo de longitud ``callus_length`` y la grieta se rellena del mismo
+      tejido. ``ossification`` es la fracción de esa longitud que ya es hueso
+      nuevo inmaduro (modelado como trabecular): avanza desde los extremos
+      hacia la grieta, que es lo último en unirse, y el resto es callo blando
+      (fibrocartílago). 1 = fractura unida. Ver ``with_healing``.
 
-    El hematoma perióstico sólo se forma en las superficies que la grieta
-    atraviesa: una grieta intracortical no lo tiene.
+    El hematoma perióstico (y el callo) sólo se forma en las superficies que la
+    grieta atraviesa: una grieta intracortical no lo tiene.
     """
 
     kind: str = "transversal"
@@ -141,6 +148,9 @@ class Fracture:
     periosteal_reaction: float = 0.0
     endosteal_reaction: float = 0.0
     reaction_length: float = 15e-3
+    callus: float = 0.0
+    callus_length: float = 25e-3
+    ossification: float = 0.0
 
     @property
     def far_side(self) -> bool:
@@ -745,13 +755,18 @@ def _apply_longitudinal_fracture(grid, X, Z, zs, thick, tissues, spec, fr: Fract
         masks["fracture"] |= micro
         masks["hematoma"] |= micro
 
-    # Hematoma perióstico en las superficies que la grieta atraviesa
-    if fr.gap > 0 and fr.hematoma_thickness > 0 and fr.hematoma_length > 0:
-        displaceable = np.isin(out, [TISSUE_INDEX[t] for t in _DISPLACEABLE])
-        if fr.span is None:
-            surfaces = [z_top] + ([z_bottom] if fr.depth_fraction >= 1.0 else [])
-        else:
-            surfaces = ([z_top] if fr.span[0] <= 0 else []) + ([z_bottom] if fr.span[1] >= 3 else [])
+    # Hematoma perióstico (o el callo que lo sustituye) en las superficies que la grieta atraviesa
+    displaceable = np.isin(out, [TISSUE_INDEX[t] for t in _DISPLACEABLE])
+    if fr.span is None:
+        surfaces = [z_top] + ([z_bottom] if fr.depth_fraction >= 1.0 else [])
+    else:
+        surfaces = ([z_top] if fr.span[0] <= 0 else []) + ([z_bottom] if fr.span[1] >= 3 else [])
+    if fr.gap > 0 and fr.callus > 0:
+        lens = np.zeros(grid.shape, dtype=bool)
+        for zsurf in surfaces:
+            lens |= displaceable & _in_ellipse(X, Z, (xc, zsurf), (fr.callus_length / 2, fr.callus))
+        _add_callus(out, masks, crack, lens, dist, fr)
+    elif fr.gap > 0 and fr.hematoma_thickness > 0 and fr.hematoma_length > 0:
         for zsurf in surfaces:
             ell = ((X - xc) / (fr.hematoma_length / 2)) ** 2 + ((Z - zsurf) / fr.hematoma_thickness) ** 2 <= 1.0
             hem = ell & displaceable
@@ -759,6 +774,17 @@ def _apply_longitudinal_fracture(grid, X, Z, zs, thick, tissues, spec, fr: Fract
             masks["hematoma"] |= hem
     shift = np.where(dist > 0, fr.displacement, 0.0) if fr.displacement != 0.0 else None
     return out, shift
+
+
+def _add_callus(labels, masks, crack, lens, axial, fr) -> None:
+    """Callo de consolidación en la grieta y en ``lens``; ``axial`` es la distancia a la grieta."""
+    callus = crack | lens
+    labels[callus] = TISSUE_INDEX["soft_callus"]
+    if fr.ossification > 0:  # la rugosidad de la grieta puede dejar puntas del callo más allá de su longitud nominal
+        hard = callus & (np.abs(axial) >= 0.5 * (1.0 - fr.ossification) * fr.callus_length)
+        labels[hard] = TISSUE_INDEX["trabecular_bone"]
+    masks["callus"] = callus
+    masks["hematoma"] &= ~callus
 
 
 def _in_ellipse(X, Z, center, semi) -> np.ndarray:
@@ -903,7 +929,8 @@ class RingFracture:
     - ``gap = 0``: sin grieta principal (contusión ósea).
     - ``min_gap_cells``, ``edema_fraction``, ``microcracks``,
       ``microcrack_length``, ``microcrack_gap``, ``periosteal_reaction``,
-      ``endosteal_reaction``, ``reaction_length``: como en ``Fracture``. El
+      ``endosteal_reaction``, ``reaction_length``, ``callus``,
+      ``callus_length``, ``ossification``: como en ``Fracture``. El
       edema (y las microfracturas) ocupan un disco de diámetro
       ``edema_length`` junto al endostio, en la dirección de la grieta.
     """
@@ -925,6 +952,9 @@ class RingFracture:
     periosteal_reaction: float = 0.0
     endosteal_reaction: float = 0.0
     reaction_length: float = 12e-3
+    callus: float = 0.0
+    callus_length: float = 18e-3
+    ossification: float = 0.0
 
 
 CROSS_PRESETS: dict[str, CrossSectionSpec] = {
@@ -1178,10 +1208,15 @@ def _apply_ring_fracture(X, Z, spec: CrossSectionSpec, fr: RingFracture, labels,
         masks["fracture"] |= micro
         masks["hematoma"] |= micro
 
-    # Hematoma perióstico en la salida de la grieta, si la grieta llega al periostio
+    # Hematoma perióstico (o callo) en la salida de la grieta, si la grieta llega al periostio
     reaches_periosteum = fr.span is None or fr.span[0] <= 0
-    if fr.gap > 0 and reaches_periosteum and fr.hematoma_thickness > 0 and fr.hematoma_length > 0:
-        soft = np.isin(labels, soft_idx)
+    soft = np.isin(labels, soft_idx)
+    if fr.gap > 0 and fr.callus > 0:
+        lens = np.zeros(X.shape, dtype=bool)
+        if reaches_periosteum:
+            lens = soft & _tangent_ellipse(X, Z, (px, pz), (ux, uz), (fr.callus_length / 2, fr.callus))
+        _add_callus(labels, masks, crack, lens, dist, fr)
+    elif fr.gap > 0 and reaches_periosteum and fr.hematoma_thickness > 0 and fr.hematoma_length > 0:
         hem = soft & _tangent_ellipse(X, Z, (px, pz), (ux, uz), (fr.hematoma_length / 2, fr.hematoma_thickness))
         labels[hem] = TISSUE_INDEX["hematoma"]
         masks["hematoma"] |= hem
@@ -1198,6 +1233,22 @@ CORTICAL_FRACTURE_KINDS = ("transversal", "oblicua", "fisura", "conminuta", "inc
 INTERNAL_FRACTURE_KINDS = ("intracortical", "cortical_lejana", "contusion_osea", "estres")
 FRACTURE_KINDS = CORTICAL_FRACTURE_KINDS + INTERNAL_FRACTURE_KINDS
 RING_FRACTURE_KINDS = ("longitudinal/espiroidea",) + INTERNAL_FRACTURE_KINDS
+
+
+def with_healing(fracture: Fracture | RingFracture, weeks: float,
+                 max_callus: float = 4e-3) -> Fracture | RingFracture:
+    """La misma fractura tras ``weeks`` semanas de consolidación.
+
+    Calendario orientativo de una diáfisis de adulto tratada sin fijación rígida (estimación a partir de las
+    fases clínicas habituales; varía mucho con el hueso, la edad y el tratamiento): hematoma la primera semana,
+    callo blando que crece hasta ``max_callus`` en la sexta y osificación entre la cuarta y la decimosexta. Con
+    fijación rígida la consolidación es directa y no hay callo externo: no se modela, como tampoco el
+    callo endóstico ni la remodelación posterior.
+    """
+    if weeks < 0:
+        raise ValueError("weeks no puede ser negativo")
+    return replace(fracture, callus=max_callus * float(np.clip((weeks - 1.0) / 5.0, 0.0, 1.0)),
+                   ossification=float(np.clip((weeks - 4.0) / 12.0, 0.0, 1.0)))
 
 
 def random_fracture(rng: np.random.Generator, kind: str | None = None, x_range: float = 8e-3,

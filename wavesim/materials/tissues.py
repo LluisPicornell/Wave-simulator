@@ -42,6 +42,8 @@ TISSUES: dict[str, TissueInfo] = {
         TissueInfo("fascia", "fascia / septo conectivo", "#b0bec5"),
         # Capa fibrosa que envuelve la cortical (0.1-0.3 mm en el adulto).
         TissueInfo("periosteum", "periostio", "#a1887f"),
+        # Fibrocartílago que une los fragmentos antes de osificarse (consolidación).
+        TissueInfo("soft_callus", "callo blando (fibrocartílago)", "#8fbc8f"),
     ]
 }
 

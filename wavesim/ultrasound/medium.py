@@ -30,6 +30,8 @@ SCATTER_STRENGTH: dict[str, float] = {
     # colágeno denso en láminas: lo más ecogénico de las partes blandas (estimación)
     "fascia": 0.04,
     "periosteum": 0.03,
+    # el callo blando se ve casi tan ecogénico como el músculo, al revés que el hematoma (estimación)
+    "soft_callus": 0.02,
 }
 
 #: Tamaño de celda de referencia (m) de ``SCATTER_STRENGTH``: la ``dx`` de los

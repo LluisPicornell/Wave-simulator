@@ -9,7 +9,7 @@ from wavesim.datasets.generate import make_phantom
 from wavesim.phantoms import (
     BODY_TYPES, CORTICAL_FRACTURE_KINDS, CROSS_PRESETS, FRACTURE_KINDS, INTERNAL_FRACTURE_KINDS, PRESETS, Fracture,
     RingFracture, TISSUE_INDEX, cross_section_limb, longitudinal_limb, random_fracture, random_limb_spec,
-    random_ring_fracture, with_body_type,
+    random_ring_fracture, with_body_type, with_healing,
 )
 
 
@@ -152,6 +152,64 @@ def test_endosteal_stress_fracture_spares_periosteum_and_adds_reaction():
     healthy = longitudinal_limb("tibia", None, dx=0.05e-3, width=24e-3, seed=3)
     cort = TISSUE_INDEX["cortical_bone"]
     assert np.count_nonzero(p.labels == cort) > np.count_nonzero(healthy.labels == cort)  # esclerosis endóstica
+
+
+def _healing_phantom(view, weeks):
+    if view == "longitudinal":
+        fr = with_healing(Fracture(gap=0.6e-3), weeks)
+        return longitudinal_limb("muslo", fr, dx=0.2e-3, width=40e-3, seed=2)
+    return cross_section_limb("muslo", with_healing(RingFracture(gap=0.6e-3), weeks), dx=0.25e-3, seed=2)
+
+
+@pytest.mark.parametrize("view", ["longitudinal", "transversal"])
+def test_healing_replaces_hematoma_by_callus_that_ossifies_towards_the_gap(view):
+    cells = {}
+    for weeks in (0, 3, 8, 12, 16):
+        p = _healing_phantom(view, weeks)
+        callus = p.masks.get("callus", np.zeros(p.grid.shape, bool))
+        crack = p.masks["fracture"]
+        soft, hard = p.mask("soft_callus"), callus & p.mask("trabecular_bone")
+        np.testing.assert_array_equal(callus, soft | hard)
+        cells[weeks] = [int(np.count_nonzero(m)) for m in (callus, soft, hard)]
+        assert p.has_fracture
+        if weeks == 0:
+            assert p.masks["hematoma"].any() and not callus.any()
+            continue
+        assert not p.masks["hematoma"].any() and not p.mask("hematoma").any()
+        assert np.all(callus[crack])
+        # El hueco es lo último en osificarse
+        assert np.all((soft if weeks < 16 else hard)[crack])
+    total, soft, hard = (np.array([cells[w][k] for w in (3, 8, 12, 16)]) for k in range(3))
+    assert total[1] == total[2] == total[3] > total[0]  # crece hasta la sexta semana
+    assert hard[0] == 0 and np.all(np.diff(hard) > 0) and soft[-1] == 0
+
+
+def test_healing_before_the_callus_is_the_fresh_fracture():
+    fr = Fracture(gap=0.6e-3)
+    assert with_healing(fr, 0) == fr
+    np.testing.assert_array_equal(longitudinal_limb("tibia", with_healing(fr, 1.0), dx=0.25e-3).labels,
+                                  longitudinal_limb("tibia", fr, dx=0.25e-3).labels)
+    with pytest.raises(ValueError):
+        with_healing(fr, -1)
+
+
+def test_callus_only_grows_where_the_crack_reaches_the_periosteum():
+    p = longitudinal_limb("tibia", with_healing(Fracture(span=(0.3, 0.8), gap=0.4e-3), 8), dx=0.1e-3)
+    np.testing.assert_array_equal(p.masks["callus"], p.masks["fracture"])
+
+
+def test_callus_mineralizes_in_ct():
+    from wavesim.em.xray import ct_scan, monoenergetic
+
+    hu = {}
+    for weeks in (3, 16):
+        fr = with_healing(RingFracture(gap=1e-3), weeks)
+        p = cross_section_limb("antebrazo", fr, dx=0.5e-3, seed=2).replace_tissue("water", "air")
+        ct = ct_scan(p, 120, monoenergetic(70.0), None)
+        outside = p.masks["callus"] & ~p.masks["fracture"]
+        hu[weeks] = float(np.median(ct.hu[outside]))
+    assert 0 < hu[3] < 200  # cartílago
+    assert hu[16] > hu[3] + 100  # hueso nuevo
 
 
 def test_periosteal_stress_fracture_reaches_periosteum_with_new_bone():

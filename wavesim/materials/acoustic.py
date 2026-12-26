@@ -25,6 +25,9 @@ Duck 1990), que es como la cruza el haz de una ecografía. La atenuación
 ecogénicas en la imagen es el salto de impedancia con la grasa
 (R ≈ 0.17) y su textura fibrosa (``SCATTER_STRENGTH``).
 
+El callo blando toma los valores del cartílago hialino (IT'IS, de memoria): tampoco hay medidas directas del callo
+fibrocartilaginoso humano.
+
 Los tejidos blandos tienen módulos de cizalla de kPa (ondas S de pocos m/s que
 se atenúan en micras a frecuencias de MHz), así que se tratan como fluidos
 (``c_s = 0``).
@@ -80,6 +83,8 @@ ACOUSTIC: dict[str, AcousticProps] = {
     "fascia": AcousticProps(1120.0, 1650.0, 0.0, 2.5, 0.0, 1.0),
     # capa fibrosa del periostio: como la fascia (estimación)
     "periosteum": AcousticProps(1120.0, 1650.0, 0.0, 2.5, 0.0, 1.0),
+    # callo blando: como el cartílago (estimación); su cizalla (~MPa) da ondas S de ~30 m/s, así que es un fluido
+    "soft_callus": AcousticProps(1100.0, 1640.0, 0.0, 5.0, 0.0, 1.0),
 }
 
 

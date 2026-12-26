@@ -83,6 +83,13 @@ COLE_COLE: dict[str, ColeCole] = {
         ((42.0, 12.243 * PS, 0.10), (60.0, 6.366 * NS, 0.10), (6e4, 318.31 * US, 0.22), (2e7, 1.326 * MS, 0.0)),
         0.25,
     ),
+    # "Cartilage" de la misma tabla, transcrita de memoria sin poder contrastarla con el original; da ε' = 42.7 y
+    # σ = 0.78 S/m a 900 MHz. Es la aproximación para el callo blando, que es fibrocartílago.
+    "soft_callus": ColeCole(
+        4.0,
+        ((38.0, 13.263 * PS, 0.15), (2500.0, 144.686 * NS, 0.15), (1e5, 318.31 * US, 0.10), (4e7, 15.915 * MS, 0.0)),
+        0.15,
+    ),
     # agua pura a 25 °C (Debye simple); conductividad de agua ligeramente mineralizada
     "water": ColeCole(5.2, ((73.2, 8.27 * PS, 0.0),), 0.005),
     "air": ColeCole(1.0, (), 0.0),

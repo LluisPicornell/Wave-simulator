@@ -20,7 +20,8 @@ class Phantom:
     """Corte 2D de un cuerpo.
 
     - ``labels[j, i]``: índice del tejido de la celda (ver ``TISSUE_INDEX``).
-    - ``masks``: máscaras de verdad de terreno ("fracture", "hematoma", "edema").
+    - ``masks``: máscaras de verdad de terreno ("fracture", "hematoma", "edema"
+      y, en una fractura en consolidación, "callus").
     - ``heterogeneity``: ruido gaussiano blanco de varianza 1 por celda. Cada
       modalidad lo escala para simular la microestructura del tejido (por
       ejemplo, el *speckle* de la ecografía).

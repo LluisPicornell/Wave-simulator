@@ -52,7 +52,7 @@ ATOMIC = {  # Z, masa atómica
 }
 
 # Composición elemental en % de masa (ICRU-44; médula: Woodard & White 1986;
-# fascia y periostio: "tejido conectivo" de ICRU-44)
+# fascia y periostio: "tejido conectivo" de ICRU-44; callo blando: "cartílago")
 COMPOSITION: dict[str, dict[str, float]] = {
     "water": {"H": 11.19, "O": 88.81},
     "muscle": {"H": 10.2, "C": 14.3, "N": 3.4, "O": 71.0, "Na": 0.1, "P": 0.2, "S": 0.3, "Cl": 0.1, "K": 0.4},
@@ -62,12 +62,14 @@ COMPOSITION: dict[str, dict[str, float]] = {
     "blood": {"H": 10.2, "C": 11.0, "N": 3.3, "O": 74.5, "Na": 0.1, "P": 0.1, "S": 0.2, "Cl": 0.3, "K": 0.2, "Fe": 0.1},
     "marrow": {"H": 11.5, "C": 64.4, "N": 0.7, "O": 23.1, "Na": 0.1, "S": 0.1, "Cl": 0.1},
     "fascia": {"H": 9.4, "C": 20.7, "N": 6.2, "O": 62.2, "Na": 0.6, "S": 0.6, "Cl": 0.3},
+    "soft_callus": {"H": 9.6, "C": 9.9, "N": 2.2, "O": 74.4, "Na": 0.5, "P": 2.2, "S": 0.9, "Cl": 0.3},
 }
 
 # Densidad másica en g/cm³ (ICRU-44 / IT'IS)
 DENSITY_G_CM3: dict[str, float] = {
     "water": 1.0, "air": 0.0012, "skin": 1.09, "fat": 0.95, "muscle": 1.05, "blood": 1.06,
     "cortical_bone": 1.92, "marrow": 0.98, "aluminum": 2.699, "fascia": 1.12,
+    "soft_callus": 1.10,
 }
 
 # Tejidos definidos como mezcla por volumen de otros (fracciones de volumen).

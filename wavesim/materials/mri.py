@@ -61,6 +61,8 @@ MRI: dict[str, MRIProps] = {
     "edema": MRIProps(0.95, (1000.0, 1300.0), (90.0, 80.0)),
     "fascia": MRIProps(0.6, (700.0, 800.0), (12.0, 10.0), t2_prime_15=10.0),
     "periosteum": MRIProps(0.6, (800.0, 900.0), (15.0, 12.0), t2_prime_15=10.0),
+    # callo blando: cartílago articular (Gold et al., AJR 183:343, 2004; los T2, de memoria)
+    "soft_callus": MRIProps(0.8, (1066.0, 1240.0), (42.0, 37.0)),
 }
 
 
@@ -75,7 +77,7 @@ GAMMA_BAR = 42.577478518e6
 #: grasa entre las láminas de colágeno (estimación).
 FAT_FRACTION: dict[str, float] = {
     "fat": 0.95, "marrow": 0.85, "trabecular_bone": 0.6, "edema": 0.4, "skin": 0.1, "muscle": 0.03,
-    "fascia": 0.05, "periosteum": 0.02,
+    "fascia": 0.05, "periosteum": 0.02, "soft_callus": 0.02,
 }
 
 #: Espectro de la grasa: (desplazamiento respecto al agua en ppm, amplitud relativa).
@@ -142,4 +144,5 @@ SUSCEPTIBILITY_PPM: dict[str, float] = {
     "edema": _soft_chi("edema"),
     "fascia": _soft_chi("fascia"),
     "periosteum": _soft_chi("periosteum"),
+    "soft_callus": _soft_chi("soft_callus"),
 }

@@ -5,7 +5,7 @@ from .limb import (
     Fracture, LimbSpec, PRESETS, longitudinal_limb,
     RingFracture, BoneSpec, CrossSectionSpec, CROSS_PRESETS, cross_section_limb,
     FRACTURE_KINDS, CORTICAL_FRACTURE_KINDS, INTERNAL_FRACTURE_KINDS, RING_FRACTURE_KINDS,
-    random_fracture, random_ring_fracture, random_limb_spec,
+    random_fracture, random_ring_fracture, random_limb_spec, with_healing,
     BodyType, BODY_TYPES, with_body_type, random_body_type,
 )
 from .realism import (
@@ -16,7 +16,7 @@ __all__ = [
     "Phantom", "TISSUE_INDEX", "Fracture", "LimbSpec", "PRESETS", "longitudinal_limb",
     "RingFracture", "BoneSpec", "CrossSectionSpec", "CROSS_PRESETS", "cross_section_limb",
     "FRACTURE_KINDS", "CORTICAL_FRACTURE_KINDS", "INTERNAL_FRACTURE_KINDS", "RING_FRACTURE_KINDS",
-    "random_fracture", "random_ring_fracture", "random_limb_spec",
+    "random_fracture", "random_ring_fracture", "random_limb_spec", "with_healing",
     "BodyType", "BODY_TYPES", "with_body_type", "random_body_type",
     "RealismSpec", "REALISM_PRESETS", "CorticalPorosity", "TrabecularNetwork", "FractalRoughness",
     "SoftTissueStructure",

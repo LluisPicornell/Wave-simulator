@@ -122,6 +122,8 @@ OPTICAL: dict[str, OpticalComposition] = {
     "edema": OpticalComposition(blood=0.05, so2=0.7, water=0.45, fat=0.5, scat_a=16.0, scat_b=0.7),
     "fascia": OpticalComposition(blood=0.01, so2=0.7, water=0.65, fat=0.02, scat_a=46.0, scat_b=1.421),
     "periosteum": OpticalComposition(blood=0.03, so2=0.7, water=0.65, fat=0.02, scat_a=46.0, scat_b=1.421),
+    # callo blando: colágeno e hidratación de cartílago con los capilares que lo invaden (estimación)
+    "soft_callus": OpticalComposition(blood=0.03, so2=0.7, water=0.72, fat=0.02, scat_a=30.0, scat_b=1.0),
 }
 
 
