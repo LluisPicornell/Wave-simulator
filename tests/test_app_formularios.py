@@ -92,6 +92,9 @@ def test_new_components_go_where_they_can_be_used():
     assert text[at:].startswith("cuerpo cuerpo_1 {\n}\n\n# La sonda de siempre\necografia")
     text, at = add(text, "tac")
     assert text.endswith("tac tac_1 {\n  cuerpo: cuerpo_1\n}\n") and text[at:].startswith("tac tac_1")
+    text, at = add("", "calentamiento")  # trae la onda que lo calienta y el cuerpo de esa onda
+    assert [i["name"] for i in outline(text)] == ["cuerpo_1", "onda_1", "calentamiento_1"]
+    assert text[at:] == "calentamiento calentamiento_1 {\n  origen: onda_1\n}\n" and Session().check(text).ok
     text, at = add(SCENE, "circulo", start(SCENE, "pierna"))
     assert outline(text)[0]["children"][1]["type"] == "circulo" and text[at:].startswith("circulo {")
     assert "\n  circulo { centro" in text

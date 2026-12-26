@@ -2,6 +2,7 @@
 
 import time
 
+import matplotlib.pyplot as plt
 import pytest
 
 from wavesim import cli
@@ -22,6 +23,7 @@ onda lenta { cuerpo: c, duracion: 400 us, emisor { posicion: [0, 5] mm, frecuenc
 
 @pytest.fixture
 def shell():
+    plt.close("all")  # la consola enseña todas las figuras abiertas, también las que dejen otros tests
     events = []
     out = Shell(Session(emit=lambda kind, data: events.append((kind, data))))
     out.events = events

@@ -213,10 +213,16 @@ def _snippet(spec: Component, defined: dict[str, list[str]], name: str) -> str:
 
 
 def add(text: str, type_: str, parent: int | None = None) -> tuple[str, int]:
-    """Añade un componente nuevo, suelto o dentro de otro. Devuelve el código y dónde empieza el componente."""
+    """Añade un componente nuevo, suelto o dentro de otro. Devuelve el código y dónde empieza el componente.
+
+    Si necesita otro que no está en la escena (un «tac», un cuerpo; un «calentamiento», una onda), lo crea antes.
+    """
     spec = COMPONENTS.get(type_)
     if spec is None:
         raise SceneError(f"no hay ningún componente «{type_}»")
+    for p in spec.params if parent is None else ():
+        if p.required and p.kind == "objeto" and not any(i.name and i.type in p.types for i in items(text)):
+            text, _ = add(text, p.types[0])
     found = items(text)
     defined: dict[str, list[str]] = {}
     for i in found:
