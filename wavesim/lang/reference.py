@@ -12,6 +12,7 @@ from .bodies import TISSUE_NAMES
 from .errors import suggest
 from .registry import (COMPONENT_GROUPS, COMPONENTS, FUNCTION_GROUPS, FUNCTIONS, Component, Function, Param,
                        default_text, unit_help)
+from .units import strip_accents
 
 LIBRARY = Path(__file__).parent / "biblioteca"
 GALLERY = Path(__file__).parent / "ejemplos"
@@ -102,8 +103,60 @@ def help_text(name: str | None = None) -> str:
     word = [s for s in STATEMENTS if s[0].split()[0] == name]
     if word:
         return "\n\n".join(f"{form}\n{doc}\n\nEjemplo:\n  {example}" for form, doc, example in word)
+    users = [(c, p) for c in COMPONENTS.values() for p in c.params if p.key == strip_accents(name)]
+    if users:
+        return f"«{name}» es un parámetro de:\n" + "\n".join(f"  {c.name}: {p.doc} ({unit_help(p)})" for c, p in users)
     return f"No hay ninguna instrucción «{name}». " + (suggest(name, [*COMPONENTS, *FUNCTIONS]) or
                                                       "Escribe «ayuda» para ver la lista.")
+
+
+# --------------------------------------------------------------------------
+# Para el asistente
+# --------------------------------------------------------------------------
+_RULES = """\
+- Un componente es `tipo nombre { parámetro: valor }`. Los parámetros se separan con saltos de línea o comas.
+- Toda magnitud lleva unidad: `30 mm`, `5 MHz`, `0.3 dB/cm/MHz`, `12 semanas`, `15 grados`, `60 %`. La unidad tras \
+una lista o un intervalo vale para todos: `[0, 12] mm`, `-10..10 paso 5 grados`. Los decimales van con punto.
+- Los puntos son `[x, z]`: x lateral con el cero en el centro, z profundidad hacia abajo. En corte longitudinal z = \
+0 es la superficie donde se apoya la sonda; en transversal (`anatomia: pierna` o `corte: transversal`) el origen es \
+el centro de la extremidad y la superficie de arriba tiene z negativa.
+- Lo que se usa tiene que estar definido antes. `b = a con { … }` copia `a` cambiando lo que se diga, también dentro \
+de sus componentes: `rota con { fractura { semanas: 6 semanas } }`, `rota con { fractura: ninguna }`.
+- `rota.intacto` es el mismo cuerpo sin la fractura. Los resultados se leen con punto: `eco.imagen`.
+- `tipo nombre[clave] { … }` define una familia, normalmente en un bucle; se usa como `nombre[clave]`.
+- Listas: `[1, 2, 3] MHz`, `lista[1]` es el primero, `[f(x) para x en lista si condición]`. Textos: `"vale \
+{expresión}"`.
+- Operadores: + - * / ^ == != < <= > >= y o no. No hay `while`, ni importar, ni índices desde 0.
+- Comentarios con `#`. Una expresión suelta en una línea se enseña, como con `mostrar`."""
+
+
+def _component_line(c: Component) -> str:
+    params = []
+    for p in c.params:
+        limits = "".join(f", {word} {v:g}" for word, v in (("mín", p.low), ("máx", p.high))
+                         if v is not None and p.kind in ("cantidad", "entero"))
+        default = "obligatorio" if p.required else default_text(p)
+        params.append(f"  - {p.name} ({unit_help(p)}{limits}; {default}): {p.doc}")
+    out = [f"{c.name}: {c.summary}", *params]
+    if c.children:
+        out.append("  Dentro lleva: " + ", ".join(k.type + (" (varios)" if k.many else "") for k in c.children))
+    if c.properties:
+        out.append("  Resultados: " + "; ".join(f".{k} {v}" for k, v in c.properties.items()))
+    if c.notes:
+        out.append(f"  {c.notes}")
+    return "\n".join(out)
+
+
+def prompt_text(examples: tuple[str, ...] = ("01", "03", "04", "12")) -> str:
+    """El lenguaje entero contado para un modelo de lenguaje, con unos ejemplos de la galería."""
+    parts = ["# Reglas", _RULES, "# Sentencias", *(f"{form}: {doc}" for form, doc, _ in STATEMENTS), "# Componentes"]
+    parts += [_component_line(c) for g in COMPONENT_GROUPS for c in COMPONENTS.values() if c.group == g]
+    parts += ["# Funciones", *(f"{f.signature}: {f.summary}" for f in FUNCTIONS.values()),
+              "# Materiales", "Tejidos: " + ", ".join(sorted(set(TISSUE_NAMES)))]
+    parts += [f'Con `usar "{name}"`: {", ".join(materials)}' for name, materials in libraries().items()]
+    parts.append("# Ejemplos")
+    parts += [f"```onda\n{g['code'].strip()}\n```" for g in gallery() if g["id"].startswith(examples)]
+    return "\n".join(parts)
 
 
 # --------------------------------------------------------------------------

@@ -60,24 +60,25 @@ class ResultCache:
         return self._items[key][0]
 
     def put(self, key: str, value) -> None:
-        self._items[key] = (value, _size_of(value))
+        self._items[key] = (value, size_of(value))
         while sum(size for _, size in self._items.values()) > self.max_bytes and len(self._items) > 1:
             self._items.popitem(last=False)
 
-    def clear(self) -> None:
-        self._items.clear()
+    def keys(self) -> list[str]:
+        return list(self._items)
 
 
-def _size_of(value, depth: int = 0) -> int:
+def size_of(value, depth: int = 0) -> int:
+    """Memoria (bytes) de las matrices que hay dentro de ``value``."""
     if isinstance(value, np.ndarray):
         return value.nbytes
     if depth > 4:
         return 0
     if isinstance(value, dict):
-        return sum(_size_of(v, depth + 1) for v in value.values())
+        return sum(size_of(v, depth + 1) for v in value.values())
     if isinstance(value, (list, tuple)):
-        return sum(_size_of(v, depth + 1) for v in value)
-    return sum(_size_of(v, depth + 1) for v in vars(value).values()) if hasattr(value, "__dict__") else 0
+        return sum(size_of(v, depth + 1) for v in value)
+    return sum(size_of(v, depth + 1) for v in vars(value).values()) if hasattr(value, "__dict__") else 0
 
 
 @dataclass
@@ -91,6 +92,7 @@ class Context:
     cache: ResultCache
     workdir: Path
     dry: bool = False
+    save: bool = True  # False: «guardar» no escribe nada
     #: Cociente entre el tiempo real y el previsto de cada tipo de simulación en este ordenador
     speed: dict[str, float] = field(default_factory=dict)
     planned: list[PlannedRun] = field(default_factory=list)

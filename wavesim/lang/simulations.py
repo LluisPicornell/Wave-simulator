@@ -29,7 +29,7 @@ from .errors import SceneError
 from .registry import Child, Param, component
 from .units import DECIBEL, FREQUENCY, LENGTH, NONE, PRESSURE, TIME, VOLTAGE
 from .values import Args, Curve, Family, Image, Movie, SceneObject
-from .views import MAX_MOVIE_PIXELS, Outline
+from .views import MAX_MOVIE_PIXELS, BodyView, Marker, Outline
 
 C_SOFT = 1450.0  # velocidad de la grasa: la longitud de onda más corta de los tejidos blandos
 NPML = 20  # celdas de la capa absorbente
@@ -150,6 +150,15 @@ class Simulation(SceneObject):
 
     def views(self) -> list:
         return [v for p in self.main.split() for v in self.get(p).views()]
+
+    def equipment(self) -> list[Marker]:
+        """Aparatos que se colocan sobre el cuerpo."""
+        return []
+
+    def setup_view(self) -> BodyView:
+        """El montaje: el cuerpo con los aparatos en su sitio. No hace falta haber simulado."""
+        ph = self.body.phantom(self.body.view_dx)
+        return BodyView(self.titled("montaje"), ph, tuple(outlines(ph)), tuple(self.equipment()))
 
     def titled(self, what: str) -> str:
         return f"{self.label}: {what}" if self.name else what[0].upper() + what[1:]
@@ -327,6 +336,10 @@ class Ultrasound(Simulation):
         return _elastic_estimate(cells, steps, shots, f"{self.f0 / 1e6:.3g} MHz, {self.n} elementos, {shots} "
                                                       f"emisión(es), {cells / 1e6:.2g} millones de celdas")
 
+    def equipment(self) -> list[Marker]:
+        half, z = 0.5e3 * self.n * self.pitch, self.probe_z * 1e3
+        return [Marker("sonda", [(self.center * 1e3 - half, z), (self.center * 1e3 + half, z)])]
+
     def _duration(self) -> float:
         """Tiempo aproximado de cada emisión (s): el pulso y la ida y vuelta al elemento más lejano."""
         depth, aperture = self.bottom - self.probe_z, self.n * self.pitch
@@ -455,6 +468,15 @@ class Wave(Simulation):
         cells = self.body.cells(self.dx, BORDER)
         return _elastic_estimate(cells, self.steps, 1, f"{self.f_max / 1e6:.3g} MHz, {self.duration * 1e6:.3g} µs, "
                                                        f"{cells / 1e6:.2g} millones de celdas")
+
+    def equipment(self) -> list[Marker]:
+        out = []
+        for obj in self.emitters + self.sensors:
+            (x, z), half = obj.args["posicion"], obj.args["ancho"] / 2
+            along = (half, 0.0) if obj.args["orientacion"] == "horizontal" else (0.0, half)
+            ends = [(x - along[0], z - along[1]), (x + along[0], z + along[1])] if half else [(x, z)]
+            out.append(Marker(obj.label, ends, obj.type))
+        return out
 
     def _cells(self, g: Grid2D, obj: SceneObject) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Celdas del emisor o receptor y su posición (m) a lo largo de él."""
@@ -638,6 +660,12 @@ class Impedance(Simulation):
                         cells * 16 * (self.e["numero"] * bodies + 20) / 1e6,
                         f"{self.args['frecuencia']:.3g} kHz, {self.e['numero']} electrodos, {cells / 1e6:.2g} millones "
                         "de celdas")
+
+    def equipment(self) -> list[Marker]:
+        ph = self.body.phantom(self.body.view_dx, outside="air")
+        place = ring_electrodes if self.body.cross else surface_electrodes
+        electrodes = place(ph, self.e["numero"], self.e["ancho"] * MM)
+        return [Marker(str(k + 1), [(float(x) * 1e3, float(z) * 1e3)]) for k, (x, z) in enumerate(electrodes.centers)]
 
     def _solve(self, body: Body):
         ph = body.phantom(self.dx, self.warn, "air")

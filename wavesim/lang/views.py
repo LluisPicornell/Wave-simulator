@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import csv
 import io
+import threading
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -29,7 +30,8 @@ SERIES_COLORS = (("#257de0", "#338ced"), ("#f47230", "#e76624"), ("#00b894", "#0
 COLORMAPS = ("gris", "campo", "calor")
 
 #: Tamaño máximo de lo que se manda al visor (píxeles por lado y fotogramas).
-MAX_PIXELS, MAX_MOVIE_PIXELS, MAX_FRAMES = 900, 260, 90
+MAX_PIXELS, MAX_MOVIE_PIXELS, MAX_FRAMES = 900, 400, 90
+FEW_POINTS = 25  # las curvas con tan pocos puntos los marcan: la línea entre ellos no está calculada
 #: Rango dinámico de las películas (dB): se ven a la vez el pulso y ecos cien veces más débiles.
 MOVIE_DB = 40.0
 
@@ -90,6 +92,26 @@ class Outline:
         x = x0 + (np.arange(nx) + 0.5) * (x1 - x0) / nx
         z = z0 + (np.arange(nz) + 0.5) * (z1 - z0) / nz
         ax.contour(x, z, self.mask.astype(float), levels=[0.5], colors=self.color, linewidths=0.9)
+
+
+@dataclass
+class Marker:
+    """Aparato sobre el mapa de tejidos: los puntos (x, z) en mm de una línea o, si sólo hay uno, un punto."""
+
+    label: str
+    points: list[tuple[float, float]]
+    role: str = "emisor"  # "emisor" o "receptor"
+
+    COLORS = {"emisor": "#ffffff", "receptor": "#7ee0ff"}
+
+    def draw(self, ax) -> None:
+        x, z = zip(*self.points)
+        ax.plot(x, z, "o-" if len(x) == 1 else "-", color="#191919", lw=5, ms=8, solid_capstyle="round")
+        ax.plot(x, z, "o-" if len(x) == 1 else "-", color=self.COLORS[self.role], lw=2.5, ms=5,
+                solid_capstyle="round")
+        if self.label:
+            ax.annotate(self.label, (x[len(x) // 2], z[len(z) // 2]), xytext=(4, -14), textcoords="offset points",
+                        fontsize=8, color="#191919", bbox={"fc": "white", "ec": "none", "alpha": 0.75, "pad": 1.5})
 
 
 class View:
@@ -185,6 +207,7 @@ class BodyView(View):
     title: str
     phantom: object
     outlines: tuple[Outline, ...] = ()
+    markers: tuple[Marker, ...] = ()
 
     kind = "cuerpo"
 
@@ -205,7 +228,7 @@ class BodyView(View):
         index = _thin(index, MAX_PIXELS)
         return {"kind": self.kind, "title": self.title, "shape": list(index.shape), "data": _b64(index, "u1"),
                 "extent": list(self.extent_mm), "legend": legend, "outlines": [o.payload() for o in self.outlines],
-                "note": ""}
+                "markers": [{"label": m.label, "points": m.points, "role": m.role} for m in self.markers], "note": ""}
 
     def draw(self, ax) -> None:
         from matplotlib.colors import ListedColormap
@@ -214,7 +237,7 @@ class BodyView(View):
         index, legend = self._indexed()
         ax.imshow(index, cmap=ListedColormap([t["color"] for t in legend]), vmin=-0.5, vmax=len(legend) - 0.5,
                   extent=_mpl_extent(self.extent_mm), interpolation="nearest")
-        for o in self.outlines:
+        for o in self.outlines + self.markers:
             o.draw(ax)
         ax.legend(handles=[Patch(facecolor=t["color"], edgecolor="k", lw=0.3, label=t["name"]) for t in legend],
                   loc="center left", bbox_to_anchor=(1.01, 0.5), fontsize=8, frameon=False)
@@ -329,7 +352,8 @@ class PlotView(View):
             if s.style == "puntos":
                 ax.plot(s.x, s.y, "o", ms=6, color=color, label=s.name)
             else:
-                ax.plot(s.x, s.y, dashes, lw=1.6, color=color, label=s.name)
+                ax.plot(s.x, s.y, dashes, lw=1.6, color=color, label=s.name, ms=5,
+                        marker="o" if len(s.x) <= FEW_POINTS else None)
         for x, text in self.marks:
             ax.axvline(x, color="#666666", lw=0.8, ls=":")
             ax.annotate(text, (x, 1.0), xycoords=("data", "axes fraction"), fontsize=8, rotation=90, va="top",
@@ -450,8 +474,16 @@ FORMATS = {".png": "imagen", ".pdf": "documento", ".svg": "dibujo vectorial", ".
            "gráficas y tablas", ".npz": "datos para NumPy"}
 
 
+_DRAWING = threading.Lock()  # pyplot es global: no admite dos figuras a la vez desde hilos distintos
+
+
 def save_views(views: list[View], path: Path) -> None:
     """Escribe las vistas en ``path``; el formato lo decide la extensión."""
+    with _DRAWING:
+        _save_views(views, path)
+
+
+def _save_views(views: list[View], path: Path) -> None:
     suffix = path.suffix.lower()
     if suffix not in FORMATS:
         raise SceneError(f"no sé guardar en «{suffix or path.name}»", hint=f"Extensiones: {listing(FORMATS)}.")

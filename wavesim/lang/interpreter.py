@@ -125,7 +125,11 @@ class Interpreter:
     def _x_define(self, node: n.Define) -> None:
         key = None if node.key is None else self.eval(node.key)
         name = node.name if node.key is None else f"{node.name}[{display(key)}]"
-        value = self._component(node.value, name) if isinstance(node.value, n.Component) else self.eval(node.value)
+        # El nombre se da ya al construirlo: las simulaciones se calculan entonces y lo usan en sus avisos
+        if isinstance(node.value, n.Component):
+            value = self._component(node.value, name)
+        else:
+            value = self._e_extend(node.value, name) if isinstance(node.value, n.Extend) else self.eval(node.value)
         if isinstance(value, SceneObject):
             if value.type != node.type:
                 self._spec(node.type, node.type_span)
@@ -277,6 +281,9 @@ class Interpreter:
         views = self._views(value, node.span)
         if not views:
             raise SceneError(f"{describe(value)} no se puede guardar en un archivo", node.value.span)
+        if not self.ctx.save:
+            self.ctx.warn(f"no se ha guardado «{name}»: aquí no se escriben archivos")
+            return
         save_views(views, path)
         self.ctx.emit("archivo", {"path": str(path), "name": name, "line": node.span.line})
 
@@ -511,13 +518,13 @@ class Interpreter:
     def _e_component(self, node: n.Component) -> SceneObject:
         return self._component(node)
 
-    def _e_extend(self, node: n.Extend):
+    def _e_extend(self, node: n.Extend, name: str | None = None):
         base = self.eval(node.base)
         if isinstance(base, Pending):
             return base
         if not isinstance(base, SceneObject) or base.type not in COMPONENTS or base in MATERIALS.values():
             raise SceneError(f"«con» cambia un componente, y esto es {describe(base)}", node.base.span)
-        return self._build(COMPONENTS[base.type], node.body, base, node.span, None)
+        return self._build(COMPONENTS[base.type], node.body, base, node.span, name)
 
     def _e_call(self, node: n.Call):
         found = self.scope.find(node.func)

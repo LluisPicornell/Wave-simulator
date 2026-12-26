@@ -300,3 +300,10 @@ def test_analysis_functions(session):
     assert to_unit(session.run_line("longitud_de_onda(agua, 1.5 MHz)"), "mm") == pytest.approx(1, rel=0.03)
 
 
+
+
+def test_copies_are_announced_with_their_name():
+    events = []
+    session = Session(emit=lambda kind, data: events.append((kind, data)))
+    session.run(SMALL + "microondas a { cuerpo: c }\nmicroondas b = a con { frecuencia: 3 GHz }")
+    assert [d["name"] for k, d in events if k == "simulacion" and d["state"] == "empieza"] == ["a", "b"]

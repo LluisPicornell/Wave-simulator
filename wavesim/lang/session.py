@@ -6,13 +6,16 @@ import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import analysis, bodies, simulations  # noqa: F401  (registran las instrucciones)
+from . import analysis  # noqa: F401  (registra sus instrucciones, como los módulos de abajo)
 from . import nodes as n
+from .bodies import Body
 from .context import Context, Emit, PlannedRun, ResultCache
 from .errors import SceneCancelled, SceneError
 from .interpreter import MATERIALS, Interpreter, Scope
 from .parser import parse
-from .values import Pending
+from .simulations import Simulation
+from .values import Family, Pending, SceneObject
+from .views import View
 
 #: Nombres del lenguaje que siempre están definidos.
 CONSTANTS = {"pi": math.pi, **MATERIALS}
@@ -62,6 +65,7 @@ class Session:
 
     def __init__(self, workdir: str | Path = ".", emit: Emit = _silent):
         self.workdir, self.emit = Path(workdir), emit
+        self.save = True  # False: las escenas no escriben archivos
         self.cache = ResultCache()
         self.speed: dict[str, float] = {}
         self.reset()
@@ -73,7 +77,7 @@ class Session:
         self._scope = Scope(self._root)
 
     def _context(self, dry: bool, emit: Emit | None = None) -> Context:
-        return Context(emit or self.emit, self.cache, self.workdir, dry, self.speed)
+        return Context(emit or self.emit, self.cache, self.workdir, dry, self.save, self.speed)
 
     def check(self, text: str) -> Check:
         """Revisa la escena entera sin simular: errores, avisos y tiempo previsto."""
@@ -84,6 +88,27 @@ class Session:
         scope = Scope(self._root)
         scope.names.update(self._scope.names)
         return self._check(text, scope)
+
+    def preview(self, text: str, name: str | None = None) -> View | None:
+        """Vista previa sin simular: un cuerpo, o el montaje de una simulación.
+
+        ``name``: el componente que se quiere ver, ``nombre`` o ``nombre[clave]``. Si no se da o no existe, la última
+        simulación de la escena o, si no hay, el último cuerpo. Lanza ``SceneError`` si el código no se puede leer.
+        """
+        parse(text)
+        scope = Scope(self._root)
+        self._check(text, scope)
+        found: dict[str, SceneObject] = {}
+        for key, value in scope.names.items():
+            for obj in value.values() if isinstance(value, Family) else [value]:
+                if isinstance(obj, (Body, Simulation)):
+                    found[obj.name or key] = obj
+        simulations = [o for o in found.values() if isinstance(o, Simulation)]
+        obj = found.get(name) if name else None
+        obj = obj or next(iter(reversed(simulations or list(found.values()))), None)
+        if obj is None:
+            return None
+        return obj.setup_view() if isinstance(obj, Simulation) else obj.views()[0]
 
     def _check(self, text: str, scope: Scope) -> Check:
         out = Check()
