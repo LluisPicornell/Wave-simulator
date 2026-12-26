@@ -42,7 +42,8 @@ def test_plane_wave_from_fmc_equals_direct_simulation(setup, angle):
     g, ph, medium, arr, fmc = setup
     delays = arr.plane_wave_delays(angle, C)
     synth = synthesize_rf(fmc, delays)
-    solver = ElasticSolver(ph, F0, npml=NPML, n_mechanisms=0, medium=medium)
+    solver = ElasticSolver(ph, F0, npml=NPML, n_mechanisms=0, medium=medium, dispersion_correction=True,
+                           reference_speed=1540.0)
     nt = fmc.t.size
     t = solver.time_axis(nt)
     solver.add_source(arr.transmit_source(g, t, delays))

@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import time
 import warnings
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -57,6 +58,7 @@ from ..materials.acoustic import ACOUSTIC, CORTICAL_STIFFNESS
 from ..phantoms.limb3d import Phantom3D
 from ..phantoms.phantom import TISSUE_INDEX
 from . import attenuation as att
+from .dispersion import correct, predistorted
 from .elastic_fdtd import C1, C2, ElasticSolver
 from .medium import MIN_SHEAR_PPW, christoffel_speeds
 
@@ -325,8 +327,11 @@ class ElasticSolver3D:
         anisotropic_bone: bool = False,
         dt: float | None = None,
         interface_correction: bool = True,
+        dispersion_correction: bool = False,
+        reference_speed: float | None = None,
     ):
         self.backend = ElasticSolver._resolve_backend(backend, dtype)
+        self.dispersion_correction, self.reference_speed = dispersion_correction, reference_speed
         self.phantom = phantom
         self.grid = g = phantom.grid
         if min(g.shape) < 4:
@@ -703,19 +708,25 @@ class ElasticSolver3D:
         peak_every = max(int(1.0 / (self.f0 * self.dt)) // 10, 1)
         plane = snapshot_plane or ("y", self.grid.ny // 2)
         t_start = time.time()
-        for n in range(nt):
-            self.step(n)
+        spacing = (self.grid.dx, self.reference_speed) if self.reference_speed else None
+        sources = [s for s, _ in self.sources]
+        with predistorted(sources, nt, self.dt, spacing) if self.dispersion_correction else nullcontext():
+            for n in range(nt):
+                self.step(n)
+                for k, r in self.receivers.items():
+                    traces[k][:, n] = self._sample(r)
+                if track_peak and n % peak_every == 0:
+                    np.maximum(peak, np.abs(self.pressure()), out=peak)
+                if snapshot_every and n % snapshot_every == 0:
+                    res.snapshots.append(self._snapshot(snapshot_field, plane))
+                    res.snapshot_times.append(float(res.t[n]))
+                if n % 200 == 0 and not np.isfinite(self.vz[::8, ::8, ::8]).all():
+                    raise FloatingPointError(f"La simulación se ha vuelto inestable en el paso {n}")
+                if progress and n % max(nt // 10, 1) == 0:
+                    print(f"  paso {n}/{nt} ({100 * n / nt:.0f} %)", flush=True)
+        if self.dispersion_correction:
             for k, r in self.receivers.items():
-                traces[k][:, n] = self._sample(r)
-            if track_peak and n % peak_every == 0:
-                np.maximum(peak, np.abs(self.pressure()), out=peak)
-            if snapshot_every and n % snapshot_every == 0:
-                res.snapshots.append(self._snapshot(snapshot_field, plane))
-                res.snapshot_times.append(float(res.t[n]))
-            if n % 200 == 0 and not np.isfinite(self.vz[::8, ::8, ::8]).all():
-                raise FloatingPointError(f"La simulación se ha vuelto inestable en el paso {n}")
-            if progress and n % max(nt // 10, 1) == 0:
-                print(f"  paso {n}/{nt} ({100 * n / nt:.0f} %)", flush=True)
+                traces[k] = correct(traces[k], self.dt, 0.0 if r.quantity == "p" else 0.5, spacing)
         res.traces = traces
         res.peak_pressure = peak
         res.elapsed_s = time.time() - t_start

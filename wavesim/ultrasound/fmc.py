@@ -66,13 +66,15 @@ class FMCData:
 
 def acquire_fmc(phantom: Phantom, array: LinearArray, f0: float, tx_elements=None, t_end: float | None = None,
                 npml: int = 20, medium: ElasticMedium | None = None, n_mechanisms: int = 2,
-                scattering: float = 1.0, decimate: int = 1, progress: bool = False) -> FMCData:
+                scattering: float = 1.0, decimate: int = 1, progress: bool = False,
+                dispersion_correction: bool = True, reference_speed: float = 1540.0) -> FMCData:
     """Simula la FMC: una simulación FDTD por elemento emisor de ``tx_elements`` (por defecto, todos).
 
     ``t_end``: duración de cada emisión (por defecto, ida y vuelta hasta el fondo del
     dominio y al elemento más lejano a 1400 m/s). ``decimate``: se guarda una muestra
     de cada ``decimate`` (el paso del FDTD suele ser 30-40 veces menor que el periodo;
-    con 2-4 sigue habiendo de sobra para la banda del pulso).
+    con 2-4 sigue habiendo de sobra para la banda del pulso). ``dispersion_correction``: como en
+    ``simulate_scan``, para una onda a ``reference_speed``.
     """
     g = phantom.grid
     tx_elements = np.arange(array.n_elements) if tx_elements is None else np.asarray(tx_elements)
@@ -85,7 +87,8 @@ def acquire_fmc(phantom: Phantom, array: LinearArray, f0: float, tx_elements=Non
     t0 = time.time()
     for k, e in enumerate(tx_elements):
         solver = ElasticSolver(phantom, f0, npml=npml, n_mechanisms=n_mechanisms, scattering=scattering,
-                               medium=medium)
+                               medium=medium, dispersion_correction=dispersion_correction,
+                               reference_speed=reference_speed)
         nt = int(np.ceil(t_end / solver.dt))
         tt = solver.time_axis(nt)
         apod = np.zeros(array.n_elements)

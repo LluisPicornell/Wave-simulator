@@ -84,12 +84,13 @@ def test_k_wave_atenuacion_ley_de_potencia_frente_a_k_wave_ajustado():
                                                       / kw.DB_PER_NP) < 0.93)
 
 
-@pytest.mark.parametrize("cfl", [0.3, 0.9])
-def test_k_wave_medio_tipo_tejido_trazas_del_array(cfl):
+@pytest.mark.parametrize("cfl, corrected", [(0.3, False), (0.9, False), (0.9, True)])
+def test_k_wave_medio_tipo_tejido_trazas_del_array(cfl, corrected):
     d = _npz("kwave_C.npz")
     dx = float(d["dx"])
     s = kw.tissue_setup(dx)
-    t, p, _, _ = kw.ws_run(s["rho"], s["cp"], dx, s["src"], s["rec"], kw.TISSUE["t_end"], cfl=cfl)
+    t, p, _, _ = kw.ws_run(s["rho"], s["cp"], dx, s["src"], s["rec"], kw.TISSUE["t_end"], cfl=cfl,
+                           dispersion_correction=corrected, reference_speed=1540.0)
     pk = d["p"].astype(float)
     We, Wt = kw.tissue_spectra(t, p, s["t_direct"])
     Ke, Kt = kw.tissue_spectra(d["t"], pk, s["t_direct"])
@@ -98,6 +99,10 @@ def test_k_wave_medio_tipo_tejido_trazas_del_array(cfl):
                                                                          - kw.pulse_peak_time(kw.F0, kw.BW))
     if cfl == 0.3:
         assert kw.total_error(We, Ke, ce["shift"])[0] < 0.015 and kw.total_error(Wt, Kt, ct["shift"])[0] < 0.006
+        assert np.all(np.abs(rel) < 0.001)
+    elif corrected:
+        # con la corrección (la de ``simulate_scan``), CFL 0.9 queda casi como CFL 0.3
+        assert kw.total_error(We, Ke, ce["shift"])[0] < 0.02 and kw.total_error(Wt, Kt, ct["shift"])[0] < 0.01
         assert np.all(np.abs(rel) < 0.001)
     else:
         # dispersión temporal de wavesim a CFL 0.9 (15 ppw): la envolvente llega ~0.6 % antes y deforma el pulso

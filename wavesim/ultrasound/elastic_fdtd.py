@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import time
 import warnings
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -43,6 +44,7 @@ import numpy as np
 from ..core.pml import CPMLDerivative
 from ..phantoms.phantom import Phantom
 from . import attenuation as att
+from .dispersion import correct, predistorted
 from .medium import ElasticMedium, christoffel_speeds, elastic_medium
 
 C1, C2 = 9.0 / 8.0, -1.0 / 24.0
@@ -149,6 +151,9 @@ class ElasticSolver:
         ``dtype`` no es float32) o "auto" (Numba si está disponible, si no NumPy).
       - ``anisotropic_bone``: cortical transversalmente isótropa (ver
         ``medium.elastic_medium``). Si se pasa ``medium``, manda el medio.
+      - ``dispersion_correction``: quita la dispersión temporal del esquema filtrando las señales de las
+        fuentes y las trazas (``dispersion``) y, si se da ``reference_speed`` (m/s), también la espacial de
+        una onda de esa velocidad. Los snapshots se quedan en el tiempo de la simulación.
     """
 
     def __init__(
@@ -165,8 +170,11 @@ class ElasticSolver:
         backend: str = "auto",
         anisotropic_bone: bool = False,
         pml_ratio: float | None = None,
+        dispersion_correction: bool = False,
+        reference_speed: float | None = None,
     ):  # ``pml_ratio``: cociente de la M-PML; None = ``PML_RATIO`` sólo si una capa sólida cruza la CPML
         self.backend = self._resolve_backend(backend, dtype)
+        self.dispersion_correction, self.reference_speed = dispersion_correction, reference_speed
         self.phantom = phantom
         self.grid = phantom.grid
         self.f0 = f0
@@ -570,19 +578,24 @@ class ElasticSolver:
         steps_per_period = max(int(1.0 / (self.f0 * self.dt)), 1)
         peak_every = max(steps_per_period // 10, 1)
         t_start = time.time()
-        for n in range(nt):
-            self.step(n)
+        spacing = (self.grid.dx, self.reference_speed) if self.reference_speed else None
+        with predistorted(self.sources, nt, self.dt, spacing) if self.dispersion_correction else nullcontext():
+            for n in range(nt):
+                self.step(n)
+                for k, r in self.receivers.items():
+                    traces[k][:, n] = self._sample(r)
+                if track_peak and n % peak_every == 0:
+                    np.maximum(peak, np.abs(self.pressure()), out=peak)
+                if snapshot_every and n % snapshot_every == 0:
+                    res.snapshots.append(self._snapshot(snapshot_field, snapshot_decimate))
+                    res.snapshot_times.append(float(res.t[n]))
+                if n % 200 == 0 and not np.isfinite(self.vx[::8, ::8]).all():
+                    raise FloatingPointError(f"La simulación se ha vuelto inestable en el paso {n}")
+                if progress and n % max(nt // 10, 1) == 0:
+                    print(f"  paso {n}/{nt} ({100 * n / nt:.0f} %)", flush=True)
+        if self.dispersion_correction:
             for k, r in self.receivers.items():
-                traces[k][:, n] = self._sample(r)
-            if track_peak and n % peak_every == 0:
-                np.maximum(peak, np.abs(self.pressure()), out=peak)
-            if snapshot_every and n % snapshot_every == 0:
-                res.snapshots.append(self._snapshot(snapshot_field, snapshot_decimate))
-                res.snapshot_times.append(float(res.t[n]))
-            if n % 200 == 0 and not np.isfinite(self.vx[::8, ::8]).all():
-                raise FloatingPointError(f"La simulación se ha vuelto inestable en el paso {n}")
-            if progress and n % max(nt // 10, 1) == 0:
-                print(f"  paso {n}/{nt} ({100 * n / nt:.0f} %)", flush=True)
+                traces[k] = correct(traces[k], self.dt, 0.0 if r.quantity == "p" else 0.5, spacing)
         res.traces = traces
         res.peak_pressure = peak
         res.elapsed_s = time.time() - t_start

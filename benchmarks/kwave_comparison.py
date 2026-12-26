@@ -96,7 +96,8 @@ def ws_weights(c0, alpha_db, y, n_mech, f0=F0):
     return att.mechanism_weights(alpha[None], np.array([c0]), band, att.relaxation_times(f0, n_mech), f0)[0]
 
 
-def ws_run(rho, cp, dx, src_cells, rec_cells, t_end, alpha_db=None, n_mech=2, cfl=0.9):
+def ws_run(rho, cp, dx, src_cells, rec_cells, t_end, alpha_db=None, n_mech=2, cfl=0.9, dispersion_correction=False,
+           reference_speed=None):
     """Ejecuta wavesim. ``src_cells``/``rec_cells``: listas de (j, i) en la región activa."""
     nz, nx = rho.shape
     grid = Grid2D(nx + 2 * NPML, nz + 2 * NPML, dx)
@@ -104,7 +105,8 @@ def ws_run(rho, cp, dx, src_cells, rec_cells, t_end, alpha_db=None, n_mech=2, cf
     med = ws_medium(rho, cp, F0, alpha_db, n_mech=n_mech)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        solver = ElasticSolver(phantom, F0, npml=NPML, medium=med, cfl=cfl)
+        solver = ElasticSolver(phantom, F0, npml=NPML, medium=med, cfl=cfl, dispersion_correction=dispersion_correction,
+                               reference_speed=reference_speed)
     nt = int(np.ceil(t_end / solver.dt))
     t = solver.time_axis(nt)
     sig = gaussian_pulse(t, F0, BW)[None, :]

@@ -7,6 +7,10 @@ Código: `benchmarks/estudio_emisores_receptores.py` (simulación y análisis, c
 `outputs/estudio_er/`), `wavesim/ultrasound/fmc.py` (captura de matriz completa y reconstrucción
 de subconjuntos; tests en `tests/test_fmc.py`).
 
+Las cifras son anteriores a la corrección de la dispersión numérica, que `acquire_fmc` aplica ahora por defecto
+([cruzada_ultrasonido](validacion/cruzada_ultrasonido.md) §4); no se han recalculado. Afecta sólo a la parte de imagen
+(3 MHz), a la vez a las piernas sanas y a las fracturadas. Para repetirlo hay que borrar antes la caché.
+
 ## Respuesta corta
 
 **Sí, pero depende de para qué.** Hay dos aparatos distintos detrás de la pregunta:

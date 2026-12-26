@@ -3,7 +3,7 @@
 Scripts: `benchmarks/cross_ultrasonido.py` (orquesta, solver Devito, guarda los
 datos) y `benchmarks/kwave_comparison.py` (casos A, B y C). Datos de
 referencia: `benchmarks/data/cross_ultrasonido/` (384 kB). Test rápido sin
-ninguna de las herramientas: `tests/test_cross_ultrasonido.py` (8 tests, ~50 s).
+ninguna de las herramientas: `tests/test_cross_ultrasonido.py` (9 tests, ~50 s).
 
 wavesim es la versión actual: 2 mecanismos de atenuación por defecto,
 corrección de deslizamiento en la interfaz fluido-sólido (`_slip_terms`) y
@@ -78,6 +78,8 @@ tiempos por máximo de envolvente; forma de onda comparada en frecuencia
 
 wavesim con CFL 0.3 (la de k-Wave), a 0.10 mm: Δ(t_ref − t_inc) = −1.2 ns
 (−0.01 %), L2 alineado 0.25 / 0.24 %; a 0.05 mm, −1.7 ns y 0.14 / 0.14 %.
+Con CFL 0.9 y sólo la corrección temporal (`dispersion_correction=True`), a 0.10 mm: +4.4 ns
+(+0.05 %) y 0.14 / 0.42 %.
 
 ### B. Fuente puntual con atenuación (2 dB/cm/MHz^1.1, 1580 m/s), dx = 0.10 mm
 
@@ -115,6 +117,8 @@ y rango de las 32 trazas.
 | dx, CFL de wavesim | L2 crudo eco / trans. | L2 alineado eco / trans. | desfase que alinea (trans.) | 1.ª llegada ws − kW (rel. al vuelo) | amplitud |
 |---|---|---|---|---|---|
 | 0.10 mm, 0.9 | 21.2 / 27.7 % | 8.1 / 6.4 % | +40.6 ns [+37.7, +45.7] | −0.63 % [−0.67, −0.61] | 0.998 |
+| 0.10 mm, 0.9, corrección temporal | 6.5 / 7.0 % | 1.45 / 0.82 % | −10.5 ns [−11.3, −9.5] | +0.12 % [+0.07, +0.15] | 0.999 |
+| 0.10 mm, 0.9, corrección completa (1540 m/s) | 5.3 / 4.9 % | 1.74 / 0.60 % | −7.5 ns [−8.3, −6.0] | +0.02 % [−0.03, +0.07] | 0.999 |
 | 0.10 mm, 0.3 | 1.4 / 0.9 % | 0.93 / 0.34 % | −1.0 ns | +0.010 % [−0.03, +0.04] | 0.999 |
 | 0.05 mm, 0.9 | 6.7 / 8.5 % | 2.5 / 1.8 % | +12.5 ns | −0.19 % | 1.000 |
 | 0.05 mm, 0.3 | 0.8 / 0.5 % | 0.46 / 0.21 % | −0.8 ns | −0.006 % | 1.000 |
@@ -191,6 +195,7 @@ campos estables (máx\|v\| de la segunda mitad 0.3-0.6 veces el de la primera).
 | B: α wavesim 2 mec. / k-Wave ajustado | −1.0 … +1.1 % | ±1 % | casi (máx 1.13 % a 0.7 MHz) |
 | B: c wavesim / k-Wave ajustado | +0.05 … +0.22 % | ±1 % | sí |
 | C: L2 alineado, CFL 0.9 (0.10 / 0.05 mm) | 6-8 % / 1.8-2.5 % | ≤ 3 % | **no** a 15 ppw; sí a 30 ppw o con CFL 0.3 (0.3-0.9 %) |
+| C: L2 alineado y llegada, CFL 0.9 corregida (0.10 mm) | 0.8-1.5 % y +0.12 % | ≤ 3 %, ±0.5 % | sí (es lo que usan `simulate_scan` y `acquire_fmc`) |
 | C: 1.ª llegada, CFL 0.9 / 0.3 | −0.63 % / +0.01 % | ±0.5 % | **no** con CFL 0.9 a 15 ppw; sí con 0.3 o a 30 ppw (−0.19 %) |
 | D1: \|R\| wavesim / analítica, 0° y 45° | ≤ 0.7 % (12 ppw), ≤ 0.24 % (≥ 20 ppw) | ±1 % | sí |
 | D1: \|R\| wavesim / analítica, 30° | 0.6-0.7 % (no converge) | ±1 % | sí |
@@ -224,6 +229,38 @@ campos estables (máx\|v\| de la segunda mitad 0.3-0.6 veces el de la primera).
   heterogéneo, de las interfaces escalonadas ni de la CPML: con la misma malla
   y CFL 0.3, las 64 trazas coinciden con k-Wave a 0.3-0.9 % (eco con la
   interfaz rugosa incluido) y las amplitudes a 0.1 %.
+- **Corrección de la dispersión** (`ultrasound.dispersion`, opción
+  `dispersion_correction` de los solvers, activada por defecto en `simulate_scan` y
+  `acquire_fmc`). El leapfrog resuelve la ecuación semidiscreta exacta a otra
+  frecuencia, `(2/dt) sin(ω dt/2)`, en cualquier medio, así que basta con
+  remuestrear en frecuencia las señales de las fuentes antes de simular y las
+  trazas después. Queda el error espacial de 4.º orden, que retrasa la onda.
+- **Por qué no basta con quitar el error temporal.** Los dos errores tienen signo
+  contrario. En un fantoma con hueso el paso de tiempo lo fija la cortical y, con
+  8-12 puntos por longitud de onda, se compensan en parte en el tejido blando:
+  quitar sólo uno empeora. Con `reference_speed` el mismo cambio de escala quita
+  también el error espacial de una onda axial de esa velocidad (en las ecografías,
+  `c0`). Error L2 de una onda plana de 3 MHz tras 40 mm de tejido blando, con el
+  paso que impone la cortical (medido con el FDTD, frente a la exacta):
+
+  | puntos por λ | velocidad (m/s) | sin corregir | sólo temporal | completa (1540) |
+  |---|---|---|---|---|
+  | 8.5 | 1540 / 1450 / 1580 | 37 / 59 / 30 % | 94 / 111 / 86 % | 1.0 / 33 / 11 % |
+  | 10 | 1540 / 1450 / 1580 | 19 / 26 / 20 % | 58 / 73 / 52 % | 0.5 / 18 / 5.9 % |
+  | 12 | 1540 / 1450 / 1580 | 20 / 16 / 21 % | 30 / 40 / 26 % | 0.3 / 8.7 / 2.9 % |
+  | 15 | 1540 / 1450 / 1580 | 19 / 17 / 20 % | 13 / 17 / 11 % | 0.1 / 3.6 / 1.2 % |
+
+  Modo B de la tibia fracturada (3 MHz, 60 µm) frente a la misma geometría en una
+  malla 3 veces más fina: la envolvente difiere un 12.8 % sin corregir, un 19.5 %
+  con la temporal y un 9.9 % con la completa, y el desplazamiento medio de los
+  ecos pasa de 20 y 40 µm a menos de 5.
+- **Límites de la corrección.** El residuo crece con la diferencia de velocidad y
+  con la oblicuidad (en diagonal el error espacial es la cuarta parte y la
+  referencia sobrecorrige). Para una onda que viaja sobre todo por la cortical
+  conviene la temporal sola, que es lo que hace `ElasticSolver` sin
+  `reference_speed`. Los mapas de campo (`snapshots`) y el de presión máxima no se
+  corrigen, y con atenuación los pesos GSLS se evalúan a la frecuencia desplazada
+  (efecto despreciable). Cuesta un 10-15 % del tiempo de una ecografía.
 - **Atenuación (B): el −7.7 % de k-Wave de la comparación anterior es una
   convención suya, ahora verificada.** En k-Wave `sound_speed` es la velocidad a
   frecuencia cero de su modelo (`1/c = 1/c0 + a0 tan(πy/2) ω^(y−1)`, con
