@@ -9,9 +9,9 @@ y con qué facilidad. También sirve para generar imágenes sintéticas
 etiquetadas con las que entrenar una red neuronal detectora de fracturas.
 
 Casi todo es 2D (un corte de la extremidad), en Python + NumPy, y corre en CPU
-(Numba opcional). Hay además un solver elástico 3D para dominios pequeños. Se
-puede usar con una aplicación gráfica, un pequeño lenguaje de escenas, una
-consola o Python.
+(Numba opcional). En 3D hay además un solver elástico para dominios pequeños y
+rayos X de haz cónico (radiografía y TAC de un segmento). Se puede usar con una
+aplicación gráfica, un pequeño lenguaje de escenas, una consola o Python.
 
 ## Qué simula y con qué física
 
@@ -445,7 +445,8 @@ esas herramientas, sin necesidad de instalarlas.
   que entra en la capa sin atenuación es inestable (usar `pml_ratio=0.1`, que refleja
   más, o `bone_length`). La
   "radiografía" de un corte 2D es un perfil 1D; la imagen de rayos X útil en 2D
-  es el TAC.
+  es el TAC. Para una radiografía de verdad está el haz cónico (`radiografia_3d` en
+  el lenguaje, `conebeam.radiograph` en Python).
 - **Ultrasonido**: tejidos blandos como fluido; la no linealidad es opcional,
   sólo en 2D y en los tejidos blandos, y no resuelve choques; sonda ideal salvo
   la respuesta de elemento. La FWHM axial de un

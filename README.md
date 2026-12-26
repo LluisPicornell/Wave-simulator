@@ -9,9 +9,9 @@ generate labelled synthetic images to train a neural network that detects
 fractures.
 
 Almost everything is 2D (a slice of the limb), written in Python + NumPy, and
-runs on the CPU (Numba optional). There is also a 3D elastic solver for small
-domains. It can be used from a graphical application, a small scene language, a
-console or Python.
+runs on the CPU (Numba optional). In 3D there is also an elastic solver for small
+domains and cone-beam X-rays (radiograph and CT of a segment). It can be used
+from a graphical application, a small scene language, a console or Python.
 
 The code comments, the interface and the detailed documents under `docs/` are in
 Spanish; this README summarises them in English.
@@ -449,6 +449,8 @@ those tools, without needing to install them.
   entering the layer without attenuation is unstable (use `pml_ratio=0.1`, which
   reflects more, or `bone_length`). The
   "radiograph" of a 2D slice is a 1D profile; the useful 2D X-ray image is CT.
+  For a real radiograph use the cone beam (`radiografia_3d` in the language,
+  `conebeam.radiograph` in Python).
 - **Ultrasound**: soft tissue as a fluid; nonlinearity is optional, 2D only and
   in soft tissue only, and does not resolve shocks; ideal probe except for the
   element response. The axial FWHM of a point
