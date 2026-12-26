@@ -19,19 +19,19 @@ malla exigiría unos 10¹⁰ puntos por milímetro).
 
 | Modalidad | Física | Módulo |
 |---|---|---|
-| **Ultrasonido** (0.5-15 MHz) | Elastodinámica completa: ondas P y S, conversión de modo en el hueso, reflexión y refracción según la impedancia, speckle por microestructura, rugosidad de las superficies. FDTD de 4.º orden. Atenuación viscoelástica GSLS con un peso por mecanismo (2 mecanismos por defecto: error < 2 % frente a la ley α₀·f^y en la banda del pulso). Corrección de la interfaz fluido-sólido a incidencia oblicua. Bordes CPML, con M-PML automática si una capa sólida (cortical) los cruza. Cortical transversalmente isótropa opcional (`anisotropic_bone=True`, desactivada por defecto). | `wavesim.ultrasound` |
-| **Imagen de ultrasonido** | Sonda con respuesta de elemento y apodización; onda plana, emisión focalizada y STA; formadores de haz DAS, factor de coherencia, DMAS y SLSC; corrección de velocidad por dos capas; métricas de PSF, speckle, CNR y gCNR; captura de matriz completa (FMC) y reconstrucción con cualquier subconjunto de emisores y receptores. | `wavesim.ultrasound` (`transducer`, `scan`, `beamforming`, `quality`, `fmc`) |
-| **Ultrasonido 3D** | Mismo esquema (velocidad-tensión, 4.º orden, CPML, GSLS, cortical anisótropa opcional, corrección de interfaz) en malla 3D, con fantoma de tibia tubular. Para dominios de pocos cm a ≲ 1 MHz. | `wavesim.ultrasound.elastic3d`, `wavesim.phantoms.limb3d` |
+| **Ultrasonido** (0.5-15 MHz) | Elastodinámica completa: ondas P y S, conversión de modo en el hueso, reflexión y refracción según la impedancia, speckle por microestructura, rugosidad de las superficies. FDTD de 4.º orden, con corrección de la dispersión numérica en `simulate_scan` y `acquire_fmc`. Atenuación viscoelástica GSLS con un peso por mecanismo (2 mecanismos por defecto: error < 2 % frente a la ley α₀·f^y en la banda del pulso). Corrección de la interfaz fluido-sólido a incidencia oblicua. Bordes CPML, con M-PML automática si una capa sólida (cortical) los cruza. Cortical transversalmente isótropa opcional (`anisotropic_bone=True`, desactivada por defecto). | `wavesim.ultrasound` |
+| **Imagen de ultrasonido** | Sonda con respuesta de elemento y apodización; onda plana, emisión focalizada y STA; formadores de haz DAS, factor de coherencia, DMAS y SLSC; corrección de velocidad por dos capas; ruido electrónico por canal opcional (`noise_db`); métricas de PSF, speckle, CNR y gCNR; captura de matriz completa (FMC) y reconstrucción con cualquier subconjunto de emisores y receptores. | `wavesim.ultrasound` (`transducer`, `scan`, `beamforming`, `quality`, `fmc`) |
+| **Ultrasonido 3D** | Mismo esquema (velocidad-tensión, 4.º orden, CPML o M-PML con `pml_ratio`, GSLS, cortical anisótropa opcional, corrección de interfaz) en malla 3D, con fantoma de tibia tubular. Para dominios de pocos cm a ≲ 1 MHz. | `wavesim.ultrasound.elastic3d`, `wavesim.phantoms.limb3d` |
 | **Radio y microondas** (10 MHz-300 GHz) | Maxwell FDTD modo TM con Cole-Cole de Gabriel 1996: banda estrecha (propiedades a f₀) o **banda ancha** con ajuste de Debye multipolo (ADE) en un solo pulso; promedio sub-celda opcional; kernels Numba. Da el campo, la penetración y el SAR. | `wavesim.em.fdtd_tm`, `fdtd_dispersive` |
 | **Baja frecuencia** (< 10 MHz) | Régimen cuasi-estático div(σ* ∇φ) = 0 con la admitividad compleja de Gabriel, electrodos ideales o **modelo completo de electrodo (CEM)**, reconstrucción de diferencias de un paso o **Gauss-Newton** (Tikhonov, Laplaciano, NOSER, TV), precondicionador multigrid (EIT). | `wavesim.em.quasistatic`, `eit`, `multigrid` |
 | **Terahercios, IR, visible, UV** | Transporte de luz: difusión, atenuación balística y **Monte Carlo de fotones** (estilo MCML/MCX, Fresnel, resolución temporal opcional, Numba). | `wavesim.em.optics`, `montecarlo` |
-| **Rayos X y gamma** (10 keV-10 MeV) | Beer-Lambert con NIST/ICRU-44, espectro de tubo con líneas K, efecto ánodo y filtros de Al/Cu; haz paralelo o en abanico (FBP y OS-SART con TV); radiación dispersa por Monte Carlo (Compton con S(x,Z), Rayleigh); detector con MTF y ruido; endurecimiento del haz, ruido de Poisson. | `wavesim.em.xray`, `fanbeam`, `xray_scatter`, `xray_detector` |
+| **Rayos X y gamma** (10 keV-10 MeV) | Beer-Lambert con NIST/ICRU-44, espectro de tubo con líneas K, efecto ánodo y filtros de Al/Cu; haz paralelo o en abanico (FBP con vuelta completa o *short scan*, OS-SART con TV); radiación dispersa por Monte Carlo (Compton con S(x,Z), Rayleigh) y su corrección en el TAC (`scatter_correction`); detector con MTF y ruido; endurecimiento del haz, ruido de Poisson. | `wavesim.em.xray`, `fanbeam`, `xray_scatter`, `xray_detector` |
 | **Resonancia magnética** | Dos motores: ecuaciones de señal analíticas (por defecto, instantáneo) o **Bloch espacial** (`engine="bloch"`) con isocromatos: desplazamiento químico de la grasa, campo B0 por susceptibilidad, T2*, bobina de superficie y ruido en k-space. Secuencias T1, T2, DP-FS, STIR, GRE y UTE (UTE sólo analítico). | `wavesim.mri` |
 
 ### Tejidos
 
 Piel, grasa, músculo, sangre, hueso cortical, hueso trabecular, médula
-amarilla, hematoma, médula con edema, agua/gel y aire. Cada uno tiene
+amarilla, hematoma, médula con edema, callo blando, agua/gel y aire. Cada uno tiene
 propiedades acústicas, elásticas, dieléctricas, de rayos X, ópticas y de
 RM (`wavesim/materials/`).
 
@@ -49,6 +49,9 @@ muslo). Incluyen:
   (microfracturas y edema, preset `tibia_metafisis`) y fracturas por estrés
   con reacción perióstica o endóstica;
 - grieta con superficie rugosa, hematoma perióstico y edema de médula;
+- **consolidación** (`with_healing(fractura, semanas)`): el hematoma pasa a
+  callo blando y se osifica desde los extremos hacia la grieta. El calendario
+  y las propiedades del callo son estimaciones;
 - **tipos de cuerpo** (`BODY_TYPES`: delgado, normal, sobrepeso, obeso,
   musculoso, anciano osteoporótico) que escalan piel, grasa, músculo y hueso
   según rangos publicados; los datasets los sortean;
@@ -110,7 +113,8 @@ Cada script guarda sus figuras en `outputs/`:
 | `examples/12_realismo.py` | Fantoma básico frente a realista (hueso poroso, trabéculas, fascias) en ecografía, TAC y RM, en adulto sano y anciano osteoporótico |
 | `examples/13_luz_montecarlo.py` | Luz en el antebrazo a 800 nm: Monte Carlo de fotones frente a difusión (la difusión falla cerca de la piel iluminada y en las fronteras) |
 | `examples/14_rm_artefactos.py` | RM de la pierna con el simulador de Bloch espacial: desplazamiento químico de la grasa y campo B0 de la susceptibilidad, sin y con artefactos |
-| `examples/11_fracturas_internas_baja_frecuencia.py` | ¿Ve el ultrasonido de baja frecuencia (0.25-1 MHz) las fracturas internas que la ecografía no ve? Transmisión a través de la pierna y axial por la cortical, en cuerpo normal y obeso (`--procesos N` para paralelizar; ~30 min) |
+| `examples/15_consolidacion.py` | La misma fractura a las 1, 4, 8 y 16 semanas en ecografía (con ruido electrónico) y TAC: del hematoma al callo óseo |
+| `examples/11_fracturas_internas_baja_frecuencia.py` | ¿Ve el ultrasonido de baja frecuencia (0.25-1 MHz) las fracturas internas que la ecografía no ve? Transmisión a través de la pierna y axial por la cortical, en cuerpo normal y obeso (`--procesos N` para paralelizar; ~8 min con 4) |
 
 ### Resultado principal: ¿qué atraviesa un antebrazo de ~47 mm?
 
@@ -138,8 +142,8 @@ pulso de banda ancha promedia la interferencia).
 ![Ecografía modo B](docs/img/03_ecografia.png)
 
 Sonda lineal de 3 MHz (λ ≈ 0.5 mm) sobre la tibia. La fractura desplazada
-(escalón de 1 mm) se ve con claridad: cambio medio de 10 dB en la zona (10.1 dB). La
-fisura de 0.15 mm apenas se distingue (4.7 dB) porque es más fina que λ/3,
+(escalón de 1 mm) se ve con claridad: cambio medio de 10 dB en la zona (10.0 dB). La
+fisura de 0.15 mm apenas se distingue (4.5 dB) porque es más fina que λ/3,
 igual que en la clínica. El edema de la médula no se ve: queda en la sombra
 acústica del hueso.
 
@@ -175,7 +179,7 @@ fractura la diferencia entre dos piernas sanas (D ≥ 6 dB = detectable).
 
 | Lesión | Ecografía 3 MHz | Baja frecuencia |
 |---|---|---|
-| Fractura desplazada 1 mm (control) | sí (D ≈ +13 dB) | sí en AT (+9 a +14 dB) |
+| Fractura desplazada 1 mm (control) | sí (D ≈ +12 dB) | sí en AT (+9 a +14 dB) |
 | Grieta intracortical o de la cortical lejana | no | no (D entre −1 y −21 dB) |
 | Fractura por estrés con reacción endóstica | no | **sí en TT** (+7 a +9 dB): la señal llega ~0.45 µs antes |
 | Contusión ósea (edema trabecular) | no | dudoso en TT (+4 a +6 dB) |
@@ -230,10 +234,10 @@ y Hashin-Shtrikman (elasticidad). Por defecto (`realism=None`) el fantoma es el
 de siempre; los datasets usan el modo realista.
 
 En `12_realismo.py`:
-- **ecografía**: las fascias dan ecos en la grasa (+17.6 dB) y la cortical porosa
+- **ecografía**: las fascias dan ecos en la grasa (+17.5 dB) y la cortical porosa
   cambia las reverberaciones limpias por un moteado difuso;
-- **TAC**: en el anciano la cortical baja ~300 HU y su desviación pasa de 147 a
-  694 HU;
+- **TAC**: en el anciano la cortical baja ~300 HU y su desviación pasa de 146 a
+  657 HU;
 - **RM**: la cortical porosa del anciano se aclara en T1 (de 0.18 a 0.63 respecto
   al músculo).
 
@@ -277,7 +281,7 @@ docs/           comparativa con otros simuladores y resultados de validación
 
 ## Validación
 
-`pytest` (482 tests, unos 2.5 min con 4 hilos de Numba) compara cada solver con
+`pytest` (508 tests, unos 2.5 min con 4 hilos de Numba) compara cada solver con
 soluciones analíticas y comprueba los fantomas y los datasets. Los benchmarks
 de `benchmarks/` repiten las comparaciones con más resolución y escriben sus
 tablas en [`docs/validacion/`](docs/validacion/) (un documento por tema, con
@@ -296,13 +300,15 @@ riesgos). Resumen de lo medido:
 - **Anisotropía** ([anisotropia](docs/validacion/anisotropia.md)): velocidades
   qP y qSV frente a Christoffel a ≤ 0.1 %.
 - **Estabilidad** ([estabilidad](docs/validacion/estabilidad.md)): la cortical
-  que cruza la CPML ya no crece en 40 000 pasos (M-PML automática); el precio
-  es una reflexión de −28 dB (amplitud) en el hueso.
+  que cruza la CPML ya no crece en 40 000 pasos (M-PML automática en 2D, opcional
+  en 3D con `pml_ratio`); el precio es una reflexión de −28 dB (amplitud) en el
+  hueso, mayor en 3D.
 - **3D** ([elastico3d](docs/validacion/elastico3d.md)): velocidades ≤ 0.4 %,
   equivalencia con el 2D extruido a ~1e-6 y reflexión oblicua a 0.8 %.
 - **Imagen de ultrasonido** ([imagen_ultrasonido](docs/validacion/imagen_ultrasonido.md)):
-  FWHM lateral dentro de 12 % de la teoría; FWHM axial de un dispersor puntual
-  **+9 a +17 %** (no cumple el 10 %); SNR de speckle 1.85 frente a 1.91.
+  FWHM lateral dentro de 13 % de la teoría; FWHM axial de un dispersor puntual
+  +9 a +10 % con onda plana y **+6 a +13 %** con STA (no cumple el 10 %); SNR
+  de speckle 1.85 frente a 1.91.
 - **Maxwell** ([maxwell](docs/validacion/maxwell.md)): ajuste de Debye ≤ 0.7 %
   frente a Gabriel (0.1-10 GHz); β y α en músculo y grasa a ≤ 0.23 % y ≤ 1.6 %;
   losa multicapa a ≤ 0.11 dB (banda estrecha) y ≤ 0.31 dB (banda ancha,
@@ -312,9 +318,9 @@ riesgos). Resumen de lo medido:
   Hulst (R y T a ≤ 1.6 σ), Fresnel exacto (1e-7) y atenuación balística (≤ 1.2 σ);
   frente a la difusión, ±1.3 % en μ_eff y 27 % más fluencia en la piel iluminada.
 - **Rayos X** ([rayos_x](docs/validacion/rayos_x.md)): abanico igual al haz
-  paralelo en FBP; OS-SART gana a FBP un 25-32 % con 30-60 vistas; espectro
-  frente a SpekPy a ±5 % de 80 a 120 kVp, pero −6.6 % y −5.2 % de HVL a 50 y
-  70 kVp.
+  paralelo en FBP, también con *short scan* (207°, un 42 % menos de vistas);
+  OS-SART gana a FBP un 25-32 % con 30-60 vistas; HVL frente a SpekPy a un 0.4 %
+  de media (máx. 1.2 %) en 14 espectros que no entraron en el ajuste.
 - **RM** ([rm](docs/validacion/rm.md)): el Bloch espacial reproduce las
   ecuaciones de señal a 1e-11 o mejor; desplazamiento químico y campo de un
   cilindro (≤ 0.7 % con B0 alineado con la malla) frente a la solución exacta.
@@ -344,10 +350,10 @@ entorno aparte; no son dependencias del proyecto; detalle en
 
 | Modalidad | Referencia | Acuerdo medido |
 |---|---|---|
-| Ultrasonido | k-Wave, Devito | R y T ≤ 0.28 %; atenuación ±1.1 %; \|R\| agua-hueso a 45° a 0.1-0.7 % de la analítica |
+| Ultrasonido | k-Wave, Devito | forma de onda 0.6-1.7 % (descontado el retardo); R y T ≤ 0.28 %; atenuación ±1.1 %; \|R\| agua-hueso a 45° a 0.1-0.7 % de la analítica |
 | Maxwell | gprMax | losa 0.013 dB; pierna: campo 0.04-0.6 %, SAR 0.13-1.2 % |
 | Luz | MCML, MCX | totales ≤ 0.15 %; perfiles ≤ 2.5 % |
-| Rayos X | ASTRA, SpekPy, XCIST | proyector ≤ 0.4 %; HVL 2.8 % de media; scatter sin acuerdo con XCIST |
+| Rayos X | ASTRA, SpekPy, XCIST | proyector ≤ 0.4 %; HVL 0.4 % de media; scatter sin acuerdo con XCIST |
 | EIT | pyEIT | cambio de tensiones 0.5 %; posición 0-0.9 mm |
 
 Los tests `tests/test_cross_*.py` comparan wavesim con resultados guardados de
@@ -373,13 +379,14 @@ esas herramientas, sin necesidad de instalarlas.
   un corte (una fuente puntual es una línea infinita: la amplitud decae como
   d^-1.9 en lugar de d^-3 en la transmisión axial). El solver 3D lo resuelve,
   pero sólo para dominios pequeños (~40 Mceldas·paso/s por hilo, ~130 con 4), sin speckle,
-  porosidad ni rugosidad, y **con la CPML clásica**: una cortical anisótropa que
-  entra en la capa sin atenuación es inestable (usar `bone_length`). La
+  porosidad ni rugosidad. Por defecto usa la CPML clásica, y una cortical anisótropa
+  que entra en la capa sin atenuación es inestable (usar `pml_ratio=0.1`, que refleja
+  más, o `bone_length`). La
   "radiografía" de un corte 2D es un perfil 1D; la imagen de rayos X útil en 2D
   es el TAC.
 - **Ultrasonido**: acústica lineal (sin no linealidad); tejidos blandos como
   fluido; sonda ideal salvo la respuesta de elemento. La FWHM axial de un
-  dispersor puntual sale 9-17 % mayor que la teoría y ninguna variante de
+  dispersor puntual sale 6-13 % mayor que la teoría y ninguna variante de
   formación de haz mejora de forma clara la visibilidad de la fisura de 0.15 mm
   (sin ruido electrónico ni observador). La corrección de interfaz y la M-PML
   tienen costes: la M-PML refleja −28 dB (amplitud) en el hueso. La inestabilidad
@@ -394,10 +401,9 @@ esas herramientas, sin necesidad de instalarlas.
   curva en escalera; la transmisión de la pierna a 800 nm es 10⁻⁸ en las
   columnas gruesas, al límite de lo medible.
 - **Rayos X**: el scatter es Monte Carlo con objeto infinito en y, sin
-  fluorescencia ni Doppler, y no hay corrección de scatter en la reconstrucción;
-  sin *short scan* ni haz cónico 3D; la HVL del espectro se aparta de SpekPy
-  (−5 a −7 %) a 50-70 kVp; los dos parámetros libres se ajustaron a los mismos
-  casos de SpekPy.
+  fluorescencia ni Doppler; su corrección en el TAC usa el mismo Monte Carlo que
+  lo genera, así que es más favorable que con datos reales; sin haz cónico 3D;
+  el espectro está ajustado a SpekPy, no a medidas.
 - **RM**: 2D (sin perfil de corte, flujo ni movimiento), spoiling ideal, sólo
   trayectorias cartesianas, χ de los tejidos blandos ≈ agua, error de 2.6-5.5 %
   en el campo B0 con B0 oblicuo a la malla. No se ha comparado con KomaMRI ni
@@ -410,21 +416,18 @@ esas herramientas, sin necesidad de instalarlas.
   mucho (varios minutos o más). Sin GPU.
 - **Comparación cruzada parcial**: hecha con k-Wave, Devito, gprMax, MCML, MCX,
   ASTRA, SpekPy, XCIST y pyEIT (ver arriba); falta en RM (KomaMRI, JEMRIS), en el
-  solver 3D y frente a SimSonic o Field II. Ha dejado a la vista tres puntos
-  débiles: la forma de onda del ultrasonido difiere 6-8 % de k-Wave con la CFL
-  0.9 por defecto (0.3-0.9 % con CFL 0.3), la HVL del espectro de rayos X se
-  aparta +6-7 % a 140-150 kVp, y el scatter no concuerda con XCIST (que no es una
-  referencia física). No hay validación revisada por pares.
+  solver 3D y frente a SimSonic o Field II. El scatter no concuerda con XCIST
+  (que no es una referencia física). `ElasticSolver` usado directamente no corrige
+  la dispersión numérica por defecto (`dispersion_correction=False`): su forma de onda
+  difiere 6-8 % de k-Wave con la CFL 0.9. No hay validación revisada por pares.
 
 ## Próximos pasos posibles
 
 - Completar la comparación cruzada: KomaMRI o JEMRIS para la RM, GATE o MC-GPU
   para el scatter, SimSonic o k-Wave elástico para el hueso.
-- Reducir la dispersión temporal del ultrasonido (CFL menor por defecto o
-  corrección de la dispersión) y recalibrar el espectro de rayos X a kVp altos.
 - GPU (CuPy, JAX o Numba-CUDA) para el 3D y los B-mode a frecuencias altas.
-- M-PML en el solver 3D y un p dependiente del material en el 2D.
-- Corrección de scatter en la reconstrucción, *short scan* y haz cónico.
+- Un p de la M-PML dependiente del material.
+- Haz cónico 3D en rayos X.
 - Radial/espiral y flujo en RM; GREIT y FEM en EIT; antenas y 3D en Maxwell.
-- Callo de consolidación y otras anatomías; entrenamiento de la red neuronal
-  (PyTorch) sobre los datasets generados.
+- Otras anatomías, callo endóstico y remodelación; entrenamiento de la red
+  neuronal (PyTorch) sobre los datasets generados.
