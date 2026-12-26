@@ -77,13 +77,18 @@ def _comparar_totales(ref, ws, tol_suelo=1.5e-3):
 
 
 def _comparar_perfil(ref, ws, eje_mm, bordes, rel=0.08, min_frac=1e-2):
-    """Error relativo por intervalo en la zona con señal: la integral de MCML es >= ``min_frac`` de su máximo."""
-    br = cross.integral_bins(ref, eje_mm, bordes, cross.DX).mean(0)
-    bw = cross.integral_bins(ws, eje_mm, bordes, cross.DX).mean(0)
+    """Error relativo por intervalo en la zona con señal: la integral de MCML es >= ``min_frac`` de su máximo.
+
+    La tolerancia es ``max(4 sem, rel)``: en los intervalos exteriores, con pocos fotones, el ruido entre semillas
+    llega al 10-20 % y un umbral fijo depende de la suerte de la semilla.
+    """
+    br, sr = cross.mean_sem(cross.integral_bins(ref, eje_mm, bordes, cross.DX))
+    bw, sw = cross.mean_sem(cross.integral_bins(ws, eje_mm, bordes, cross.DX))
     fiable = br >= min_frac * br.max()
     assert fiable.sum() >= 4
     err = np.abs(bw[fiable] / br[fiable] - 1.0)
-    assert err.max() < rel, f"errores relativos {np.round(err, 3)} en {np.array(bordes)[:-1][fiable]}"
+    tol = np.maximum(4.0 * np.hypot(sr, sw)[fiable] / br[fiable], rel)
+    assert np.all(err < tol), f"errores {np.round(err, 3)}, tol {np.round(tol, 3)} en {np.array(bordes)[:-1][fiable]}"
 
 
 X_MM = np.arange(cross.HALF_NX + 1) * cross.DX * 1e3
