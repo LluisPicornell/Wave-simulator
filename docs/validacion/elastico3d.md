@@ -166,7 +166,13 @@ Memoria: ~145-155 B por celda en total, es decir **~150 MB por millón de
 celdas** (112 B/celda del solver: 9 campos, 3 densidades inversas, 5 módulos,
 6 memorias y 5 coeficientes de memoria; 20 B del medio; 8-16 B de la CPML; los
 términos de interfaz, el resto). El pico de la construcción añade ~60 %
-(temporales en float64). Velocidad con 1 hilo: ~27 Mceldas·paso/s. (*) Con
+(temporales en float64). Velocidad con 1 hilo: ~27 Mceldas·paso/s.
+
+Esas medidas son anteriores a la vectorización de los kernels. Con los actuales, en una tibia tubular de 100³ celdas
+y la máquina libre: 42, 74 y 130 Mceldas·paso/s con 1, 2 y 4 hilos (la versión anterior, en la misma máquina: 16, 24
+y 30).
+
+(*) Con
 4 hilos la escala fue irregular (2.6× a 0.5 MHz, peor que 1 hilo a 1 MHz):
 la máquina no estaba libre; con 2 hilos y carga baja se midió 1.7×. La
 corrección de interfaz cuesta ~20 % del paso en un tubo.
@@ -224,7 +230,7 @@ Lectura honesta:
 
 ## Limitaciones y pendientes
 
-- Rendimiento CPU: ~27 Mceldas·paso/s por hilo; dominios de pocos cm a
+- Rendimiento CPU: ~40 Mceldas·paso/s por hilo; dominios de pocos cm a
   ≤ 1 MHz. A 3 MHz (B-mode) un volumen útil necesitaría GPU.
 - Cortical anisótropa dentro de la CPML: inestable sin atenuación (ver
   arriba); usar `bone_length`.

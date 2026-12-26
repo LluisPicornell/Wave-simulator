@@ -66,16 +66,17 @@ be compared on the same "patient".
 
 ```bash
 pip install -e ".[dev]"         # numpy, matplotlib (+ pytest for the tests)
-pip install -e ".[dev,fast]"    # plus Numba: ultrasound ~1.6-3x faster
+pip install -e ".[dev,fast]"    # plus Numba: ultrasound ~5x faster per thread, CT ~40x
 ```
 
-**Optional fast backend (Numba).** The elastic solver defaults to
-`backend="auto"`: fused, parallel Numba kernels if Numba is installed, NumPy
-otherwise. Both give the same result (the tests compare them).
-`backend="numpy"` forces the reference implementation; `backend="numba"`
-fails with a clear error if Numba is missing. Float32 only. The first run
-compiles the kernels (a few seconds, then cached) and the number of threads
-is set with `NUMBA_NUM_THREADS`.
+**Optional fast backend (Numba).** The elastic, Maxwell and Bloch solvers, the
+Monte Carlo codes and the X-ray projectors default to `backend="auto"`: fused,
+parallel Numba kernels if Numba is installed, NumPy otherwise. Both give the
+same result (the tests compare them). `backend="numpy"` forces the reference
+implementation; `backend="numba"` fails with a clear error if Numba is missing.
+The elastic kernels are float32 only. The first run compiles the kernels (a few
+seconds, then cached) and the number of threads is set with
+`NUMBA_NUM_THREADS`.
 
 ## Quick start
 
@@ -282,7 +283,7 @@ docs/           comparison with other simulators and validation results
 
 ## Validation
 
-`pytest` (467 tests, about 4 min with 4 Numba threads) compares each solver
+`pytest` (482 tests, about 2.5 min with 4 Numba threads) compares each solver
 with analytic solutions and checks the phantoms and datasets. The scripts in
 `benchmarks/` repeat the comparisons at higher resolution and write their
 tables to [`docs/validacion/`](docs/validacion/) (one document per topic, with
@@ -378,7 +379,7 @@ those tools, without needing to install them.
 - **2D**: scattering and diffraction by a 3D object are not identical to those
   of a slice (a point source is an infinite line: amplitude decays as d^-1.9
   instead of d^-3 in axial transmission). The 3D solver handles this, but only
-  for small domains (~27 Mcell·step/s per thread), without speckle, porosity
+  for small domains (~40 Mcell·step/s per thread, ~130 with 4), without speckle, porosity
   or roughness, and **with the classic CPML**: an anisotropic cortex entering
   the layer without attenuation is unstable (use `bone_length`). The
   "radiograph" of a 2D slice is a 1D profile; the useful 2D X-ray image is CT.
@@ -410,7 +411,7 @@ those tools, without needing to install them.
   implemented; the Gauss-Newton results come from a single noise realisation
   (70 dB) and one inclusion size.
 - **Performance**: a 3 MHz, 24×22 mm ultrasound image with 3 angles takes
-  ~20 s with Numba and 4 threads (2 mechanisms); ~1 min with NumPy. At
+  ~8 s with Numba and 4 threads (2 mechanisms); ~2 min with NumPy. At
   7-10 MHz the grid grows a lot (several minutes or more). No GPU.
 - **Partial cross-validation**: done with k-Wave, Devito, gprMax, MCML, MCX,
   ASTRA, SpekPy, XCIST and pyEIT (see above); missing for MRI (KomaMRI,

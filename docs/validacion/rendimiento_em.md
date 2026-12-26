@@ -40,4 +40,29 @@ antebrazo, 50 kHz-1 MHz, electrodo ideal y CEM: 12-16 iteraciones siempre. Hace 
 caso de Neumann puro (singular) con un término a tierra de 1e-8 de la diagonal; sin él, sobrecorrección >1 diverge.
 
 No se ha medido el benchmark `eit_validation.py leg` completo (30 min antes) ni el ejemplo 10 de punta a punta;
-la mejora por solve anterior es la medida disponible. La difusión óptica (`optics.py`) no se ha tocado.
+la mejora por solve anterior es la medida disponible.
+
+## 3. Difusión óptica, proyectores de rayos X y Monte Carlo (4 hilos, Numba ya compilado)
+
+Medido con la máquina libre (4 núcleos). "Antes" es el código anterior con Numba instalado; el resultado sólo cambia
+en el redondeo.
+
+| caso | antes (s) | ahora (s) | aceleración | discrepancia relativa |
+|---|---|---|---|---|
+| TAC de haz paralelo, 400x400 (`xray.ct_scan`) | 28.1 | 0.66 | 43x | 2e-13 |
+| abanico: proyección + FBP + OS-SART, 200x200 | 4.4 | 0.13 | 34x | 6e-14 |
+| difusión, 590x400 celdas (1087 -> 39 iteraciones) | 5.3 | 0.52 | 10x | ver abajo |
+| difusión, 265x200 celdas, 3 longitudes de onda | 0.68 | 0.18 | 3.8x | 1e-13 |
+| Monte Carlo de luz, 100 000 fotones | 9.7 | 2.6 | 3.7x | 0 (idéntico) |
+
+- **Rayos X** (`em/_numba_proj.py`): NumPy creaba por vista una docena de matrices de `n_det x n_muestras`. El kernel
+  recorre cada rayo sin temporales, salta las muestras de fuera de la malla y reparte los rayos entre hilos.
+- **Difusión**: usa el multigrid del apartado 2 como precondicionador (`preconditioner="auto"`). Frente a una LU
+  dispersa el error de la fluencia es ~5e-14 del máximo con multigrid y con Jacobi, y la luz transmitida coincide.
+- **Monte Carlo** (luz y dispersión de rayos X): las tandas (o vistas) ya eran independientes y con semilla propia;
+  ahora se reparten entre hilos. Salen los mismos fotones, sea cual sea el número de hilos.
+
+Se probó a paralelizar también el suavizador del multigrid: gana 2-3x en el nivel fino pero nada en la EIT completa
+(mallas de ~200x200), así que sigue en un hilo. Portar los kernels a C++ (OpenMP, `-O3 -march=native`) se midió en el
+de tensiones del solver elástico, el más caro: empata con Numba a 4 hilos y gana un 25-30 % con uno, lo que no
+compensa añadir un paso de compilación a la instalación.

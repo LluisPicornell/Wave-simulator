@@ -63,16 +63,17 @@ puede comparar una modalidad con otra sobre el mismo "paciente".
 
 ```bash
 pip install -e ".[dev]"         # numpy, matplotlib (+ pytest para los tests)
-pip install -e ".[dev,fast]"    # además Numba: ultrasonido ~1.6-3x más rápido
+pip install -e ".[dev,fast]"    # además Numba: ultrasonido ~5x más rápido por hilo, TAC ~40x
 ```
 
-**Backend rápido opcional (Numba).** El solver elástico usa por defecto
+**Backend rápido opcional (Numba).** Los solvers elástico, de Maxwell, de Bloch,
+los Monte Carlo y los proyectores de rayos X usan por defecto
 `backend="auto"`: kernels Numba fusionados y paralelos si Numba está instalado,
 y NumPy si no. Ambos dan el mismo resultado (los tests los comparan).
 `backend="numpy"` fuerza la referencia; `backend="numba"` falla con un error
-claro si falta Numba. Sólo admite float32. La primera ejecución compila los
-kernels (unos segundos, luego quedan en caché) y el número de hilos se
-controla con `NUMBA_NUM_THREADS`.
+claro si falta Numba. En el elástico sólo admite float32. La primera ejecución
+compila los kernels (unos segundos, luego quedan en caché) y el número de hilos
+se controla con `NUMBA_NUM_THREADS`.
 
 ## Uso rápido
 
@@ -276,7 +277,7 @@ docs/           comparativa con otros simuladores y resultados de validación
 
 ## Validación
 
-`pytest` (467 tests, unos 4 min con 4 hilos de Numba) compara cada solver con
+`pytest` (482 tests, unos 2.5 min con 4 hilos de Numba) compara cada solver con
 soluciones analíticas y comprueba los fantomas y los datasets. Los benchmarks
 de `benchmarks/` repiten las comparaciones con más resolución y escriben sus
 tablas en [`docs/validacion/`](docs/validacion/) (un documento por tema, con
@@ -371,7 +372,7 @@ esas herramientas, sin necesidad de instalarlas.
 - **2D**: la dispersión y la difracción de un objeto 3D no son idénticas a las de
   un corte (una fuente puntual es una línea infinita: la amplitud decae como
   d^-1.9 en lugar de d^-3 en la transmisión axial). El solver 3D lo resuelve,
-  pero sólo para dominios pequeños (~27 Mceldas·paso/s por hilo), sin speckle,
+  pero sólo para dominios pequeños (~40 Mceldas·paso/s por hilo, ~130 con 4), sin speckle,
   porosidad ni rugosidad, y **con la CPML clásica**: una cortical anisótropa que
   entra en la capa sin atenuación es inestable (usar `bone_length`). La
   "radiografía" de un corte 2D es un perfil 1D; la imagen de rayos X útil en 2D
@@ -404,8 +405,8 @@ esas herramientas, sin necesidad de instalarlas.
 - **EIT**: 2D con diferencias finitas (sin FEM ni 3D); GREIT entrenado sin
   implementar; los resultados de Gauss-Newton son de una sola realización de
   ruido (70 dB) y un tamaño de inclusión.
-- **Rendimiento**: una ecografía de 3 MHz y 24×22 mm con 3 ángulos tarda ~20 s
-  con Numba y 4 hilos (2 mecanismos); con NumPy ~1 min. A 7-10 MHz la malla crece
+- **Rendimiento**: una ecografía de 3 MHz y 24×22 mm con 3 ángulos tarda ~8 s
+  con Numba y 4 hilos (2 mecanismos); con NumPy ~2 min. A 7-10 MHz la malla crece
   mucho (varios minutos o más). Sin GPU.
 - **Comparación cruzada parcial**: hecha con k-Wave, Devito, gprMax, MCML, MCX,
   ASTRA, SpekPy, XCIST y pyEIT (ver arriba); falta en RM (KomaMRI, JEMRIS), en el
