@@ -96,18 +96,18 @@ def test_sart_y_sirt_frente_a_astra(astra, name, algo, sub, its, tol):
 
 
 def test_espectros_frente_a_spekpy():
-    """Casos fuera del ajuste (otros kVp, Al, Cu y ángulos de ánodo): HVL, energía media y error L1."""
+    """50-150 kVp, Al, Cu y ángulos de ánodo: HVL, energía media y error L1; la mitad no entró en el ajuste."""
     ref = np.load(DATA / "spekpy.npz")
     errs = []
     for (kvp, al, cu, th, fit, hvl, em), hist in zip(ref["meta"], ref["hist"]):
         n = int(kvp) - 10
         e_hvl, e_em, l1 = cx.spectrum_metrics(cx.wavesim_spectrum(kvp, al, cu, th), hist[:n].astype(float), hvl, em,
                                               kvp)
-        assert abs(e_hvl) < 0.09 and abs(e_em) < 0.035 and l1 < 0.25, (kvp, al, cu, th)
+        assert abs(e_hvl) < 0.015 and abs(e_em) < 0.01 and l1 < 0.08, (kvp, al, cu, th)
         if not fit:
             errs.append(abs(e_hvl))
-    assert len(errs) >= 20
-    assert np.mean(errs) < 0.04  # medido 2.8 %
+    assert len(errs) == 14
+    assert np.mean(errs) < 0.006  # medido 0.4 %
 
 
 def test_dispersion_frente_a_xcist():

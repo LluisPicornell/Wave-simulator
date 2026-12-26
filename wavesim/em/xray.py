@@ -47,16 +47,21 @@ def monoenergetic(energy_kev: float) -> XraySpectrum:
 # NO verificadas en esta sesión (sin acceso a la fuente).
 W_K_EDGE_KEV = 69.525
 W_K_LINES = ((59.318, 1.00), (57.982, 0.58), (67.245, 0.22), (69.067, 0.08))
-# Fotones de las líneas K por electrón: proporcionales a (U-1)^1.67 con U = kVp / borde K
-# (exponente de Green & Cosslett para la ionización de la capa K), no a la intensidad del
-# continuo. La constante está anclada a que valgan el 4 % de los fotones del continuo a
-# 100 kVp: calibración heurística, no un ajuste a datos publicados.
-_K_YIELD_FRAC_100, _K_YIELD_P = 0.04, 1.67
+# Los parámetros que siguen se ajustaron a la vez, por mínimos cuadrados, a 15 espectros de SpekPy 2.5.4
+# (50-150 kVp, ánodo a 10-20°, Al y Cu); en otros 14 no usados la HVL sale a 0.4 % de media y 1.2 % como
+# máximo (docs/validacion/cruzada_xray.md). No son valores medidos.
+# Fotones de las líneas K por electrón: proporcionales a (U-1)^p con U = kVp / borde K (la forma de Green &
+# Cosslett para la ionización de la capa K), como fracción de los del continuo a 100 kVp.
+_K_YIELD_FRAC_100, _K_YIELD_P = 0.0211, 1.764
+# Forma del continuo respecto a la ley de Kramers: 1 + c1 u + c2 u², con u = E / kVp.
+_SHAPE_C1, _SHAPE_C2 = -0.865, 0.832
 _W_CM3 = 19.3
-# Profundidad media de creación de los fotones: fracción del alcance de Kanaya-Okayama. Ajustada
-# (junto con la fracción de líneas K) para que la HVL concuerde con SpekPy 2.5.4 en 6 casos
-# (50-120 kVp, 12°, 2.5 y 4 mm Al; ver docs/validacion/rayos_x.md); no es un valor medido.
-_DEPTH_FRACTION = 0.27
+#: Tubo de las adquisiciones sin espectro explícito: el modelo calibrado, con el ángulo de ánodo habitual
+#: en diagnóstico. La ley de Kramers sola da un haz demasiado blando (la HVL, un 10-30 % menor).
+CLINICAL_TUBE = {"characteristic": True, "anode_angle_deg": 12.0}
+# Profundidad máxima de creación de los fotones: fracción del alcance de Kanaya-Okayama a 100 kVp y
+# exponente con que cambia con la tensión.
+_DEPTH_FRACTION, _DEPTH_P = 0.342, -0.657
 
 
 def _kanaya_okayama_um(e_kev):
@@ -76,7 +81,8 @@ def anode_self_attenuation(e_kev: np.ndarray, kvp: float, anode_angle_deg: float
     take = np.radians(anode_angle_deg - takeoff_offset_deg)
     if take <= 0:
         raise ValueError("El ángulo de despegue debe ser positivo")
-    depth_m = _DEPTH_FRACTION * 1e-6 * (_kanaya_okayama_um(kvp) - _kanaya_okayama_um(e_kev))
+    fraction = _DEPTH_FRACTION * (kvp / 100.0) ** _DEPTH_P
+    depth_m = fraction * 1e-6 * (_kanaya_okayama_um(kvp) - _kanaya_okayama_um(e_kev))
     x = xd.filter_attenuation("tungsten", e_kev) * np.maximum(depth_m, 1e-12) / np.sin(take)
     return (1.0 - np.exp(-x)) / x
 
@@ -91,17 +97,24 @@ def tube_spectrum(kvp: float = 80.0, al_filter_mm: float = 2.5, bin_kev: float =
     - ``cu_filter_mm``: filtración adicional de cobre.
     - ``characteristic``: añade las líneas Kα1, Kα2, Kβ1 y Kβ2 del W si ``kvp`` supera el borde K
       (69.525 keV); sus energías son líneas aparte, no se reparten en el histograma.
-    - ``anode_angle_deg``: autoabsorción en el ánodo (ver ``anode_self_attenuation``); con
-      ``takeoff_offset_deg`` se modela el efecto talón fuera del eje.
+    - ``anode_angle_deg``: autoabsorción en el ánodo (ver ``anode_self_attenuation``) y la corrección
+      de forma del continuo que va ajustada con ella; con ``takeoff_offset_deg`` se modela el efecto
+      talón fuera del eje. Junto con ``characteristic`` es el modelo calibrado con SpekPy (50-150 kVp).
     """
+
+    def continuum(e, v):
+        u = e / v
+        shape = 1.0 + _SHAPE_C1 * u + _SHAPE_C2 * u**2 if anode_angle_deg is not None else 1.0
+        return (v - e) / e * shape
+
     e = np.arange(10.0 + bin_kev / 2, kvp, bin_kev)
-    phi = (kvp - e) / e
+    phi = continuum(e, kvp)
     energies = e
     if characteristic and kvp > W_K_EDGE_KEV:
         line_e = np.array([le for le, _ in W_K_LINES])
         rel = np.array([r for _, r in W_K_LINES])
         e100 = np.arange(10.0 + bin_kev / 2, 100.0, bin_kev)
-        n_brems_100 = ((100.0 - e100) / e100).sum()
+        n_brems_100 = continuum(e100, 100.0).sum()
         u_ratio = (kvp / W_K_EDGE_KEV - 1.0) / (100.0 / W_K_EDGE_KEV - 1.0)
         total_lines = _K_YIELD_FRAC_100 * n_brems_100 * u_ratio**_K_YIELD_P
         energies = np.concatenate([e, line_e])
@@ -193,7 +206,7 @@ def acquire(phantom: Phantom, angles_deg, spectrum: XraySpectrum | None = None, 
     (``DetectorModel``) se aplica el desenfoque del detector a la señal esperada y se añade su ruido
     electrónico.
     """
-    spectrum = spectrum or tube_spectrum()
+    spectrum = spectrum or tube_spectrum(**CLINICAL_TUBE)
     g = phantom.grid
     det = detector_axis(g, det_spacing) if geometry is None else geometry.u
     # Los coeficientes son lineales en mu: la mezcla lineal de la porosidad es exacta
@@ -230,7 +243,7 @@ def acquire(phantom: Phantom, angles_deg, spectrum: XraySpectrum | None = None, 
 
 def radiograph(phantom: Phantom, angle_deg: float = 0.0, spectrum: XraySpectrum | None = None, **kw) -> Projections:
     """Radiografía de un corte 2D: un perfil 1D de transmisión (por defecto 60 kVp, típico de extremidades)."""
-    return acquire(phantom, [angle_deg], spectrum or tube_spectrum(60.0, 2.5), **kw)
+    return acquire(phantom, [angle_deg], spectrum or tube_spectrum(60.0, 2.5, **CLINICAL_TUBE), **kw)
 
 
 @dataclass
@@ -257,7 +270,7 @@ def ct_scan(phantom: Phantom, n_angles: int = 360, spectrum: XraySpectrum | None
     "cupping"; el hueso conserva el endurecimiento residual (bandas oscuras
     entre huesos), igual que en la clínica.
     """
-    spectrum = spectrum or tube_spectrum(120.0, 6.0)  # TAC clínico típico
+    spectrum = spectrum or tube_spectrum(120.0, 6.0, **CLINICAL_TUBE)  # TAC clínico típico
     if method not in ("fbp", "sart"):
         raise ValueError(f"método desconocido '{method}' (use 'fbp' o 'sart')")
     if method == "sart" and geometry is None:

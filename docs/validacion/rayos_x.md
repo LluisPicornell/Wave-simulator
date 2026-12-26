@@ -6,8 +6,9 @@ Resultados de `benchmarks/xray_validation.py` (completo: unos 4.5 minutos con Nu
 `_numba_xray.py` (Monte Carlo), `xray_detector.py` (detector, MTF, NPS) y
 `materials/xray_processes.py` (secciones eficaces por proceso). Tests rápidos: `tests/test_xray_*.py`.
 
-Los valores por defecto de `ct_scan`, `radiograph` y `acquire` no cambian: todo lo nuevo son opciones
-(`characteristic`, `anode_angle_deg`, `cu_filter_mm`, `geometry`, `method`, `scatter`, `detector`).
+`ct_scan`, `radiograph` y `acquire` usan por defecto un tubo clínico (`xray.CLINICAL_TUBE`: líneas K y ánodo de
+12°); antes era el espectro de Kramers sin más, que da HVL un 13-30 % más bajas que SpekPy. `tube_spectrum()` sin
+opciones sigue siendo Kramers. El resto son opciones (`cu_filter_mm`, `geometry`, `method`, `scatter`, `detector`).
 
 **Qué no se pudo verificar.** La sesión no tenía acceso a la base NIST (XCOM, tablas de coeficientes) ni a
 las páginas de la norma; la lista de abajo dice qué cifras salen de memoria.
@@ -24,15 +25,18 @@ las páginas de la norma; la lista de abajo dice qué cifras salen de memoria.
 ## 1. Espectro del tubo
 
 Modelo: Kramers $(E_0-E)/E$ en fotones, con (opcional) las cuatro líneas K, la autoabsorción en el ánodo de
-W y filtración de Al y Cu.
+W con una corrección de forma del continuo, y filtración de Al y Cu. Las constantes son un ajuste a 15 espectros de
+SpekPy 2.5.4 (50-150 kVp, 1-10 mm Al, 0-1 mm Cu, ánodo de 10-20°); otros 14 se reservaron para comprobarlo
+([cruzada_xray](cruzada_xray.md) §2).
 
-- Líneas K: sólo si `kvp > 69.525`. Los fotones de línea por electrón crecen como $(U-1)^{1.67}$, con
-  $U = kVp/69.525$; la constante está anclada a que valgan el 4 % de los fotones del continuo a 100 kVp. Es
-  una calibración heurística (el 4 % y la profundidad del ánodo se ajustaron a la vez a SpekPy), no un modelo
-  de ionización.
-- Ánodo: los fotones de energía $E$ nacen a profundidad uniforme entre 0 y $0.27\,[R_{KO}(E_0)-R_{KO}(E)]$
-  ($R_{KO}$ = alcance de Kanaya-Okayama) y salen con ángulo de despegue `anode_angle_deg - takeoff_offset_deg`;
-  `takeoff_offset_deg > 0` reproduce el efecto talón (haz más duro hacia el lado del ánodo).
+- Líneas K: sólo si `kvp > 69.525`. Los fotones de línea por electrón crecen como $(U-1)^{1.764}$, con
+  $U = kVp/69.525$, y valen el 2.1 % de los del continuo a 100 kVp. Es una calibración, no un modelo de ionización.
+- Ánodo: los fotones de energía $E$ nacen a profundidad uniforme entre 0 y $f\,[R_{KO}(E_0)-R_{KO}(E)]$, con
+  $f = 0.342\,(kVp/100)^{-0.657}$ ($R_{KO}$ = alcance de Kanaya-Okayama), y salen con ángulo de despegue
+  `anode_angle_deg - takeoff_offset_deg`; `takeoff_offset_deg > 0` reproduce el efecto talón (haz más duro hacia el
+  lado del ánodo).
+- Forma del continuo: Kramers se multiplica por $1 - 0.865\,u + 0.832\,u^2$, con $u = E/E_0$. Sólo se aplica con
+  ánodo, porque se ajustó junto con la autoabsorción.
 - HVL: bisección sobre el kerma en aire $\sum w_i E_i (\mu_{en}/\rho)_{aire,i}\,e^{-\mu_{Al,i} t}$.
 
 **Calidades IEC 61267 (RQR).** Se ajusta sólo el espesor total de Al hasta obtener la HVL de la norma (error de
@@ -41,16 +45,16 @@ para un tubo diagnóstico (2.5-5 mm) y cómo cambia con el modelo:
 
 | calidad | kVp | HVL norma (mm Al) | Al ajustado, Kramers | Al ajustado, ánodo 12° | Al ajustado, líneas K + ánodo 12° |
 |---|---|---|---|---|---|
-| RQR3 | 50 | 1.78 | 3.20 | 2.91 | 2.91 |
-| RQR5 | 70 | 2.58 | 3.65 | 3.12 | 3.12 |
-| RQR6 | 80 | 3.01 | 3.93 | 3.26 | 3.14 |
-| RQR7 | 90 | 3.48 | 4.25 | 3.44 | 3.15 |
-| RQR8 | 100 | 3.97 | 4.58 | 3.61 | 3.17 |
-| RQR9 | 120 | 5.00 | 5.21 | 3.93 | 3.27 |
-| RQR10 | 150 | 6.57 | 6.03 | 4.25 | 3.53 |
+| RQR3 | 50 | 1.78 | 3.20 | 2.59 | 2.59 |
+| RQR5 | 70 | 2.58 | 3.65 | 2.85 | 2.85 |
+| RQR6 | 80 | 3.01 | 3.93 | 3.03 | 2.96 |
+| RQR7 | 90 | 3.48 | 4.25 | 3.25 | 3.09 |
+| RQR8 | 100 | 3.97 | 4.58 | 3.48 | 3.22 |
+| RQR9 | 120 | 5.00 | 5.21 | 3.94 | 3.53 |
+| RQR10 | 150 | 6.57 | 6.03 | 4.52 | 4.06 |
 
 Sin ánodo el modelo necesita más filtración que la real a bajo kV (Kramers sin autofiltración es demasiado
-blando) y menos a 150 kV; con ánodo y líneas K los espesores quedan entre 2.9 y 3.5 mm. No se pudo verificar la
+blando) y menos a 150 kV; con ánodo y líneas K los espesores van de 2.6 a 4.1 mm. No se pudo verificar la
 filtración total que usa un laboratorio para cada RQR, así que esta tabla no es una validación frente a la
 norma más allá de la HVL.
 
@@ -59,17 +63,16 @@ paréntesis, error relativo de la HVL; sin filtración inherente). Objetivo orie
 
 | kVp | Al (mm) | SpekPy | Kramers | ánodo 12° | líneas K + ánodo 12° |
 |---|---|---|---|---|---|
-| 50 | 2.5 | 1.750 / 32.2 | 1.528 (-12.7 %) / 31.0 | 1.635 (-6.6 %) / 31.5 | 1.635 (-6.6 %) / 31.5 |
-| 70 | 2.5 | 2.397 / 39.4 | 1.996 (-16.7 %) / 37.5 | 2.272 (-5.2 %) / 38.6 | 2.272 (-5.2 %) / 38.6 |
-| 80 | 2.5 | 2.734 / 42.9 | 2.199 (-19.6 %) / 40.4 | 2.591 (-5.2 %) / 41.9 | 2.643 (-3.3 %) / 42.5 |
-| 100 | 2.5 | 3.458 / 49.1 | 2.584 (-25.3 %) / 45.7 | 3.260 (-5.7 %) / 48.0 | 3.492 (+1.0 %) / 49.3 |
-| 120 | 2.5 | 4.219 / 54.4 | 2.964 (-29.7 %) / 50.6 | 3.993 (-5.4 %) / 53.8 | 4.399 (+4.3 %) / 54.8 |
-| 120 | 4.0 | 5.305 / 57.1 | 4.201 (-20.8 %) / 54.3 | 5.045 (-4.9 %) / 56.6 | 5.483 (+3.3 %) / 57.2 |
+| 50 | 2.5 | 1.750 / 32.2 | 1.528 (-12.7 %) / 31.0 | 1.747 (-0.2 %) / 32.2 | 1.747 (-0.2 %) / 32.2 |
+| 70 | 2.5 | 2.397 / 39.4 | 1.996 (-16.7 %) / 37.5 | 2.402 (+0.2 %) / 39.4 | 2.402 (+0.2 %) / 39.4 |
+| 80 | 2.5 | 2.734 / 42.9 | 2.199 (-19.6 %) / 40.4 | 2.713 (-0.8 %) / 42.6 | 2.742 (+0.3 %) / 42.9 |
+| 100 | 2.5 | 3.458 / 49.1 | 2.584 (-25.3 %) / 45.7 | 3.334 (-3.6 %) / 48.5 | 3.471 (+0.4 %) / 49.3 |
+| 120 | 2.5 | 4.219 / 54.4 | 2.964 (-29.7 %) / 50.6 | 3.978 (-5.7 %) / 54.0 | 4.222 (+0.1 %) / 54.6 |
+| 120 | 4.0 | 5.305 / 57.1 | 4.201 (-20.8 %) / 54.3 | 5.039 (-5.0 %) / 56.9 | 5.307 (+0.0 %) / 57.2 |
 
-Con líneas K y ánodo se cumple ±5 % de 80 a 120 kVp, pero a 50 y 70 kVp el error es -6.6 % y -5.2 % (no se
-alcanza el objetivo). Los dos parámetros libres (fracción de líneas, profundidad del ánodo) se ajustaron a estos mismos
-seis casos de SpekPy, de modo que la comparación mide la calidad del ajuste, no una predicción independiente.
-La energía media coincide con SpekPy en menos de 3.5 %.
+Con líneas K y ánodo la HVL queda a ±0.4 % y la energía media a ±0.4 % en estos seis casos (antes de recalibrar: −6.6 a
++4.3 % y hasta 2.2 %). Tres de los seis entraron en el ajuste; en los 14 casos reservados el error medio de la HVL es del
+0.4 % y el máximo del 1.2 %. SpekPy es otro modelo, no una medida: la concordancia es con él.
 
 ## 2. Haz en abanico y reconstrucción
 

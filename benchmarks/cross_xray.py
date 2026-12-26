@@ -223,16 +223,17 @@ def section_astra(save):
 # --------------------------------------------------------------------------------------
 # SpekPy
 # --------------------------------------------------------------------------------------
-# (kVp, mm Al, mm Cu, ángulo del ánodo en grados, entró en el ajuste de _DEPTH_FRACTION y la fracción de líneas K)
+# (kVp, mm Al, mm Cu, ángulo del ánodo en grados). Los casos pares entraron en el ajuste de los parámetros de
+# ``xray.tube_spectrum``; los impares se reservaron para comprobarlo
 SPEK_CASES = (
-    [(k, 2.5, 0.0, 12.0, True) for k in (50, 70, 80, 100, 120)] + [(120, 4.0, 0.0, 12.0, True)]
-    + [(k, 2.5, 0.0, 12.0, False) for k in (60, 90, 110, 140, 150)]  # otros kVp (interpolación y extrapolación)
-    + [(100, 1.0, 0.0, 12.0, False), (100, 6.0, 0.0, 12.0, False), (150, 10.0, 0.0, 12.0, False)]  # otras filtraciones
-    + [(100, 2.5, 0.1, 12.0, False), (100, 2.5, 0.3, 12.0, False), (120, 2.5, 0.2, 12.0, False),
-       (120, 2.5, 0.5, 12.0, False), (120, 2.5, 1.0, 12.0, False), (150, 2.5, 0.5, 12.0, False),
-       (150, 2.5, 1.0, 12.0, False)]  # filtración de cobre
-    + [(100, 2.5, 0.0, th, False) for th in (10.0, 15.0, 20.0)] + [(120, 2.5, 0.0, th, False) for th in (10.0, 20.0)]
-    + [(80, 2.5, 0.0, 20.0, False), (140, 2.5, 0.0, 10.0, False), (140, 2.5, 0.0, 20.0, False)]  # ánodo
+    [(k, 2.5, 0.0, 12.0) for k in (50, 70, 80, 100, 120)] + [(120, 4.0, 0.0, 12.0)]
+    + [(k, 2.5, 0.0, 12.0) for k in (60, 90, 110, 140, 150)]  # otros kVp (interpolación y extrapolación)
+    + [(100, 1.0, 0.0, 12.0), (100, 6.0, 0.0, 12.0), (150, 10.0, 0.0, 12.0)]  # otras filtraciones
+    + [(100, 2.5, 0.1, 12.0), (100, 2.5, 0.3, 12.0), (120, 2.5, 0.2, 12.0),
+       (120, 2.5, 0.5, 12.0), (120, 2.5, 1.0, 12.0), (150, 2.5, 0.5, 12.0),
+       (150, 2.5, 1.0, 12.0)]  # filtración de cobre
+    + [(100, 2.5, 0.0, th) for th in (10.0, 15.0, 20.0)] + [(120, 2.5, 0.0, th) for th in (10.0, 20.0)]
+    + [(80, 2.5, 0.0, 20.0), (140, 2.5, 0.0, 10.0), (140, 2.5, 0.0, 20.0)]  # ánodo
 )
 
 
@@ -269,7 +270,8 @@ def section_spekpy(save):
         return
     title(f"SpekPy {sp.__version__} frente al espectro de wavesim")
     meta, hists, data = [], [], []
-    for kvp, al, cu, th, fit in SPEK_CASES:
+    for n, (kvp, al, cu, th) in enumerate(SPEK_CASES):
+        fit = n % 2 == 0
         s = sp.Spek(kvp=kvp, th=th)
         s.filter("Al", al)
         if cu:
