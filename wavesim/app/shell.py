@@ -163,6 +163,7 @@ class Shell:
         for k in plt.get_fignums() if plt else ():
             figure, buffer = plt.figure(k), io.BytesIO()
             figure.savefig(buffer, format="png", dpi=150, bbox_inches="tight")
-            title = figure.get_suptitle() or (figure.axes[0].get_title() if figure.axes else "") or "Figura"
+            heading = figure.get_suptitle() if hasattr(figure, "get_suptitle") else ""  # desde Matplotlib 3.8
+            title = heading or (figure.axes[0].get_title() if figure.axes else "") or "Figura"
             self.session.emit("vista", {"view": FigureView(title, buffer.getvalue()), "line": None})
             plt.close(figure)
