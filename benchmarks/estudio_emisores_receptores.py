@@ -671,6 +671,8 @@ def _fit(x, y):
     if ok.sum() < 2:
         return np.nan, np.full_like(y, np.nan)
     a, b = np.polyfit(x[ok], y[ok], 1)
+    if ok.sum() == 2:  # la recta pasa por los dos puntos: el residuo sería sólo redondeo
+        return float(a), np.full_like(y, np.nan)
     return float(a), y - (a * x + b)
 
 
