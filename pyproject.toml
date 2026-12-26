@@ -17,5 +17,8 @@ fast = ["numba>=0.59"]
 [tool.setuptools.packages.find]
 include = ["wavesim*"]
 
+[tool.setuptools.package-data]
+"wavesim.lang" = ["biblioteca/*.onda", "ejemplos/*.onda"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
