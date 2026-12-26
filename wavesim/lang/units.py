@@ -264,6 +264,11 @@ _DISPLAY: dict[Dim, tuple[str, ...]] = {
     _dim(m=2): ("mm2", "cm2", "m2"),
     _dim(m=3): ("mm3", "cm3", "m3"),
     _dim(m=-1): ("1/m",),
+    _dim(m=-1, kg=1, s=-3): ("W/m3", "kW/m3", "MW/m3"),
+    _dim(kg=1, s=-3): ("W/m2", "kW/m2"),
+    _dim(m=1, kg=1, s=-3, K=-1): ("W/m/K",),
+    _dim(m=2, s=-2, K=-1): ("J/kg/K",),
+    _dim(m=3, kg=-1, s=-1): ("cm3/min/kg",),
 }
 
 

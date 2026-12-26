@@ -1,0 +1,30 @@
+# Cuánto calientan las ondas
+# Ultrasonido terapéutico durante cinco minutos sobre la tibia, y las microondas que se admiten en el trabajo.
+
+cuerpo pierna { anatomia: tibia, ancho: 40 mm }
+
+# Un cabezal de fisioterapia: onda continua de 1 MHz. A 100 kPa la intensidad es de unos 0.3 W/cm²
+onda ultrasonidos {
+  cuerpo: pierna
+  moteado: falso
+  emisor { posicion: [0, 1] mm, ancho: 25 mm, frecuencia: 1 MHz, senal: continua, amplitud: 100 kPa }
+}
+
+calentamiento fisioterapia {
+  origen: ultrasonidos
+  duracion: 5 min
+  enfriamiento: 2 min
+}
+
+microondas exposicion { cuerpo: pierna, frecuencia: 2.45 GHz }
+
+calentamiento trabajo {
+  origen: exposicion
+  densidad: 50 W/m2
+  duracion: 6 min
+}
+
+mostrar ultrasonidos.absorcion
+mostrar fisioterapia
+escribir "Ultrasonido: hasta {redondear(maximo(fisioterapia.temperatura), 1)} °C"
+escribir "Microondas de 50 W/m²: sube como mucho {maximo(trabajo.aumento)}"

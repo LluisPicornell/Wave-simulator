@@ -178,6 +178,7 @@ Hay dos bibliotecas: `usar "implantes"` (titanio, acero, cemento óseo, PEEK, po
 | `ecografia` | Imagen en modo B, con la propagación elástica completa (ondas longitudinales y transversales) |
 | `onda` | Propagación con los emisores y receptores que se quieran |
 | `microondas` | Onda electromagnética (Maxwell) y potencia absorbida |
+| `calentamiento` | Temperatura y dosis térmica que produce una `onda` o unas `microondas` |
 | `impedancia` | Corrientes de baja frecuencia entre electrodos y tomografía de impedancia |
 | `luz` | Luz visible o infrarroja, por difusión o siguiendo fotones |
 | `radiografia`, `tac` | Rayos X con el espectro del tubo, ruido y radiación dispersa |
@@ -198,6 +199,22 @@ escribir maximo(viaje.senales["detras"])
 
 Cada simulación tiene sus **resultados**, que se piden con un punto: `eco.imagen`, `eco.pelicula`, `viaje.senales`,
 `corte.imagen`. `mostrar eco` enseña el principal. La lista está en la referencia y en `ayuda ecografia`.
+
+Una simulación puede partir de otra. `calentamiento` toma el calor que deja una onda y sigue la temperatura de los
+tejidos durante la exposición ([validación](validacion/termico.md)):
+
+```onda
+cuerpo pierna { anatomia: tibia, ancho: 40 mm }
+
+onda ultrasonidos {
+  cuerpo: pierna
+  emisor { posicion: [0, 1] mm, ancho: 25 mm, frecuencia: 1 MHz, senal: continua, amplitud: 100 kPa }
+}
+calentamiento sesion { origen: ultrasonidos, duracion: 5 min, enfriamiento: 2 min }
+
+mostrar sesion
+escribir "Punto más caliente: {maximo(sesion.temperatura)} °C"
+```
 
 La resolución se elige sola a partir de la frecuencia. Se puede fijar con `resolucion`, y si es demasiado gruesa
 aparece un aviso.
@@ -295,6 +312,7 @@ la ayuda, el autocompletado, los formularios, la referencia y el asistente.
 - Todo son cortes de **dos dimensiones**. El haz no se abre fuera del plano, y una radiografía es una línea.
 - La propagación mecánica es lineal salvo que se pida lo contrario con `no_lineal` en una `onda` o `armonico` en una
   `ecografia`. Entonces los tejidos blandos generan armónicos ([validación](validacion/no_lineal.md)); el hueso no.
+- El calentamiento es bidimensional y con riego constante, así que tiende a salir mayor que el real.
 - La comparación con el mismo cuerpo sano es ideal: en la práctica no se tiene. `visibilidad` mide cuánta señal deja la
   lesión, no si un médico la vería.
 - Es una herramienta para aprender e investigar, no un producto sanitario.

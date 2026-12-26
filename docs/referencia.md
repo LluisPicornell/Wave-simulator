@@ -8,7 +8,7 @@ Todas las instrucciones, con sus parámetros, unidades y valores por defecto. Pa
 - [Anatomía](#anatomía): [`material`](#material), [`fractura`](#fractura), [`cuerpo`](#cuerpo)
 - [Formas](#formas): [`circulo`](#circulo), [`elipse`](#elipse), [`rectangulo`](#rectangulo), [`poligono`](#poligono), [`linea`](#linea), [`capa`](#capa), [`anillo`](#anillo)
 - [Equipo](#equipo): [`sonda`](#sonda), [`emisor`](#emisor), [`receptor`](#receptor), [`tubo`](#tubo), [`electrodos`](#electrodos)
-- [Simulaciones](#simulaciones): [`ecografia`](#ecografia), [`onda`](#onda), [`microondas`](#microondas), [`impedancia`](#impedancia), [`luz`](#luz), [`radiografia`](#radiografia), [`tac`](#tac), [`resonancia`](#resonancia), [`penetracion`](#penetracion)
+- [Simulaciones](#simulaciones): [`ecografia`](#ecografia), [`onda`](#onda), [`microondas`](#microondas), [`impedancia`](#impedancia), [`luz`](#luz), [`radiografia`](#radiografia), [`tac`](#tac), [`resonancia`](#resonancia), [`calentamiento`](#calentamiento), [`penetracion`](#penetracion)
 - [Resultados](#resultados): [`grafica`](#grafica), [`tabla`](#tabla), [`comparacion`](#comparacion)
 - [Funciones](#funciones)
 - [Materiales](#materiales)
@@ -58,6 +58,9 @@ material titanio {
 | `atenuacion_cizalla` | dB/cm/MHz | la de la base | Atenuación de las ondas transversales a 1 MHz (mínimo 0). |
 | `exponente_atenuacion` | número | el de la base | Exponente de la ley de potencia de la atenuación con la frecuencia (mínimo 0, máximo 2). |
 | `no_linealidad` | número | la de la base | Parámetro B/A, para las simulaciones no lineales; sólo cuenta en los materiales sin ondas transversales (mínimo 0, máximo 20). |
+| `conductividad_termica` | W/m/K | la de la base | Facilidad con la que conduce el calor (mínimo 0.001, máximo 500). |
+| `calor_especifico` | J/kg/K | el de la base | Energía para calentar un kilo un grado (mínimo 50, máximo 10000). |
+| `riego` | cm3/min/kg | el de la base | Sangre que pasa por minuto y kilo (mínimo 0, máximo 20000). |
 | `ecogenicidad` | número | la de la base | Variación relativa de la impedancia dentro del material (0 = sin moteado) (mínimo 0, máximo 0.3). |
 | `permitividad` | número | la de la base | Permitividad relativa, constante con la frecuencia (mínimo 1). |
 | `conductividad` | S/m | la de la base | Conductividad eléctrica, constante con la frecuencia (mínimo 0). |
@@ -77,6 +80,9 @@ material titanio {
 | `.atenuacion` | Atenuación longitudinal a 1 MHz |
 | `.impedancia` | Impedancia acústica (densidad por velocidad) |
 | `.no_linealidad` | Parámetro de no linealidad B/A (0 si se trata como lineal) |
+| `.conductividad_termica` | Conductividad térmica |
+| `.calor_especifico` | Calor específico |
+| `.riego` | Sangre que pasa por minuto y kilo |
 
 Los tejidos de la tabla se escriben con su nombre: agua, aire, piel, grasa, musculo, sangre, hueso_cortical, hueso_trabecular, medula, hematoma, edema, fascia, periostio, callo_blando.
 
@@ -427,6 +433,7 @@ Dentro lleva: `emisor`, fuente de la onda (uno o varios); `receptor`, punto de m
 | `.pelicula` | La onda propagándose |
 | `.senales` | Lo que mide cada receptor: senales[1] o senales["nombre"] |
 | `.presion_maxima` | Presión máxima en cada punto |
+| `.absorcion` | Energía que cada pulso deja en los tejidos (J/m³) o, en onda continua, potencia (W/m³) |
 
 Los bordes absorben la onda. El modelo es bidimensional. Con «no_lineal» la malla resuelve hasta el segundo armónico; el hueso sigue siendo lineal.
 
@@ -578,6 +585,36 @@ resonancia edema { cuerpo: pierna, secuencia: STIR, campo: 3 T }
 | Propiedad | Qué da |
 |---|---|
 | `.imagen` | La imagen de resonancia |
+
+### `calentamiento`
+
+Cuánto calienta los tejidos una onda mecánica o de microondas.
+
+```onda
+calentamiento fisioterapia {
+  origen: ultrasonidos
+  duracion: 5 min
+}
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `origen` | onda o microondas | obligatorio | La simulación que pone el calor. |
+| `duracion` | s | 60 s | Tiempo de exposición (mínimo 0.001, máximo 86400). |
+| `enfriamiento` | s | 0 s | Tiempo que se sigue mirando después (mínimo 0, máximo 86400). |
+| `repeticion` | kHz | 1 kHz | Pulsos por segundo, si la onda es de pulsos (mínimo 1e-06). |
+| `densidad` | W/m2 | 10 W/m2 | Densidad de potencia de las microondas (mínimo 0). |
+| `conveccion` | W/m2/K | 10 W/m2/K | Calor que se lleva el aire de la piel (mínimo 0.1). |
+| `resolucion` | mm | 0.25 mm | Tamaño de celda, que nunca es menor que el de la onda (mínimo 0.02, máximo 5). |
+
+| Propiedad | Qué da |
+|---|---|
+| `.temperatura` | La temperatura más alta de cada punto, en °C (se parte de 37 °C) |
+| `.aumento` | Lo mismo, como aumento |
+| `.dosis` | Minutos equivalentes a 43 °C; se suele tomar como indicio de daño irreversible 240 en el músculo y 16 en el hueso |
+| `.curva` | Temperatura del punto más caliente en el tiempo |
+
+Ecuación de Pennes: conducción más el calor que se lleva la sangre. En dos dimensiones el calor no escapa hacia los lados del plano, así que en exposiciones largas sale algo más de lo real.
 
 ### `penetracion`
 

@@ -11,6 +11,7 @@ import numpy as np
 from ..core.grid import Grid2D
 from ..materials import register_material
 from ..materials.acoustic import ACOUSTIC
+from ..materials.thermal import THERMAL
 from ..materials.custom import MAX_Z
 from ..materials.tissues import TISSUES
 from ..phantoms import (BODY_TYPES, CROSS_PRESETS, FRACTURE_KINDS, PRESETS, Fracture, Phantom, RingFracture,
@@ -67,6 +68,9 @@ _MATERIAL_PROPERTIES: dict[str, Callable] = {
     "atenuacion": lambda k: _quantity(ACOUSTIC[k].alpha_p, "dB/cm/MHz"),
     "impedancia": lambda k: _quantity(ACOUSTIC[k].impedance, "kg/m2/s"),
     "no_linealidad": lambda k: ACOUSTIC[k].b_over_a or 0.0,
+    "conductividad_termica": lambda k: _quantity(THERMAL[k].conductivity, "W/m/K"),
+    "calor_especifico": lambda k: _quantity(THERMAL[k].heat_capacity, "J/kg/K"),
+    "riego": lambda k: _quantity(THERMAL[k].perfusion, "cm3/min/kg"),
 }
 
 for _word, _key in TISSUE_NAMES.items():
@@ -104,6 +108,12 @@ def _composition(text: str) -> dict[str, float]:
           low=0.0, high=2.0, auto="el de la base", advanced=True),
     Param("no_linealidad", "cantidad", "parámetro B/A, para las simulaciones no lineales; sólo cuenta en los "
           "materiales sin ondas transversales", low=0.0, high=20.0, auto="la de la base", advanced=True),
+    Param("conductividad_termica", "cantidad", "facilidad con la que conduce el calor", "W/m/K", low=0.001,
+          high=500.0, auto="la de la base", advanced=True),
+    Param("calor_especifico", "cantidad", "energía para calentar un kilo un grado", "J/kg/K", low=50.0,
+          high=10000.0, auto="el de la base", advanced=True),
+    Param("riego", "cantidad", "sangre que pasa por minuto y kilo", "cm3/min/kg", low=0.0, high=20000.0,
+          auto="el de la base", advanced=True),
     Param("ecogenicidad", "cantidad", "variación relativa de la impedancia dentro del material (0 = sin moteado)",
           low=0.0, high=0.3, auto="la de la base", advanced=True),
     Param("permitividad", "cantidad", "permitividad relativa, constante con la frecuencia", low=1.0,
@@ -134,7 +144,9 @@ def _composition(text: str) -> dict[str, float]:
     "densidad": "densidad de masa", "velocidad": "velocidad longitudinal del sonido",
     "velocidad_cizalla": "velocidad transversal del sonido", "atenuacion": "atenuación longitudinal a 1 MHz",
     "impedancia": "impedancia acústica (densidad por velocidad)",
-    "no_linealidad": "parámetro de no linealidad B/A (0 si se trata como lineal)"},
+    "no_linealidad": "parámetro de no linealidad B/A (0 si se trata como lineal)",
+    "conductividad_termica": "conductividad térmica", "calor_especifico": "calor específico",
+    "riego": "sangre que pasa por minuto y kilo"},
     notes="Los tejidos de la tabla se escriben con su nombre: " + ", ".join(TISSUE_NAMES) + ".")
 def _build_material(args: Args, ctx, name: str | None) -> Material:
     given = args.explicit
@@ -144,6 +156,7 @@ def _build_material(args: Args, ctx, name: str | None) -> Material:
         "color": "color", "densidad": "density", "velocidad": "c_p", "velocidad_cizalla": "c_s",
         "atenuacion": "alpha_p", "atenuacion_cizalla": "alpha_s", "exponente_atenuacion": "alpha_exponent",
         "no_linealidad": "b_over_a", "ecogenicidad": "echogenicity",
+        "conductividad_termica": "thermal_conductivity", "calor_especifico": "heat_capacity", "riego": "perfusion",
         "permitividad": "permittivity", "conductividad": "conductivity",
         "densidad_protones": "proton_density", "t1": "t1", "t2": "t2", "susceptibilidad": "susceptibility_ppm",
     }

@@ -20,6 +20,7 @@ from ..materials.acoustic import ACOUSTIC
 from ..materials.tissues import TISSUES, tissue_keys
 from ..mri import SEQUENCES, mri_scan
 from ..phantoms import Phantom
+from ..thermal import BODY_TEMPERATURE, simulate_heating
 from ..ultrasound import LinearArray, simulate_scan
 from ..ultrasound.beamforming import BEAMFORMERS
 from ..ultrasound.elastic_fdtd import ElasticSolver, Receiver, Source
@@ -27,17 +28,18 @@ from .bodies import MM, Body, outlines
 from .context import Context, Estimate
 from .errors import SceneError
 from .registry import Child, Param, component
-from .units import DECIBEL, FREQUENCY, LENGTH, NONE, PRESSURE, TIME, VOLTAGE
+from .units import DECIBEL, FREQUENCY, LENGTH, NONE, POWER, PRESSURE, TEMPERATURE, TIME, VOLTAGE
 from .values import Args, Curve, Family, Image, Movie, SceneObject
 from .views import MAX_MOVIE_PIXELS, BodyView, Marker, Outline
 
+_HEAT = tuple(a - 3 * b for a, b in zip(POWER, LENGTH))  # potencia por unidad de volumen
 C_SOFT = 1450.0  # velocidad de la grasa: la longitud de onda más corta de los tejidos blandos
 NPML = 20  # celdas de la capa absorbente
 BORDER = NPML + 3  # lo que se añade alrededor del cuerpo: la capa y un par de celdas para emitir
 MOVIE_FRAMES = 80
 #: Operaciones por segundo de cada método con un núcleo (se corrigen con lo que tarde la primera ejecución).
 RATES = {"elastico": 9e7, "maxwell": 1.5e8, "cuasiestatico": 2.2e7, "difusion": 2.5e7, "montecarlo": 6e4,
-         "proyeccion": 6e7, "resonancia": 4e6}
+         "proyeccion": 6e7, "resonancia": 4e6, "termico": 6e7}
 
 
 def _threads() -> int:
@@ -131,9 +133,12 @@ class Simulation(SceneObject):
         super().__init__(type_, args)
         self.name = name
         self.warn = ctx.warn
-        self.body: Body = args["cuerpo"]
+        self.body = self.find_body()
         self.prepare()
         self.data = ctx.simulate(self, self.estimate(), self.compute)
+
+    def find_body(self) -> Body:
+        return self.args["cuerpo"]
 
     def prepare(self) -> None:
         """Comprueba los parámetros y elige la malla."""
@@ -487,7 +492,7 @@ class Wave(Simulation):
             raise SceneError("«onda» necesita al menos un emisor",
                              hint="Añade dentro: emisor { posicion: [0, 2] mm, frecuencia: 1 MHz }")
         freqs = [e.args["frecuencia"] * 1e6 for e in self.emitters]
-        self.f_max = max(freqs)
+        self.f_max, self.f_min = max(freqs), min(freqs)
         self.nonlinear = self.args["no_lineal"]
         keys = self.body.tissue_keys()
         self.dx = self.dx_or(self.elastic_dx((2 if self.nonlinear else 1) * self.f_max))
@@ -503,6 +508,9 @@ class Wave(Simulation):
                     for e, f in zip(self.emitters, freqs))
         self.duration = self.args["duracion"] * 1e-6 if self.args["duracion"] else pulse + 1.2 * np.hypot(
             w / 2, d) / 1500.0
+        #: con todos los emisores en onda continua el calor es una potencia, y si no, la energía de un disparo
+        self.continuous = all(e.args["senal"] == "continua" for e in self.emitters)
+        self.pulse = pulse
         self.steps = int(np.ceil(self.duration / _elastic_dt(self.dx, keys, self.f_max if self.nonlinear else None)))
         if self.nonlinear:
             pressure = max(e.args["amplitud"] for e in self.emitters)
@@ -579,10 +587,14 @@ class Wave(Simulation):
             j, i, _ = self._cells(g, r)
             quantity = {"presion": "p", "velocidad_x": "vx", "velocidad_z": "vz"}[r.args["mide"]]
             solver.add_receiver(str(k), Receiver(j, i, np.zeros(j.size, int), 1, quantity))
+        # En onda continua se promedian los últimos cinco periodos, ya en régimen estacionario
+        first = max(nt - int(5 / self.f_min / solver.dt), 0) if self.continuous else 0
         res = solver.run(nt, snapshot_every=max(nt // MOVIE_FRAMES, 1), snapshot_field=_FIELDS[self.args["campo"]][0],
-                         snapshot_decimate=_movie_step(ph), progress=progress)
+                         snapshot_decimate=_movie_step(ph), track_heat=True, heat_from=first, progress=progress)
+        heat = _inner(res.heat, BORDER) / ((nt - first) * solver.dt if self.continuous else 1.0)
         return {**_movie_data(ph, res.snapshots, res.snapshot_times, BORDER), "t": res.t,
-                "peak": _inner(res.peak_pressure, BORDER), "gx": g.x[BORDER:-BORDER], "gz": g.z[BORDER:-BORDER],
+                "peak": _inner(res.peak_pressure, BORDER), "heat": heat, "gx": g.x[BORDER:-BORDER],
+                "gz": g.z[BORDER:-BORDER],
                 "traces": [res.traces[str(k)][0] for k in range(len(self.sensors))], "outlines": outlines(ph)}
 
     def prop_pelicula(self) -> Movie:
@@ -602,6 +614,13 @@ class Wave(Simulation):
         d = self.data
         return Image(d["peak"], d["gx"], d["gz"], "presión máxima", PRESSURE, self.titled("presión máxima"), "calor",
                      outlines=d["outlines"])
+
+    def prop_absorcion(self) -> Image:
+        d = self.data
+        name = "potencia absorbida" if self.continuous else "energía absorbida por pulso"
+        # Una energía por unidad de volumen es una presión: sin esto se leería en pascales
+        dim, label = (_HEAT, name) if self.continuous else (NONE, name + " [J/m³]")
+        return Image(d["heat"], d["gx"], d["gz"], label, dim, self.titled(name), "calor", outlines=d["outlines"])
 
     def views(self) -> list:
         curves = self.get("senales").values()
@@ -630,7 +649,8 @@ class Wave(Simulation):
   receptor detras { posicion: [0, 40] mm }
 }""", properties={
     "pelicula": "la onda propagándose", "senales": "lo que mide cada receptor: senales[1] o senales[\"nombre\"]",
-    "presion_maxima": "presión máxima en cada punto"},
+    "presion_maxima": "presión máxima en cada punto",
+    "absorcion": "energía que cada pulso deja en los tejidos (J/m³) o, en onda continua, potencia (W/m³)"},
     children=(Child("emisor", "fuente de la onda"), Child("receptor", "punto de medida")),
     notes="Los bordes absorben la onda. El modelo es bidimensional. Con «no_lineal» la malla resuelve hasta el "
           "segundo armónico; el hueso sigue siendo lineal.")
@@ -1038,6 +1058,95 @@ def _build_resonance(args: Args, ctx, name):
 # --------------------------------------------------------------------------
 # Penetración en función de la frecuencia
 # --------------------------------------------------------------------------
+class Heating(Simulation):
+    main = "temperatura curva"
+
+    def find_body(self) -> Body:
+        return self.args["origen"].body
+
+    def prepare(self) -> None:
+        a, origin = self.args, self.args["origen"]
+        self.waves = origin.type == "onda"
+        if self.waves and a["densidad"] is not None:
+            raise _param_error("«densidad» es para las microondas; en una «onda» manda la «amplitud» de los emisores",
+                               "densidad")
+        if a["repeticion"] is not None and (not self.waves or origin.continuous):
+            raise _param_error("«repeticion» sólo vale para una «onda» con emisores de pulsos", "repeticion")
+        self.density = 10.0 if a["densidad"] is None else a["densidad"]
+        self.rate = 1e3 * (1.0 if a["repeticion"] is None else a["repeticion"])
+        if self.waves and not origin.continuous and self.rate * origin.pulse > 1:
+            raise _param_error(f"con pulsos de {origin.pulse * 1e6:.3g} µs no caben {self.rate:.4g} por segundo",
+                               "repeticion", "Baja la repetición o usa «senal: continua» en los emisores.")
+        self.group = max(int(round(self.args["resolucion"] * MM / origin.dx)), 1)
+
+    def estimate(self) -> Estimate:
+        dx, seconds = self.group * self.args["origen"].dx, self.args["duracion"] + self.args["enfriamiento"]
+        cells = self.body.cells(dx)
+        steps = max(seconds / (0.9 * dx**2 / (4 * 1.5e-7)), 500)
+        return Estimate(cells * steps, RATES["termico"], cells * 8 * 220 / 1e6,
+                        f"{seconds:.4g} s, {cells / 1e6:.2g} millones de celdas, {steps:.0f} pasos")
+
+    def compute(self, progress) -> dict:
+        origin = self.args["origen"]
+        outside = "water" if self.waves or origin.args["exterior"] == "agua" else "air"
+        ph = self.body.phantom(origin.dx, outside=outside)
+        if self.waves:
+            power = origin.data["heat"] * (1.0 if origin.continuous else self.rate)
+        else:
+            # El SAR es para 1 V/m: el cuadrado del campo de una onda plana de esa densidad de potencia
+            rho = ph.property_map(lambda k: ACOUSTIC[k].density)
+            power = origin.data["sar"] * rho * 2 * 376.73 * self.density
+        r = simulate_heating(ph, power, self.args["duracion"], self.args["enfriamiento"],
+                             convection=self.args["conveccion"], dx=self.group * origin.dx, progress=progress)
+        if r.peak.max() > 100:
+            self.warn("pasa de 100 °C: el agua herviría y los tejidos cambiarían, y eso no está en el modelo")
+        return {"peak": r.peak, "dose": r.dose, "t": r.t, "hottest": r.hottest, "point": r.hottest_point,
+                "x": r.grid.x, "z": r.grid.z, "outlines": outlines(ph)}
+
+    def _image(self, data, label: str, name: str, dim=NONE) -> Image:
+        d = self.data
+        return Image(data, d["x"], d["z"], label, dim, self.titled(name), "calor", outlines=d["outlines"])
+
+    def prop_temperatura(self) -> Image:
+        return self._image(self.data["peak"], "temperatura [°C]", "temperatura máxima")
+
+    def prop_aumento(self) -> Image:
+        rise = self.data["peak"] - BODY_TEMPERATURE
+        return self._image(rise, "aumento de temperatura", "aumento máximo", TEMPERATURE)
+
+    def prop_dosis(self) -> Image:
+        return self._image(self.data["dose"], "minutos equivalentes a 43 °C", "dosis térmica")
+
+    def prop_curva(self) -> Curve:
+        d = self.data
+        x, z = (1e3 * v for v in d["point"])
+        return Curve(d["t"], d["hottest"], TIME, NONE, "tiempo", "temperatura [°C]",
+                     f"punto más caliente, en ({x:.3g}, {z:.3g}) mm")
+
+
+@component("calentamiento", "Simulaciones", "Cuánto calienta los tejidos una onda mecánica o de microondas.", [
+    Param("origen", "objeto", "la simulación que pone el calor", types=("onda", "microondas"), required=True),
+    Param("duracion", "cantidad", "tiempo de exposición", "s", default=60.0, low=0.001, high=86400.0),
+    Param("enfriamiento", "cantidad", "tiempo que se sigue mirando después", "s", default=0.0, low=0.0, high=86400.0),
+    Param("repeticion", "cantidad", "pulsos por segundo, si la onda es de pulsos", "kHz", low=1e-6, auto="1 kHz"),
+    Param("densidad", "cantidad", "densidad de potencia de las microondas", "W/m2", low=0.0, auto="10 W/m2"),
+    Param("conveccion", "cantidad", "calor que se lleva el aire de la piel", "W/m2/K", default=10.0, low=0.1,
+          advanced=True),
+    Param("resolucion", "cantidad", "tamaño de celda, que nunca es menor que el de la onda", "mm", default=0.25,
+          low=0.02, high=5.0, advanced=True),
+], example="""calentamiento fisioterapia {
+  origen: ultrasonidos
+  duracion: 5 min
+}""", properties={
+    "temperatura": "la temperatura más alta de cada punto, en °C (se parte de 37 °C)",
+    "aumento": "lo mismo, como aumento", "dosis": "minutos equivalentes a 43 °C; se suele tomar como indicio de "
+    "daño irreversible 240 en el músculo y 16 en el hueso", "curva": "temperatura del punto más caliente en el tiempo"},
+    notes="Ecuación de Pennes: conducción más el calor que se lleva la sangre. En dos dimensiones el calor no escapa "
+          "hacia los lados del plano, así que en exposiciones largas sale algo más de lo real.")
+def _build_heating(args: Args, ctx, name):
+    return Heating("calentamiento", args, ctx, name)
+
+
 class Penetration(Simulation):
     main = "perdida"
 
