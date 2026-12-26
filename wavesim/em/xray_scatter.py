@@ -38,6 +38,9 @@ from ..phantoms.phantom import TISSUE_INDEX, Phantom
 from .fanbeam import FanGeometry
 from .projection import detector_axis
 
+#: Tejidos entre los que reparte una reconstrucción la corrección de scatter (``segment_ct``)
+CORRECTION_TISSUES = ("air", "fat", "muscle", "trabecular_bone", "cortical_bone")
+
 ACC_NAMES = ("n_emitted", "e_emitted", "n_photoelectric", "e_photoelectric", "e_compton_electron", "n_below_cutoff",
              "e_below_cutoff", "n_outside_detector", "e_outside_detector", "n_grid_rejected", "e_grid_rejected",
              "n_real_collisions", "n_virtual_collisions", "n_compton", "n_rayleigh", "sum_cos_compton",
@@ -462,6 +465,18 @@ def smooth_profile(values: np.ndarray, sigma: float) -> np.ndarray:
     flat = values.reshape(-1, values.shape[-1])
     out = np.array([np.convolve(row, k, mode="same") for row in flat]) / ones
     return out.reshape(values.shape)
+
+
+def segment_ct(mu: np.ndarray, grid: Grid2D, e_kev: float) -> Phantom:
+    """Fantoma de tejidos básicos a partir de una reconstrucción ``mu`` (1/m): el de atenuación más próxima a ``e_kev``.
+
+    Es el objeto con el que se estima el scatter en la corrección de ``xray.ct_scan``: como en un escáner, sólo se
+    conoce la imagen.
+    """
+    order = sorted(CORRECTION_TISSUES, key=lambda k: float(xd.linear_attenuation(k, e_kev)))
+    levels = np.array([float(xd.linear_attenuation(k, e_kev)) for k in order])
+    index = np.searchsorted(0.5 * (levels[1:] + levels[:-1]), mu)
+    return Phantom(grid, np.array([TISSUE_INDEX[k] for k in order], np.int16)[index])
 
 
 def scatter_sinogram(phantom: Phantom, angles_deg, spectrum, geometry: FanGeometry | None = None,

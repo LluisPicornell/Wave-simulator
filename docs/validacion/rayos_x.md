@@ -8,7 +8,8 @@ Resultados de `benchmarks/xray_validation.py` (completo: unos 4.5 minutos con Nu
 
 `ct_scan`, `radiograph` y `acquire` usan por defecto un tubo clínico (`xray.CLINICAL_TUBE`: líneas K y ánodo de
 12°); antes era el espectro de Kramers sin más, que da HVL un 13-30 % más bajas que SpekPy. `tube_spectrum()` sin
-opciones sigue siendo Kramers. El resto son opciones (`cu_filter_mm`, `geometry`, `method`, `scatter`, `detector`).
+opciones sigue siendo Kramers. El resto son opciones (`cu_filter_mm`, `geometry`, `short_scan`, `method`, `scatter`,
+`scatter_correction`, `detector`).
 
 **Qué no se pudo verificar.** La sesión no tenía acceso a la base NIST (XCOM, tablas de coeficientes) ni a
 las páginas de la norma; la lista de abajo dice qué cifras salen de memoria.
@@ -80,18 +81,22 @@ Geometría: fuente puntual a `sid` del isocentro, detector a `sdd` de la fuente,
 Proyector: muestreo bilineal a lo largo del rayo; `fan_back` es su adjunto exacto (test: $\langle Ax,y\rangle =
 \langle x,A^Ty\rangle$ a 1e-10). FBP de abanico (ponderación de coseno, rampa con la corrección $(\gamma/\sin\gamma)^2$
 en el detector curvo, retroproyección con $1/L^2$), elegida frente al *rebinning* porque no remuestrea los datos y
-sirve igual para curvo y plano. Exige 360° con ángulos uniformes (sin *short scan* ni pesos de Parker).
+sirve igual para curvo y plano. Los ángulos son uniformes en 360° o, con `short_scan`, en 180° más el abanico
+(`FanGeometry.short_scan_deg`), con los pesos de Parker para los rayos que se miden dos veces.
 
 Rejilla 128x128 de 1.56 mm, sinogramas analíticos exactos de elipses (no se genera con el proyector que reconstruye), RMSE en 1/m dentro del objeto:
 
 | método | RMSE disco | RMSE Shepp-Logan | valor del disco (exacto 20) | cerebro SL (exacto 4) |
 |---|---|---|---|---|
 | paralelo (360 vistas / 180°) | 0.016 | 0.793 | 19.99 | 3.98 |
-| abanico curvo (720 vistas) | 0.015 | 0.782 | 20.00 | 3.98 |
-| abanico plano (720 vistas) | 0.014 | 0.759 | 20.00 | 3.98 |
+| abanico curvo (720 vistas / 360°) | 0.015 | 0.782 | 20.00 | 3.98 |
+| abanico curvo (*short scan*, 415 vistas / 207°) | 0.015 | 0.784 | 20.00 | 3.98 |
+| abanico plano (720 vistas / 360°) | 0.014 | 0.759 | 20.00 | 3.98 |
+| abanico plano (*short scan*, 415 vistas / 207°) | 0.014 | 0.760 | 20.00 | 3.98 |
 
 El abanico iguala al haz paralelo (el RMSE del Shepp-Logan, 0.76-0.79 de 20, está dominado por el
-suavizado de los bordes por la ventana y la malla, igual en los tres).
+suavizado de los bordes por la ventana y la malla, igual en todos). El *short scan* da la misma imagen con un 42 %
+menos de vistas y de dosis; sin los pesos de Parker su RMSE casi se duplica (1.42-1.43).
 
 **SART/OS-SART frente a FBP** (Shepp-Logan, rejilla 64x64, 10 iteraciones, subconjuntos de 5 vistas entrelazadas,
 no negatividad; el ruido es gaussiano aditivo con desviación típica relativa al máximo del sinograma; TV con
@@ -187,17 +192,24 @@ la tabla anterior (0.06 para 20 cm y corte de 1 cm a 100 kVp) son sólo lo obten
 ligeramente con el kVp y sube con el diámetro y con la apertura del corte, como se espera.
 
 **(e) Efecto en el TAC** (abanico, cilindro de músculo de 18 cm con insertos de hueso cortical y grasa, 100 kVp con 3 mm Al,
-sin ruido; con corrección de endurecimiento del agua, sin corrección de scatter):
+sin ruido; con corrección de endurecimiento del agua):
 
 | corte | caso | HU centro | HU borde | *cupping* (borde-centro) | HU hueso | HU grasa | contraste hueso-músculo | contraste músculo-grasa |
 |---|---|---|---|---|---|---|---|---|
 | 1 cm | sin scatter | 45.1 | 47.1 | 2.0 | 1947 | -117 | 1902 | 162 |
 | 1 cm | con scatter | 17.4 | 38.6 | 21.3 | 1759 | -128 | 1742 | 146 |
+| 1 cm | corregido (2 pasadas) | 40.4 | 47.1 | 6.7 | 1955 | -119 | 1914 | 159 |
 | 4 cm | sin scatter | 45.1 | 47.1 | 2.0 | 1947 | -117 | 1902 | 162 |
 | 4 cm | con scatter | -37.4 | 17.0 | 54.5 | 1377 | -157 | 1414 | 119 |
+| 4 cm | corregido (2 pasadas) | 44.2 | 47.2 | 3.0 | 1973 | -117 | 1928 | 162 |
 
 El scatter produce *cupping* (+21 y +54 HU) y reduce el contraste hueso-músculo un 8 % (corte de 1 cm) y un 26 %
 (4 cm), y el músculo-grasa un 10 % y un 27 %.
+
+La corrección (`ct_scan(scatter_correction=2)`) segmenta la imagen en cinco tejidos, estima su scatter por Monte
+Carlo con otra semilla, lo resta y repite. Deja el *cupping* en 3-7 HU y los contrastes a menos del 2 % de los
+ideales. Es un caso favorable: estima el scatter el mismo Monte Carlo que lo generó y el objeto se compone de tejidos de
+la segmentación. Con una pasada sobrecorrige; con tres no mejora.
 
 ## 4. Detector y calidad de imagen
 
@@ -247,6 +259,7 @@ es la típica del FBP; no hay una referencia verificada con la que compararla cu
   (no XCOM) y no pueden contrastarse con NIST desde esta sesión.
 - El scatter de un TAC completo se calcula en pocas vistas y se interpola y suaviza (`ScatterOptions`): válido
   para componentes de baja frecuencia, no resuelve estructura fina del scatter.
-- Falta una corrección de scatter en la reconstrucción (sólo se simula el efecto), *short scan* con pesos de
-  Parker y haz cónico 3D.
+- La corrección de scatter usa el mismo Monte Carlo que lo genera, así que no mide el error que tendría un escáner
+  real por no conocer bien la física o la geometría; sólo el de segmentar mal el objeto y el ruido de la estimación.
+- Falta el haz cónico 3D.
 - El tiempo del benchmark completo y de los tests se recoge en el informe final de la sesión.

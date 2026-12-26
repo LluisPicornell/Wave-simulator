@@ -105,12 +105,15 @@ def section_fan(quick):
                 f"{rec_par_d[r < 0.04].mean():.2f}", f"{rec_par_s[(ref_sl == 4.0) & (r < 0.04)].mean():.2f}"))
     for curved in (True, False):
         geom = fb.FanGeometry.covering(g, 0.6, 1.1, curved)
-        ang360 = np.arange(720.0) / 2
-        rd = fb.fan_fbp(fb.fan_exact_sinogram(d, g, geom, ang360), ang360, geom, g)
-        rs = fb.fan_fbp(fb.fan_exact_sinogram(sl, g, geom, ang360), ang360, geom, g)
-        out.append((f"abanico {'curvo' if curved else 'plano'} (720 vistas, sid 0.6 m, sdd 1.1 m)",
-                    f"{rm(rd, ref_d, m_d):.3f}", f"{rm(rs, ref_sl, m_sl):.3f}", f"{rd[r < 0.04].mean():.2f}",
-                    f"{rs[(ref_sl == 4.0) & (r < 0.04)].mean():.2f}"))
+        n_short = int(np.ceil(2 * geom.short_scan_deg))
+        for name, ang, short in (("720 vistas / 360°", np.arange(720.0) / 2, False),
+                                 (f"*short scan*, {n_short} vistas / {geom.short_scan_deg:.0f}°",
+                                  np.arange(n_short) * geom.short_scan_deg / n_short, True)):
+            rd = fb.fan_fbp(fb.fan_exact_sinogram(d, g, geom, ang), ang, geom, g, short_scan=short)
+            rs = fb.fan_fbp(fb.fan_exact_sinogram(sl, g, geom, ang), ang, geom, g, short_scan=short)
+            out.append((f"abanico {'curvo' if curved else 'plano'} ({name})",
+                        f"{rm(rd, ref_d, m_d):.3f}", f"{rm(rs, ref_sl, m_sl):.3f}", f"{rd[r < 0.04].mean():.2f}",
+                        f"{rs[(ref_sl == 4.0) & (r < 0.04)].mean():.2f}"))
     rows(["método", "RMSE disco (1/m)", "RMSE Shepp-Logan (1/m)", "valor del disco (exacto 20)",
           "valor del cerebro SL (exacto 4)"], out)
 
@@ -253,7 +256,8 @@ def section_scatter(quick):
     for thick in (0.01, 0.04):
         opt = xs.ScatterOptions(n_photons=int(4e6 * scale), n_views=6, slice_thickness=thick, backend="numba")
         ct1 = xray.ct_scan(pe, 240, spe, None, geometry=ge_g, scatter=opt)
-        for name, ct in (("sin scatter", ct0), ("con scatter", ct1)):
+        ct2 = xray.ct_scan(pe, 240, spe, None, geometry=ge_g, scatter=opt, scatter_correction=2)
+        for name, ct in (("sin scatter", ct0), ("con scatter", ct1), ("corregido (2 pasadas)", ct2)):
             ce = ct.hu[re_ < 0.02].mean()
             ed = ct.hu[(re_ > 0.065) & (re_ < 0.083)
                        & (np.hypot(Xe - 0.04, Ze) > 0.02) & (np.hypot(Xe + 0.04, Ze) > 0.02)].mean()
@@ -262,7 +266,7 @@ def section_scatter(quick):
             data.append((f"{100 * thick:.0f} cm", name, f"{ce:.1f}", f"{ed:.1f}", f"{ed - ce:.1f}", f"{bone:.0f}",
                          f"{fat:.0f}", f"{bone - ce:.0f}", f"{ce - fat:.0f}"))
     print("(e) TAC de abanico de un cilindro de músculo de 18 cm con insertos de hueso cortical y grasa "
-          "(100 kVp, 3 mm Al, sin ruido, corrección de endurecimiento del agua activada, sin corrección de scatter):\n")
+          "(100 kVp, 3 mm Al, sin ruido, corrección de endurecimiento del agua activada):\n")
     rows(["corte", "caso", "HU centro", "HU borde", "cupping (borde-centro)", "HU hueso", "HU grasa",
           "contraste hueso-músculo", "contraste músculo-grasa"], data)
 
