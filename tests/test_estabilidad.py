@@ -7,6 +7,7 @@ no crece.
 """
 
 import warnings
+from importlib.util import find_spec
 
 import numpy as np
 import pytest
@@ -17,7 +18,8 @@ from wavesim.phantoms import Fracture, longitudinal_limb
 from wavesim.phantoms.phantom import Phantom
 from wavesim.ultrasound import ElasticMedium, ElasticSolver, LinearArray, Source
 
-BACKENDS = ["numba", "numpy"]
+sin_numba = pytest.mark.skipif(find_spec("numba") is None, reason="Numba no está instalado")
+BACKENDS = [pytest.param("numba", marks=sin_numba), "numpy"]
 
 
 def _energia(s):

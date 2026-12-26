@@ -26,8 +26,6 @@ from __future__ import annotations
 
 import numpy as np
 
-from . import _numba_mg as nk
-
 
 class Multigrid:
     """Ciclo en V como precondicionador: ``apply(r)`` devuelve una aproximación de ``A^-1 r``.
@@ -40,6 +38,10 @@ class Multigrid:
     def __init__(self, fx: np.ndarray, fz: np.ndarray, diag: np.ndarray, coarse_cells: int = 64,
                  over: float = 1.8, n_pre: int = 2, n_post: int = 2, gamma: int = 1,
                  shift: float = 1e-8):
+        # Aquí y no arriba: Numba es opcional y este módulo se importa siempre con ``wavesim.em``
+        from . import _numba_mg
+
+        self._nk = _numba_mg
         dtype = np.result_type(fx, fz, diag, float)
         nz, nx = diag.shape
         fxp = np.zeros((nz, nx), dtype)
@@ -92,6 +94,7 @@ class Multigrid:
 
     def _cycle(self, k: int, b: np.ndarray, x: np.ndarray) -> None:
         """Ciclo desde el nivel ``k`` con el segundo miembro ``b``; deja la aproximación en ``x``."""
+        nk = self._nk
         fx, fz, d, invd = self.levels[k]
         if k == len(self.levels) - 1:
             nk.dense_apply(x.reshape(-1), self._coarse_inv, b.reshape(-1))
