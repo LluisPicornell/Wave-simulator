@@ -296,18 +296,19 @@ class ElasticSolver:
     def _init_numba(self) -> None:
         """Prepara los argumentos de los kernels (se importan aquí: Numba es opcional)."""
         from . import _numba_kernels as nk
+        from . import _numba_kernels3d as nk3
 
         self._nk = nk
+        # La corrección de interfaz trabaja con índices planos: vale el mismo kernel en 2D y en 3D
+        self._nb_slip_velocity, self._nb_slip_stress = nk3.slip_velocity, nk3.slip_stress
         f32 = np.float32
         self._nb_c1 = f32(C1 * self.inv_dx)
         self._nb_c2 = f32(C2 * self.inv_dx)
         self._nb_pml = {k: nk.pack_pml(v) for k, v in self.pml.items()}
         # Marcadores de posición para los coeficientes que el kernel no lee
         flat, stack = np.zeros((1, 1), self.dtype), np.zeros((1, 1, 1), self.dtype)
-        if self.n_mech:
-            self._nb_mem = (np.asarray(self.mem_a, np.float64), np.asarray(self.mem_b, np.float64))
-        else:
-            self._nb_mem = (np.zeros(0), np.zeros(0))
+        self._nb_mem = nk.pack_memory(self.mem_a, self.mem_b) if self.n_mech else np.zeros((0, 4), f32)
+        self._nb_shear_rows = np.any((self.dt_mu2 > 0) | (self.dt_mu_xz > 0), axis=1)
         xz_t = self.dt_mu_t_xz if self.n_mech else stack
         if self.anisotropic:
             self._nb_iso = (flat, self.dt_mu2, self.dt_mu_xz, stack, stack, xz_t)
@@ -388,23 +389,20 @@ class ElasticSolver:
         efecto de la corrección en los pocos nodos de la interfaz (fuera de la CPML).
         """
         if stage == "velocity":
-            for name, field, coef in (("sxz_z", self.vx, self.dtbx), ("sxz_x", self.vz, self.dtbz)):
+            for name, v, coef in (("sxz_z", self.vx, self.dtbx), ("sxz_x", self.vz, self.dtbz)):
                 if name in self._slip:
-                    t, vals = self._slip_delta(name, self.sxz)
-                    field.reshape(-1)[t] += coef.reshape(-1)[t] * vals
+                    self._nb_slip_velocity(v.reshape(-1), coef.reshape(-1), self.sxz.reshape(-1),
+                                           *self._slip[name])
             return
-        sxz = self.sxz.reshape(-1)
+        L = self.n_mech
+        # misma corrección en las memorias (Crank-Nicolson, ver ``_memory``), con el peso de cada mecanismo
+        coef_t = self.dt_mu_t_xz.reshape(L, -1) if L else np.zeros((0, 1), self.dtype)
+        mem_b = self.mem_b if L else np.zeros(0)
         for name, f in (("exz_a", self.vx), ("exz_b", self.vz)):
-            if name not in self._slip:
-                continue
-            t, vals = self._slip_delta(name, f)
-            sxz[t] += self.dt_mu_xz.reshape(-1)[t] * vals
-            if self.n_mech:
-                # misma corrección en las memorias (Crank-Nicolson, ver ``_memory``), con el peso de cada mecanismo
-                for m in range(self.n_mech):
-                    forcing = self.dt_mu_t_xz[m].reshape(-1)[t] * vals
-                    sxz[t] -= (0.5 * self.mem_b[m]) * forcing
-                    self.rxz[m].reshape(-1)[t] -= self.mem_b[m] * forcing
+            if name in self._slip:
+                self._nb_slip_stress(self.sxz.reshape(-1), self.dt_mu_xz.reshape(-1), coef_t,
+                                     self._mem["rxz"].reshape(L, -1) if L else coef_t, mem_b, f.reshape(-1),
+                                     *self._slip[name])
 
     def _apply_force_sources(self, n: int) -> None:
         for s in self.sources:
@@ -413,13 +411,18 @@ class ElasticSolver:
                 # de partícula sólo para la onda P en un fluido; la onda S en un sólido sale
                 # ~cp/cs veces mayor (la física no se corrige, sólo se documenta).
                 target = self.vx if s.kind == "force_x" else self.vz
-                inc = s.signals[s.channel, n] * (2.0 * self.cp_local[s.j, s.i] * self.dt * self.inv_dx)
+                vals = s.signals[s.channel, n]
+                if not vals.any():  # el pulso ya terminó: es la mayor parte de la simulación
+                    continue
+                inc = vals * (2.0 * self.cp_local[s.j, s.i] * self.dt * self.inv_dx)
                 np.add.at(target, (s.j, s.i), inc)
 
     def _apply_pressure_sources(self, n: int) -> None:
         for s in self.sources:
             if s.kind == "pressure":
                 vals = s.signals[s.channel, n]
+                if not vals.any():
+                    continue
                 # Fuente de presión aditiva: emite ~``vals`` Pa hacia cada lado
                 inc = vals * (2.0 * self.cp_local[s.j, s.i] * self.dt * self.inv_dx)
                 np.subtract.at(self.sxx, (s.j, s.i), inc)
@@ -439,8 +442,8 @@ class ElasticSolver:
         nk.stress_kernel(
             self.vx, self.vz, self.sxx, self.szz, self.sxz,
             self._mem["rxx"], self._mem["rzz"], self._mem["rxz"],
-            *self._nb_iso, *self._nb_mem,
-            self.has_shear, self._nb_c1, self._nb_c2,
+            *self._nb_iso, self._nb_mem,
+            self._nb_shear_rows, self._nb_c1, self._nb_c2,
             pml["exx"], pml["ezz"], pml["exz_a"], pml["exz_b"], *self._nb_aniso,
         )  # fmt: skip
         if self._slip:

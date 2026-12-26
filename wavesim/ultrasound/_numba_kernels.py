@@ -18,6 +18,11 @@ Para que el resultado coincida con NumPy salvo redondeo:
     NumPy (``[1, n-3]`` hacia delante, ``[2, n-2]`` hacia atrás); fuera valen
     cero, igual que los bordes nunca escritos de sus buffers;
   - el orden de las operaciones en float32 es el mismo que en ``step``.
+
+Para que LLVM vectorice (SIMD), los bucles internos recorren una fila entera
+con una sola operación: nada de ramas por celda ni de bucles de mecanismos
+dentro del bucle en x, y todo en float32 (mezclar los escalares float64 de las
+memorias obligaba a convertir ida y vuelta y dejaba el bucle en escalar).
 """
 
 from __future__ import annotations
@@ -26,6 +31,12 @@ import numpy as np
 from numba import njit, prange
 
 F32 = np.float32
+
+#: Velocidades (m/s) por debajo de las cuales se guarda un cero. Por delante del frente de onda los
+#: campos caen a números denormales de float32 (< 1.2e-38), que la CPU procesa decenas de veces más
+#: despacio: con un 1 % de celdas así el paso costaba el doble. Una fuente de 1 Pa mueve el agua a
+#: ~1e-6 m/s, así que el recorte queda 20 órdenes de magnitud por debajo de la precisión de float32.
+FLUSH = np.float32(1e-32)
 
 
 def pack_pml(cp) -> tuple:
@@ -140,6 +151,14 @@ def _row_dz(f, out, i, forward, c1, c2, p):
             out[j] += psi
 
 
+@njit(cache=True, inline="always")
+def _add_velocity(v, da, db, coef):
+    """``v += (da + db) coef`` en una fila, con los valores despreciables a cero (ver ``FLUSH``)."""
+    for j in range(v.shape[0]):
+        new = v[j] + (da[j] + db[j]) * coef[j]
+        v[j] = new if abs(new) > FLUSH else F32(0.0)
+
+
 @njit(parallel=True, cache=True)
 def velocity_kernel(vx, vz, sxx, szz, sxz, dtbx, dtbz, c1, c2, p_sxx_x, p_sxz_z, p_sxz_x, p_szz_z):
     """vx += dt/rho (dsxx/dx + dsxz/dz);  vz += dt/rho (dsxz/dx + dszz/dz)."""
@@ -149,108 +168,118 @@ def velocity_kernel(vx, vz, sxx, szz, sxz, dtbx, dtbz, c1, c2, p_sxx_x, p_sxz_z,
         b = np.empty(nx, np.float32)
         _row_dx(sxx, a, i, True, c1, c2, p_sxx_x)
         _row_dz(sxz, b, i, False, c1, c2, p_sxz_z)
-        for j in range(nx):
-            vx[i, j] += (a[j] + b[j]) * dtbx[i, j]
+        _add_velocity(vx[i], a, b, dtbx[i])
         _row_dx(sxz, a, i, False, c1, c2, p_sxz_x)
         _row_dz(szz, b, i, True, c1, c2, p_szz_z)
-        for j in range(nx):
-            vz[i, j] += (a[j] + b[j]) * dtbz[i, j]
+        _add_velocity(vz[i], a, b, dtbz[i])
+
+
+def pack_memory(mem_a, mem_b) -> np.ndarray:
+    """Coeficientes de Crank-Nicolson de cada mecanismo, ``(L, 4)``: ``a``, ``b``, ``(1 + a)/2`` y ``b/2``."""
+    a, b = np.asarray(mem_a, np.float64), np.asarray(mem_b, np.float64)
+    return np.stack([a, b, 0.5 * (1.0 + a), 0.5 * b], axis=1).astype(np.float32)
+
+
+@njit(cache=True)
+def relax_row(s, r, forcing, mem):
+    """Memoria viscoelástica de una fila: ``s += (r_new + r_old)/2`` con ``r_new = a r - b F``."""
+    a, b, half_a, half_b = mem[0], mem[1], mem[2], mem[3]
+    for j in range(s.shape[0]):
+        old, f = r[j], forcing[j]
+        s[j] = (s[j] + old * half_a) - f * half_b
+        r[j] = old * a - f * b
 
 
 @njit(cache=True, inline="always")
-def _relax(stress, r_arr, m, i, j, forcing, a, b):
-    """Memoria ``m`` por Crank-Nicolson: devuelve ``stress + (r_new + r_old)/2`` y guarda ``r_new = a r - b F``.
+def _combine(out, ca, ea, cb, eb):
+    """``out = ca ea + cb eb`` en una fila."""
+    for j in range(out.shape[0]):
+        out[j] = ca[j] * ea[j] + cb[j] * eb[j]
 
-    Los escalares de memoria son float64 (como en NumPy): se multiplica en
-    doble precisión y se redondea al guardar.
-    """
-    r = r_arr[m, i, j]
-    stress = stress + F32(r * (0.5 * (1.0 + a)))
-    stress = stress - F32(forcing * (0.5 * b))
-    r_arr[m, i, j] = F32(r * a) - F32(forcing * b)
-    return stress
+
+@njit(cache=True, inline="always")
+def _accumulate(s, ca, ea, cb, eb):
+    """``s = (s + ca ea) + cb eb`` en una fila."""
+    for j in range(s.shape[0]):
+        s[j] = (s[j] + ca[j] * ea[j]) + cb[j] * eb[j]
 
 
 @njit(parallel=True, cache=True)
 def stress_kernel(
     vx, vz, sxx, szz, sxz, rxx, rzz, rxz,
-    dt_pi, dt_mu2, dt_mu_xz, dt_pi_t, dt_mu2_t, dt_mu_t_xz, mem_a, mem_b,
-    has_shear, c1, c2, p_exx, p_ezz, p_exz_a, p_exz_b,
+    dt_pi, dt_mu2, dt_mu_xz, dt_pi_t, dt_mu2_t, dt_mu_t_xz, mem,
+    shear_rows, c1, c2, p_exx, p_ezz, p_exz_a, p_exz_b,
     aniso, dt_c11, dt_c33, dt_c13, dt_c11_t, dt_c33_t, dt_c13_t,
 ):  # fmt: skip
     """Deformaciones, tensiones y memorias viscoelásticas (Crank-Nicolson).
 
     ``rxx``, ``rzz``, ``rxz`` y los coeficientes ``*_t`` (uno por mecanismo)
-    son pilas ``(n_mech, nz, nx)``; con ``n_mech = 0`` el bucle de memorias no
-    se ejecuta y los coeficientes no se leen.
+    son pilas ``(n_mech, nz, nx)``; con ``n_mech = 0`` (``mem`` de
+    ``pack_memory`` vacío) el bucle de memorias no se ejecuta y los
+    coeficientes no se leen.
+
+    ``shear_rows[i]``: la fila tiene algún nodo con cizalla. En las demás
+    (sólo fluido, muchas en una extremidad) los coeficientes de cizalla son
+    nulos y ``sxz`` y ``rxz`` no salen de cero: no se leen.
 
     Con ``aniso`` las tensiones normales usan ``dt_c11``, ``dt_c33`` y
-    ``dt_c13`` (y sus memorias ``*_t``) en lugar de ``dt_pi`` y ``dt_mu2``. La
-    rama se elige por fila: el camino isótropo no paga nada por ella.
+    ``dt_c13`` (y sus memorias ``*_t``) en lugar de ``dt_pi`` y ``dt_mu2``.
     """
     nz, nx = vx.shape
-    n_mech = mem_a.shape[0]
+    n_mech = mem.shape[0]
     for i in prange(nz):
-        row_exx = np.empty(nx, np.float32)
-        row_ezz = np.empty(nx, np.float32)
-        row_a = np.empty(nx, np.float32)
-        row_b = np.empty(nx, np.float32)
-        _row_dx(vx, row_exx, i, False, c1, c2, p_exx)
-        _row_dz(vz, row_ezz, i, False, c1, c2, p_ezz)
-        _row_dz(vx, row_a, i, True, c1, c2, p_exz_a)
-        _row_dx(vz, row_b, i, True, c1, c2, p_exz_b)
+        exx = np.empty(nx, np.float32)
+        ezz = np.empty(nx, np.float32)
+        f_xx = np.empty(nx, np.float32)
+        f_zz = np.empty(nx, np.float32)
+        _row_dx(vx, exx, i, False, c1, c2, p_exx)
+        _row_dz(vz, ezz, i, False, c1, c2, p_ezz)
+        sx, sz = sxx[i], szz[i]
         if aniso:
+            _accumulate(sx, dt_c11[i], exx, dt_c13[i], ezz)
+            _accumulate(sz, dt_c13[i], exx, dt_c33[i], ezz)
+            for m in range(n_mech):
+                _combine(f_xx, dt_c11_t[m, i], exx, dt_c13_t[m, i], ezz)
+                _combine(f_zz, dt_c13_t[m, i], exx, dt_c33_t[m, i], ezz)
+                relax_row(sx, rxx[m, i], f_xx, mem[m])
+                relax_row(sz, rzz[m, i], f_zz, mem[m])
+        elif shear_rows[i]:
+            pi, mu2 = dt_pi[i], dt_mu2[i]
             for j in range(nx):
-                exx, ezz, exz = row_exx[j], row_ezz[j], row_a[j] + row_b[j]
-                sx = (sxx[i, j] + dt_c11[i, j] * exx) + dt_c13[i, j] * ezz
-                sz = (szz[i, j] + dt_c13[i, j] * exx) + dt_c33[i, j] * ezz
-                sxz_v = sxz[i, j]
-                if has_shear:
-                    sxz_v += dt_mu_xz[i, j] * exz
-                shear_xz = has_shear and dt_mu_xz[i, j] != F32(0.0)
-                for m in range(n_mech):
-                    a, b = mem_a[m], mem_b[m]
-                    f_xx = dt_c11_t[m, i, j] * exx + dt_c13_t[m, i, j] * ezz
-                    f_zz = dt_c13_t[m, i, j] * exx + dt_c33_t[m, i, j] * ezz
-                    sx = _relax(sx, rxx, m, i, j, f_xx, a, b)
-                    sz = _relax(sz, rzz, m, i, j, f_zz, a, b)
-                    if shear_xz:
-                        sxz_v = _relax(sxz_v, rxz, m, i, j, dt_mu_t_xz[m, i, j] * exz, a, b)
-                sxx[i, j] = sx
-                szz[i, j] = sz
-                sxz[i, j] = sxz_v
+                a1 = pi[j] * (exx[j] + ezz[j])
+                sx[j] = (sx[j] + a1) - mu2[j] * ezz[j]
+                sz[j] = (sz[j] + a1) - mu2[j] * exx[j]
+            for m in range(n_mech):
+                # Cada mecanismo tiene su propio peso: coeficientes (L, nz, nx)
+                pi_t, mu2_t = dt_pi_t[m, i], dt_mu2_t[m, i]
+                for j in range(nx):
+                    vol = pi_t[j] * (exx[j] + ezz[j])
+                    f_xx[j] = vol - mu2_t[j] * ezz[j]
+                    f_zz[j] = vol - mu2_t[j] * exx[j]
+                relax_row(sx, rxx[m, i], f_xx, mem[m])
+                relax_row(sz, rzz[m, i], f_zz, mem[m])
         else:
+            pi = dt_pi[i]
             for j in range(nx):
-                exx, ezz, exz = row_exx[j], row_ezz[j], row_a[j] + row_b[j]
-
-                div = exx + ezz
-                a1 = dt_pi[i, j] * div
-                sx = (sxx[i, j] + a1) - dt_mu2[i, j] * ezz
-                sz = (szz[i, j] + a1) - dt_mu2[i, j] * exx
-                sxz_v = sxz[i, j]
-                if has_shear:
-                    sxz_v += dt_mu_xz[i, j] * exz
-
-                # Sin cizalla (fluido) los coeficientes de cizalla de las memorias son
-                # nulos y rxz no sale de cero: no se leen. Es la mayoría de la malla
-                # y el bucle está limitado por el ancho de banda de memoria.
-                fluid = dt_mu2[i, j] == F32(0.0)
-                shear_xz = has_shear and dt_mu_xz[i, j] != F32(0.0)
-                for m in range(n_mech):
-                    # Cada mecanismo tiene su propio peso: coeficientes (L, nz, nx)
-                    a, b = mem_a[m], mem_b[m]
-                    vol = dt_pi_t[m, i, j] * div
-                    if fluid:
-                        f_xx = vol
-                        f_zz = vol
-                    else:
-                        f_xx = vol - dt_mu2_t[m, i, j] * ezz
-                        f_zz = vol - dt_mu2_t[m, i, j] * exx
-                    sx = _relax(sx, rxx, m, i, j, f_xx, a, b)
-                    sz = _relax(sz, rzz, m, i, j, f_zz, a, b)
-                    if shear_xz:
-                        sxz_v = _relax(sxz_v, rxz, m, i, j, dt_mu_t_xz[m, i, j] * exz, a, b)
-
-                sxx[i, j] = sx
-                szz[i, j] = sz
-                sxz[i, j] = sxz_v
+                a1 = pi[j] * (exx[j] + ezz[j])
+                sx[j] += a1
+                sz[j] += a1
+            for m in range(n_mech):
+                pi_t = dt_pi_t[m, i]
+                for j in range(nx):
+                    f_xx[j] = pi_t[j] * (exx[j] + ezz[j])
+                relax_row(sx, rxx[m, i], f_xx, mem[m])
+                relax_row(sz, rzz[m, i], f_xx, mem[m])
+        if shear_rows[i]:
+            exz = exx  # las deformaciones normales ya no se usan: se reutilizan sus buffers
+            _row_dz(vx, exz, i, True, c1, c2, p_exz_a)
+            _row_dx(vz, ezz, i, True, c1, c2, p_exz_b)
+            s, mu = sxz[i], dt_mu_xz[i]
+            for j in range(nx):
+                exz[j] += ezz[j]
+                s[j] += mu[j] * exz[j]
+            for m in range(n_mech):
+                mu_t = dt_mu_t_xz[m, i]
+                for j in range(nx):
+                    f_xx[j] = mu_t[j] * exz[j]
+                relax_row(s, rxz[m, i], f_xx, mem[m])

@@ -456,6 +456,7 @@ class ElasticSolver3D:
     def _init_numba(self) -> None:
         """Argumentos de los kernels (se importan aquí: Numba es opcional)."""
         from . import _numba_kernels3d as nk
+        from ._numba_kernels import pack_memory
 
         self._nk = nk
         f32 = np.float32
@@ -471,7 +472,9 @@ class ElasticSolver3D:
             normal = (self.dt_pi, self.dt_mu2, *((self.dt_pi_t, self.dt_mu2_t) if self.n_mech else (stack,) * 2))
             aniso = (False, flat, flat, flat, flat, stack, stack, stack, stack)
         self._nb_stress = (*normal, self.dt_mu["sxy"], self.dt_mu["sxz"], self.dt_mu["syz"], *mem_t, *aniso)
-        self._nb_mem_ab = (np.asarray(self.mem_a, np.float64), np.asarray(self.mem_b, np.float64))
+        self._nb_mem = pack_memory(self.mem_a, self.mem_b)
+        shear = list(self.dt_mu.values()) + ([] if self.anisotropic else [self.dt_mu2])
+        self._nb_shear_rows = np.any([(c > 0).any(axis=2) for c in shear], axis=0)
 
     # ------------------------------------------------------------------
     def time_axis(self, nt: int) -> np.ndarray:
@@ -527,6 +530,8 @@ class ElasticSolver3D:
             if (s.kind == "pressure") != pressure:
                 continue
             inc = s.signals[s.channel, n] * scale
+            if not inc.any():  # el pulso ya terminó: es la mayor parte de la simulación
+                continue
             idx = (s.k, s.j, s.i)
             if pressure:
                 for st in (self.sxx, self.syy, self.szz):
@@ -654,7 +659,7 @@ class ElasticSolver3D:
         nk.stress_kernel(
             self.vx, self.vy, self.vz, *stresses,
             m["sxx"], m["syy"], m["szz"], m["sxy"], m["sxz"], m["syz"],
-            *self._nb_stress, *self._nb_mem_ab, self.has_shear, c1, c2, *(p[k] for k in STRESS_DERIVS),
+            *self._nb_stress, self._nb_mem, self._nb_shear_rows, c1, c2, *(p[k] for k in STRESS_DERIVS),
         )  # fmt: skip
         if self._slip:
             L = self.n_mech
@@ -665,7 +670,7 @@ class ElasticSolver3D:
                 for name in (da, db):
                     if name in self._slip:
                         t, S, W = self._slip[name]
-                        nk.slip_stress(_flat(getattr(self, st)), _flat(self.dt_mu[st]), coef_t, r, self._nb_mem_ab[1],
+                        nk.slip_stress(_flat(getattr(self, st)), _flat(self.dt_mu[st]), coef_t, r, self.mem_b,
                                        _flat(getattr(self, STRESS_DERIVS[name][0])), t, S, W)
         self._apply_sources(n, pressure=True)
 

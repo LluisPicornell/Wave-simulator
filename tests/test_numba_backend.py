@@ -98,3 +98,16 @@ def test_backend_selection():
         ElasticSolver(ph, 1e6, backend="cuda")
     with pytest.raises(ValueError):
         ElasticSolver(ph, 1e6, backend="numba", dtype=np.float64)
+
+
+def test_numba_no_deja_velocidades_denormales():
+    """Delante del frente de onda los campos decaen a valores despreciables: se guardan como cero exacto."""
+    from wavesim.ultrasound._numba_kernels import FLUSH
+
+    g = Grid2D.from_size(12e-3, 12e-3, 1500.0 / 1e6 / 10, x0=-6e-3)
+    p = Phantom(g, np.full(g.shape, TISSUE_INDEX["water"], np.int16))
+    solvers = _run_both(p, 1e6, "pressure", 60)
+    tiny = {k: np.count_nonzero((s.vx != 0) & (np.abs(s.vx) < FLUSH)) for k, (s, _) in solvers.items()}
+    assert tiny["numpy"] > 0  # el caso ejercita el recorte
+    assert tiny["numba"] == 0
+    _assert_close(solvers, fields=("sxx", "szz", "vx", "vz"))
