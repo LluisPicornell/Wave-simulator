@@ -210,8 +210,8 @@ noise-free simulation.
 (`benchmarks/estudio_emisores_receptores.py`, 281 simulations with electronic
 noise and different healthy legs as negatives) compares everything from a
 single transducer up to a 32 × 32 probe. In 3 MHz imaging, detection of a
-displaced fracture grows with transmitters × receivers (AUC 0.38 with 1 × 1,
-0.93 with 8 × 8), and firing all elements at once gives the best return per
+displaced fracture grows with transmitters × receivers (AUC 0.44 with 1 × 1,
+0.96 with 8 × 8), and firing all elements at once gives the best return per
 channel. In axial transmission at 0.5-1 MHz, one transmitter + one receiver is
 enough with good electronics (AUC 0.84-0.94); more receivers only add
 robustness to noise, and the technique fails in the obese body. Small sample
@@ -287,7 +287,7 @@ docs/           comparison with other simulators and validation results
 
 ## Validation
 
-`pytest` (508 tests, about 2.5 min with 4 Numba threads) compares each solver
+`pytest` (509 tests, about 2.5 min with 4 Numba threads) compares each solver
 with analytic solutions and checks the phantoms and datasets. The scripts in
 `benchmarks/` repeat the comparisons at higher resolution and write their
 tables to [`docs/validacion/`](docs/validacion/) (one document per topic, with

@@ -7,9 +7,9 @@ Uso (desde la raíz del repositorio; sólo numpy y matplotlib, numba opcional):
     ... --fase analizar       estadísticas por fantoma (outputs/estudio_er/stats/), tablas y figuras
     ... --cuerpos normal      sólo un tipo de cuerpo
 
-Coste medido (1 núcleo, Numba): una emisión a 3 MHz ~11 s (cuerpo normal) y ~20 s (obeso); una FMC
-de 32 emisiones, 6-11 min; una simulación de baja frecuencia, 20-45 s. Todo el estudio son unas 9 h de
-núcleo (~2.5 h con 4 procesos) más ~15 min de análisis.
+Coste medido (1 núcleo, Numba): una emisión a 3 MHz ~4 s (cuerpo normal) y ~7 s (obeso); una FMC
+de 32 emisiones, 2-5 min; una simulación de baja frecuencia, 7-47 s. Todo el estudio son unas 3.4 h de
+núcleo (~50 min con 4 procesos) más ~3 min de análisis.
 
 Diseño (detalles y resultados en docs/estudio_emisores_receptores.md):
 
