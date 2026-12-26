@@ -150,3 +150,20 @@ def test_precondicionador_invalido():
     p, _ = _disco_con_piel(n=20)
     with pytest.raises(ValueError, match="precondicionador"):
         QuasiStaticSolver(p, 50e3, preconditioner="ilu")
+
+
+# --------------------------------------------------------------------------
+# Difusión óptica
+# --------------------------------------------------------------------------
+@pytest.mark.parametrize("source", ["top", (2e-3, 9e-3)])
+def test_difusion_multigrid_misma_solucion_con_menos_iteraciones(source):
+    from wavesim.em import optics
+    from wavesim.phantoms import cross_section_limb
+
+    p = cross_section_limb("antebrazo", None, dx=0.6e-3).replace_tissue("water", "air")
+    a, b = (optics.solve_diffusion(p, 800, source, preconditioner=k) for k in ("jacobi", "multigrid"))
+    assert b.residual < 1e-13
+    assert b.iterations * 3 < a.iterations
+    assert np.abs(a.fluence - b.fluence).max() < 1e-11 * a.fluence.max()
+    # La luz que sale por abajo es ~1e-6 de la que entra y también tiene que coincidir
+    assert b.transmission_reliable and b.transmission == pytest.approx(a.transmission, rel=1e-5)

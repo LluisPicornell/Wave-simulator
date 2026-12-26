@@ -29,6 +29,8 @@ import numpy as np
 
 from ..materials import optical
 from ..phantoms.phantom import TISSUE_INDEX, Phantom
+from .multigrid import Multigrid
+from .quasistatic import norm2, resolve_preconditioner
 
 NON_TISSUE = ("water", "air")
 
@@ -110,14 +112,17 @@ def _face_diffusion(D: np.ndarray, tissue: np.ndarray, axis: int, dx: float, A: 
 
 
 def solve_diffusion(phantom: Phantom, wavelength_nm: float, source: str | tuple[float, float] = "top",
-                    tol: float = 1e-13, max_iter: int = 50_000, n_tissue: float = N_TISSUE) -> DiffusionResult:
+                    tol: float = 1e-13, max_iter: int = 50_000, n_tissue: float = N_TISSUE,
+                    preconditioner: str = "auto") -> DiffusionResult:
     """Fluencia de luz en el fantoma para iluminación desde arriba (``"top"``) o una fibra en ``(x, z)``.
 
     El exterior (agua o aire) se toma del fondo del fantoma para calcular el
     contorno extrapolado. Lanza ``ValueError`` si la fibra no está dentro del tejido.
     ``n_tissue`` es el índice del tejido en ese contorno (1.4 por defecto; con ``n_tissue`` igual al del fondo
     no hay reflexión interna y ``A = 1``, el caso de las comparaciones con códigos de transporte de índice ajustado).
+    ``preconditioner``: ``"multigrid"`` (``em.multigrid``, necesita Numba), ``"jacobi"`` o ``"auto"``.
     """
+    method = resolve_preconditioner(preconditioner)
     g = phantom.grid
     dx2 = g.dx**2
     mua, mus = optical_maps(phantom, wavelength_nm)
@@ -161,13 +166,21 @@ def solve_diffusion(phantom: Phantom, wavelength_nm: float, source: str | tuple[
             raise ValueError(f"la fuente puntual {tuple(source)} cae fuera del tejido (en agua o aire)")
         b[j, i] = 1.0 / dx2
 
-    # Gradiente conjugado con precondicionador de Jacobi
+    if method == "multigrid":
+        # Sólo las caras entre dos celdas de tejido acoplan incógnitas; las del contorno ya están en la diagonal
+        precondition = Multigrid(np.where(tissue[:, 1:] & tissue[:, :-1], fx, 0.0),
+                                 np.where(tissue[1:, :] & tissue[:-1, :], fz, 0.0), np.where(tissue, diag, 0.0)).apply
+    else:
+        def precondition(res):
+            return res / diag
+
+    # Gradiente conjugado precondicionado
     phi = np.zeros(g.shape)
     r = b - apply(phi)
-    zv = r / diag
+    zv = precondition(r)
     p = zv.copy()
     rz = np.sum(r * zv)
-    bnorm = np.linalg.norm(b) + 1e-300
+    bnorm = norm2(b) + 1e-300
     it = 0
     res = 1.0
     for it in range(1, max_iter + 1):
@@ -175,12 +188,12 @@ def solve_diffusion(phantom: Phantom, wavelength_nm: float, source: str | tuple[
         alpha = rz / np.sum(p * ap)
         phi += alpha * p
         r -= alpha * ap
-        res = np.linalg.norm(r) / bnorm
+        res = norm2(r) / bnorm
         if not (np.isfinite(alpha) and np.isfinite(res)):
             raise RuntimeError(f"el gradiente conjugado divergió en la iteración {it} (valor no finito)")
         if res < tol:
             break
-        zv = r / diag
+        zv = precondition(r)
         rz_new = np.sum(r * zv)
         p = zv + (rz_new / rz) * p
         rz = rz_new
