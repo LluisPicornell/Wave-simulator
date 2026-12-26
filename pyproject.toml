@@ -14,11 +14,15 @@ dependencies = ["numpy>=1.24", "matplotlib>=3.7"]
 dev = ["pytest>=7"]
 fast = ["numba>=0.59"]
 
+[project.scripts]
+wavesim = "wavesim.cli:main"
+
 [tool.setuptools.packages.find]
 include = ["wavesim*"]
 
 [tool.setuptools.package-data]
 "wavesim.lang" = ["biblioteca/*.onda", "ejemplos/*.onda"]
+"wavesim.app" = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
