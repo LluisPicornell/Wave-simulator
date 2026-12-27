@@ -62,6 +62,30 @@ def filled_box(organs: np.ndarray) -> list[tuple[int, int]]:
     return out
 
 
+@lru_cache(maxsize=64)
+def thickest_point(region: str, side: str, organ: str) -> tuple[float, float, float]:
+    """Punto (m) en la parte más gruesa de un órgano: lo último que queda al irle quitando capas.
+
+    El centro de masas no sirve para apuntar: el de los dos riñones cae entre ellos, y el de la corteza cerebral, fuera.
+    """
+    grid, organs = region_cells(region, side)
+    left = organs == ORGAN_INDEX[organ]
+    box = tuple(slice(a, b + 1) for a, b in filled_box(left)[::-1])
+    step = int(np.ceil(np.cbrt(left[box].size / 2e6)))  # para el músculo del cuerpo entero basta una celda de varias
+    box = tuple(slice(b.start, b.stop, step) for b in box)
+    left = np.pad(left[box], 1)
+    while left.any():
+        last = left
+        inner = last[1:-1, 1:-1, 1:-1]
+        left = np.zeros_like(last)
+        left[1:-1, 1:-1, 1:-1] = (inner & last[2:, 1:-1, 1:-1] & last[:-2, 1:-1, 1:-1] & last[1:-1, 2:, 1:-1]
+                                  & last[1:-1, :-2, 1:-1] & last[1:-1, 1:-1, 2:] & last[1:-1, 1:-1, :-2])
+    where = np.argwhere(last)
+    middle = where[np.argmin(((where - where.mean(axis=0)) ** 2).sum(axis=1))] - 1
+    k, j, i = (b.start + step * int(n) for b, n in zip(box, middle))
+    return tuple(round(float(v), 6) for v in (grid.x[i], grid.y[j], grid.z[k]))
+
+
 # --------------------------------------------------------------------------
 # Lo que se añade al cuerpo
 # --------------------------------------------------------------------------
@@ -212,6 +236,17 @@ class Body3D(SceneObject):
         return int(self.native.size * (self.native.dx / self.dx) ** 3)
 
     @property
+    def organs(self) -> np.ndarray:
+        """Números de ``ORGANS`` de la región en la malla del atlas, ``native``."""
+        return region_cells(self.region, self.side)[1]
+
+    def tissue_keys(self) -> list[str]:
+        broken = ["hematoma"] if self.fracture is not None else []
+        added = [s.args["material"].key for s in self.solids]
+        there = [ORGANS[i].tissue for i in np.unique(self.organs) if i]
+        return list(dict.fromkeys(["water", *there, *broken, *added]))
+
+    @property
     def x_range(self) -> tuple[float, float]:
         g = self.native
         return g.x[0] - 0.5 * g.dx, g.x[-1] + 0.5 * g.dx
@@ -261,7 +296,7 @@ class Body3D(SceneObject):
     # --- propiedades --------------------------------------------------------
     def region_names(self) -> list[str]:
         """Lesiones y órganos que hay, con su nombre en el lenguaje."""
-        organs = np.unique(region_cells(self.region, self.side)[1])
+        organs = np.unique(self.organs)
         return [s.name for s in self.solids if s.name] + [ORGAN_LABELS[ORGANS[i].key] for i in organs if i]
 
     def region_key(self, name: str, param: str | None = None) -> str:
@@ -274,6 +309,14 @@ class Body3D(SceneObject):
             what = "no está en esta región" if name in ORGAN_NAMES else "no es ningún órgano ni lesión del cuerpo"
             raise SceneError(f"«{name}» {what}", param=param, hint=hint)
         return ORGAN_NAMES[name]
+
+    def get(self, name: str):
+        """``vientre.higado`` es un punto de ese órgano, o el centro de esa lesión, para apuntarle."""
+        lesion = next((s for s in self.solids if s.name == name), None)
+        if lesion is None and name not in ORGAN_NAMES:
+            return super().get(name)
+        point = lesion.center if lesion else thickest_point(self.region, self.side, self.region_key(name))
+        return [length(float(v)) for v in point]
 
     def views(self) -> list:
         ph = self.volume
@@ -322,7 +365,9 @@ def shown_masks(ph: BodyPhantom) -> dict[str, np.ndarray]:
   esfera tumor { centro: [1080, -60, 120] mm, radio: 15 mm, material: glandula }
 }""", properties={
     "centro": "centro de la región, o de la fractura", "tamano": "[x, y, z]",
-    "organos": "volumen y masa de cada órgano", "intacto": "el mismo cuerpo sin la fractura"},
+    "organos": "volumen y masa de cada órgano", "intacto": "el mismo cuerpo sin la fractura",
+    "higado": "un punto [x, y, z] de la parte más gruesa de un órgano, o el centro de una lesión, con su nombre: sirve "
+              "para apuntarle, como en «haz { centro: vientre.higado }»"},
     children=(Child("fractura_3d", "fractura de un hueso largo", many=False),
               *(Child(s, "lesión o implante, en el orden en que se pintan") for s in SOLIDS)),
     notes="Las coordenadas son [x, y, z]: x va de los pies (0) a la cabeza (1720 mm), y hacia la izquierda del "

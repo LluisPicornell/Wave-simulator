@@ -24,6 +24,7 @@ from ..materials.tissues import TISSUES, tissue_keys
 from ..mri import SEQUENCES, mri_scan, noncartesian
 from ..mri import resolve as resolve_sequence
 from ..phantoms import Phantom
+from ..phantoms.limb3d import Phantom3D
 from ..thermal import BODY_TEMPERATURE, simulate_heating
 from ..ultrasound import LinearArray, simulate_scan
 from ..ultrasound.beamforming import BEAMFORMERS
@@ -43,8 +44,8 @@ NPML = 20  # celdas de la capa absorbente
 BORDER = NPML + 3  # lo que se añade alrededor del cuerpo: la capa y un par de celdas para emitir
 MOVIE_FRAMES = 80
 #: Operaciones por segundo de cada método con un núcleo (se corrigen con lo que tarde la primera ejecución).
-RATES = {"elastico": 9e7, "maxwell": 1.5e8, "cuasiestatico": 2.2e7, "difusion": 2.5e7, "montecarlo": 6e4,
-         "proyeccion": 6e7, "resonancia": 4e6, "termico": 6e7}
+RATES = {"elastico": 9e7, "elastico_3d": 2.7e7, "maxwell": 1.5e8, "cuasiestatico": 2.2e7, "difusion": 2.5e7,
+         "montecarlo": 6e4, "proyeccion": 6e7, "resonancia": 4e6, "termico": 6e7}
 
 
 def _threads() -> int:
@@ -1310,45 +1311,65 @@ class Heating(Simulation):
 
     def prepare(self) -> None:
         a, origin = self.args, self.args["origen"]
-        self.waves = origin.type == "onda"
+        self.solid = origin.type == "onda_3d"
+        self.waves = origin.type == "onda" or self.solid
+        steady = self.solid or not self.waves or origin.continuous
         if self.waves and a["densidad"] is not None:
             raise _param_error("«densidad» es para las microondas; en una «onda» manda la «amplitud» de los emisores",
                                "densidad")
-        if a["repeticion"] is not None and (not self.waves or origin.continuous):
+        if a["repeticion"] is not None and steady:
             raise _param_error("«repeticion» sólo vale para una «onda» con emisores de pulsos", "repeticion")
         self.density = 10.0 if a["densidad"] is None else a["densidad"]
         self.rate = 1e3 * (1.0 if a["repeticion"] is None else a["repeticion"])
-        if self.waves and not origin.continuous and self.rate * origin.pulse > 1:
+        if a["ciclo"] is not None and not steady:
+            raise _param_error("«ciclo» es para lo que emite sin parar; con pulsos manda «repeticion»", "ciclo")
+        self.duty = 1.0 if a["ciclo"] is None else a["ciclo"] / 100.0
+        if not steady and self.rate * origin.pulse > 1:
             raise _param_error(f"con pulsos de {origin.pulse * 1e6:.3g} µs no caben {self.rate:.4g} por segundo",
                                "repeticion", "Baja la repetición o usa «senal: continua» en los emisores.")
-        self.group = max(int(round(self.args["resolucion"] * MM / origin.dx)), 1)
+        # en 3D, seis celdas por longitud de onda: el foco no baja mucho de una
+        auto = min(1.0, C_SOFT / origin.frequency / 6 / MM) if self.solid else 0.25
+        self.group = max(int(round((a["resolucion"] or auto) * MM / origin.dx)), 1)
 
     def estimate(self) -> Estimate:
-        dx, seconds = self.group * self.args["origen"].dx, self.args["duracion"] + self.args["enfriamiento"]
-        cells = self.body.cells(dx)
-        steps = max(seconds / (0.9 * dx**2 / (4 * 1.5e-7)), 500)
+        origin = self.args["origen"]
+        dx, seconds = self.group * origin.dx, self.args["duracion"] + self.args["enfriamiento"]
+        cells = origin.grid.size / self.group**3 if self.solid else self.body.cells(dx)
+        steps = max(seconds / (0.9 * dx**2 / ((6 if self.solid else 4) * 1.5e-7)), 500)
         return Estimate(cells * steps, RATES["termico"], cells * 8 * 220 / 1e6,
                         f"{seconds:.4g} s, {cells / 1e6:.2g} millones de celdas, {steps:.0f} pasos")
 
     def compute(self, progress) -> dict:
         origin = self.args["origen"]
-        outside = "water" if self.waves or origin.args["exterior"] == "agua" else "air"
-        ph = self.body.phantom(origin.dx, outside=outside)
+        if self.solid:
+            ph = Phantom3D(origin.data["grid"], origin.data["labels"], origin.data["masks"])
+        else:
+            outside = "water" if self.waves or origin.args["exterior"] == "agua" else "air"
+            ph = self.body.phantom(origin.dx, outside=outside)
         if self.waves:
-            power = origin.data["heat"] * (1.0 if origin.continuous else self.rate)
+            power = origin.data["heat"] * (1.0 if self.solid or origin.continuous else self.rate)
         else:
             # El SAR es para 1 V/m: el cuadrado del campo de una onda plana de esa densidad de potencia
             rho = ph.property_map(lambda k: ACOUSTIC[k].density)
             power = origin.data["sar"] * rho * 2 * 376.73 * self.density
-        r = simulate_heating(ph, power, self.args["duracion"], self.args["enfriamiento"],
+        r = simulate_heating(ph, self.duty * power, self.args["duracion"], self.args["enfriamiento"],
                              convection=self.args["conveccion"], dx=self.group * origin.dx, progress=progress)
         if r.peak.max() > 100:
             self.warn("pasa de 100 °C: el agua herviría y los tejidos cambiarían, y eso no está en el modelo")
-        return {"peak": r.peak, "dose": r.dose, "t": r.t, "hottest": r.hottest, "point": r.hottest_point,
-                "x": r.grid.x, "z": r.grid.z, "outlines": outlines(ph)}
+        out = {"peak": r.peak, "dose": r.dose, "t": r.t, "hottest": r.hottest, "point": r.hottest_point}
+        if self.solid:
+            n = self.group
+            thin = tuple(slice(n // 2, n // 2 + n * (size - 1) + 1, n) for size in r.grid.shape)
+            masks = {k: m[thin] for k, m in ph.masks.items()}
+            return {**out, "grid": r.grid, "labels": ph.labels[thin], "masks": masks}
+        return {**out, "x": r.grid.x, "z": r.grid.z, "outlines": outlines(ph)}
 
-    def _image(self, data, label: str, name: str, dim=NONE) -> Image:
+    def _image(self, data, label: str, name: str, dim=NONE) -> Image | Volume:
         d = self.data
+        if self.solid:
+            low = 0.0 if data is not d["peak"] else BODY_TEMPERATURE
+            return Volume(data, d["grid"], label, dim, self.titled(name), "calor", low,
+                          max(float(data.max()), low + 1e-9), d["labels"], d["masks"], d["point"], True)
         return Image(data, d["x"], d["z"], label, dim, self.titled(name), "calor", outlines=d["outlines"])
 
     def prop_temperatura(self) -> Image:
@@ -1363,21 +1384,24 @@ class Heating(Simulation):
 
     def prop_curva(self) -> Curve:
         d = self.data
-        x, z = (1e3 * v for v in d["point"])
+        where = ", ".join(f"{1e3 * v:.{0 if self.solid else 3}{'f' if self.solid else 'g'}}" for v in d["point"])
         return Curve(d["t"], d["hottest"], TIME, NONE, "tiempo", "temperatura [°C]",
-                     f"punto más caliente, en ({x:.3g}, {z:.3g}) mm")
+                     f"punto más caliente, en ({where}) mm")
 
 
 @component("calentamiento", "Simulaciones", "Cuánto calienta los tejidos una onda mecánica o de microondas.", [
-    Param("origen", "objeto", "la simulación que pone el calor", types=("onda", "microondas"), required=True),
+    Param("origen", "objeto", "la simulación que pone el calor", types=("onda", "onda_3d", "microondas"),
+          required=True),
     Param("duracion", "cantidad", "tiempo de exposición", "s", default=60.0, low=0.001, high=86400.0),
     Param("enfriamiento", "cantidad", "tiempo que se sigue mirando después", "s", default=0.0, low=0.0, high=86400.0),
     Param("repeticion", "cantidad", "pulsos por segundo, si la onda es de pulsos", "kHz", low=1e-6, auto="1 kHz"),
+    Param("ciclo", "cantidad", "parte del tiempo que está encendido lo que emite sin parar", "%", low=0.0, high=100.0,
+          auto="100 %"),
     Param("densidad", "cantidad", "densidad de potencia de las microondas", "W/m2", low=0.0, auto="10 W/m2"),
     Param("conveccion", "cantidad", "calor que se lleva el aire de la piel", "W/m2/K", default=10.0, low=0.1,
           advanced=True),
-    Param("resolucion", "cantidad", "tamaño de celda, que nunca es menor que el de la onda", "mm", default=0.25,
-          low=0.02, high=5.0, advanced=True),
+    Param("resolucion", "cantidad", "tamaño de celda, que nunca es menor que el de la onda", "mm", low=0.02, high=5.0,
+          auto="0.25 mm; en tres dimensiones, un sexto de la longitud de onda y como mucho 1 mm", advanced=True),
 ], example="""calentamiento fisioterapia {
   origen: ultrasonidos
   duracion: 5 min
@@ -1385,8 +1409,9 @@ class Heating(Simulation):
     "temperatura": "la temperatura más alta de cada punto, en °C (se parte de 37 °C)",
     "aumento": "lo mismo, como aumento", "dosis": "minutos equivalentes a 43 °C; se suele tomar como indicio de "
     "daño irreversible 240 en el músculo y 16 en el hueso", "curva": "temperatura del punto más caliente en el tiempo"},
-    notes="Ecuación de Pennes: conducción más el calor que se lleva la sangre. En dos dimensiones el calor no escapa "
-          "hacia los lados del plano, así que en exposiciones largas sale algo más de lo real.")
+    notes="Ecuación de Pennes: conducción más el calor que se lleva la sangre. Con una «onda_3d» el resultado es un "
+          "volumen. En dos dimensiones el calor no escapa hacia los lados del plano, así que en exposiciones largas "
+          "sale algo más de lo real.")
 def _build_heating(args: Args, ctx, name):
     return Heating("calentamiento", args, ctx, name)
 

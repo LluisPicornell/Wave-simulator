@@ -26,6 +26,7 @@ tac corte { cuerpo: pierna_transversal }
 segmento_3d tramo { hueco: 1 mm }
 cuerpo_3d vientre { region: abdomen }
 cuerpo_3d cuello { region: cuello }
+cuerpo_3d cabeza { region: cabeza }
 onda onda_sana { cuerpo: pierna.intacto, emisor { posicion: [0, 4] mm }, receptor { posicion: [0, 20] mm } }
 onda ultrasonidos { cuerpo: pierna, emisor { posicion: [0, 1] mm, ancho: 20 mm, senal: continua } }
 onda onda_rota { cuerpo: pierna, emisor { posicion: [0, 4] mm }, receptor { posicion: [0, 20] mm } }

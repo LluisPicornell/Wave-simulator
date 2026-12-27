@@ -9,7 +9,9 @@ from wavesim.core.grid3d import Grid3D
 from wavesim.lang import SceneError, Session
 from wavesim.lang.values import Family, Image, Volume
 from wavesim.lang.views import save_views
+from wavesim.lang.volumes import ORGAN_NAMES
 from wavesim.particles import NUCLIDES, spread_out_peak
+from wavesim.phantoms.organs import ORGAN_INDEX
 from wavesim.phantoms.phantom import TISSUE_INDEX
 
 ARM = "cuerpo_3d brazo { region: antebrazo, resolucion: 4 mm }\n"
@@ -380,3 +382,19 @@ def test_measures_on_volumes(session):
     session.run(ARM)
     with pytest.raises(SceneError):
         session.run_line("sea q = valor(brazo, [1, 2, 3] mm)")
+
+
+def test_an_organ_gives_a_point_to_aim_at(session):
+    session.run(BELLY)
+    body = session.names["vientre"]
+    g, organs = body.native, body.organs
+    for name in ("higado", "rinon", "bazo"):  # el centro de los dos riñones cae entre ellos
+        point = [v.value for v in body.get(name)]
+        k, j, i = g.index_of(*point)
+        around = organs[k - 2:k + 3, j - 2:j + 3, i - 2:i + 3]
+        assert np.all(around == ORGAN_INDEX[ORGAN_NAMES[name]]), name
+    assert [v.value for v in body.get("tumor")] == pytest.approx([1.080, -0.060, 0.120])
+    with pytest.raises(SceneError, match="no está en esta región"):
+        body.get("corazon")
+    session.run_line("dosis plan { cuerpo: vientre, haz { centro: vientre.higado } }")
+    assert session.names["plan"].beam_list

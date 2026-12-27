@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import analysis, radiation  # noqa: F401  (registran sus instrucciones, como los módulos de abajo)
+from . import analysis, radiation, sonication  # noqa: F401  (registran sus instrucciones, como los módulos de abajo)
 from . import nodes as n
 from .bodies import Body, Segment
 from .context import Context, Emit, PlannedRun, ResultCache

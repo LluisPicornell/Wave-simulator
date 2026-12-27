@@ -7,8 +7,8 @@ Todas las instrucciones, con sus parámetros, unidades y valores por defecto. Pa
 - [Sentencias](#sentencias)
 - [Anatomía](#anatomía): [`material`](#material), [`fractura`](#fractura), [`cuerpo`](#cuerpo), [`segmento_3d`](#segmento_3d), [`fractura_3d`](#fractura_3d), [`cuerpo_3d`](#cuerpo_3d), [`seccion`](#seccion)
 - [Formas](#formas): [`circulo`](#circulo), [`elipse`](#elipse), [`rectangulo`](#rectangulo), [`poligono`](#poligono), [`linea`](#linea), [`capa`](#capa), [`anillo`](#anillo), [`esfera`](#esfera), [`cilindro`](#cilindro)
-- [Equipo](#equipo): [`sonda`](#sonda), [`emisor`](#emisor), [`receptor`](#receptor), [`tubo`](#tubo), [`electrodos`](#electrodos), [`haz`](#haz), [`fuente`](#fuente)
-- [Simulaciones](#simulaciones): [`ecografia`](#ecografia), [`onda`](#onda), [`microondas`](#microondas), [`impedancia`](#impedancia), [`luz`](#luz), [`radiografia`](#radiografia), [`tac`](#tac), [`radiografia_3d`](#radiografia_3d), [`tac_3d`](#tac_3d), [`resonancia`](#resonancia), [`calentamiento`](#calentamiento), [`penetracion`](#penetracion), [`dosis`](#dosis)
+- [Equipo](#equipo): [`sonda`](#sonda), [`emisor`](#emisor), [`receptor`](#receptor), [`tubo`](#tubo), [`electrodos`](#electrodos), [`haz`](#haz), [`fuente`](#fuente), [`transductor`](#transductor)
+- [Simulaciones](#simulaciones): [`ecografia`](#ecografia), [`onda`](#onda), [`microondas`](#microondas), [`impedancia`](#impedancia), [`luz`](#luz), [`radiografia`](#radiografia), [`tac`](#tac), [`radiografia_3d`](#radiografia_3d), [`tac_3d`](#tac_3d), [`resonancia`](#resonancia), [`calentamiento`](#calentamiento), [`penetracion`](#penetracion), [`dosis`](#dosis), [`onda_3d`](#onda_3d)
 - [Resultados](#resultados): [`grafica`](#grafica), [`tabla`](#tabla), [`comparacion`](#comparacion)
 - [Funciones](#funciones)
 - [Materiales](#materiales)
@@ -231,6 +231,7 @@ Dentro lleva: `fractura_3d`, fractura de un hueso largo; `esfera`, lesión o imp
 | `.tamano` | [x, y, z] |
 | `.organos` | Volumen y masa de cada órgano |
 | `.intacto` | El mismo cuerpo sin la fractura |
+| `.higado` | Un punto [x, y, z] de la parte más gruesa de un órgano, o el centro de una lesión, con su nombre: sirve para apuntarle, como en «haz { centro: vientre.higado }» |
 
 Las coordenadas son [x, y, z]: x va de los pies (0) a la cabeza (1720 mm), y hacia la izquierda del paciente con el cero en el centro, y z de delante hacia atrás. Anatomía de BodyParts3D (© The Database Center for Life Science, CC BY 4.0). Para una simulación en dos dimensiones hace falta un corte: «seccion».
 
@@ -541,6 +542,29 @@ fuente { nucleido: I131, organos: tiroides, actividad: 400 MBq, captacion: 30 %,
 
 Va dentro de «dosis». Los nombres van sin guion: F18, Tc99m, Lu177. Las fuentes encapsuladas (Co60, Cs137, Ir192, I125) sólo dan sus fotones: las paredes paran los electrones.
 
+### `transductor`
+
+Transductor de ultrasonido focalizado: un cuenco, o un disco plano.
+
+```onda
+transductor { foco: [1655, 30, 165] mm, angulo: 90 grados, frecuencia: 250 kHz }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `foco` | [x, y, z] en mm | el centro del cuerpo, de la fractura o de la primera lesión | Dónde se concentra el haz; con un disco, el punto al que apunta. |
+| `angulo` | grados | 0 grados | Desde dónde: 0 es por delante, 90 por la izquierda del paciente, 180 por detrás (mínimo -360, máximo 360). |
+| `direccion` | lista de: número | la del ángulo | Hacia dónde emite, como vector [x, y, z]; sustituye a «angulo». [-1, 0, 0] es desde lo alto de la cabeza. |
+| `forma` | cuenco · disco | cuenco | Cuenco, que se enfoca solo, o disco plano. |
+| `diametro` | mm | 64 mm | De borde a borde (mínimo 1, máximo 400). |
+| `distancia` | mm | 64 mm (o el diámetro, si es mayor), y más si hace falta para que quede fuera del cuerpo | Del centro del transductor al foco; en un cuenco es también su radio de curvatura (mínimo 1, máximo 500). |
+| `frecuencia` | kHz | 250 kHz | Frecuencia; el tiempo de cálculo crece con su cuarta potencia (mínimo 20, máximo 5000). |
+| `presion` | kPa | 100 kPa | La que emite, en su superficie (mínimo 0, máximo 10000). |
+| `elementos` | entero | 1 | Piezas en las que se divide, cada una con su fase (mínimo 1, máximo 2048). |
+| `corregir` | verdadero o falso | falso | Adelanta o retrasa cada elemento para que todas las ondas lleguen al foco a la vez, compensando el hueso que atraviesan. |
+
+Va dentro de «onda_3d». Con «corregir» se simula antes la onda al revés, desde el foco: tarda el doble.
+
 
 ## Simulaciones
 
@@ -834,13 +858,14 @@ calentamiento fisioterapia {
 
 | Parámetro | Qué se escribe | Por defecto | Qué es |
 |---|---|---|---|
-| `origen` | onda o microondas | obligatorio | La simulación que pone el calor. |
+| `origen` | onda, onda_3d o microondas | obligatorio | La simulación que pone el calor. |
 | `duracion` | s | 60 s | Tiempo de exposición (mínimo 0.001, máximo 86400). |
 | `enfriamiento` | s | 0 s | Tiempo que se sigue mirando después (mínimo 0, máximo 86400). |
 | `repeticion` | kHz | 1 kHz | Pulsos por segundo, si la onda es de pulsos (mínimo 1e-06). |
+| `ciclo` | % | 100 % | Parte del tiempo que está encendido lo que emite sin parar (mínimo 0, máximo 100). |
 | `densidad` | W/m2 | 10 W/m2 | Densidad de potencia de las microondas (mínimo 0). |
 | `conveccion` | W/m2/K | 10 W/m2/K | Calor que se lleva el aire de la piel (mínimo 0.1). |
-| `resolucion` | mm | 0.25 mm | Tamaño de celda, que nunca es menor que el de la onda (mínimo 0.02, máximo 5). |
+| `resolucion` | mm | 0.25 mm; en tres dimensiones, un sexto de la longitud de onda y como mucho 1 mm | Tamaño de celda, que nunca es menor que el de la onda (mínimo 0.02, máximo 5). |
 
 | Propiedad | Qué da |
 |---|---|
@@ -849,7 +874,7 @@ calentamiento fisioterapia {
 | `.dosis` | Minutos equivalentes a 43 °C; se suele tomar como indicio de daño irreversible 240 en el músculo y 16 en el hueso |
 | `.curva` | Temperatura del punto más caliente en el tiempo |
 
-Ecuación de Pennes: conducción más el calor que se lleva la sangre. En dos dimensiones el calor no escapa hacia los lados del plano, así que en exposiciones largas sale algo más de lo real.
+Ecuación de Pennes: conducción más el calor que se lleva la sangre. Con una «onda_3d» el resultado es un volumen. En dos dimensiones el calor no escapa hacia los lados del plano, así que en exposiciones largas sale algo más de lo real.
 
 ### `penetracion`
 
@@ -915,6 +940,40 @@ Dentro lleva: `haz`, un haz; con varios, se suman (uno o varios); `fuente`, un r
 | `.higado` | Dosis media de un órgano o de una lesión, con su nombre |
 
 Monte Carlo de fotones, electrones, positrones y protones, contrastado con Geant4. Con protones no se siguen los neutrones. La dosis es la física: no cuenta la eficacia biológica de cada partícula. Es una herramienta para aprender e investigar, no para planificar un tratamiento.
+
+### `onda_3d`
+
+Ultrasonido focalizado en el cuerpo en tres dimensiones, con su paso por el hueso.
+
+```onda
+onda_3d foco {
+  cuerpo: cabeza
+  transductor { foco: [1655, 30, 165] mm, angulo: 90 grados, frecuencia: 250 kHz }
+}
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `cuerpo` | cuerpo_3d | obligatorio | Lo que se examina. |
+| `margen` | mm | 20 mm | Lo que se simula alrededor del foco y más allá de él (mínimo 5, máximo 200). |
+| `duracion` | us | lo que tarda en cruzarlo todo, y un tercio más | Lo que se deja propagar la onda antes de medir (mínimo 1). |
+| `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 20). |
+| `calculo` | procesador · grafica | procesador | En el procesador o en la tarjeta gráfica, que pide «pip install wavesim[gpu]». |
+
+Dentro lleva: `transductor`, la fuente.
+
+| Propiedad | Qué da |
+|---|---|
+| `.presion` | Amplitud de la presión sobre la anatomía |
+| `.eje` | Presión en el eje del haz, y la que habría en agua |
+| `.resumen` | Tabla con la presión, el tamaño y el desplazamiento del foco |
+| `.intensidad` | En W/cm² |
+| `.absorcion` | Potencia que se queda en los tejidos (W/m³); es lo que usa «calentamiento» |
+| `.corte` | La presión en el corte por el foco |
+| `.pelicula` | La onda propagándose en ese corte |
+| `.foco` | Punto [x, y, z] del tejido blando con más presión |
+
+Onda continua, con el cuerpo rodeado de agua como en una bolsa de acoplamiento. El hueso lleva sus ondas transversales. El modelo es lineal: por encima de unos megapascales en el foco la onda real tiene armónicos que aquí no salen. Es una herramienta para aprender e investigar, no para tratar a nadie.
 
 
 ## Resultados

@@ -224,9 +224,10 @@ Hay dos bibliotecas: `usar "implantes"` (titanio, acero, cemento óseo, PEEK, po
 | `ecografia` | Imagen en modo B, con la propagación elástica completa (ondas longitudinales y transversales) |
 | `onda` | Propagación con los emisores y receptores que se quieran |
 | `microondas` | Onda electromagnética (Maxwell) y potencia absorbida |
-| `calentamiento` | Temperatura y dosis térmica que produce una `onda` o unas `microondas` |
+| `calentamiento` | Temperatura y dosis térmica que produce una `onda`, una `onda_3d` o unas `microondas` |
 | `impedancia` | Corrientes de baja frecuencia entre electrodos y tomografía de impedancia |
 | `luz` | Luz visible o infrarroja, por difusión o siguiendo fotones |
+| `onda_3d` | Ultrasonido focalizado en el cuerpo en tres dimensiones, con hueso y corrección de fases |
 | `radiografia`, `tac` | Rayos X con el espectro del tubo, ruido y radiación dispersa |
 | `radiografia_3d`, `tac_3d` | Placa y TAC de haz cónico del cuerpo o de un tramo de extremidad |
 | `dosis` | Dosis de un tratamiento de radioterapia, un radiofármaco o unas semillas, órgano por órgano |
@@ -295,6 +296,24 @@ mostrar yodo.volumen, yodo.organos
 
 El transporte está [contrastado con Geant4](validacion/particulas.md). Sirve para aprender e investigar, no para
 planificar el tratamiento de una persona.
+
+`onda_3d` enfoca un `transductor` en un punto del cuerpo. Da la presión en cada celda, y `calentamiento` puede partir de
+ella. `cabeza.sustancia_gris` es un punto de la parte más gruesa de ese órgano: vale para apuntar a cualquiera sin
+buscar sus coordenadas, también con un `haz`.
+
+```onda
+cuerpo_3d cabeza { region: cabeza }
+
+onda_3d foco {
+  cuerpo: cabeza
+  transductor { foco: [1655, 30, 165] mm, angulo: 90 grados, frecuencia: 250 kHz, elementos: 128, corregir: verdadero }
+}
+mostrar foco
+escribir "Al foco llegan {maximo(foco.presion)}"
+```
+
+Con `corregir: verdadero` cada elemento adelanta o retrasa su fase para compensar el hueso
+([validación](validacion/ultrasonido_focalizado.md)).
 
 Las simulaciones en tres dimensiones aceptan `calculo: grafica` para usar la tarjeta gráfica, si se ha instalado con
 `pip install "wavesim[gpu]"` ([qué hace falta](validacion/gpu.md)).
