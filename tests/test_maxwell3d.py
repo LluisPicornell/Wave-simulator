@@ -9,7 +9,8 @@ import pytest
 
 from wavesim.core.grid3d import Grid3D
 from wavesim.em.analytic import mie_sphere
-from wavesim.em.maxwell3d import C0, EPS0, HAS_NUMBA, Dipole, MaxwellSolver3D, PlaneWave, tissue_permittivities
+from wavesim.em.maxwell3d import (C0, EPS0, HAS_NUMBA, Dipole, Loop, MaxwellSolver3D, PlaneWave,
+                                  tissue_permittivities)
 from wavesim.em.sar import averaged_sar
 from wavesim.phantoms.limb3d import Phantom3D
 from wavesim.phantoms.phantom import TISSUE_INDEX
@@ -86,6 +87,29 @@ def test_all_that_the_antenna_gives_ends_in_the_tissue_around_it():
 
 
 @needs_numba
+def test_la_espira_entrega_al_tejido_todo_lo_que_radia():
+    """Una espira en un hueco dentro del músculo: lo que entrega es lo que se absorbe, y es casi inductiva pura."""
+    g, labels = _cube(44, 0.005)
+    labels[:] = MUSCLE
+    labels[14:30, 14:30, 4:40] = AIR
+    r = MaxwellSolver3D(Phantom3D(g, labels), F).run(Loop((0.0, 0.0, 0.0), 0.015, axis=1), tol=1e-4)
+    assert r.absorbed_power == pytest.approx(r.input_power, rel=3e-3)
+    assert r.impedance.imag > r.impedance.real > 0
+
+
+@needs_numba
+def test_la_espira_y_el_dipolo_no_dan_el_mismo_campo():
+    """La espira tiene el campo magnético donde el dipolo tiene el eléctrico: en su eje no hay campo eléctrico."""
+    g, labels = _cube(40, 0.006)
+    solver = MaxwellSolver3D(Phantom3D(g, labels), F)
+    r = solver.run(Loop((0.0, 0.0, 0.0), 0.018, axis=1), tol=1e-3)
+    c = [n // 2 for n in r.edges.shape[1:]]
+    on_axis = np.abs(r.edges[:, c[0], c[1] - 2:c[1] + 3, c[2]]).max()
+    in_plane = np.abs(r.edges[:, c[0], c[1], c[2] - 2:c[2] + 3]).max()
+    assert on_axis < 0.5 * in_plane
+
+
+@needs_numba
 def test_the_antenna_needs_room():
     g, labels = _cube(20, 0.005)
     labels[10:] = MUSCLE
@@ -96,6 +120,10 @@ def test_the_antenna_needs_room():
         solver.run(Dipole((0.0, 0.0, -0.03), 1.0))
     with pytest.raises(ValueError, match="dirección de la onda"):
         solver.run(PlaneWave((1, 0, 0), (1, 0, 0)))
+    with pytest.raises(ValueError, match="toca el cuerpo"):
+        solver.run(Loop((0.0, 0.0, 0.02), 0.02))
+    with pytest.raises(ValueError, match="se sale"):
+        solver.run(Loop((0.0, 0.0, -0.03), 0.5))
 
 
 @needs_numba

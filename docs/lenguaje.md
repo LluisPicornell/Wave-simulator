@@ -227,7 +227,7 @@ Hay dos bibliotecas: `usar "implantes"` (titanio, acero, cemento óseo, PEEK, po
 | `ecografia` | Imagen en modo B, con la propagación elástica completa (ondas longitudinales y transversales) |
 | `ecografia_3d` | Ecografía en volumen con una sonda matricial apoyada en el cuerpo |
 | `onda` | Propagación con los emisores y receptores que se quieran |
-| `microondas` | Onda electromagnética (Maxwell) y potencia absorbida |
+| `microondas` | Onda electromagnética (Maxwell) y potencia absorbida, con el campo perpendicular al corte o dentro de él |
 | `microondas_3d` | Lo mismo en el cuerpo en tres dimensiones, con una onda que llega de lejos o una antena cercana |
 | `calentamiento` | Temperatura y dosis térmica que produce una `onda`, unas `microondas`, una `onda_3d`, una `luz_3d`, una `impedancia_3d` o unas `microondas_3d` |
 | `impedancia` | Corrientes de baja frecuencia entre electrodos y tomografía de impedancia |
@@ -383,7 +383,7 @@ mostrar eco.volumen, eco.tejidos
 
 `microondas_3d` calcula cuánta potencia absorbe el cuerpo de una onda de radio o de microondas. Sin más, la onda llega de
 lejos: `angulo` dice por dónde, `polarizacion` hacia dónde apunta el campo eléctrico e `intensidad` cuánta potencia trae.
-Con una `antena` dentro, sale de un dipolo cercano a la piel. `sar_10g` y `exposicion` dan lo que limitan las normas
+Con una `antena` dentro, sale de un dipolo o de una espira cercanos a la piel (`tipo`). `sar_10g` y `exposicion` dan lo que limitan las normas
 ([validación](validacion/microondas3d.md)).
 
 ```onda

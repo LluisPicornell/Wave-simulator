@@ -612,7 +612,7 @@ Va dentro de «impedancia_3d». En este cuerpo, una derivación II de 1 mV corre
 
 ### `antena`
 
-Antena de dipolo cerca del cuerpo: un hilo de media onda con la fuente en el centro.
+Antena cerca del cuerpo: un hilo de media onda con la fuente en el centro, o una espira cuadrada, que es como son las bobinas de resonancia y los lectores sin contacto.
 
 ```onda
 antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia: 0.25 W }
@@ -624,8 +624,9 @@ antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia
 | `angulo` | grados | 0 | Por qué lado: 0 es por delante, 90 por la izquierda del paciente, 180 por detrás (mínimo -360, máximo 360). |
 | `direccion` | lista de: número | la del ángulo | Hacia dónde mira, como vector [x, y, z]; sustituye a «angulo». |
 | `distancia` | mm | 15 mm, o la menor con la que el hilo no toca el cuerpo | Del hilo a la piel, frente al punto (mínimo 1, máximo 1000). |
-| `eje` | largo · ancho · fondo | largo | Hacia dónde va el hilo: a lo largo del cuerpo (x), a lo ancho (y) o de delante atrás (z). |
-| `longitud` | mm | media longitud de onda | La del hilo (mínimo 2, máximo 5000). |
+| `tipo` | dipolo · espira | dipolo | Hilo recto partido por el medio, o espira cuadrada. |
+| `eje` | largo · ancho · fondo | largo | Hacia dónde va el hilo; en una espira, por dónde sale su campo magnético: a lo largo del cuerpo (x), a lo ancho (y) o de delante atrás (z). |
+| `longitud` | mm | media longitud de onda en el dipolo, y una décima parte en la espira | La del hilo; en una espira, el lado del cuadrado (mínimo 2, máximo 5000). |
 | `potencia` | W | 1 W | La que entrega la antena: lo que radia y lo que absorbe el cuerpo (mínimo 0, máximo 100000). |
 
 Va dentro de «microondas_3d».
@@ -786,6 +787,7 @@ microondas horno { cuerpo: pierna, frecuencia: 2.45 GHz }
 | `cuerpo` | cuerpo o seccion | obligatorio | Lo que se examina. |
 | `frecuencia` | GHz | 2.45 GHz | Frecuencia (mínimo 0.05, máximo 100). |
 | `exterior` | aire · agua | aire | Lo que rodea al cuerpo: aire, o agua para acoplar mejor la onda. |
+| `polarizacion` | perpendicular · plano | perpendicular | Hacia dónde apunta el campo eléctrico: perpendicular al corte, como el de una onda que llega de lado a un cuerpo largo, o dentro de él. |
 | `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
 
 | Propiedad | Qué da |
@@ -794,7 +796,7 @@ microondas horno { cuerpo: pierna, frecuencia: 2.45 GHz }
 | `.onda` | El campo en un instante, con su signo |
 | `.sar` | Potencia absorbida por kilo para 1 V/m incidente |
 
-Por debajo de unos 50 MHz la onda es mucho mayor que el cuerpo: usa «impedancia».
+Por debajo de unos 50 MHz la onda es mucho mayor que el cuerpo: usa «impedancia». Con «polarizacion: plano» el campo cruza las superficies curvas, donde la malla las dibuja en escalera: el error es mayor que con la perpendicular, y hace falta «resolucion» más fina.
 
 ### `impedancia`
 

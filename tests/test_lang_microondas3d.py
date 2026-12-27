@@ -121,6 +121,32 @@ def test_what_does_not_make_sense(session, inside, message):
         session.run(HEAD + f"microondas_3d m {{ cuerpo: cabeza, {inside} }}")
 
 
+@needs_numba
+def test_la_espira_acopla_al_cuerpo_de_otra_manera(session):
+    """Las dos antenas calientan el cuerpo que tienen cerca, con impedancias distintas y sin inventarse energía."""
+    scene = ("cuerpo_3d c { region: torax }\nmicroondas_3d m { cuerpo: c, frecuencia: 900 MHz, resolucion: 8 mm,\n"
+             "  antena { tipo: %s, longitud: 50 mm, distancia: 60 mm, potencia: 0.5 W } }")
+    out, rows = {}, {}
+    for kind in ("dipolo", "espira"):
+        session.run(scene % kind)
+        out[kind] = session.names["m"].data
+        rows[kind] = _rows(session, "m.exposicion")
+        session.names.pop("m")
+    for kind in out:
+        assert out[kind]["sar"].max() > 0 and 0 < out[kind]["absorbed"] < 0.5  # no más de lo que entrega
+        assert re.search(r"[\d.]+j", str(rows[kind]["impedancia de la antena [ohm]"][0]))
+    assert abs(out["espira"]["impedance"] - out["dipolo"]["impedance"]) > 50  # no son la misma antena
+
+
+def test_la_espira_se_dibuja_como_un_cuadrado(session):
+    scene = ("cuerpo_3d c { region: torax }\nmicroondas_3d m { cuerpo: c, "
+             "antena { tipo: espira, longitud: 60 mm, distancia: 60 mm } }")
+    view = session.preview(scene, "m")
+    (lines,) = [b.lines for b in view.beams if b.label == "antena"]
+    assert len(lines) == 1 and len(lines[0]) == 5  # el cuadrado cerrado
+    assert np.allclose(lines[0][0], lines[0][-1])
+
+
 def test_a_segment_keeps_its_own_cells(session):
     with pytest.raises(SceneError, match="resolución del segmento"):
         session.run("segmento_3d tramo { hueso: tibia }\nmicroondas_3d m { cuerpo: tramo, resolucion: 2 mm }")

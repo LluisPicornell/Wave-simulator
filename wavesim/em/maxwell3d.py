@@ -1,4 +1,4 @@
-"""FDTD de Maxwell en 3D, a una frecuencia: una onda plana o una antena cerca del cuerpo.
+"""FDTD de Maxwell en 3D, a una frecuencia: una onda plana, un dipolo o una espira cerca del cuerpo.
 
     mu0 dH/dt = -rot(E),     eps0 eps' dE/dt + sigma E = rot(H) - J
 
@@ -57,6 +57,19 @@ class Dipole:
     center: tuple[float, float, float]
     length: float
     axis: int = 0
+
+
+@dataclass(frozen=True)
+class Loop:
+    """Espira cuadrada de metal con una fuente en un punto de ella, como las bobinas y los lectores sin contacto.
+
+    ``axis`` es por dónde sale su momento magnético, es decir, la perpendicular al plano de la espira (0 = x, 1 = y,
+    2 = z), y ``radius`` el medio lado del cuadrado.
+    """
+
+    center: tuple[float, float, float]
+    radius: float
+    axis: int = 1
 
 
 @dataclass
@@ -250,6 +263,40 @@ class MaxwellSolver3D:
         current = np.array([-1.0 / (RESISTANCE * g.dx)], np.complex64)
         return _Drive(e=[(axis, cell, np.array([self.b[self._gap]]), current)])
 
+    def _loop(self, antenna: Loop) -> _Drive:
+        """Pone el cuadrado de metal en la malla y devuelve la fuente de una de sus aristas: 1 V tras ``RESISTANCE``."""
+        g, axis = self.grid, antenna.axis
+        sizes = (g.nx, g.ny, g.nz)
+        half = max(int(round(antenna.radius / g.dx)), 1)
+        # Índice del vértice más cercano al centro: el vértice i está en x0 + (i - 1/2) dx
+        middle = [int(round((c - o) / g.dx + 0.5)) for c, o in zip(antenna.center, (g.x0, g.y0, g.z0))]
+        u, v = (m for m in range(3) if m != axis)
+        low = {u: middle[u] - half, v: middle[v] - half}
+        side = np.arange(2 * half)
+        wire = []  # (eje de la arista, índices de vértice por eje)
+        for along, across in ((u, v), (v, u)):
+            for end in (0, 2 * half):
+                node = {along: low[along] + side, across: low[across] + end, axis: middle[axis]}
+                wire.append((along, tuple(np.broadcast_to(node[m], side.shape) for m in range(3))))
+        for along, node in wire:
+            if any(int(np.min(i)) <= self.npml + 1 or int(np.max(i)) >= n - self.npml - 2
+                   for i, n in zip(node, sizes)):
+                raise ValueError("la antena se sale de la malla: hay que ampliar la región")
+        vacuum = EPS0 / self.dt
+        for along, node in wire:
+            where = (along, *node[::-1])
+            if not np.allclose(self.b[where] * vacuum * g.dx, 1.0, atol=1e-3):
+                raise ValueError("la antena toca el cuerpo")
+            self.a[where] = self.b[where] = 0.0
+        gap = {u: middle[u], v: low[v], axis: middle[axis]}  # en el centro de uno de los lados
+        self._gap = (u, *(gap[m] for m in (2, 1, 0)))
+        lose = 0.5 / (RESISTANCE * g.dx)  # la resistencia de la fuente, como conductividad de esa arista
+        self.a[self._gap] = (vacuum - lose) / (vacuum + lose)
+        self.b[self._gap] = 1.0 / ((vacuum + lose) * g.dx)
+        cell = np.array([np.ravel_multi_index(self._gap[1:], g.shape)])
+        current = np.array([-1.0 / (RESISTANCE * g.dx)], np.complex64)
+        return _Drive(e=[(u, cell, np.array([self.b[self._gap]]), current)])
+
     # --- marcha --------------------------------------------------------------------------------------------------
     def _advance(self, step: int, drive: _Drive) -> None:
         """De ``E(step)`` y ``H(step - 1/2)`` al paso siguiente."""
@@ -279,10 +326,15 @@ class MaxwellSolver3D:
         across = np.linalg.norm(self.grid.shape) * g.dx
         return 2 + int(np.ceil(self.f / C0 * (across + depth * abs(slow))))
 
-    def run(self, source: PlaneWave | Dipole, tol: float = 2e-3, max_periods: int = 80,
+    def run(self, source: PlaneWave | Dipole | Loop, tol: float = 2e-3, max_periods: int = 80,
             progress: Progress = False) -> ExposureField:
         """Avanza hasta que la potencia cambia menos de ``tol`` de un periodo al siguiente, dos veces seguidas."""
-        drive = self._dipole(source) if isinstance(source, Dipole) else self._plane_wave(source)
+        if isinstance(source, Dipole):
+            drive = self._dipole(source)
+        elif isinstance(source, Loop):
+            drive = self._loop(source)
+        else:
+            drive = self._plane_wave(source)
         g, n = self.phantom.grid, self.period_steps
         window = (slice(None), *(slice(self.pad, self.pad + m + 1) for m in g.shape))
         density = self.phantom.property_map(lambda k: ACOUSTIC[k].density)
@@ -312,4 +364,4 @@ class MaxwellSolver3D:
         return out
 
 
-__all__ = ["Dipole", "ExposureField", "MaxwellSolver3D", "PlaneWave", "tissue_permittivities"]
+__all__ = ["Dipole", "ExposureField", "Loop", "MaxwellSolver3D", "PlaneWave", "tissue_permittivities"]

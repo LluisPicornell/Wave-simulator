@@ -82,7 +82,7 @@ todas las modalidades. Las ondas se calculan casi siempre en 2D:
 |---|---|---|
 | Ultrasonido | FDTD elástico velocidad-tensión, 4.º orden en espacio, leapfrog; CPML con M-PML automática si una capa sólida la cruza; atenuación GSLS con un peso por mecanismo (2 mecanismos por defecto, error < 2 % frente a la ley α₀·f^y en la banda del pulso); corrección de la interfaz fluido-sólido; speckle por fluctuación de densidad, rugosidad de interfaces; cortical transversalmente isótropa opcional; sonda con respuesta de elemento, onda plana, focalizada y STA, DAS/CF/DMAS/SLSC | 2D, CPU, float32, no linealidad opcional sin choques, tejidos blandos como fluido (`mu = 0`), sonda ideal; reflexión de la M-PML −28 dB dentro del hueso |
 | Ultrasonido 3D | `ElasticSolver3D` (9 campos, CPML, GSLS, cortical anisótropa opcional, corrección de interfaz) y tibia tubular | Dominios de pocos cm a ≲ 1 MHz (~40 Mceldas·paso/s por hilo); CPML, con M-PML en el hueso que la cruza; sin porosidad. Ecografía en volumen (`matrix.py`) con ondas planas, divergentes, con foco o apertura sintética, a 1-2 MHz |
-| Maxwell | FDTD de Yee 2D modo TM, CPML; banda estrecha o **banda ancha** con Debye multipolo (ADE), promedio sub-celda, Numba; SAR. En 3D, una frecuencia, onda plana o dipolo, cuerpo entero y SAR en 10 g | 2D sólo TM; en 3D, dipolos rectos y superficies en escalera; Debye sólo vale dentro de la banda ajustada |
+| Maxwell | FDTD de Yee 2D en los dos modos del plano (TM y TE), CPML; banda estrecha o **banda ancha** con Debye multipolo (ADE), promedio sub-celda, Numba; SAR. En 3D, una frecuencia, onda plana, dipolo o espira, cuerpo entero y SAR en 10 g | La banda ancha sólo en TM, y el modo TE converge más despacio en superficies curvas; en 3D, antenas alineadas con los ejes y superficies en escalera; Debye sólo vale dentro de la banda ajustada |
 | Óptica | Difusión estacionaria (FD + gradiente conjugado), atenuación balística y **Monte Carlo de fotones** (MCML/MCX en 2D extruido, Fresnel, resolución temporal, Numba) | n y g de cada tejido (algunos, supuestos); superficie curva en escalera en 2D; sin fluorescencia |
 | Rayos X/TAC | Beer-Lambert NIST/ICRU-44, espectro de tubo con líneas K, ánodo y filtros, haz paralelo, en abanico (FBP con *short scan*, OS-SART con TV) y cónico (FDK), scatter Monte Carlo y su corrección, detector (MTF, NPS) | Sin modelo de detector en 3D; el scatter del corte, sin electrones ni fluorescencia |
 | RM | Ecuaciones de señal analíticas (rápidas, por defecto) o **Bloch espacial** (isocromatos, desplazamiento químico, B0 por susceptibilidad, T2*, bobina, ruido en k-space); en 3D, cortes con pulso selectivo o volumen | Spoiling ideal, sin flujo ni movimiento; en 3D, sin interferencia entre cortes |
@@ -237,7 +237,7 @@ Brechas de la primera redacción, con su estado actual:
 
 | Herramienta | Método | 2D/3D | GPU | Dispersión | Validación publicada | Licencia | Lenguaje | Uso principal |
 |---|---|---|---|---|---|---|---|---|
-| **wavesim `em.fdtd_tm`** | FDTD de Yee 2.º orden, TM, CPML; banda estrecha o banda ancha (ADE de Debye multipolo), sub-celda, Numba | 2D | No | Cole-Cole de Gabriel ajustado por 6 polos de Debye comunes (≤ 0.7 % en 0.1-10 GHz) | Frente a soluciones exactas: β ≤ 0.23 %, α ≤ 1.6 %, losa ≤ 0.31 dB, Mie 2D 1.7-3.3 % ([maxwell](validacion/maxwell.md)) | (ver arriba) | Python/NumPy (+ Numba) | Penetración, campo y SAR en el corte |
+| **wavesim `em.fdtd_tm`, `em.fdtd_te`** | FDTD de Yee 2.º orden, TM y TE, CPML; banda estrecha o banda ancha (ADE de Debye multipolo, sólo TM), sub-celda, Numba | 2D | No | Cole-Cole de Gabriel ajustado por 6 polos de Debye comunes (≤ 0.7 % en 0.1-10 GHz) | Frente a soluciones exactas: β ≤ 0.23 %, α ≤ 1.6 %, losa ≤ 0.31 dB, Mie 2D 1.7-3.3 % en TM y 9.3 % en TE ([maxwell](validacion/maxwell.md)) | (ver arriba) | Python/NumPy (+ Numba) | Penetración, campo y SAR en el corte |
 | **openEMS** | FDTD por circuito equivalente (Liebig et al., Int. J. Numer. Model.), cartesianas y cilíndricas | 3D (cilíndricas incluidas) | No confirmado | Lorentz/Drude [NV] | Validado con antenas y estructuras de microondas (Liebig et al.); no biomédico de forma específica | GPL v3 o posterior (CSXCAD, LGPL) | C++ con interfaces Matlab/Octave y Python | Antenas, circuitos de RF |
 | **Meep** | FDTD de Yee, subpíxel, no lineal (Padé), cilíndrico | 1D/2D/3D, cilíndrico | No confirmado | ε(ω), μ(ω) con pérdidas o ganancia | Oskooi et al., Comput. Phys. Commun. 181 (2010) 687 | GPL (2.0 o posterior según GitHub) | Python, Scheme, C++ | Fotónica; 2D TM listo para uso general |
 | **gprMax** | FDTD, 2D y 3D, material dispersivo multipolo, CPML | 2D/3D | Sí (CUDA, OpenCL, Metal), MPI | Multipolo (Debye, Drude, Lorentz) | Warren et al., Comput. Phys. Commun. 209 (2016) y 237 (2019, motor GPU hasta 30 veces más rápido que CPU OpenMP) | GPL v3 o posterior | Python + Cython | Georradar; también bioelectromagnetismo y SAR (según README) |
@@ -264,10 +264,17 @@ no figura en los fragmentos consultados.
   NumPy ([maxwell](validacion/maxwell.md),
   [rendimiento_em](validacion/rendimiento_em.md)). Coincide con
   gprMax ([cruzada_maxwell](validacion/cruzada_maxwell.md)); no llega a su escala.
+- **Modo TE: cerrado en banda estrecha.** `em.fdtd_te` resuelve el campo
+  eléctrico dentro del plano, con su propia serie de Mie, el dipolo tumbado y
+  la espira. Converge más despacio que el TM en superficies curvas (9.3 %
+  frente a 3 % dentro del cilindro con 20 puntos por longitud de onda), y la
+  banda ancha dispersiva sigue siendo sólo TM.
 - **3D: cerrada en lo básico.** `MaxwellSolver3D` calcula el cuerpo entero con una
-  onda plana o un dipolo, y la SAR en 10 g ([microondas3d](validacion/microondas3d.md)).
-- **Abiertas:** modo TE; otras antenas, adaptación de impedancia y
-  arrays (openEMS, Meep, gprMax); mallas no uniformes; banda ancha en 3D; GPU. La fuente de onda plana de banda ancha debe estar
+  onda plana, un dipolo o una espira, y la SAR en 10 g
+  ([microondas3d](validacion/microondas3d.md)).
+- **Abiertas:** banda ancha en TE y en 3D; otras antenas (cajas de móvil,
+  parches, bobinas de varias vueltas), adaptación de impedancia y
+  arrays (openEMS, Meep, gprMax); mallas no uniformes; GPU. La fuente de onda plana de banda ancha debe estar
   en una zona homogénea, y quedan ~0.8 % de error de campo fuera del cilindro
   de hueso sin origen identificado.
 

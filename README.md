@@ -28,7 +28,7 @@ need about 10¹⁰ points per millimetre).
 | **Ultrasound** (0.5-15 MHz) | Full elastodynamics: P and S waves, mode conversion in bone, reflection and refraction by impedance, speckle from microstructure, surface roughness. 4th-order FDTD, with numerical-dispersion correction in `simulate_scan` and `acquire_fmc`. GSLS viscoelastic attenuation with one weight per mechanism (2 mechanisms by default: error < 2 % against the α₀·f^y law within the pulse band). Fluid-solid interface correction at oblique incidence. CPML boundaries, with automatic M-PML when a solid layer (the cortex) crosses them. Optional transversely isotropic cortex (`anisotropic_bone=True`, off by default). Optional nonlinear propagation in soft tissue (Westervelt, B/A per tissue; `nonlinear=True`). | `wavesim.ultrasound` |
 | **Ultrasound imaging** | Probe with element response and apodisation; plane-wave, focused and synthetic-aperture (STA) transmission; pulse-inversion harmonic imaging (`harmonic=True`); DAS, coherence factor, DMAS and SLSC beamformers; two-layer speed correction; optional per-channel electronic noise (`noise_db`); PSF, speckle, CNR and gCNR metrics; full matrix capture (FMC) and reconstruction with any subset of transmitters and receivers. | `wavesim.ultrasound` (`transducer`, `scan`, `beamforming`, `quality`, `fmc`) |
 | **3D ultrasound** | Same scheme (velocity-stress, 4th order, CPML with automatic M-PML in bone, GSLS, optional anisotropic cortex, interface correction) on a 3D grid, with a tubular tibia phantom. For domains of a few cm at ≲ 1 MHz. Continuous-wave focused ultrasound with `simulate_focused`: bowl or disc transducer, with one or many elements, and phase correction through bone. **Volume scans** with a matrix probe (`simulate_volume`): plane or diverging waves, focused beams and synthetic aperture, DAS, CF and DMAS, and speckle with a calibrated backscatter level and each tissue's frequency law. | `wavesim.ultrasound.elastic3d`, `focused`, `matrix`, `wavesim.phantoms.limb3d` |
-| **Radio and microwaves** (10 MHz-300 GHz) | TM-mode Maxwell FDTD with Gabriel 1996 Cole-Cole tissue models: narrowband (properties at f₀) or **broadband** with a multipole Debye fit (ADE) in a single pulse; optional sub-cell averaging; Numba kernels. Gives the field, penetration and SAR. **In 3D** (`MaxwellSolver3D`), a plane wave or a dipole near the whole body, with SAR averaged over 10 g and the ICNIRP limits. | `wavesim.em.fdtd_tm`, `fdtd_dispersive`, `maxwell3d` |
+| **Radio and microwaves** (10 MHz-300 GHz) | Maxwell FDTD in both polarizations of the plane (TM and TE) with Gabriel 1996 Cole-Cole tissue models: narrowband (properties at f₀) or **broadband** with a multipole Debye fit (ADE) in a single pulse; optional sub-cell averaging; Numba kernels. Gives the field, penetration and SAR. **In 3D** (`MaxwellSolver3D`), a plane wave, a dipole or a loop near the whole body, with SAR averaged over 10 g and the ICNIRP limits. | `wavesim.em.fdtd_tm`, `fdtd_te`, `fdtd_dispersive`, `maxwell3d` |
 | **Low frequency** (< 10 MHz) | Quasi-static regime div(σ* ∇φ) = 0 with Gabriel's complex admittivity, ideal electrodes or the **complete electrode model (CEM)**, one-step difference reconstruction or **Gauss-Newton** (Tikhonov, Laplacian, NOSER, TV), **GREIT** trained on each body, multigrid preconditioner (EIT). **In 3D** (`QuasiStaticSolver3D`), on the whole body: tomography with one or more electrode rings, the field of electrical stimulation in each tissue, ECG and EEG of a dipole, muscle with fibres. | `wavesim.em.quasistatic`, `quasistatic3d`, `eit`, `multigrid` |
 | **Terahertz, IR, visible, UV** | Light transport: diffusion, ballistic attenuation and **photon Monte Carlo** (MCML/MCX style, Fresnel, optional time resolution, Numba). **In 3D** (`simulate_light`), on the whole body: laser, LED or fibre, and skin detectors with the path and time of flight of the light. | `wavesim.em.optics`, `montecarlo`, `montecarlo3d` |
 | **X-rays and gamma** (10 keV-10 MeV) | Beer-Lambert with NIST/ICRU-44 data, tube spectrum with K lines, heel effect and Al/Cu filters; parallel or fan beam (FBP with full rotation or short scan, OS-SART with TV) and cone beam on 3D segments or the whole body (2D radiograph and FDK); Monte Carlo scatter (Compton with S(x,Z), Rayleigh) and its correction in CT (`scatter_correction`), both in the 2D slice and in the cone beam, with an anti-scatter grid; detector with MTF and noise; beam hardening, Poisson noise. | `wavesim.em.xray`, `fanbeam`, `conebeam`, `xray_scatter`, `cone_scatter`, `xray_detector` |
@@ -327,7 +327,7 @@ direction, also parallel to the skin. A 3 mm break in the tibia shows as a gap i
 of the bone. See `docs/validacion/ecografia3d.md`.
 
 `microondas_3d` gives the power that the body absorbs from a distant transmitter or from
-a dipole near the skin. A phone-like antenna of 0.25 W at 900 MHz, 2 cm from the ear, leaves
+an antenna near the skin, a dipole or a loop. A phone-like antenna of 0.25 W at 900 MHz, 2 cm from the ear, leaves
 1.0 W/kg averaged over 10 g, half of the public limit. See `docs/validacion/microondas3d.md`.
 
 ## Layout
@@ -359,7 +359,7 @@ docs/           guides, language reference, comparison and validation results
 
 ## Validation
 
-`pytest` (1459 tests) compares each solver
+`pytest` (1540 tests) compares each solver
 with analytic solutions and checks the phantoms and datasets. The scripts in
 `benchmarks/` repeat the comparisons at higher resolution and write their
 tables to [`docs/validacion/`](docs/validacion/) (one document per topic, with
@@ -412,7 +412,11 @@ risks). Summary of what was measured:
   against Gabriel (0.1-10 GHz); β and α in muscle and fat within ≤ 0.23 % and
   ≤ 1.6 %; multilayer slab within ≤ 0.11 dB (narrowband) and ≤ 0.31 dB
   (broadband, dx 0.125 mm); cylinder against 2D Mie within 1.7-3.3 % with
-  15-20 points per wavelength and sub-cell averaging. In 3D
+  15-20 points per wavelength and sub-cell averaging. With the field in the
+  plane (TE mode), the slab stays within 0.09 dB and the cylinder is at 9.3 %
+  inside and 5.3 % outside with 20 points per wavelength; the in-plane dipole
+  gives the exact cosine pattern and the loop radiates evenly in the plane,
+  both conserving power within 0.5 %. In 3D
   ([microondas3d](docs/validacion/microondas3d.md)), a muscle sphere absorbs 4-17 % more than Mie
   (40 to 10 cells of radius), and the whole body resonates at 70 MHz.
 - **Optics** ([optica](docs/validacion/optica.md)): Monte Carlo against van de
@@ -519,10 +523,13 @@ those tools, without needing to install them.
 - **Radiation**: with protons, neutrons and nuclear gammas are not followed; no heavy
   ions, collimators or couch. It is physical dose, without biological
   effectiveness, and must not be used to plan a person's treatment.
-- **Maxwell**: 2D is TM only. In 3D, one frequency per run, straight dipoles as the only antenna, and
-  bodies 10-20 cells in radius absorb 5-17 % too much. In 2D the broadband plane-wave
-  source must sit in a homogeneous region, and the field error outside the bone
-  cylinder stays at ~0.8 % with no identified cause.
+- **Maxwell**: 2D has both polarizations, but broadband is TM only, and with the field in
+  the plane the error on curved surfaces is twice the other one's (9 % against 3 % with 20
+  cells per wavelength). In 3D, one frequency per run, axis-aligned dipoles and loops as the
+  only antennas, and bodies 10-20 cells in radius absorb 5-17 % too much (half of it the
+  staircase of the surface, half the mesh against the wave). In 2D the broadband plane-wave
+  source must sit in a homogeneous region, and the field error outside the bone cylinder
+  stays at ~0.8 % with no identified cause.
 - **Optics**: the absorption and scattering of each tissue are representative values, and a factor of
   two between studies is not unusual; the g of some is an assumption
   ([propiedades](docs/validacion/propiedades.md)); curved surfaces are staircased in 2D and have
@@ -555,7 +562,6 @@ those tools, without needing to install them.
 
 - Complete the cross-validation: SimSonic or elastic k-Wave for bone.
 - Time the GPU backend on a real card and extend it to high-frequency B-mode images.
-- FEM in EIT; more antennas
-  and MRI coils in Maxwell.
+- FEM in EIT; phone cases, patches and multi-turn coils in Maxwell.
 - Other anatomies, endosteal callus and remodelling; training the neural network
   (PyTorch) on the generated datasets.

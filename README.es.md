@@ -325,8 +325,8 @@ el tórax, una bola de sangre de 3 cm de radio en el pulmón sale a unos 2 mm de
 quiera, también en paralelo a la piel. Una rotura de 3 mm en la tibia se ve como un hueco en
 el eco del hueso. Ver `docs/validacion/ecografia3d.md`.
 
-`microondas_3d` da la potencia que absorbe el cuerpo de una emisora lejana o de un dipolo
-cerca de la piel. Una antena como la de un móvil, de 0.25 W a 900 MHz y a 2 cm de la oreja,
+`microondas_3d` da la potencia que absorbe el cuerpo de una emisora lejana o de una antena
+cerca de la piel, un dipolo o una espira. Una antena como la de un móvil, de 0.25 W a 900 MHz y a 2 cm de la oreja,
 deja 1.0 W/kg de media en 10 g, la mitad del límite para el público. Ver
 `docs/validacion/microondas3d.md`.
 
@@ -359,7 +359,7 @@ docs/           guías, referencia del lenguaje, comparativa y resultados de val
 
 ## Validación
 
-`pytest` (1459 tests) compara cada solver con
+`pytest` (1540 tests) compara cada solver con
 soluciones analíticas y comprueba los fantomas y los datasets. Los benchmarks
 de `benchmarks/` repiten las comparaciones con más resolución y escriben sus
 tablas en [`docs/validacion/`](docs/validacion/) (un documento por tema, con
@@ -411,7 +411,10 @@ riesgos). Resumen de lo medido:
   frente a Gabriel (0.1-10 GHz); β y α en músculo y grasa a ≤ 0.23 % y ≤ 1.6 %;
   losa multicapa a ≤ 0.11 dB (banda estrecha) y ≤ 0.31 dB (banda ancha,
   dx 0.125 mm); cilindro frente a Mie 2D a 1.7-3.3 % con 15-20 puntos por
-  longitud de onda y promedio sub-celda. En 3D ([microondas3d](docs/validacion/microondas3d.md)),
+  longitud de onda y promedio sub-celda. Con el campo en el plano (modo TE), la losa se
+  queda en 0.09 dB y el cilindro en el 9.3 % dentro y el 5.3 % fuera con 20 puntos por
+  longitud de onda; el dipolo tumbado da el coseno exacto y la espira radia igual en todo
+  el plano, los dos conservando la potencia a un 0.5 %. En 3D ([microondas3d](docs/validacion/microondas3d.md)),
   una esfera de músculo absorbe un 4-17 % más que en la serie de Mie (de 40 a 10 celdas de
   radio), y el cuerpo entero resuena a 70 MHz.
 - **Óptica** ([optica](docs/validacion/optica.md)): Monte Carlo frente a van de
@@ -518,10 +521,14 @@ esas herramientas, sin necesidad de instalarlas.
 - **Radiación**: con protones no se siguen los neutrones ni los gamma nucleares;
   no hay iones pesados, colimadores ni mesa. Es la dosis física, sin eficacia
   biológica, y no sirve para planificar el tratamiento de una persona.
-- **Maxwell**: en 2D, sólo TM. En 3D, una frecuencia en cada cálculo, dipolos rectos como única antena, y
-  los cuerpos de 10-20 celdas de radio absorben un 5-17 % de más. En 2D, la fuente de onda plana de
-  banda ancha debe estar en una zona homogénea, y el error de campo fuera del
-  cilindro de hueso se queda en ~0.8 % sin origen identificado.
+- **Maxwell**: en 2D están las dos polarizaciones, pero la de banda ancha sólo en TM, y con
+  el campo en el plano el error con superficies curvas dobla al de la otra (9 % frente a
+  3 % con 20 celdas por longitud de onda). En 3D, una frecuencia en cada cálculo, dipolos y
+  espiras alineados con los ejes como únicas antenas, y los cuerpos de 10-20 celdas de radio
+  absorben un 5-17 % de más (la mitad es la escalera de la superficie y la otra mitad, la
+  malla frente a la onda). En 2D, la fuente de onda plana de banda ancha debe estar en una
+  zona homogénea, y el error de campo fuera del cilindro de hueso se queda en ~0.8 % sin
+  origen identificado.
 - **Óptica**: la absorción y la dispersión de cada tejido son valores representativos, y entre
   estudios un factor de dos no es raro; la g de algunos es una suposición
   ([propiedades](docs/validacion/propiedades.md)); superficie curva en escalera en 2D y con la
@@ -555,6 +562,6 @@ esas herramientas, sin necesidad de instalarlas.
 
 - Completar la comparación cruzada: SimSonic o k-Wave elástico para el hueso.
 - Medir la GPU en una tarjeta de verdad y llevar a ella los B-mode a frecuencias altas.
-- FEM en EIT; más antenas y bobinas de resonancia en Maxwell.
+- FEM en EIT; cajas de móvil, parches y bobinas de varias vueltas en Maxwell.
 - Otras anatomías, callo endóstico y remodelación; entrenamiento de la red
   neuronal (PyTorch) sobre los datasets generados.

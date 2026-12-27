@@ -8,8 +8,11 @@ antena cerca de la piel. Son las ecuaciones de Maxwell completas, en una malla d
   media de las cuatro celdas que la tocan.
 - **Onda plana.** Entra por las caras de una caja que rodea al cuerpo. Se inyecta la que cumple las ecuaciones de la
   malla, no las del continuo, y por eso en el vacío no se escapa nada por las caras.
-- **Antena.** Un hilo de metal perfecto con una fuente de 50 Ω en el centro. Los resultados se dan por la potencia que
-  entrega, no por la que tendría disponible la fuente.
+- **Antenas.** Un hilo de metal perfecto con una fuente de 50 Ω en el centro (`tipo: dipolo`), o una espira cuadrada
+  con la fuente en un punto de ella (`tipo: espira`), que es la forma de las bobinas de resonancia y de los lectores
+  sin contacto. Los resultados se dan por la potencia que entrega la antena, no por la que tendría disponible la
+  fuente. La espira de 30 mm de lado metida en un hueco dentro de músculo entrega lo mismo que se absorbe (0.07 %), y
+  en el vacío su impedancia sale casi inductiva pura (3 + 459j Ω a 915 MHz), como corresponde a una espira pequeña.
 - **SAR en 10 g.** Un cubo que crece alrededor de cada celda hasta contener 10 g y con un 10 % de aire como mucho, según
   IEEE C95.3 e IEC/IEEE 62704-1. Los límites que enseña `exposicion` son los de la ICNIRP para el público: 0.08 W/kg de
   media en el cuerpo, 2 W/kg en 10 g de cabeza y tronco, y 4 W/kg en brazos y piernas.
@@ -35,6 +38,21 @@ Una esfera de músculo frente a la serie de Mie, que ahora está en `em/analytic
 El error es de la superficie en escalera: baja en proporción a la celda y no depende de la capa absorbente ni del aire
 que la separa del cuerpo. Se probaron otras formas de mezclar los materiales en la superficie (media armónica,
 geométrica, tensorial, y celdas partidas en ocho) y ninguna mejora a la vez la potencia y el campo.
+
+De dónde sale ese exceso, medido aparte:
+
+| Qué se cambia | Resultado |
+|---|---|
+| 10 celdas de radio, de 50 a 3.3 celdas por longitud de onda (100, 900 y 2450 MHz) | +11.5 %, +17.4 %, +52.8 % |
+| 8.7 celdas por longitud de onda, de 10 a 30 celdas de radio | +17.4 %, +12.9 %, +11.2 % |
+
+Es decir, hay dos errores que se suman y ninguno de los dos es el único culpable: con celdas grandes frente a la onda
+pesa la malla, y con un cuerpo pequeño en celdas pesa la escalera; cada uno por separado deja un 11-12 %. No está
+localizado en la superficie: con 10 celdas de radio, el interior profundo de la esfera absorbe un +14.6 % y la capa de
+una celda pegada al borde, un +24 %, así que el campo entero sale alto, no sólo el del borde. Ajustar la permitividad
+para que el número de onda del esquema sea el exacto a esa frecuencia (una corrección de dispersión numérica, probada
+para esto) mejora el campo del 13.7 al 10.7 % pero deja la potencia igual (+17.8 %), así que no se ha incorporado. La
+regla práctica sigue siendo la de la tabla: 20 celdas de radio para quedarse en el 7 %, y 40 para el 4.5 %.
 
 ## Frente a gprMax
 
@@ -74,7 +92,8 @@ menos.
 - **Un cuerpo pequeño en celdas absorbe de más.** Con un radio de 10 a 20 celdas, entre un 5 y un 17 %. La cabeza a
   900 MHz tiene unas 20; un dedo necesita `resolucion` más fina.
 - La SAR en 10 g usa cubos de unos 21 mm. Con celdas de más de 10 mm sólo es orientativa.
-- La única antena es el dipolo, recto y a lo largo de un eje. No hay cajas de móvil, parches ni bobinas de resonancia.
+- Las antenas son el dipolo recto y la espira cuadrada, las dos alineadas con los ejes. No hay cajas de móvil,
+  parches ni bobinas con varias vueltas, y el metal es perfecto.
 - Una frecuencia en cada cálculo. En un corte, `microondas` sí tiene banda ancha.
 - El cuerpo está en el aire, sin suelo. De pie sobre un suelo que conduce, la resonancia baja de frecuencia.
 - Una parte del cuerpo se calcula como si estuviera cortada. Cambia poco cerca de la antena y mucho en la SAR media, que
