@@ -1336,7 +1336,7 @@ class Heating(Simulation):
         dx, seconds = self.group * origin.dx, self.args["duracion"] + self.args["enfriamiento"]
         cells = origin.grid.size / self.group**3 if self.solid else self.body.cells(dx)
         steps = max(seconds / (0.9 * dx**2 / ((6 if self.solid else 4) * 1.5e-7)), 500)
-        return Estimate(cells * steps, RATES["termico"], cells * 8 * 220 / 1e6,
+        return Estimate(cells * steps, RATES["termico"], cells * 140 / 1e6,
                         f"{seconds:.4g} s, {cells / 1e6:.2g} millones de celdas, {steps:.0f} pasos")
 
     def compute(self, progress) -> dict:

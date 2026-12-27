@@ -101,29 +101,42 @@ def simulate_heating(
     dt = exposure / n_on
     steps = n_on + int(round(cooling / dt))
 
-    rise = np.zeros(grid.shape)
-    peak, dose = np.zeros(grid.shape), np.zeros(grid.shape)
-    rate, source, step_of = dt / capacity, dt * q / capacity, np.unique(np.linspace(0, steps, samples + 1).astype(int))
-    history = {0: rise}
-    for n in range(1, steps + 1):
+    rate, source = dt / capacity, dt * q / capacity
+
+    def step(rise: np.ndarray, on: bool) -> np.ndarray:
         flow = -loss * rise
         for axis, first, second in sides:
             crossing = between[axis] * (rise[second] - rise[first])
             flow[first] += crossing
             flow[second] -= crossing
-        rise = rise + rate * flow
-        if n <= n_on:
-            rise += source
+        flow *= rate
+        flow += rise
+        if on:
+            flow += source
+        return flow
+
+    # Con la fuente constante todo sube hasta que se apaga, y después el máximo ya sólo baja: el punto más caliente es
+    # el que lo es en ese momento. Buscarlo antes evita guardar el campo entero de cada instante para su curva.
+    rise = np.zeros(grid.shape)
+    for n in range(1, n_on + 1):
+        rise = step(rise, True)
+        report(progress, n, n_on + steps)
+    hot = np.unravel_index(int(np.argmax(rise)), rise.shape)
+
+    rise = np.zeros(grid.shape)
+    peak, dose = np.zeros(grid.shape), np.zeros(grid.shape)
+    kept = np.unique(np.linspace(0, steps, samples + 1).astype(int))
+    curve = [0.0]
+    for n in range(1, steps + 1):
+        rise = step(rise, n <= n_on)
         np.maximum(peak, rise, out=peak)
         dose += cem43_rate(baseline + rise) * (dt / 60)
-        if n in step_of:
-            history[n] = rise
-        report(progress, n, steps)
-    hot = np.unravel_index(int(np.argmax(np.where(air, -np.inf, peak))), peak.shape)
+        if n == kept[len(curve)]:
+            curve.append(float(rise[hot]))
+        report(progress, n_on + n, n_on + steps)
     axes = (grid.x, grid.z) if peak.ndim == 2 else (grid.x, grid.y, grid.z)
     dose[air] = 0.0
-    return HeatingResult(grid, baseline + peak, baseline + rise, dose, dt * np.array(list(history)),
-                         baseline + np.array([h[hot] for h in history.values()]),
+    return HeatingResult(grid, baseline + peak, baseline + rise, dose, dt * kept, baseline + np.array(curve),
                          tuple(float(a[i]) for a, i in zip(axes, reversed(hot))))
 
 
