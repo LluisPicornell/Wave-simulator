@@ -421,8 +421,9 @@ riesgos). Resumen de lo medido:
   antebrazo coincide con MCX a ≤ 0.0005 de la luz.
 - **Rayos X** ([rayos_x](docs/validacion/rayos_x.md)): abanico igual al haz
   paralelo en FBP, también con *short scan* (207°, un 42 % menos de vistas);
-  OS-SART gana a FBP un 25-32 % con 30-60 vistas; HVL frente a SpekPy a un 0.4 %
-  de media (máx. 1.2 %) en 14 espectros que no entraron en el ajuste.
+  OS-SART gana a FBP un 25-32 % con 30-60 vistas; HVL frente a SpekPy a un 0.2 %
+  de media (máx. 0.7 %) en 14 espectros que no entraron
+  en el ajuste.
 - **RM** ([rm](docs/validacion/rm.md)): el Bloch espacial reproduce las
   ecuaciones de señal a 1e-11 o mejor; desplazamiento químico y campo de un
   cilindro (≤ 0.7 % con B0 alineado con la malla) frente a la solución exacta. El 3D
@@ -435,8 +436,8 @@ riesgos). Resumen de lo medido:
   electrodos y dipolos en una bola a ≤ 2.6 % de la solución exacta con celdas de 2 mm, y el campo de
   la estimulación en el cerebro, 0.16-0.19 V/m por mA (percentil 95), frente a 0.14 ± 0.02 medido en pacientes.
 - **Materiales**: el modelo dieléctrico reproduce los valores de referencia
-  de Gabriel/IT'IS a 1 GHz (< 1 %); la descomposición de rayos X reproduce
-  la tabla NIST del músculo (< 1.5 %).
+  de Gabriel/IT'IS a 1 GHz (< 1 %); la atenuación de rayos X, la
+  de todos los elementos del NIST de 10 keV a 1 MeV (≤ 0.4 %).
 
 Además de las soluciones analíticas, cada modalidad se ha comparado con al
 menos un simulador de referencia (ver la sección siguiente).
@@ -461,7 +462,7 @@ entorno aparte; no son dependencias del proyecto; detalle en
 | Ecografía en volumen | k-Wave | 144 canales: correlación 0.9956; la imagen, a un 2.9 % |
 | Maxwell | gprMax | losa 0.013 dB; pierna: campo 0.04-0.6 %, SAR 0.13-1.2 %; dipolo y maniquí plano en 3D ≤ 0.02 % |
 | Luz | MCML, MCX | totales ≤ 0.15 %; perfiles ≤ 2.5 %. En 3D, un antebrazo frente a MCX: ≤ 0.1 % |
-| Rayos X | ASTRA, SpekPy, Geant4, XCIST | proyector ≤ 0.4 %; HVL 0.4 % de media; radiación dispersa a un 0.7-3.0 % de Geant4 (XCIST usa un núcleo genérico y no concuerda) |
+| Rayos X | ASTRA, SpekPy, Geant4, XCIST | proyector ≤ 0.4 %; HVL 0.2 % de media; radiación dispersa a un 1.6-3.5 % de Geant4 (XCIST usa un núcleo genérico y no concuerda) |
 | Resonancia | MRzeroCore, Sycomore | señal compleja de seis secuencias a una parte por millón; pulso con forma 0.3 % |
 | EIT | pyEIT | cambio de tensiones 0.5 %; posición 0-0.9 mm |
 
@@ -477,7 +478,7 @@ esas herramientas, sin necesidad de instalarlas.
   orden de magnitud. Las de **RM** del edema, el hematoma y la piel son
   representativas. Cada módulo de `materials/` indica su fuente y su
   incertidumbre. Varias cifras de los documentos de validación vienen de
-  memoria y están marcadas como no verificadas (tablas de Cu y W, g óptico,
+  memoria y están marcadas como no verificadas (g óptico,
   c13 y densidad de la cortical, χ de los tejidos, impedancia de contacto de los
   electrodos).
 - **Cuerpo entero**: la anatomía es la de [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/)

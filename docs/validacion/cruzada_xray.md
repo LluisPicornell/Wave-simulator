@@ -111,44 +111,48 @@ forma del continuo, ver `rayos_x.md` §1) y los otros 14 ("predicción") no inte
 
 | tipo | kVp | Al (mm) | Cu (mm) | ánodo (°) | HVL SpekPy | E media SpekPy | error HVL | error E media | L1 |
 |---|---|---|---|---|---|---|---|---|---|
-| ajuste | 50 | 2.5 | 0 | 12 | 1.750 | 32.2 | -0.2 % | -0.1 % | 0.026 |
-| predicción | 70 | 2.5 | 0 | 12 | 2.397 | 39.4 | +0.2 % | -0.0 % | 0.020 |
-| ajuste | 80 | 2.5 | 0 | 12 | 2.734 | 42.9 | +0.3 % | +0.1 % | 0.018 |
-| predicción | 100 | 2.5 | 0 | 12 | 3.458 | 49.1 | +0.4 % | +0.3 % | 0.023 |
-| ajuste | 120 | 2.5 | 0 | 12 | 4.219 | 54.4 | +0.1 % | +0.3 % | 0.035 |
-| predicción | 120 | 4.0 | 0 | 12 | 5.305 | 57.1 | +0.0 % | +0.3 % | 0.039 |
-| ajuste | 60 | 2.5 | 0 | 12 | 2.082 | 36.0 | +0.1 % | -0.1 % | 0.023 |
-| predicción | 90 | 2.5 | 0 | 12 | 3.092 | 46.2 | +0.3 % | +0.2 % | 0.018 |
-| ajuste | 110 | 2.5 | 0 | 12 | 3.843 | 51.9 | +0.0 % | +0.3 % | 0.026 |
-| predicción | 140 | 2.5 | 0 | 12 | 4.989 | 59.1 | -0.2 % | +0.3 % | 0.048 |
-| ajuste | 150 | 2.5 | 0 | 12 | 5.372 | 61.4 | -0.3 % | +0.3 % | 0.056 |
-| predicción | 100 | 1.0 | 0 | 12 | 2.068 | 45.1 | +1.2 % | +0.4 % | 0.023 |
-| ajuste | 100 | 6.0 | 0 | 12 | 5.416 | 54.3 | -0.1 % | +0.2 % | 0.028 |
-| predicción | 150 | 10.0 | 0 | 12 | 9.059 | 70.7 | -0.0 % | +0.1 % | 0.065 |
-| ajuste | 100 | 2.5 | 0.1 | 12 | 5.460 | 54.4 | -0.7 % | +0.0 % | 0.026 |
-| predicción | 100 | 2.5 | 0.3 | 12 | 7.585 | 60.0 | -0.8 % | -0.1 % | 0.031 |
-| ajuste | 120 | 2.5 | 0.2 | 12 | 7.728 | 63.2 | -0.5 % | +0.1 % | 0.042 |
-| predicción | 120 | 2.5 | 0.5 | 12 | 9.767 | 69.4 | -0.5 % | +0.1 % | 0.044 |
-| ajuste | 120 | 2.5 | 1 | 12 | 11.282 | 75.5 | -0.3 % | +0.2 % | 0.044 |
-| predicción | 150 | 2.5 | 0.5 | 12 | 11.034 | 77.5 | -0.5 % | +0.0 % | 0.058 |
-| ajuste | 150 | 2.5 | 1 | 12 | 12.608 | 85.1 | -0.4 % | +0.1 % | 0.048 |
-| predicción | 100 | 2.5 | 0 | 10 | 3.576 | 49.5 | +0.6 % | +0.3 % | 0.027 |
-| ajuste | 100 | 2.5 | 0 | 15 | 3.330 | 48.7 | +0.0 % | +0.2 % | 0.018 |
-| predicción | 100 | 2.5 | 0 | 20 | 3.189 | 48.2 | -0.2 % | +0.2 % | 0.014 |
-| ajuste | 120 | 2.5 | 0 | 10 | 4.379 | 54.9 | +0.3 % | +0.3 % | 0.041 |
-| predicción | 120 | 2.5 | 0 | 20 | 3.847 | 53.3 | -0.3 % | +0.4 % | 0.023 |
-| ajuste | 80 | 2.5 | 0 | 20 | 2.559 | 42.2 | -0.3 % | +0.0 % | 0.012 |
-| predicción | 140 | 2.5 | 0 | 10 | 5.189 | 59.7 | -0.1 % | +0.2 % | 0.055 |
-| ajuste | 140 | 2.5 | 0 | 20 | 4.512 | 57.7 | -0.2 % | +0.6 % | 0.035 |
+| ajuste | 50 | 2.5 | 0 | 12 | 1.750 | 32.2 | -0.1 % | -0.1 % | 0.016 |
+| predicción | 70 | 2.5 | 0 | 12 | 2.397 | 39.4 | +0.0 % | -0.0 % | 0.012 |
+| ajuste | 80 | 2.5 | 0 | 12 | 2.734 | 42.9 | +0.2 % | +0.1 % | 0.010 |
+| predicción | 100 | 2.5 | 0 | 12 | 3.458 | 49.1 | +0.1 % | +0.2 % | 0.009 |
+| ajuste | 120 | 2.5 | 0 | 12 | 4.219 | 54.4 | -0.2 % | +0.2 % | 0.010 |
+| predicción | 120 | 4.0 | 0 | 12 | 5.305 | 57.1 | +0.2 % | +0.2 % | 0.010 |
+| ajuste | 60 | 2.5 | 0 | 12 | 2.082 | 36.0 | -0.0 % | -0.1 % | 0.013 |
+| predicción | 90 | 2.5 | 0 | 12 | 3.092 | 46.2 | +0.1 % | +0.1 % | 0.008 |
+| ajuste | 110 | 2.5 | 0 | 12 | 3.843 | 51.9 | -0.2 % | +0.1 % | 0.010 |
+| predicción | 140 | 2.5 | 0 | 12 | 4.989 | 59.1 | -0.3 % | +0.3 % | 0.014 |
+| ajuste | 150 | 2.5 | 0 | 12 | 5.372 | 61.4 | -0.3 % | +0.4 % | 0.017 |
+| predicción | 100 | 1.0 | 0 | 12 | 2.068 | 45.1 | -0.7 % | +0.1 % | 0.009 |
+| ajuste | 100 | 6.0 | 0 | 12 | 5.416 | 54.3 | +0.2 % | +0.1 % | 0.008 |
+| predicción | 150 | 10.0 | 0 | 12 | 9.059 | 70.7 | +0.5 % | +0.4 % | 0.018 |
+| ajuste | 100 | 2.5 | 0.1 | 12 | 5.460 | 54.4 | -0.0 % | +0.1 % | 0.007 |
+| predicción | 100 | 2.5 | 0.3 | 12 | 7.585 | 60.0 | -0.1 % | -0.0 % | 0.006 |
+| ajuste | 120 | 2.5 | 0.2 | 12 | 7.728 | 63.2 | +0.0 % | +0.1 % | 0.009 |
+| predicción | 120 | 2.5 | 0.5 | 12 | 9.767 | 69.4 | +0.0 % | +0.1 % | 0.010 |
+| ajuste | 120 | 2.5 | 1 | 12 | 11.282 | 75.5 | +0.1 % | +0.2 % | 0.011 |
+| predicción | 150 | 2.5 | 0.5 | 12 | 11.034 | 77.5 | +0.3 % | +0.4 % | 0.020 |
+| ajuste | 150 | 2.5 | 1 | 12 | 12.608 | 85.1 | +0.3 % | +0.4 % | 0.022 |
+| predicción | 100 | 2.5 | 0 | 10 | 3.576 | 49.5 | +0.1 % | +0.3 % | 0.010 |
+| ajuste | 100 | 2.5 | 0 | 15 | 3.330 | 48.7 | +0.1 % | +0.0 % | 0.011 |
+| predicción | 100 | 2.5 | 0 | 20 | 3.189 | 48.2 | -0.2 % | -0.1 % | 0.018 |
+| ajuste | 120 | 2.5 | 0 | 10 | 4.379 | 54.9 | -0.4 % | +0.2 % | 0.012 |
+| predicción | 120 | 2.5 | 0 | 20 | 3.847 | 53.3 | -0.2 % | +0.1 % | 0.026 |
+| ajuste | 80 | 2.5 | 0 | 20 | 2.559 | 42.2 | -0.3 % | -0.2 % | 0.011 |
+| predicción | 140 | 2.5 | 0 | 10 | 5.189 | 59.7 | -0.7 % | +0.3 % | 0.018 |
+| ajuste | 140 | 2.5 | 0 | 20 | 4.512 | 57.7 | +0.1 % | +0.4 % | 0.027 |
 
-Resumen: ajuste (15 casos), error medio $|\Delta$HVL$|$ 0.3 % (máx. 0.7 %), energía media 0.2 % (máx. 0.6 %), L1 medio
-0.032. **Predicción (14 casos)**: HVL 0.4 % (máx. 1.2 %), energía media 0.2 % (máx. 0.4 %), L1 medio 0.035 (máx. 0.065).
+Resumen: ajuste (15 casos), error medio $|\Delta$HVL$|$ 0.2 % (máx. 0.4 %), energía media 0.2 % (máx. 0.4 %), L1 medio
+0.013. **Predicción (14 casos)**: HVL 0.2 % (máx. 0.7 %), energía media 0.2 % (máx. 0.4 %), L1 medio 0.013 (máx. 0.026). Las
+constantes se vuelven a obtener con `--only ajuste`, sin SpekPy instalado.
 
 **Lectura.** El modelo anterior, ajustado a seis casos de 50-120 kVp, erraba la HVL en un 2.8 % de media y hasta un 7.4 %
 (−6 % a 50-60 kVp, +6 a +7 % a 140-150 kVp), con L1 de 0.135. La causa era la forma del continuo: Kramers sobra a
 energías medias y, para compensarlo, el ajuste ponía el doble de fotones en las líneas K. Con la corrección cuadrática en
-$E/kVp$ y la profundidad del ánodo dependiente del kVp desaparece la tendencia con la tensión. Siete casos más, calculados
-después y fuera de la tabla (30-135 kVp, ánodo de 7-17°), dan una HVL a menos del 1.1 %. Límite de validez: 30-150 kVp y
+$E/kVp$ y la profundidad del ánodo dependiente del kVp desapareció la tendencia con la tensión, y el L1 bajó a 0.035. El
+segundo cambio fue la atenuación del wolframio, que venía de una tabla con errores de −6 a +27 %: con la correcta y las
+cinco líneas K, el L1 quedó en menos de la mitad. El tercero, la profundidad a la que nacen los fotones en el ánodo: al
+suponerla uniforme faltaba entre un 5 y un 10 % de los de 12 a 20 keV y, con sólo 1 mm de Al, la HVL salía un 2.7 % alta. Con
+una exponencial, elegida mirando sólo los casos del ajuste, baja al 0.7 %. Límite de validez: 30-150 kVp y
 ánodo de W de 7-20°. SpekPy es otro modelo; no se ha comparado con espectros medidos.
 
 ## 3. XCIST 1.6.9 (CPU): SPR de un cilindro de agua
@@ -162,14 +166,14 @@ detector integrador de energía. Promedio en una ventana de ±5 mm.
 
 | diámetro (mm) | x isocentro (mm) | SPR XCIST | SPR wavesim | wavesim / XCIST |
 |---|---|---|---|---|
-| 100 | 0 | 4.8 % | 6.0 % | 1.24 |
-| 200 | 0 | 8.9 % | 26.4 % | 2.97 |
-| 200 | 40 | 8.3 % | 20.6 % | 2.49 |
-| 200 | 80 | 5.8 % | 7.3 % | 1.26 |
-| 300 | 0 | 12.5 % | 77.1 % | 6.18 |
-| 300 | 80 | 10.9 % | 42.3 % | 3.87 |
-| 350 | 0 | 14.2 % | 118.6 % | 8.38 |
-| 350 | 80 | 12.9 % | 71.3 % | 5.52 |
+| 100 | 0 | 4.8 % | 5.6 % | 1.16 |
+| 200 | 0 | 8.9 % | 25.9 % | 2.91 |
+| 200 | 40 | 8.3 % | 19.9 % | 2.40 |
+| 200 | 80 | 5.8 % | 6.9 % | 1.19 |
+| 300 | 0 | 12.5 % | 79.3 % | 6.36 |
+| 300 | 80 | 10.9 % | 41.4 % | 3.79 |
+| 350 | 0 | 14.2 % | 116.1 % | 8.21 |
+| 350 | 80 | 12.9 % | 66.7 % | 5.16 |
 
 **Lectura honesta.** Las dos herramientas **no concuerdan** (factor 1.2 a 8) y XCIST no es una referencia física
 independiente: su modelo de dispersión es un núcleo de convolución genérico (su código dice "simplified kernel based
@@ -179,11 +183,11 @@ da SPR casi independiente del diámetro (4.8 → 14 % de 10 a 35 cm), mientras q
 con el diámetro mucho más rápido (la primaria cae como $e^{-\mu d}$ y la dispersa casi no). Dos puntos de la literatura
 orientan sobre cuál es más verosímil, **sin verificar** (cifras de resúmenes encontrados por búsqueda web, no leídos
 en el artículo): un ajuste Monte Carlo de CBCT da SPR 0.44 con campo de 2 cm y 3.7 con 26 cm para un cilindro de 30.6 cm
-([Bootsma et al., Med. Phys. 2015](https://aapm.onlinelibrary.wiley.com/doi/10.1118/1.4903260)); wavesim da 0.77 para 30 cm
+([Bootsma et al., Med. Phys. 2015](https://aapm.onlinelibrary.wiley.com/doi/10.1118/1.4903260)); wavesim da 0.79 para 30 cm
 con 3.6 cm de haz (el orden de magnitud y la tendencia son los de la literatura; XCIST con 0.12 queda lejos). Por lo
 tanto el resultado indica que el modelo de XCIST subestima la dispersión de pacientes grandes, no que el Monte Carlo de
-wavesim esté validado por XCIST. La validación es la de Geant4: el mismo Monte Carlo queda a −0.7 % en un haz ancho y a
-+3.0 % en uno fino ([rayos X, §6](rayos_x.md)). Limitaciones de la comparación: el cilindro de wavesim es infinito en y (XCIST: 200
+wavesim esté validado por XCIST. La validación es la de Geant4: el mismo Monte Carlo queda a −2.5 % en un haz ancho y a
+−3.5 % en uno fino ([rayos X, §6](rayos_x.md)). Limitaciones de la comparación: el cilindro de wavesim es infinito en y (XCIST: 200
 mm), el detector de wavesim es ideal (sin eficiencia de absorción ni filtro de grafito), el cociente central a 35 cm
 tiene ruido estadístico del 10-20 % (pocos primarios), y no se ha medido el *cupping* (XCIST sólo da un SPR de una
 vista).

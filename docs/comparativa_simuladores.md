@@ -34,7 +34,7 @@ en §10.0); el modelo completo de electrodo de EIT y el calentamiento siguen sin
 | Sonda realista, STA, formadores de haz (US) | **Cerrada** en la cadena, con imagen armónica; sin sondas reales | Lateral ≤ 13 % de la teoría; **axial +6 a +13 % (cumple el 10 % sólo con onda plana)**; SNR de speckle 1.85 vs 1.91. [imagen_ultrasonido](validacion/imagen_ultrasonido.md) |
 | Maxwell de banda estrecha (EM) | **Cerrada**: Debye multipolo (ADE), banda ancha, Numba | Debye ≤ 0.7 %; β ≤ 0.23 %, α ≤ 1.6 %; losa ≤ 0.31 dB; Mie 1.7-3.3 %. En 3D, a una frecuencia, con onda plana o dipolo sobre el cuerpo entero: gprMax ≤ 0.02 %, esfera de Mie +4.5-17 % según la malla. [maxwell](validacion/maxwell.md), [microondas3d](validacion/microondas3d.md) |
 | Monte Carlo óptico (óptica) | **Cerrada** (índice único por tejido) | van de Hulst ≤ 1.6 σ; Fresnel 1e-7; balístico ≤ 1.2 σ; la difusión da ×1.27 menos fluencia cerca de la piel. [optica](validacion/optica.md). En 3D, sobre el cuerpo entero, frente a MCX en un antebrazo: absorción por tejido a ≤ 0.0005 de la luz. [optica3d](validacion/optica3d.md) |
-| Scatter, líneas K, abanico, haz cónico, iterativo, detector (rayos X) | **Parcialmente cerrada** | Abanico = paralelo; OS-SART −25-32 % de RMSE con 30-60 vistas; *short scan* con pesos de Parker; corrección de scatter por Monte Carlo sobre la imagen segmentada; HVL vs SpekPy 0.4 % de media (máx. 1.2 %) en 14 casos reservados; haz cónico 3D con FDK y radiación dispersa a un 1.6-2.7 % de Geant4. Falta el modelo de detector en 3D. [rayos_x](validacion/rayos_x.md) |
+| Scatter, líneas K, abanico, haz cónico, iterativo, detector (rayos X) | **Parcialmente cerrada** | Abanico = paralelo; OS-SART −25-32 % de RMSE con 30-60 vistas; *short scan* con pesos de Parker; corrección de scatter por Monte Carlo sobre la imagen segmentada; HVL vs SpekPy 0.2 % de media (máx. 0.7 %) en 14 casos reservados; haz cónico 3D con FDK y radiación dispersa a un 1.6-2.6 % de Geant4. Falta el modelo de detector en 3D. [rayos_x](validacion/rayos_x.md) |
 | RM: Bloch espacial y artefactos | **Cerrada** en 2D, con lecturas cartesiana, radial y espiral, y en 3D con lectura cartesiana | Señal vs analítico 1e-11 o mejor; radial y espiral ≤ 1.5 %; desplazamiento químico exacto; cilindro de susceptibilidad ≤ 0.7 % (B0 alineado); señal igual a la de MRzeroCore a 1e-6. [rm](validacion/rm.md), [cruzada_rm](validacion/cruzada_rm.md) |
 | EIT: CEM, Gauss-Newton, solver rápido | **Cerrada**; sin FEM | CEM vs Fourier ≤ 1.5 %; GN-TV 0.08 mm en el disco; GREIT a 2.2 mm de la fractura con 20 ruidos; multigrid 922 → 13-16 iteraciones. [eit](validacion/eit.md), [rendimiento_em](validacion/rendimiento_em.md). En 3D, sobre el cuerpo entero: bola y dipolo exactos a ≤ 2.6 % con celdas de 2 mm; campo en el cerebro frente a medidas en pacientes; mano-pie un 45-50 % alta. [impedancia3d](validacion/impedancia3d.md) |
 | GPU y escala | **Parcialmente cerrada** | OpenCL opcional (`wavesim[gpu]`) para el ultrasonido 3D, el haz cónico y la dosis: igual que la CPU a ≤ 2e-6, < 1e-5 y ≤ 1e-4. Sólo probado con OpenCL en el procesador; sin medir en una tarjeta. [gpu](validacion/gpu.md) |
@@ -321,7 +321,7 @@ inversión (NIRFAST o Toast++).
 
 | Herramienta | Método | 2D/3D | GPU | Física incluida | Validación publicada | Licencia | Lenguaje | Uso |
 |---|---|---|---|---|---|---|---|---|
-| **wavesim `em.xray`, `fanbeam`, `conebeam`, `particles`** | Beer-Lambert polienergético (espectro con líneas K, ánodo, filtros), FBP paralelo y en abanico, OS-SART, FDK, scatter y dosis por Monte Carlo, detector | 2D y haz cónico 3D | Opcional (OpenCL): haz cónico y dosis | Endurecimiento, ruido de Poisson, líneas K, Compton, Rayleigh, fluorescencia, electrones y protones en 3D; MTF y NPS en el corte | Beer-Lambert y FBP exactos, HU, NIST < 1.5 %, abanico = paralelo, HVL frente a SpekPy ≤ 1.2 %, scatter a 0.7-3.0 % de Geant4 y dosis a ≤ 1 % ([rayos_x](validacion/rayos_x.md), [particulas](validacion/particulas.md)) | (ver arriba) | Python/NumPy (+ Numba) | Radiografía, TAC y dosis |
+| **wavesim `em.xray`, `fanbeam`, `conebeam`, `particles`** | Beer-Lambert polienergético (espectro con líneas K, ánodo, filtros), FBP paralelo y en abanico, OS-SART, FDK, scatter y dosis por Monte Carlo, detector | 2D y haz cónico 3D | Opcional (OpenCL): haz cónico y dosis | Endurecimiento, ruido de Poisson, líneas K, Compton, Rayleigh, fluorescencia, electrones y protones en 3D; MTF y NPS en el corte | Beer-Lambert y FBP exactos, HU, NIST < 1.5 %, abanico = paralelo, HVL frente a SpekPy ≤ 0.7 %, scatter a 0.7-3.0 % de Geant4 y dosis a ≤ 1 % ([rayos_x](validacion/rayos_x.md), [particulas](validacion/particulas.md)) | (ver arriba) | Python/NumPy (+ Numba) | Radiografía, TAC y dosis |
 | **GATE (Geant4)** | Monte Carlo de partículas | 3D | Variantes [NV] | Física completa de fotones y electrones | Jan et al., Phys. Med. Biol. 49 (2004) 4543 (PET/SPECT) y años de validaciones; nacido para TAC y PET/SPECT | LGPL en la versión pública inicial; términos actuales [?] | C++ con macros | PET, SPECT, TAC, radioterapia |
 | **TOPAS** | Envoltura de Geant4 (Perl et al., Med. Phys. 39, 2012) | 3D | No | Física completa, orientado a radioterapia/protones | Perl et al. 2012 | Gratis para investigación "en intención" según el artículo; términos exactos [?] | C++ con ficheros de parámetros | Radioterapia con protones |
 | **MC-GPU** | Monte Carlo de rayos X en GPU, voxels; secciones eficaces PENELOPE 2006 (sin transporte de electrones) | 3D | Sí (CUDA) | Dispersión Compton, Rayleigh, fotoeléctrico | Badal & Badano, Med. Phys. 36 (2009) 4878 [NV: cita]; 20-40 veces más rápido que 1 núcleo | [?] (distribuido por la FDA) | C/CUDA | Radiografía y TAC con dispersión realista |
@@ -333,26 +333,24 @@ inversión (NIRFAST o Toast++).
 
 - **Scatter: cerrada, sin contrastar con medidas.** Monte Carlo de fotones con Klein-Nishina
   y función de dispersión incoherente, Rayleigh con factor de forma y
-  fotoeléctrico por diferencia. En un cilindro de músculo de 18 cm a 100 kVp, el scatter
-  da *cupping* de +21 HU (corte de 1 cm) y +56 HU (4 cm) y baja el contraste
-  hueso-músculo un 8 % y un 25 %. Frente a Geant4 queda a −0.7 % con un haz ancho y a
-  +3.0 % con uno fino; la comparación descubrió una tabla de Rayleigh corrida, que
+  fotoeléctrico, con los datos de cada elemento. En un cilindro de músculo de 18 cm a 100 kVp, el scatter
+  da *cupping* de +21 HU (corte de 1 cm) y +55 HU (4 cm) y baja el contraste
+  hueso-músculo un 8 % y un 24 %. Frente a Geant4 queda a −2.5 % con un haz ancho y a
+  −3.5 % con uno fino; la comparación descubrió una tabla de Rayleigh corrida, que
   daba un 10 % de más en haces finos y está corregida. El corte va sin fluorescencia,
   transporte de electrones ni Doppler; el scatter de un TAC se calcula en pocas
   vistas y se interpola. `ct_scan(scatter_correction=n)` lo corrige segmentando la
   imagen y repitiendo el Monte Carlo sobre ella.
 - **Espectro y líneas K: cerrada frente a SpekPy.** Ajustado a 15 espectros de
-  SpekPy 2.5.4 (50-150 kVp), predice la HVL de otros 14 a un 0.4 % de media
-  (máx. 1.2 %). Es la concordancia entre dos modelos, no con medidas. Las
-  tablas de Cu y W y las energías de las líneas K están de memoria, sin
-  verificar.
+  SpekPy 2.5.4 (50-150 kVp), predice la HVL de otros 14 a un 0.2 % de media
+  (máx. 0.7 %). Es la concordancia entre dos modelos, no con medidas. La atenuación del Cu y el W es la del NIST a un 0.4 %.
 - **Geometrías reales y reconstrucción iterativa: parcialmente cerrada.**
   Abanico curvo y plano con FBP exacta (RMSE del disco 0.014-0.016, igual al haz
   paralelo) y OS-SART con TV: con 30-60 vistas el RMSE baja un 25-32 % respecto de
   FBP, pero con 180 vistas ya no gana. *Short scan* con pesos de Parker: el mismo
   RMSE que la vuelta completa. Haz cónico con FDK sobre segmentos 3D: igual al
   abanico en objetos extruidos (1e-11) y HU exactas con una sola energía. Lleva
-  radiación dispersa por Monte Carlo, a un 1.6-2.7 % de Geant4, pero sin
+  radiación dispersa por Monte Carlo, a un 1.6-2.6 % de Geant4, pero sin
   comparación con ASTRA/TIGRE. **Siguen abiertos** los
   proyectores en GPU de esos dos.
 - **Detector y calidad de imagen: cerrada en lo básico.** MTF por el método
@@ -525,9 +523,9 @@ de referencia están guardados en `benchmarks/data/cross_*/` y los tests
 | Maxwell | gprMax 4.0.1 (mismos polos de Debye) | Losa 0.5-6 GHz: 0.013 dB y 0.00°. Pierna a 0.5 mm, banda ancha: \|E\| 0.04 % y SAR 0.13 % de mediana; banda estrecha: 0.62 % y 1.24 %; pico de SAR en la misma celda (cociente 0.993-1.011). La banda estrecha se separa ~0.5 % sin causa identificada. En 3D, dipolo delante de un maniquí plano a 900 y 2450 MHz: ≤ 0.02 %. Meep no instaló | [cruzada_maxwell](validacion/cruzada_maxwell.md), [microondas3d](validacion/microondas3d.md) |
 | Óptica | MCML 1.2 y MCX (pmcxcl 0.8.1, CPU) | R, A y T totales a ≤ 0.0008 de MCML (≤ 0.15 % de R); perfiles R(x), T(x) y fluencia a ≤ 2.5 % (MCX frente a MCML: ≤ 4.8 %). La difusión se aparta hasta −25 % bajo la fuente. En 3D, un antebrazo frente a MCX: absorción total a ≤ 0.0002 y perfiles de fluencia a ≤ 2 % ([optica3d](validacion/optica3d.md)). Sólo a 800 nm y con g = 0.9 | [cruzada_optica](validacion/cruzada_optica.md) |
 | Rayos X, geometría | ASTRA 2.5.0 (CPU) | Proyector a 0.09-0.40 %; FBP paralela y SIRT a 1-4 % del error frente al objeto. Sin referencia para el abanico curvo ni su FBP (ASTRA sólo en GPU; TIGRE exige CUDA) | [cruzada_xray](validacion/cruzada_xray.md) |
-| Rayos X, espectro | SpekPy 2.5.4, 14 casos fuera del ajuste | HVL: error medio 0.4 %, máx. 1.2 %; energía media ≤ 0.4 % | ídem |
+| Rayos X, espectro | SpekPy 2.5.4, 14 casos fuera del ajuste | HVL: error medio 0.2 %, máx. 0.7 %; energía media ≤ 0.4 % | ídem |
 | Rayos X, scatter | XCIST 1.6.9 | **No concuerdan**: SPR wavesim/XCIST = 1.2 (10 cm), 3.0 (20 cm), 8.4 (35 cm). XCIST usa un núcleo de convolución calibrado, no un Monte Carlo: no decide cuál acierta | ídem |
-| Rayos X, scatter | Geant4 11.5, `G4EmStandardPhysics_option4` | Fotones dispersados que llegan al detector: haz cónico a −1.6…−2.7 %; el Monte Carlo del corte, a −0.7 % (haz ancho) y +3.0 % (haz fino) | [rayos_x](validacion/rayos_x.md) §6 |
+| Rayos X, scatter | Geant4 11.5, `G4EmStandardPhysics_option4` | Fotones dispersados que llegan al detector: haz cónico a −1.6…−2.6 %; el Monte Carlo del corte, a −2.5 % (haz ancho) y −3.5 % (haz fino) | [rayos_x](validacion/rayos_x.md) §6 |
 | Resonancia | MRzeroCore 1.6.1 y Sycomore 2.0.0 | Señal compleja de seis secuencias (espín-eco, inversión, eco de gradiente, radial y espiral), sin ajustar nada, a ≤ 1.1e-6; pulso con forma a 0.3 % con T2 = 50 ms | [cruzada_rm](validacion/cruzada_rm.md) |
 | Radiación, dosis | Geant4 11.5 | Energía total a −0.5…+0.4 % (fotones y electrones) y −0.1…−1.0 % (protones); alcance de los protones a ≤ 0.3 mm | [particulas](validacion/particulas.md) |
 | EIT | pyEIT 1.2.4 (FEM) | dV con inclusión a 0.5 % (dx = 0.25 mm); tensiones absolutas de wavesim a 1.3 % de la analítica puntual (electrodo de tamaño finito); posición reconstruida 0-0.9 mm en ambos. pyEIT no tiene CEM | [cruzada_eit](validacion/cruzada_eit.md) |
@@ -722,7 +720,7 @@ hizo sin el simulador externo se indica.
 | Maxwell | Losa multicapa (piel/grasa/músculo/hueso) a 128 MHz y 2.45 GHz | Matriz de transferencia; Meep y openEMS | **Hecho** frente a la matriz de transferencia ([maxwell](validacion/maxwell.md)): ≤ 0.11 dB y 0.9° (banda estrecha), ≤ 0.31 dB en 0.1-10 GHz (banda ancha, dx 0.125 mm). Frente a gprMax (§10.0), 0.013 dB en la losa y 0.04-0.6 % en la pierna. **Pendiente** Meep/openEMS |
 | Maxwell | Cilindro dieléctrico en onda plana | Mie 2D | **Hecho**: 1.7-3.3 % dentro del cilindro con 15-20 ppw y sub-celda (sin sub-celda 6-11 %); ~0.8 % fuera en el hueso sin explicar |
 | Óptica | Losa homogénea y de dos capas | MCX y MCML | **Parcial** ([optica](validacion/optica.md)): frente a van de Hulst (tabla 35), Fresnel exacto y balístico, y frente a MCML y MCX ejecutados aquí (§10.0): totales ≤ 0.15 %, perfiles ≤ 2.5 %; la losa dispersiva con n = 1.5 no tiene referencia verificada |
-| Rayos X | Cilindros agua/hueso/aire a 80 kVp | NIST XCOM, MC-GPU o GATE; ASTRA/TIGRE; MTF | **Parcial** ([rayos_x](validacion/rayos_x.md)): HU y NIST < 1.5 %, FBP exacta, abanico = paralelo, MTF y NPS; espectro frente a SpekPy (HVL a ≤ 1.2 % en los casos reservados). Proyector y FBP frente a ASTRA y radiación dispersa frente a Geant4 en §10.0 |
+| Rayos X | Cilindros agua/hueso/aire a 80 kVp | NIST XCOM, MC-GPU o GATE; ASTRA/TIGRE; MTF | **Parcial** ([rayos_x](validacion/rayos_x.md)): NIST ≤ 0.4 %, FBP exacta, abanico = paralelo, MTF y NPS; espectro frente a SpekPy (HVL a ≤ 0.7 % en los casos reservados). Proyector y FBP frente a ASTRA y radiación dispersa frente a Geant4 en §10.0 |
 | RM | T1/T2/PD con SE, IR, GRE | KomaMRI.jl y JEMRIS | **Hecho** con MRzeroCore en su lugar ([cruzada_rm](validacion/cruzada_rm.md)), a 1e-6; y ([rm](validacion/rm.md)) frente a las ecuaciones de señal (1e-11), al desplazamiento químico esperado y al cilindro de susceptibilidad exacto |
 | Fantomas | Espesores, fracciones y radios óseos | VP/XCAT o literatura | **Parcial** ([cuerpo_entero](validacion/cuerpo_entero.md)): masas de los órganos frente a la ICRP 89 (valores recordados). **Pendiente** la extremidad paramétrica |
 | EIT | Disco homogéneo con inclusión | Analítico y EIDORS/pyEIT | **Parcial** ([eit](validacion/eit.md)): CEM frente a la serie de Fourier ≤ 1.5 % y electrodos puntuales ≤ 1.3 %; GN con métricas GREIT. Frente a pyEIT (§10.0), 0.5 %. **Pendiente** EIDORS y el CEM |

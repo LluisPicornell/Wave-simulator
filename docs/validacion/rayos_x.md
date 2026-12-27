@@ -11,12 +11,16 @@ Resultados de `benchmarks/xray_validation.py` (completo: unos 5.5 minutos con Nu
 opciones sigue siendo Kramers. El resto son opciones (`cu_filter_mm`, `geometry`, `short_scan`, `method`, `scatter`,
 `scatter_correction`, `detector`).
 
-**Qué no se pudo verificar.** La sesión no tenía acceso a la base NIST (XCOM, tablas de coeficientes) ni a
-las páginas de la norma; la lista de abajo dice qué cifras salen de memoria.
+**De dónde salen los coeficientes.** De los datos atómicos de `particles` (fotoeléctrico, Compton y Rayleigh de cada
+elemento, de hidrógeno a uranio) sumados según la composición en masa. Frente a las tablas del NIST (SRD 126), de 10 keV a
+1 MeV difieren un 0.4 % como máximo en todos los elementos, con el salto del borde K en su sitio. Antes había tablas
+transcritas para agua, músculo y hueso, y las demás composiciones se descomponían en agua y hueso: grasa y médula erraban
+hasta un 7 % a 20 keV, el wolframio de −6 a +27 % y, entre los nodos de la tabla, los tejidos blandos hasta un 4 %. El
+$\mu_{en}/\rho$ del aire coincide con el del NIST. Las líneas K del wolframio (59.318, 57.981, 67.244, 66.950 y 69.077 keV;
+1, 0.576, 0.215, 0.111 y 0.077 de intensidad) son las de xraylib; antes faltaba la Kβ3.
 
-- Tablas de Cu y de $\mu_{en}/\rho$ del aire (NIST 126, recordadas) y de W (estimación aproximada, error
-  esperado ~10 %): no verificadas. Líneas K del W (energías 59.318, 57.982, 67.245 y 69.067 keV; intensidades
-  relativas 1, 0.58, 0.22, 0.08) y borde K 69.525 keV: recordadas del *X-Ray Data Booklet*, no verificadas.
+**Qué no se pudo verificar.**
+
 - Las HVL de las calidades RQR sí salen de una búsqueda web (presentación del IAEA que reproduce IEC 61267 y
   TRS-457), pero la edición vigente (IEC 61267:2025/2026) puede haberlas cambiado y no se pudo consultar.
 - SpekPy 2.5.4 se instaló con pip y se ejecutó en la sesión (valores reales, no recordados).
@@ -25,19 +29,21 @@ las páginas de la norma; la lista de abajo dice qué cifras salen de memoria.
 
 ## 1. Espectro del tubo
 
-Modelo: Kramers $(E_0-E)/E$ en fotones, con (opcional) las cuatro líneas K, la autoabsorción en el ánodo de
+Modelo: Kramers $(E_0-E)/E$ en fotones, con (opcional) las cinco líneas K, la autoabsorción en el ánodo de
 W con una corrección de forma del continuo, y filtración de Al y Cu. Las constantes son un ajuste a 15 espectros de
 SpekPy 2.5.4 (50-150 kVp, 1-10 mm Al, 0-1 mm Cu, ánodo de 10-20°); otros 14 se reservaron para comprobarlo
 ([cruzada_xray](cruzada_xray.md) §2).
 
-- Líneas K: sólo si `kvp > 69.525`. Los fotones de línea por electrón crecen como $(U-1)^{1.764}$, con
-  $U = kVp/69.525$, y valen el 2.1 % de los del continuo a 100 kVp. Es una calibración, no un modelo de ionización.
-- Ánodo: los fotones de energía $E$ nacen a profundidad uniforme entre 0 y $f\,[R_{KO}(E_0)-R_{KO}(E)]$, con
-  $f = 0.342\,(kVp/100)^{-0.657}$ ($R_{KO}$ = alcance de Kanaya-Okayama), y salen con ángulo de despegue
+- Líneas K: sólo si `kvp > 69.525`. Los fotones de línea por electrón crecen como $(U-1)^{1.718}$, con
+  $U = kVp/69.525$, y valen el 1.7 % de los del continuo a 100 kVp. Es una calibración, no un modelo de ionización.
+- Ánodo: la profundidad a la que nacen los fotones de energía $E$ sigue una exponencial (la de Philibert en microanálisis)
+  de media $f\,[R_{KO}(E_0)-R_{KO}(E)]$, con $f = 0.288\,(kVp/100)^{-0.391}$ y $R_{KO}$ el alcance de Kanaya-Okayama. Con
+  la profundidad uniforme de antes faltaban fotones de 12 a 20 keV y con sólo 1 mm de Al la HVL erraba un 2.7 %. Salen con
+  ángulo de despegue
   `anode_angle_deg - takeoff_offset_deg`; `takeoff_offset_deg > 0` reproduce el efecto talón (haz más duro hacia el
   lado del ánodo).
-- Forma del continuo: Kramers se multiplica por $1 - 0.865\,u + 0.832\,u^2$, con $u = E/E_0$. Sólo se aplica con
-  ánodo, porque se ajustó junto con la autoabsorción.
+- Forma del continuo: Kramers se multiplica por $1 - 1.239\,u + 1.026\,u^2$, con $u = E/E_0$. Sólo se aplica con
+  ánodo, porque se ajustó junto con la autoabsorción. El ajuste se repite con `cross_xray.py --only ajuste`.
 - HVL: bisección sobre el kerma en aire $\sum w_i E_i (\mu_{en}/\rho)_{aire,i}\,e^{-\mu_{Al,i} t}$.
 
 **Calidades IEC 61267 (RQR).** Se ajusta sólo el espesor total de Al hasta obtener la HVL de la norma (error de
@@ -46,16 +52,16 @@ para un tubo diagnóstico (2.5-5 mm) y cómo cambia con el modelo:
 
 | calidad | kVp | HVL norma (mm Al) | Al ajustado, Kramers | Al ajustado, ánodo 12° | Al ajustado, líneas K + ánodo 12° |
 |---|---|---|---|---|---|
-| RQR3 | 50 | 1.78 | 3.20 | 2.59 | 2.59 |
-| RQR5 | 70 | 2.58 | 3.65 | 2.85 | 2.85 |
-| RQR6 | 80 | 3.01 | 3.93 | 3.03 | 2.96 |
-| RQR7 | 90 | 3.48 | 4.25 | 3.25 | 3.09 |
-| RQR8 | 100 | 3.97 | 4.58 | 3.48 | 3.22 |
-| RQR9 | 120 | 5.00 | 5.21 | 3.94 | 3.53 |
-| RQR10 | 150 | 6.57 | 6.03 | 4.52 | 4.06 |
+| RQR3 | 50 | 1.78 | 3.16 | 2.58 | 2.58 |
+| RQR5 | 70 | 2.58 | 3.63 | 2.85 | 2.85 |
+| RQR6 | 80 | 3.01 | 3.91 | 3.02 | 2.96 |
+| RQR7 | 90 | 3.48 | 4.24 | 3.23 | 3.09 |
+| RQR8 | 100 | 3.97 | 4.56 | 3.45 | 3.22 |
+| RQR9 | 120 | 5.00 | 5.20 | 3.88 | 3.52 |
+| RQR10 | 150 | 6.57 | 6.03 | 4.41 | 4.02 |
 
 Sin ánodo el modelo necesita más filtración que la real a bajo kV (Kramers sin autofiltración es demasiado
-blando) y menos a 150 kV; con ánodo y líneas K los espesores van de 2.6 a 4.1 mm. No se pudo verificar la
+blando) y menos a 150 kV; con ánodo y líneas K los espesores van de 2.6 a 4.0 mm. No se pudo verificar la
 filtración total que usa un laboratorio para cada RQR, así que esta tabla no es una validación frente a la
 norma más allá de la HVL.
 
@@ -64,16 +70,16 @@ paréntesis, error relativo de la HVL; sin filtración inherente). Objetivo orie
 
 | kVp | Al (mm) | SpekPy | Kramers | ánodo 12° | líneas K + ánodo 12° |
 |---|---|---|---|---|---|
-| 50 | 2.5 | 1.750 / 32.2 | 1.528 (-12.7 %) / 31.0 | 1.747 (-0.2 %) / 32.2 | 1.747 (-0.2 %) / 32.2 |
-| 70 | 2.5 | 2.397 / 39.4 | 1.996 (-16.7 %) / 37.5 | 2.402 (+0.2 %) / 39.4 | 2.402 (+0.2 %) / 39.4 |
-| 80 | 2.5 | 2.734 / 42.9 | 2.199 (-19.6 %) / 40.4 | 2.713 (-0.8 %) / 42.6 | 2.742 (+0.3 %) / 42.9 |
-| 100 | 2.5 | 3.458 / 49.1 | 2.584 (-25.3 %) / 45.7 | 3.334 (-3.6 %) / 48.5 | 3.471 (+0.4 %) / 49.3 |
-| 120 | 2.5 | 4.219 / 54.4 | 2.964 (-29.7 %) / 50.6 | 3.978 (-5.7 %) / 54.0 | 4.222 (+0.1 %) / 54.6 |
-| 120 | 4.0 | 5.305 / 57.1 | 4.201 (-20.8 %) / 54.3 | 5.039 (-5.0 %) / 56.9 | 5.307 (+0.0 %) / 57.2 |
+| 50 | 2.5 | 1.750 / 32.2 | 1.539 (-12.1 %) / 31.0 | 1.749 (-0.1 %) / 32.2 | 1.749 (-0.1 %) / 32.2 |
+| 70 | 2.5 | 2.397 / 39.4 | 2.007 (-16.3 %) / 37.5 | 2.397 (+0.0 %) / 39.4 | 2.397 (+0.0 %) / 39.4 |
+| 80 | 2.5 | 2.734 / 42.9 | 2.211 (-19.1 %) / 40.3 | 2.710 (-0.9 %) / 42.6 | 2.738 (+0.2 %) / 42.9 |
+| 100 | 2.5 | 3.458 / 49.1 | 2.596 (-24.9 %) / 45.7 | 3.339 (-3.4 %) / 48.5 | 3.463 (+0.1 %) / 49.2 |
+| 120 | 2.5 | 4.219 / 54.4 | 2.975 (-29.5 %) / 50.6 | 3.996 (-5.3 %) / 54.0 | 4.210 (-0.2 %) / 54.6 |
+| 120 | 4.0 | 5.305 / 57.1 | 4.208 (-20.7 %) / 54.2 | 5.077 (-4.3 %) / 56.8 | 5.313 (+0.2 %) / 57.2 |
 
-Con líneas K y ánodo la HVL queda a ±0.4 % y la energía media a ±0.4 % en estos seis casos (antes de recalibrar: −6.6 a
-+4.3 % y hasta 2.2 %). Tres de los seis entraron en el ajuste; en los 14 casos reservados el error medio de la HVL es del
-0.4 % y el máximo del 1.2 %. SpekPy es otro modelo, no una medida: la concordancia es con él.
+Con líneas K y ánodo la HVL queda a ±0.3 % y la energía media a ±0.4 % en estos seis casos. Tres de los seis entraron en el
+ajuste; en los 14 casos reservados el error medio de la HVL es del 0.2 % y el máximo del 0.7 %. SpekPy es otro modelo, no
+una medida: la concordancia es con él.
 
 ## 2. Haz en abanico y reconstrucción
 
@@ -126,42 +132,39 @@ Física en `materials/xray_processes.py` (el módulo documenta el origen de cada
 - Total: el de `linear_attenuation`. Los tres procesos suman exactamente ese total.
 - Compton: Klein-Nishina por la función de dispersión incoherente $S(x,Z)$ de cada átomo, por elementos de la composición
   ICRU-44. Sin ensanchamiento Doppler.
-- Rayleigh: $(1+\cos^2\theta)F^2(x,Z)$ con $F$ de orbitales de Slater (analítico, aproximado).
+- Rayleigh: $(1+\cos^2\theta)F^2(x,Z)$. $F$ y $S$ son los tabulados de cada elemento, los mismos que usa `particles`.
   La tabla de ángulos estaba corrida media celda hacia delante y daba un 10 % de dispersa de más en haces finos; lo
   descubrió la comparación con Geant4 (§6) y las cifras de esta sección ya están corregidas.
-- Fotoeléctrico: el resto hasta el total (con suelo del 0.1 %). Sin fluorescencia ni transporte de electrones.
+- Fotoeléctrico: el de cada elemento. Sin fluorescencia ni transporte de electrones.
 
-Control del modelo (agua; $\mu/\rho$ en cm²/g, XCOM recordado, no verificado): a 100 keV el modelo da incoherente
-0.1629, coherente 0.0054 y fotoeléctrico 0.0025, frente a total 0.1707; el fotoeléctrico residual cae como
-E^-3 y la suma Compton+Rayleigh queda por debajo del total en todos los tejidos entre 10 y 200 keV (test). No se
-pudo comprobar contra XCOM; el factor de forma hidrogenoide-Slater es aproximado y la fracción coherente puede
-errar decenas por ciento (<= ~1 % del total).
+Hasta esta versión los factores de forma eran de orbitales de Slater y el fotoeléctrico, lo que faltaba hasta el total de
+la tabla. Con los datos tabulados la dispersa del código 2D baja entre un 2 y un 6 % (§6).
 
 Transporte 3D (delta tracking) por el corte extruido sin límite en $y$, fuente colimada a un grosor de corte y
 detector de altura igual al haz proyectado. La luz dispersa se registra por elemento: primaria, dispersa
 (Compton o sólo Rayleigh) y energía.
 
-**(a) Primaria frente a Beer-Lambert** (cilindro de agua de 18 cm, 100 kVp con 3 mm Al, 2e7 fotones, 11 s con
-Numba, 1.8e6 fotones/s). Esperado: Beer-Lambert exacto sobre el mismo mapa de vóxeles (la discretización del cilindro
+**(a) Primaria frente a Beer-Lambert** (cilindro de agua de 18 cm, 100 kVp con 3 mm Al, 2e7 fotones, 12 s con
+Numba, 1.7e6 fotones/s). Esperado: Beer-Lambert exacto sobre el mismo mapa de vóxeles (la discretización del cilindro
 cambia la cuerda hasta 1.8 cm en algunos rayos respecto al círculo ideal):
 
 | región | contados | esperados | (obs-esp)/sqrt(esp) |
 |---|---|---|---|
-| centro (21 elementos) | 42467 | 42878 | -1.99 |
-| borde interior (20) | 117960 | 117289 | +1.96 |
-| fuera del cilindro (20) | 2237446 | 2237281 | +0.11 |
+| centro (21 elementos) | 42846 | 43181 | -1.61 |
+| borde interior (20) | 118851 | 118137 | +2.08 |
+| fuera del cilindro (20) | 2236740 | 2237286 | -0.36 |
 
 **(b) Distribuciones angulares** (agua, 60 keV, medio tenue para una sola interacción; 3e7 fotones):
 
 | magnitud | Monte Carlo | esperado |
 |---|---|---|
-| ⟨cos θ⟩ Compton (KN × S) | 0.0573 | 0.0583 (443460 colisiones) |
-| ⟨cos θ⟩ Compton, KN libre (sin S) | - | 0.0786 (S la baja un 26 %) |
-| energía media cedida (keV) | 5.712 | 5.739 |
-| ⟨cos θ⟩ Rayleigh | 0.8938 | 0.8950 |
-| Rayleigh / (Rayleigh + Compton) | 0.0736 | 0.0731 |
+| ⟨cos θ⟩ Compton (KN × S) | 0.0545 | 0.0555 (442521 colisiones) |
+| ⟨cos θ⟩ Compton, KN libre (sin S) | - | 0.0786 (S la baja un 29 %) |
+| energía media cedida (keV) | 5.729 | 5.756 |
+| ⟨cos θ⟩ Rayleigh | 0.8849 | 0.8866 |
+| Rayleigh / (Rayleigh + Compton) | 0.0727 | 0.0725 |
 
-**(c) Balance** (caso a): fotones, 0 de diferencia; energía, -2.2e-14 relativo (emitida = fotoeléctrico +
+**(c) Balance** (caso a): fotones, 0 de diferencia; energía, -4.8e-14 relativo (emitida = fotoeléctrico +
 electrones Compton + fuera del detector + detectada).
 
 **(d) SPR en el eje** (11 elementos centrales) de cilindros de agua infinitos en $y$; `sid` 1 m, `sdd` 1.5 m; espectro con
@@ -170,24 +173,24 @@ líneas K y ánodo 12° con 2.5 mm Al; 1.2e7 fotones por celda; la rejilla antid
 
 | kVp | diámetro | corte 1 cm | 1 cm + rejilla | corte 4 cm | 4 cm + rejilla |
 |---|---|---|---|---|---|
-| 80 | 16 cm | 0.037 | 0.006 | 0.147 | 0.013 |
-| 80 | 20 cm | 0.066 | 0.007 | 0.254 | 0.016 |
-| 100 | 16 cm | 0.035 | 0.006 | 0.132 | 0.012 |
-| 100 | 20 cm | 0.062 | 0.007 | 0.226 | 0.015 |
-| 120 | 16 cm | 0.032 | 0.005 | 0.122 | 0.011 |
-| 120 | 20 cm | 0.052 | 0.006 | 0.204 | 0.012 |
+| 80 | 16 cm | 0.037 | 0.006 | 0.141 | 0.012 |
+| 80 | 20 cm | 0.064 | 0.008 | 0.240 | 0.017 |
+| 100 | 16 cm | 0.034 | 0.006 | 0.125 | 0.011 |
+| 100 | 20 cm | 0.054 | 0.006 | 0.214 | 0.014 |
+| 120 | 16 cm | 0.031 | 0.005 | 0.117 | 0.011 |
+| 120 | 20 cm | 0.051 | 0.006 | 0.198 | 0.013 |
 
 Losa de agua de campo ancho (infinita en $x$ e $y$, campo de 40 cm en $y$ a 1 m, sin rejilla), 125 kVp:
 
 | espesor | SPR en el eje |
 |---|---|
-| 10 cm | 0.77 |
-| 20 cm | 2.46 |
-| 30 cm | 5.24 |
+| 10 cm | 0.76 |
+| 20 cm | 2.41 |
+| 30 cm | 5.17 |
 
 Comparación con la literatura: una búsqueda web devolvió, para un haz cónico abierto de 125 kVp sobre agua de 10, 20 y
 30 cm, SPR de 0.94, 3.0 y 7.6 (no se pudo abrir el artículo, así que ni la cita ni el tamaño de campo están
-confirmados). Nuestros 0.77, 2.46 y 5.24 son un 18-31 % menores. La comparación que vale es la de Geant4 (§6), con la
+confirmados). Nuestros 0.76, 2.41 y 5.17 son un 19-32 % menores. La comparación que vale es la de Geant4 (§6), con la
 misma geometría en los dos programas. Para cortes colimados de TAC no se encontró ningún valor
 verificable (un snippet daba SPR 4 y otro 0.59-3.00 con otras definiciones y rejillas, que no son comparables), así que los SPR de
 la tabla anterior (0.06 para 20 cm y corte de 1 cm a 100 kVp) son sólo lo obtenido. Tendencia: el SPR baja
@@ -198,15 +201,15 @@ sin ruido; con corrección de endurecimiento del agua):
 
 | corte | caso | HU centro | HU borde | *cupping* (borde-centro) | HU hueso | HU grasa | contraste hueso-músculo | contraste músculo-grasa |
 |---|---|---|---|---|---|---|---|---|
-| 1 cm | sin scatter | 45.1 | 47.1 | 2.0 | 1947 | -117 | 1902 | 162 |
-| 1 cm | con scatter | 18.1 | 39.1 | 21.0 | 1763 | -127 | 1745 | 145 |
-| 1 cm | corregido (2 pasadas) | 41.1 | 47.1 | 6.1 | 1950 | -118 | 1909 | 159 |
-| 4 cm | sin scatter | 45.1 | 47.1 | 2.0 | 1947 | -117 | 1902 | 162 |
-| 4 cm | con scatter | -37.6 | 18.4 | 55.9 | 1387 | -156 | 1425 | 119 |
-| 4 cm | corregido (2 pasadas) | 43.8 | 47.2 | 3.3 | 1967 | -117 | 1923 | 160 |
+| 1 cm | sin scatter | 45.0 | 47.2 | 2.2 | 1938 | -100 | 1893 | 145 |
+| 1 cm | con scatter | 18.7 | 39.5 | 20.8 | 1766 | -111 | 1748 | 129 |
+| 1 cm | corregido (2 pasadas) | 41.7 | 47.3 | 5.6 | 1946 | -100 | 1905 | 142 |
+| 4 cm | sin scatter | 45.0 | 47.2 | 2.2 | 1938 | -100 | 1893 | 145 |
+| 4 cm | con scatter | -35.5 | 19.8 | 55.3 | 1395 | -140 | 1431 | 104 |
+| 4 cm | corregido (2 pasadas) | 43.6 | 47.2 | 3.6 | 1946 | -98 | 1903 | 141 |
 
-El scatter produce *cupping* (+21 y +56 HU) y reduce el contraste hueso-músculo un 8 % (corte de 1 cm) y un 25 %
-(4 cm), y el músculo-grasa un 10 % y un 27 %.
+El scatter produce *cupping* (+21 y +55 HU) y reduce el contraste hueso-músculo un 8 % (corte de 1 cm) y un 24 %
+(4 cm), y el músculo-grasa un 11 % y un 28 %.
 
 La corrección (`ct_scan(scatter_correction=2)`) segmenta la imagen en cinco tejidos, estima su scatter por Monte
 Carlo con otra semilla, lo resta y repite. Deja el *cupping* en 3-6 HU y los contrastes a menos del 2 % de los
@@ -247,10 +250,10 @@ borde respecto al isocentro (el borde del cilindro está a 3 cm del eje).
 
 | fotones | σ de la ROI (HU) | √∫NPS (HU) | NPS radial a 0.19 / 0.44 / 0.69 / 0.94 de la frecuencia máxima (HU² m²) |
 |---|---|---|---|
-| 2e4 | 33.6 | 33.5 | 2.8e-4 / 5.6e-4 / 3.7e-4 / 2.5e-4 |
-| 8e4 | 16.3 | 16.3 | 6.1e-5 / 1.0e-4 / 1.2e-4 / 6.2e-5 |
+| 2e4 | 32.9 | 32.8 | 3.9e-4 / 4.3e-4 / 4.2e-4 / 2.7e-4 |
+| 8e4 | 16.8 | 16.8 | 8.6e-5 / 1.3e-4 / 9.8e-5 / 5.7e-5 |
 
-Parseval se cumple al 0.3 % y el cociente de varianzas con 4 veces más fotones es 4.25 (esperado 4). La forma del
+Parseval se cumple al 0.3 % y el cociente de varianzas con 4 veces más fotones es 3.84 (esperado 4). La forma del
 NPS (sube con la frecuencia, ramp, y cae por la ventana de Shepp-Logan y el *interpolation* de la retroproyección)
 es la típica del FBP; no hay una referencia verificada con la que compararla cuantitativamente.
 
@@ -275,12 +278,12 @@ coinciden con el abanico 2D de §2 a 1e-11 (en los tests). Donde sí cambia:
 
 | tejido | valor a 50 keV | cono a 50 keV | cono a 90 kVp | abanico 2D a 90 kVp |
 |---|---|---|---|---|
-| médula | -104 | -104 | 30 | 30 |
-| cortical | 2590 | 2590 | 2646 | 2646 |
+| médula | -88 | -88 | 54 | 54 |
+| cortical | 2586 | 2587 | 2642 | 2642 |
 | músculo | 47 | 47 | 54 | 54 |
-| grasa | -126 | -126 | -174 | -174 |
+| grasa | -111 | -111 | -150 | -150 |
 
-Con una sola energía cada tejido sale en su valor. A 90 kVp la médula lee 134 HU de más por el endurecimiento del haz
+Con una sola energía cada tejido sale en su valor. A 90 kVp la médula lee 142 HU de más por el endurecimiento del haz
 en el anillo de hueso, que la corrección para agua no quita; el abanico da lo mismo. Los valores son iguales en la
 rebanada central y en la del extremo.
 
@@ -314,15 +317,15 @@ foco a 60 cm. Fotones que llegan, por cada uno que llegaría sin cuerpo:
 
 | caso | directos: Geant4 / 3D / 2D | dispersados: Geant4 / 3D / 2D | dispersados, 3D | 2D |
 |---|---|---|---|---|
-| 20 cm de agua, 60 keV | 0.0227 / 0.0225 | 0.0347 / 0.0338 | −2.7 % | |
+| 20 cm de agua, 60 keV | 0.0227 / 0.0225 | 0.0347 / 0.0338 | −2.6 % | |
 | 20 cm de agua, 100 keV | 0.0420 / 0.0417 | 0.0660 / 0.0649 | −1.6 % | |
 | músculo, hueso y pulmón, 80 keV | 0.0946 / 0.0943 | 0.0725 / 0.0713 | −1.6 % | |
-| 16 cm de agua sin bordes, 60 keV | 0.0365 / 0.0360 / 0.0362 | 0.0638 / 0.0624 / 0.0634 | −2.2 % | −0.7 % |
-| la misma, haz fino | 0.0373 / 0.0369 / 0.0370 | 0.00227 / 0.00222 / 0.00234 | −2.1 % | +3.0 % |
+| 16 cm de agua sin bordes, 60 keV | 0.0365 / 0.0360 / 0.0361 | 0.0638 / 0.0624 / 0.0622 | −2.2 % | −2.5 % |
+| la misma, haz fino | 0.0373 / 0.0369 / 0.0369 | 0.00227 / 0.00224 / 0.00219 | −1.6 % | −3.5 % |
 
-Por anillos alrededor del eje, entre −1.3 y −3.0 %. Parte de la diferencia es la atenuación: por los fotones directos,
+Por anillos alrededor del eje, entre −1.2 y −2.9 %. Parte de la diferencia es la atenuación: por los fotones directos,
 Geant4 ve el agua un 0.3 % menos opaca que las tablas del NIST, y en 20 cm eso es un 1 % más de fotones. El código 2D
-de la sección 3 es otro programa, con sus propias tablas.
+de la sección 3 es otro programa, con los mismos datos atómicos.
 
 **(b) Cuánta hay.** Cociente dispersa / directa en el centro del detector, con el cuerpo entero, 90 kV y el detector a
 medio metro del centro del cuerpo:
@@ -354,8 +357,7 @@ ruido del Monte Carlo. Como en 2D, es un caso favorable: corrige el mismo cálcu
 ## Pendientes y limitaciones
 
 - El Monte Carlo trata el objeto como infinito en $y$ y no incluye fluorescencia, transporte de electrones,
-  ensanchamiento Doppler ni interferencia molecular en Rayleigh. Las secciones coherente/incoherente son modelos
-  (no XCOM) y no pueden contrastarse con NIST desde esta sesión.
+  ensanchamiento Doppler ni interferencia molecular en Rayleigh.
 - El scatter de un TAC completo se calcula en pocas vistas y se interpola y suaviza (`ScatterOptions`): válido
   para componentes de baja frecuencia, no resuelve estructura fina del scatter.
 - La corrección de scatter usa el mismo Monte Carlo que lo genera, así que no mide el error que tendría un escáner

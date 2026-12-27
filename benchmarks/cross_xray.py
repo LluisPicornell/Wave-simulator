@@ -22,6 +22,7 @@ las de ``docs/validacion/cruzada_xray.md``. TIGRE no se pudo instalar (necesita 
 Secciones (``--only``):
   astra   proyector (paralelo y abanico plano), FBP paralelo, SART y SIRT frente a ASTRA 2.5.0 en CPU;
   spekpy  espectros del tubo en casos que NO entraron en el ajuste (kVp, Al, Cu, ángulo del ánodo);
+  ajuste  constantes del tubo de wavesim, ajustadas a los otros casos guardados en ``spekpy.npz`` (sin SpekPy);
   xcist   SPR de un cilindro de agua frente al modelo de dispersión por convolución de XCIST.
 """
 
@@ -304,6 +305,46 @@ def section_spekpy(save):
 # --------------------------------------------------------------------------------------
 # XCIST
 # --------------------------------------------------------------------------------------
+#: Constantes del espectro del tubo en ``wavesim.em.xray`` que se ajustan a SpekPy
+FIT_NAMES = ("_K_YIELD_FRAC_100", "_K_YIELD_P", "_SHAPE_C1", "_SHAPE_C2", "_DEPTH_FRACTION", "_DEPTH_P")
+
+
+def section_fit(save):
+    """Mínimos cuadrados (Levenberg-Marquardt) sobre el histograma, la HVL y la energía media de cada caso."""
+    ref = np.load(DATA / "spekpy.npz")
+    cases = [(m, h[: int(m[0]) - 10]) for m, h in zip(ref["meta"], ref["hist"]) if m[4] == 1]
+
+    def residuals(p):
+        for name, value in zip(FIT_NAMES, p):
+            setattr(xray, name, value)
+        out = []
+        for m, hist in cases:
+            w = wavesim_spectrum(*m[:4])
+            out.append(3.0 * (rebin_1kev(w.energies_kev, w.weights, m[0]) - hist))
+            out.append([xray.half_value_layer(w) / m[5] - 1, w.mean_energy / m[6] - 1])
+        return np.concatenate(out)
+
+    start = p = np.array([getattr(xray, name) for name in FIT_NAMES])
+    best, damping = residuals(p), 1e-3
+    for _ in range(60):
+        steps = 1e-4 * np.maximum(np.abs(p), 0.1)
+        jac = np.stack([(residuals(p + h * unit) - best) / h for h, unit in zip(steps, np.eye(p.size))], axis=1)
+        normal = jac.T @ jac
+        new = p - np.linalg.solve(normal + damping * np.diag(np.diag(normal)), jac.T @ best)
+        trial = residuals(new)
+        if trial @ trial < best @ best:
+            done = best @ best - trial @ trial < 1e-9 * (best @ best)
+            p, best, damping = new, trial, damping / 5
+            if done:
+                break
+        else:
+            damping *= 8
+    residuals(start)  # deja el módulo como estaba
+    title("Constantes del tubo ajustadas a SpekPy")
+    rows(["constante", "en el código", "ajustada"],
+         [[n, f"{a:.4g}", f"{b:.4g}"] for n, a, b in zip(FIT_NAMES, start, p)])
+
+
 XC_SID, XC_SDD, XC_ROWS = 540.0, 950.0, 64  # mm; geometría por defecto de gecatsim (filas de 1 mm)
 XC_DIAMETERS = (100, 200, 300, 350)  # mm
 XC_X_ISO = (0.0, 20.0, 40.0, 60.0, 80.0)  # posiciones laterales (mm en el isocentro) donde se compara el SPR
@@ -427,11 +468,12 @@ def section_xcist(save):
 # --------------------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--only", nargs="+", choices=["astra", "spekpy", "xcist"], default=["astra", "spekpy", "xcist"])
+    sections = {"astra": section_astra, "spekpy": section_spekpy, "ajuste": section_fit, "xcist": section_xcist}
+    ap.add_argument("--only", nargs="+", choices=list(sections), default=["astra", "spekpy", "xcist"])
     ap.add_argument("--save", action="store_true", help="guarda las referencias en benchmarks/data/cross_xray/")
     args = ap.parse_args()
     for sec in args.only:
-        {"astra": section_astra, "spekpy": section_spekpy, "xcist": section_xcist}[sec](args.save)
+        sections[sec](args.save)
 
 
 if __name__ == "__main__":

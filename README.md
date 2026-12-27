@@ -422,8 +422,8 @@ risks). Summary of what was measured:
   absorbs matches MCX within ≤ 0.0005 of the light.
 - **X-rays** ([rayos_x](docs/validacion/rayos_x.md)): fan beam equal to
   parallel beam in FBP, also with a short scan (207°, 42 % fewer views); OS-SART
-  beats FBP by 25-32 % with 30-60 views; HVL against SpekPy within 0.4 % on average
-  (1.2 % at worst) in 14 spectra left out of the fit.
+  beats FBP by 25-32 % with 30-60 views; HVL against SpekPy within 0.2 % on average
+  (0.7 % at worst) in 14 spectra left out of the fit.
 - **MRI** ([rm](docs/validacion/rm.md)): the spatial Bloch engine reproduces
   the signal equations to 1e-11 or better; chemical shift and the field of a
   cylinder (≤ 0.7 % with B0 aligned with the grid) against the exact solution. The 3D
@@ -437,8 +437,8 @@ risks). Summary of what was measured:
   match the exact solution within 2.6 % with 2 mm cells, and the field of stimulation in the brain is
   0.16-0.19 V/m per mA (95th percentile), against 0.14 ± 0.02 measured in patients.
 - **Materials**: the dielectric model reproduces the Gabriel/IT'IS reference
-  values at 1 GHz (< 1 %); the X-ray decomposition reproduces the NIST muscle
-  table (< 1.5 %).
+  values at 1 GHz (< 1 %); X-ray attenuation reproduces that of
+  every element in the NIST tables from 10 keV to 1 MeV (≤ 0.4 %).
 
 Besides the analytic solutions, every modality has been compared with at
 least one reference simulator (see the next section).
@@ -463,7 +463,7 @@ environment; they are not project dependencies; details in
 | Volume scan | k-Wave | 144 channels: correlation 0.9956; image within 2.9 % |
 | Maxwell | gprMax | slab 0.013 dB; leg: field 0.04-0.6 %, SAR 0.13-1.2 %; dipole and flat phantom in 3D ≤ 0.02 % |
 | Light | MCML, MCX | totals ≤ 0.15 %; profiles ≤ 2.5 %. In 3D, a forearm against MCX: ≤ 0.1 % |
-| X-rays | ASTRA, SpekPy, Geant4, XCIST | projector ≤ 0.4 %; HVL 0.4 % on average; scatter within 0.7-3.0 % of Geant4 (XCIST uses a generic kernel and does not agree) |
+| X-rays | ASTRA, SpekPy, Geant4, XCIST | projector ≤ 0.4 %; HVL 0.2 % on average; scatter within 1.6-3.5 % of Geant4 (XCIST uses a generic kernel and does not agree) |
 | MRI | MRzeroCore, Sycomore | complex signal of six sequences to one part per million; shaped pulse 0.3 % |
 | EIT | pyEIT | voltage change 0.5 %; position 0-0.9 mm |
 
@@ -479,7 +479,7 @@ those tools, without needing to install them.
   magnitude. The **MRI** data for oedema, haematoma and skin are
   representative. Each module in `materials/` states its source and
   uncertainty. Several figures in the validation documents come from memory
-  and are marked as unverified (Cu and W tables, optical g, cortical c13 and
+  and are marked as unverified (optical g, cortical c13 and
   density, tissue χ, electrode contact impedance).
 - **Whole body**: the anatomy is [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/)
   (© The Database Center for Life Science, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) in 2 mm

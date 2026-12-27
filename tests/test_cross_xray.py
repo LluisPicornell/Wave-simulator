@@ -107,7 +107,7 @@ def test_espectros_frente_a_spekpy():
         if not fit:
             errs.append(abs(e_hvl))
     assert len(errs) == 14
-    assert np.mean(errs) < 0.006  # medido 0.4 %
+    assert np.mean(errs) < 0.004  # medido 0.2 %
 
 
 def test_dispersion_frente_a_xcist():
