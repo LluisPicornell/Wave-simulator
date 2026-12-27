@@ -27,6 +27,8 @@ sólo salen en 3D (Bossy, Talmant & Laugier, JASA 115:2314, 2004).
 - Backends: "numpy" (referencia, lento y con más memoria temporal), "numba"
   (``_numba_kernels3d``: dos barridos fusionados por paso, paralelos por planos
   z) o "auto", con el mismo criterio que ``ElasticSolver``. Sólo float32 con Numba.
+  "gpu" hace lo mismo en la tarjeta gráfica (``_opencl_elastic3d``, pide
+  ``wavesim[gpu]``): sólo se usa si se pide.
 
 Disposición (arrays ``(nz, ny, nx)``, índices ``[k, j, i] = [z, y, x]``):
 
@@ -399,7 +401,9 @@ class ElasticSolver3D:
         reference_speed: float | None = None,
         pml_ratio: float = 0.0,
     ):
-        self.backend = ElasticSolver._resolve_backend(backend, dtype)
+        if backend == "gpu" and np.dtype(dtype) != np.float32:
+            raise ValueError("El backend 'gpu' sólo admite dtype=np.float32")
+        self.backend = "gpu" if backend == "gpu" else ElasticSolver._resolve_backend(backend, dtype)
         self.dispersion_correction, self.reference_speed = dispersion_correction, reference_speed
         self.phantom = phantom
         self.grid = g = phantom.grid
@@ -510,7 +514,11 @@ class ElasticSolver3D:
                           for k, (t, S, W) in _slip_terms(solid, nodes, self.npml).items()}
         self.sources: list[tuple[Source3D, np.ndarray]] = []
         self.receivers: dict[str, Receiver3D] = {}
-        if self.backend == "numba":
+        if self.backend == "gpu":
+            from ._opencl_elastic3d import OpenCLStepper
+
+            self._gpu = OpenCLStepper(self)
+        elif self.backend == "numba":
             self._init_numba()
         else:
             self._buf = {k: z() for k in ("d", "acc", "e1", "e2", "e3", "div", "a", "b", "f")}
@@ -622,8 +630,13 @@ class ElasticSolver3D:
                 np.add.at(getattr(self, "v" + s.kind[-1]), idx, inc)
 
     def step(self, n: int) -> None:
-        """Avanza un paso: velocidades a t+dt/2 y tensiones a t+dt."""
-        if self.backend == "numba":
+        """Avanza un paso: velocidades a t+dt/2 y tensiones a t+dt.
+
+        Con la GPU los campos están en la tarjeta: ``run`` los lleva al empezar y los trae al acabar.
+        """
+        if self.backend == "gpu":
+            self._gpu.step(n)
+        elif self.backend == "numba":
             self._step_numba(n)
         else:
             self._step_numpy(n)
@@ -787,20 +800,32 @@ class ElasticSolver3D:
         t_start = time.time()
         spacing = (self.grid.dx, self.reference_speed) if self.reference_speed else None
         sources = [s for s, _ in self.sources]
+        on_gpu = self.backend == "gpu"
         with predistorted(sources, nt, self.dt, spacing) if self.dispersion_correction else nullcontext():
+            if on_gpu:
+                self._gpu.start(nt, track_peak)
             for n in range(nt):
                 self.step(n)
-                for k, r in self.receivers.items():
-                    traces[k][:, n] = self._sample(r)
-                if track_peak and n % peak_every == 0:
-                    np.maximum(peak, np.abs(self.pressure()), out=peak)
+                if on_gpu:
+                    self._gpu.record(n)
+                    if track_peak and n % peak_every == 0:
+                        self._gpu.track_peak()
+                else:
+                    for k, r in self.receivers.items():
+                        traces[k][:, n] = self._sample(r)
+                    if track_peak and n % peak_every == 0:
+                        np.maximum(peak, np.abs(self.pressure()), out=peak)
                 if snapshot_every and n % snapshot_every == 0:
                     res.snapshots.append(self._snapshot(snapshot_field, plane))
                     res.snapshot_times.append(float(res.t[n]))
-                if n % 200 == 0 and not np.isfinite(self.vz[::8, ::8, ::8]).all():
+                probe = None if n % 200 else self._gpu.plane("vz", 1, self.grid.ny // 2) if on_gpu \
+                    else self.vz[::8, ::8, ::8]
+                if probe is not None and not np.isfinite(probe).all():
                     raise FloatingPointError(f"La simulación se ha vuelto inestable en el paso {n}")
                 if progress and n % max(nt // 10, 1) == 0:
                     print(f"  paso {n}/{nt} ({100 * n / nt:.0f} %)", flush=True)
+            if on_gpu:
+                traces, peak = self._gpu.finish()
         if self.dispersion_correction:
             for k, r in self.receivers.items():
                 traces[k] = correct(traces[k], self.dt, 0.0 if r.quantity == "p" else 0.5, spacing)
@@ -811,16 +836,18 @@ class ElasticSolver3D:
         return res
 
     def _snapshot(self, name: str, plane: tuple[str, int]) -> np.ndarray:
-        axis, index = plane
-        sel = [slice(None)] * 3
-        sel[{"z": 0, "y": 1, "x": 2}[axis]] = index
-        sel = tuple(sel)
+        axis, index = {"z": 0, "y": 1, "x": 2}[plane[0]], plane[1]
+
+        def field(which: str) -> np.ndarray:
+            return self._gpu.plane(which, axis, index) if self.backend == "gpu" else \
+                np.take(getattr(self, which), index, axis)
+
         if name == "p":
-            f = self.pressure(*sel)
+            f = -(field("sxx") + field("syy") + field("szz")) / 3.0
         elif name == "vmag":
-            f = np.sqrt(self.vx[sel] ** 2 + self.vy[sel] ** 2 + self.vz[sel] ** 2)
+            f = np.sqrt(field("vx") ** 2 + field("vy") ** 2 + field("vz") ** 2)
         elif name in ("vx", "vy", "vz"):
-            f = getattr(self, name)[sel]
+            f = field(name)
         else:
             raise ValueError(f"Campo desconocido '{name}'")
         return np.array(f, dtype=np.float32)

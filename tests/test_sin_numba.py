@@ -1,7 +1,7 @@
-"""Numba es opcional: el paquete entero debe importarse y resolver sin él.
+"""Numba y pyopencl son opcionales: el paquete entero debe importarse y resolver sin ellos.
 
-Los demás tests corren casi siempre con Numba instalado y no verían un import sin proteger, así que aquí se bloquea
-el módulo en un proceso aparte.
+Los demás tests corren casi siempre con Numba instalado y no verían un import sin proteger, así que aquí se bloquean
+los dos módulos en un proceso aparte.
 """
 
 import subprocess
@@ -9,14 +9,14 @@ import sys
 
 SCRIPT = """
 import sys
-sys.modules["numba"] = None  # cualquier `import numba` lanza ImportError
+sys.modules["numba"] = sys.modules["pyopencl"] = None  # importarlos lanza ImportError
 
 import importlib, pkgutil
 import numpy as np
 import wavesim
 
 for m in pkgutil.walk_packages(wavesim.__path__, "wavesim."):
-    if "._numba" not in m.name:
+    if "._numba" not in m.name and "._opencl" not in m.name:
         importlib.import_module(m.name)
 
 from wavesim.em import optics, projection

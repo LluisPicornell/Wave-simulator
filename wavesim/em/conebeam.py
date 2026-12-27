@@ -15,10 +15,13 @@ del eje. Fuera de ese plano una órbita circular no mide todo lo necesario: las 
 fractura transversal, por ejemplo) pierden contraste al alejarse del centro. Es un límite de la medida, no del método.
 
 No incluye radiación dispersa, que con haz cónico es mayor que en abanico, ni el desenfoque del detector.
+
+``backend``: "numpy", "numba", "auto" (Numba si está) o "gpu" (``_opencl_cone``, pide ``wavesim[gpu]``).
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 import numpy as np
@@ -126,6 +129,12 @@ def cone_project(maps: np.ndarray, grid: Grid3D, geom: ConeGeometry, angles_deg,
     Muestreo trilineal, con el paso ``step`` medido en el plano de giro. Los rayos de una misma columna del detector
     pasan por los mismos puntos de ese plano y sólo cambian de altura: se interpola en el plano una vez para todos.
     """
+    return np.stack(list(_views(maps, grid, geom, angles_deg, axis, step, backend)), axis=1)
+
+
+def _views(maps: np.ndarray, grid: Grid3D, geom: ConeGeometry, angles_deg, axis: str, step: float | None,
+           backend: str) -> Iterator[np.ndarray]:
+    """Las proyecciones de ``cone_project`` de una en una, ``(n_mapas, n_v, n_u)``: todas a la vez pueden no caber."""
     maps = maps if maps.ndim == 4 else maps[None]
     order = _order(axis)
     # Borde de una celda: ceros alrededor y, a lo largo del eje, la última rebanada repetida
@@ -140,17 +149,22 @@ def cone_project(maps: np.ndarray, grid: Grid3D, geom: ConeGeometry, angles_deg,
     first = geom.sid * np.cos(gamma) - radius  # de la fuente a la primera muestra, en el plano
     slope = np.cos(gamma)[:, None] * geom.v / geom.sdd  # subida por unidad de recorrido en el plano
     length = step * np.sqrt(1 + slope**2)
-    use_numba = _resolve_backend(backend) == "numba"
-    angles = np.radians(np.atleast_1d(np.asarray(angles_deg, float)))
-    out = np.empty((len(maps), angles.size, geom.n_v, geom.n_u), padded.dtype)
-    for a, th in enumerate(angles):
+    backend = "gpu" if backend == "gpu" else _resolve_backend(backend)
+    if backend == "gpu":
+        from ._opencl_cone import Projector
+
+        projector = Projector(padded, geom.n_u, geom.n_v)
+    for th in np.radians(np.atleast_1d(np.asarray(angles_deg, float))):
         # Rayo de la columna u en el plano, en celdas y con el borde ya sumado: posición inicial y avance
         dt, dz = np.sin(th + gamma), np.cos(th + gamma)
         t0 = (first * dt - geom.sid * np.sin(th)) / grid.dx + (nt - 1) / 2 + 1
         z0 = (first * dz - geom.sid * np.cos(th)) / grid.dx + (nz - 1) / 2 + 1
         rise0, rise = first[:, None] * slope / grid.dx + (na - 1) / 2 + 1, slope * step / grid.dx
         dz, dt = dz * step / grid.dx, dt * step / grid.dx
-        if use_numba:
+        if backend == "gpu":
+            yield projector(z0, t0, dz, dt, rise0, rise, length, n)
+            continue
+        if backend == "numba":
             from . import _numba_proj
 
             sums = _numba_proj.project_cone(padded, z0, t0, dz, dt, rise0, rise, n)
@@ -164,8 +178,7 @@ def cone_project(maps: np.ndarray, grid: Grid3D, geom: ConeGeometry, angles_deg,
                     height = np.clip(rise0[u] + k[ok, None] * rise[u], 0, na + 1)
                     for m, volume in enumerate(padded):
                         sums[m, u] = _along(_blend(volume, j[ok], i[ok]), height).sum(axis=0)
-        out[:, a] = (sums * length).transpose(0, 2, 1)
-    return out
+        yield (sums * length).transpose(0, 2, 1).astype(padded.dtype)
 
 
 def fdk(projections: np.ndarray, angles_deg, geom: ConeGeometry, grid: Grid3D, axis: str = "x",
@@ -186,14 +199,22 @@ def fdk(projections: np.ndarray, angles_deg, geom: ConeGeometry, grid: Grid3D, a
     cosine = geom.sid / np.sqrt(geom.sid**2 + (geom.u * scale) ** 2 + (geom.v[:, None] * scale) ** 2)
     nz, nt, na = np.array(grid.shape)[list(_order(axis))]
     t, z, height = ((np.arange(m) - (m - 1) / 2) * grid.dx for m in (nt, nz, na))
-    use_numba = _resolve_backend(backend) == "numba"
+    backend = "gpu" if backend == "gpu" else _resolve_backend(backend)
+    if backend == "gpu":
+        from ._opencl_cone import Backprojector
+
+        card = Backprojector((nz, nt, na), geom.n_u, geom.n_v, grid.dx, geom.sid, ds)
     image = np.zeros((nz, nt, na), projections.dtype)
     for a, th in enumerate(angles):
         view = projections[a] * cosine
         if parker is not None:
             view = view * parker[a]
-        view = np.ascontiguousarray(_filter_rows(view, np.ones_like, ds, window).T.astype(image.dtype))
-        if use_numba:
+        view = _filter_rows(view, np.ones_like, ds, window)
+        if backend == "gpu":
+            card.add(view, th)
+            continue
+        view = np.ascontiguousarray(view.T.astype(image.dtype))
+        if backend == "numba":
             from . import _numba_proj
 
             _numba_proj.backproject_cone(image, view, np.cos(th), np.sin(th), t, z, height, geom.sid, ds)
@@ -210,12 +231,14 @@ def fdk(projections: np.ndarray, angles_deg, geom: ConeGeometry, grid: Grid3D, a
         inside = seen[:, None] & (row >= 0) & (row <= geom.n_v - 1)
         values = _along(columns, np.clip(row, 0, geom.n_v - 1)) * magnify[:, None] ** 2
         image += np.where(inside, values, 0.0).reshape(image.shape)
+    if backend == "gpu":
+        image = card.result()
     return (image * weight).transpose(_order(axis))
 
 
 def acquire(phantom: Phantom3D, angles_deg, spectrum: XraySpectrum | None = None, photons: float | None = 1e4,
             geometry: ConeGeometry | None = None, axis: str | None = None,
-            rng: np.random.Generator | None = None) -> ConeProjections:
+            rng: np.random.Generator | None = None, backend: str = "auto") -> ConeProjections:
     """Radiografías de un volumen, una por ángulo. ``photons``: por píxel y vista sin objeto (None = sin ruido)."""
     spectrum = spectrum or tube_spectrum(90.0, 2.5, **CLINICAL_TUBE)
     axis = axis or phantom.meta.get("bone_axis") or "x"
@@ -225,8 +248,7 @@ def acquire(phantom: Phantom3D, angles_deg, spectrum: XraySpectrum | None = None
     maps = np.stack([phantom.property_map(lambda k: coef[k][b]) for b in (0, 1)])
     angles = np.atleast_1d(np.asarray(angles_deg, float))
     out = np.empty((angles.size, geometry.n_v, geometry.n_u), np.float32)
-    for a, th in enumerate(angles):  # vista a vista: con todas las energías a la vez no cabría en memoria
-        water, bone = cone_project(maps, phantom.grid, geometry, th, axis)[:, 0]
+    for a, (water, bone) in enumerate(_views(maps, phantom.grid, geometry, angles, axis, None, backend)):
         intensity = transmission(water, bone, spectrum)
         if photons is not None:
             intensity = np.maximum(rng.poisson(intensity * photons), 1) / photons
@@ -243,7 +265,7 @@ def radiograph(phantom: Phantom3D, angle_deg: float = 0.0, spectrum: XraySpectru
 def cbct_scan(phantom: Phantom3D, n_angles: int = 360, spectrum: XraySpectrum | None = None,
               photons: float | None = 1e4, geometry: ConeGeometry | None = None, axis: str | None = None,
               short_scan: bool = False, beam_hardening_correction: bool = True, window: str = "shepp-logan",
-              rng: np.random.Generator | None = None) -> CBCTImage:
+              rng: np.random.Generator | None = None, backend: str = "auto") -> CBCTImage:
     """TAC de haz cónico: ``n_angles`` radiografías en 360° (o media vuelta más el abanico) y FDK.
 
     ``beam_hardening_correction`` linealiza las proyecciones para agua, como en ``xray.ct_scan``.
@@ -251,11 +273,11 @@ def cbct_scan(phantom: Phantom3D, n_angles: int = 360, spectrum: XraySpectrum | 
     axis = axis or phantom.meta.get("bone_axis") or "x"
     geometry = geometry or ConeGeometry.covering(phantom.grid, axis=axis)
     arc = geometry.central_fan.short_scan_deg if short_scan else 360.0
-    proj = acquire(phantom, np.arange(n_angles) * arc / n_angles, spectrum, photons, geometry, axis, rng)
+    proj = acquire(phantom, np.arange(n_angles) * arc / n_angles, spectrum, photons, geometry, axis, rng, backend)
     e_ref = float(np.clip(proj.spectrum.mean_energy, xd.ENERGIES_KEV[0], xd.ENERGIES_KEV[-1]))
     mu_water = float(xd.linear_attenuation("water", e_ref))
     sino = proj.line_integrals
     if beam_hardening_correction and proj.spectrum.energies_kev.size > 1:
         sino = water_linearize(sino, proj.spectrum, mu_water).astype(np.float32)
-    mu = fdk(sino, proj.angles_deg, geometry, phantom.grid, axis, window, short_scan)
+    mu = fdk(sino, proj.angles_deg, geometry, phantom.grid, axis, window, short_scan, backend)
     return CBCTImage(mu, xd.hounsfield(mu, mu_water, 0.0), proj)
