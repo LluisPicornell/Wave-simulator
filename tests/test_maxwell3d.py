@@ -9,8 +9,8 @@ import pytest
 
 from wavesim.core.grid3d import Grid3D
 from wavesim.em.analytic import mie_sphere
-from wavesim.em.maxwell3d import (C0, EPS0, HAS_NUMBA, Dipole, Loop, MaxwellSolver3D, PlaneWave,
-                                  tissue_permittivities)
+from wavesim.em.maxwell3d import (C0, EPS0, HAS_NUMBA, Dipole, Loop, MaxwellSolver3D, PlaneWave, _wire_edges,
+                                  spiral_wire, tissue_permittivities)
 from wavesim.em.sar import averaged_sar
 from wavesim.phantoms.limb3d import Phantom3D
 from wavesim.phantoms.phantom import TISSUE_INDEX
@@ -109,6 +109,52 @@ def test_la_espira_y_el_dipolo_no_dan_el_mismo_campo():
     assert on_axis < 0.5 * in_plane
 
 
+def _coil_edges(turns, half=4, step=1):
+    """Las aristas del hilo, como pares (eje, vértice), de una bobina centrada en el vértice (20, 20, 20)."""
+    edges = _wire_edges(spiral_wire([20, 20, 20], 1, half, turns, step))
+    return [(along, tuple(int(i[k]) for i in node)) for along, node in edges for k in range(len(node[0]))]
+
+
+@pytest.mark.parametrize("turns", [1, 2, 4])
+def test_el_hilo_de_la_bobina_es_uno_solo(turns):
+    """El hilo se encadena vértice a vértice, se cierra sobre sí mismo y no pasa dos veces por la misma arista."""
+    points = spiral_wire([20, 20, 20], 1, 8, turns, 2)
+    assert points[0] == points[-1], "el hilo no se cierra"
+    for start, end in zip(points, points[1:]):
+        assert sum(a != b for a, b in zip(start, end)) == 1, "el hilo salta en diagonal"
+    edges = _coil_edges(turns, half=8, step=2)
+    assert len(set(edges)) == len(edges), "el hilo pasa dos veces por la misma arista"
+    # Todo está en el plano de la bobina menos el puente de vuelta, que sube al de al lado
+    planes = {node[1] for _, node in edges}
+    assert planes == ({20} if turns == 1 else {20, 21})
+
+
+def test_las_vueltas_de_la_bobina_se_separan_el_paso_que_se_pide():
+    """Cortando el devanado por el centro, el metal sale cada «paso» celdas y entre medias queda aire."""
+    rows = sorted({node[2] for along, node in _coil_edges(3, half=8, step=2) if along == 0 and node[0] == 20})
+    assert rows == [12, 14, 16, 24, 26, 28], "las vueltas no están donde deberían"
+    assert len(_coil_edges(3, half=8, step=2)) > len(_coil_edges(1, half=8, step=2))
+
+
+@needs_numba
+def test_la_bobina_da_la_inductancia_que_dicen_las_formulas():
+    """Una vuelta frente a la fórmula de Grover y dos frente a la de Mohan (IEEE JSSC 34:1419, 1999)."""
+    f, dx, half = 200e6, 0.006, 3
+    g, labels = _cube(34, dx)
+    side, mu0 = 2 * half * dx, 4e-7 * np.pi
+    grover = (2 * mu0 * side / np.pi) * (np.log(side / (0.2 * dx)) - 0.774)  # hilo de radio 0.2 celdas
+    mohan = (mu0 * 4 * 0.5 * (side + side * 2 / 3) * 1.27 / 2) * (np.log(2.07 / 0.2) + 0.18 * 0.2 + 0.13 * 0.04)
+    got = {}
+    for turns in (1, 2):
+        r = MaxwellSolver3D(Phantom3D(g, labels), f).run(
+            Loop((0.0, 0.0, 0.0), half * dx, axis=1, turns=turns, pitch=dx), tol=3e-3, max_periods=24)
+        got[turns] = r.impedance.imag / (2 * np.pi * f)
+        assert r.impedance.real > 0 and got[turns] > 0, "una bobina pasiva no entrega energía"
+    assert got[1] == pytest.approx(grover, rel=0.15)
+    assert got[2] == pytest.approx(mohan, rel=0.15)
+    assert got[2] > 2 * got[1], "dos vueltas tienen que dar bastante más que el doble de camino"
+
+
 @needs_numba
 def test_the_antenna_needs_room():
     g, labels = _cube(20, 0.005)
@@ -124,6 +170,10 @@ def test_the_antenna_needs_room():
         solver.run(Loop((0.0, 0.0, 0.02), 0.02))
     with pytest.raises(ValueError, match="se sale"):
         solver.run(Loop((0.0, 0.0, -0.03), 0.5))
+    with pytest.raises(ValueError, match="turns"):
+        solver.run(Loop((0.0, 0.0, 0.0), 0.02, turns=0))
+    with pytest.raises(ValueError, match="no caben tantas vueltas"):
+        solver.run(Loop((0.0, 0.0, 0.0), 0.02, turns=4, pitch=0.005))
 
 
 @needs_numba

@@ -115,6 +115,8 @@ def test_antenna_stays_clear_of_the_body_by_itself(session):
     ("antena { punto: [1600, 900, 165] mm }", "no apunta al cuerpo"),
     ("antena { }, antena { }", "repetido"),
     ("antena { distancia: 2 mm }", "se mete en el cuerpo.*distancia: "),
+    ("antena { vueltas: 3 }", "eso es de una espira"),
+    ("antena { tipo: espira, longitud: 20 mm, vueltas: 8, paso: 4 mm }", "no caben tantas vueltas"),
 ])
 def test_what_does_not_make_sense(session, inside, message):
     with pytest.raises(SceneError, match=message):
@@ -136,6 +138,18 @@ def test_la_espira_acopla_al_cuerpo_de_otra_manera(session):
         assert out[kind]["sar"].max() > 0 and 0 < out[kind]["absorbed"] < 0.5  # no más de lo que entrega
         assert re.search(r"[\d.]+j", str(rows[kind]["impedancia de la antena [ohm]"][0]))
     assert abs(out["espira"]["impedance"] - out["dipolo"]["impedance"]) > 50  # no son la misma antena
+
+
+def test_la_bobina_de_varias_vueltas_se_dibuja_en_espiral(session):
+    """Con «vueltas» el dibujo es la espiral que se calcula, con su puente de vuelta, no un cuadrado suelto."""
+    scene = ("cuerpo_3d c { region: torax }\nmicroondas_3d m { cuerpo: c, antena { tipo: espira, longitud: 60 mm, "
+             "vueltas: 3, paso: 6 mm, distancia: 60 mm } }")
+    view = session.preview(scene, "m")
+    (lines,) = [b.lines for b in view.beams if b.label == "antena"]
+    assert len(lines) == 1 and len(lines[0]) == 18  # tres vueltas, el salto entre ellas y el puente
+    assert np.allclose(lines[0][0], lines[0][-1])  # el hilo se cierra sobre sí mismo
+    depth = sorted({round(float(p[0]), 6) for p in lines[0]})  # el puente va por el plano de al lado
+    assert len(depth) == 2 and depth[1] - depth[0] == pytest.approx(6.0, abs=0.5)
 
 
 def test_la_espira_se_dibuja_como_un_cuadrado(session):

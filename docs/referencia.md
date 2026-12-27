@@ -616,7 +616,7 @@ Va dentro de «impedancia_3d». En este cuerpo, una derivación II de 1 mV corre
 
 ### `antena`
 
-Antena cerca del cuerpo: un hilo de media onda con la fuente en el centro, o una espira cuadrada, que es como son las bobinas de resonancia y los lectores sin contacto.
+Antena cerca del cuerpo: un hilo de media onda con la fuente en el centro, o una espira cuadrada de una o varias vueltas, que es como son las bobinas de resonancia y los lectores sin contacto.
 
 ```onda
 antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia: 0.25 W }
@@ -631,6 +631,8 @@ antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia
 | `tipo` | dipolo · espira | dipolo | Hilo recto partido por el medio, o espira cuadrada. |
 | `eje` | largo · ancho · fondo | largo | Hacia dónde va el hilo; en una espira, por dónde sale su campo magnético: a lo largo del cuerpo (x), a lo ancho (y) o de delante atrás (z). |
 | `longitud` | mm | media longitud de onda en el dipolo, y una décima parte en la espira | La del hilo; en una espira, el lado del cuadrado (mínimo 2, máximo 5000). |
+| `vueltas` | entero | 1 | En una espira, cuántas vueltas da el hilo hacia dentro, como en una bobina impresa (mínimo 1, máximo 20). |
+| `paso` | mm | dos celdas | Separación entre vueltas (mínimo 0.5, máximo 200). |
 | `potencia` | W | 1 W | La que entrega la antena: lo que radia y lo que absorbe el cuerpo (mínimo 0, máximo 100000). |
 
 Va dentro de «microondas_3d».

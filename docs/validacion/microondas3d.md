@@ -54,6 +54,28 @@ para que el número de onda del esquema sea el exacto a esa frecuencia (una corr
 para esto) mejora el campo del 13.7 al 10.7 % pero deja la potencia igual (+17.8 %), así que no se ha incorporado. La
 regla práctica sigue siendo la de la tabla: 20 celdas de radio para quedarse en el 7 %, y 40 para el 4.5 %.
 
+## La bobina de varias vueltas
+
+La espira admite varias vueltas en espiral (`turns`, y `vueltas` en el lenguaje), con el puente de vuelta por el plano
+de al lado, como el de una bobina impresa. La inductancia que sale de la reactancia de la fuente, a 100 MHz (donde el
+hilo mide 0.06 λ y la bobina es todavía cuasi-estática), con celdas de 6 mm, lado de fuera 48 mm y paso 6 mm:
+
+| Vueltas | L medida | Fórmula | Diferencia |
+|---|---|---|---|
+| 1 | 115.1 nH | 111.9 nH (espira cuadrada, Grover) | +2.9 % |
+| 2 | 309.0 nH | 362.2 nH (espiral plana, Mohan) | −14.7 % |
+| 3 | 471.5 nH | 491.4 nH (espiral plana, Mohan) | −4.0 % |
+
+La fórmula de la espira cuadrada es L = (2 μ₀ s/π)·[ln(s/r) − 0.774] con un radio de hilo de 0.2 celdas, que es lo que
+viene a ser una arista de la malla; la de la espiral plana es la expresión de la lámina de corriente de
+[Mohan et al.](https://ieeexplore.ieee.org/document/792620) (*IEEE J. Solid-State Circuits* 34:1419, 1999), pensada para
+espirales con más vueltas y conductores anchos, así que el 15 % de la de dos vueltas entra en lo que esa fórmula falla
+de suyo. La reactancia crece con las vueltas, pero menos que N², porque cada vuelta es más pequeña que la anterior.
+
+Con el hilo cerca de una longitud de onda la bobina deja de ser una bobina: a 300 MHz la de dos vueltas sale con
+reactancia de 25 kΩ (antiresonancia) y la de tres, capacitiva. Es el comportamiento que toca, no un error del cálculo,
+pero conviene quedarse bastante por debajo de la autorresonancia si lo que se quiere es una bobina.
+
 ## Frente a gprMax
 
 Un dipolo de media onda delante de una cubeta plana con un líquido que imita a los tejidos de la cabeza, que es el montaje
@@ -92,8 +114,10 @@ menos.
 - **Un cuerpo pequeño en celdas absorbe de más.** Con un radio de 10 a 20 celdas, entre un 5 y un 17 %. La cabeza a
   900 MHz tiene unas 20; un dedo necesita `resolucion` más fina.
 - La SAR en 10 g usa cubos de unos 21 mm. Con celdas de más de 10 mm sólo es orientativa.
-- Las antenas son el dipolo recto y la espira cuadrada, las dos alineadas con los ejes. No hay cajas de móvil,
-  parches ni bobinas con varias vueltas, y el metal es perfecto.
+- Las antenas son el dipolo recto y la espira cuadrada de una o varias vueltas, las dos alineadas con los ejes. No
+  hay cajas de móvil ni parches, y el metal es perfecto.
+- La bobina de varias vueltas se compara con fórmulas, no con medidas, y las vueltas van en espiral en un plano: no hay
+  solenoides ni jaulas de pájaro.
 - Una frecuencia en cada cálculo. En un corte, `microondas` sí tiene banda ancha.
 - El cuerpo está en el aire, sin suelo. De pie sobre un suelo que conduce, la resonancia baja de frecuencia.
 - Una parte del cuerpo se calcula como si estuviera cortada. Cambia poco cerca de la antena y mucho en la SAR media, que

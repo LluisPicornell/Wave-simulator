@@ -7,7 +7,7 @@ from dataclasses import replace
 import numpy as np
 
 from ..core.grid3d import Grid3D
-from ..em.maxwell3d import C0, GAP, NPML, Dipole, ExposureField, Loop, MaxwellSolver3D, PlaneWave
+from ..em.maxwell3d import C0, GAP, NPML, Dipole, ExposureField, Loop, MaxwellSolver3D, PlaneWave, spiral_wire
 from ..em.sar import LIMB_LIMIT, TRUNK_LIMIT, WHOLE_BODY_LIMIT, averaged_sar
 from ..materials import dielectric
 from ..materials.tissues import tissue_keys
@@ -42,7 +42,8 @@ def _reach(source: Dipole | Loop) -> np.ndarray:
 
 
 @component("antena", "Equipo", "Antena cerca del cuerpo: un hilo de media onda con la fuente en el centro, o una "
-           "espira cuadrada, que es como son las bobinas de resonancia y los lectores sin contacto.", [
+           "espira cuadrada de una o varias vueltas, que es como son las bobinas de resonancia y los lectores sin "
+           "contacto.", [
     Param("punto", "punto_3d", "punto del cuerpo frente al que se pone", "mm",
           auto="el centro del cuerpo, de la fractura o de la primera lesión"),
     Param("angulo", "cantidad", "por qué lado: 0 es por delante, 90 por la izquierda del paciente, 180 por detrás",
@@ -57,6 +58,10 @@ def _reach(source: Dipole | Loop) -> np.ndarray:
           "cuerpo (x), a lo ancho (y) o de delante atrás (z)", default="largo", options=tuple(_AXES)),
     Param("longitud", "cantidad", "la del hilo; en una espira, el lado del cuadrado", "mm", low=2.0, high=5000.0,
           auto="media longitud de onda en el dipolo, y una décima parte en la espira"),
+    Param("vueltas", "entero", "en una espira, cuántas vueltas da el hilo hacia dentro, como en una bobina impresa",
+          default=1, low=1, high=20, advanced=True),
+    Param("paso", "cantidad", "separación entre vueltas", "mm", low=0.5, high=200.0, auto="dos celdas",
+          advanced=True),
     Param("potencia", "cantidad", "la que entrega la antena: lo que radia y lo que absorbe el cuerpo", "W",
           default=1.0, low=0.0, high=1e5),
 ], example="antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia: 0.25 W }",
@@ -116,12 +121,19 @@ class Microwaves3D(Simulation3D):
             raise SceneError("la antena no apunta al cuerpo", self.antenna.span,
                              "Cambia «punto» o «angulo» para que apunte a él.")
         loop = a["tipo"] == "espira"
+        if not loop:
+            for name in ("vueltas", "paso"):
+                if self.antenna.args.given(name):
+                    raise _param_error("eso es de una espira, no de un hilo recto", name,
+                                       "Quítalo, o pon «tipo: espira».")
         wave = C0 / self.f0
         length = a["longitud"] * MM if a["longitud"] else (0.1 if loop else _HALF_WAVE) * wave
 
         def shape(center) -> Dipole | Loop:
             middle = tuple(float(v) for v in center)
-            return Loop(middle, 0.5 * length, axis) if loop else Dipole(middle, length, axis)
+            if not loop:
+                return Dipole(middle, length, axis)
+            return Loop(middle, 0.5 * length, axis, a["vueltas"], a["paso"] * MM if a["paso"] else None)
 
         def touches(distance: float, gap: float) -> bool:
             """Si hay cuerpo a menos de ``gap`` (m) del hilo puesto a esa distancia (mm)."""
@@ -173,9 +185,9 @@ class Microwaves3D(Simulation3D):
         if self.antenna:
             at, arm = np.array(self.source.center), _reach(self.source)
             if isinstance(self.source, Loop):
-                u, v = (arm[m] * np.eye(3)[m] for m in range(3) if m != self.source.axis)
-                corners = [at + u + v, at - u + v, at - u - v, at + u - v, at + u + v]
-                return (Beamlines("antena", lines_in_mm([np.array(corners)])),)
+                step = self.source.pitch if self.source.pitch else 2 * self.dx
+                wire = spiral_wire(at, self.source.axis, self.source.radius, self.source.turns, step, step)
+                return (Beamlines("antena", lines_in_mm([np.array(wire)])),)
             return (Beamlines("antena", lines_in_mm([np.array([at - arm, at + arm])])),)
         # Una flecha que llega al cuerpo, y el campo eléctrico en su cola
         g = self.grid

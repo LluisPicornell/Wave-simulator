@@ -17,6 +17,7 @@ Se calcula hasta el régimen estacionario, y la amplitud sale del último period
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -65,11 +66,61 @@ class Loop:
 
     ``axis`` es por dónde sale su momento magnético, es decir, la perpendicular al plano de la espira (0 = x, 1 = y,
     2 = z), y ``radius`` el medio lado del cuadrado.
+
+    Con ``turns`` mayor que 1 es una bobina en espiral, como las de NFC o las de carga sin cables: las vueltas van
+    hacia dentro separadas ``pitch`` (2 celdas si no se dice), y del extremo de dentro sale un puente que vuelve al
+    borde por encima, a una celda, como el de una bobina impresa.
     """
 
     center: tuple[float, float, float]
     radius: float
     axis: int = 1
+    turns: int = 1
+    pitch: float | None = None
+
+
+def spiral_wire(center: Sequence[float], axis: int, half: float, turns: int, step: float,
+                rise: float = 1.0) -> list[tuple[float, float, float]]:
+    """Los vértices del hilo de la bobina, de fuera hacia dentro y con el puente de vuelta al final.
+
+    Cada vuelta recorre los cuatro lados y entra en la siguiente por una esquina. Con una sola vuelta el cuadrado se
+    cierra; con varias, el extremo de dentro sube ``rise``, cruza por encima de las vueltas y baja al lado de fuera,
+    con lo que el hilo es uno solo de principio a fin. Sirve tanto en índices de malla como en metros.
+    """
+    u, v = (m for m in range(3) if m != axis)
+
+    def at(du: float, dv: float, dk: float = 0.0) -> tuple[float, float, float]:
+        point = [0.0, 0.0, 0.0]
+        point[u], point[v], point[axis] = center[u] + du, center[v] + dv, center[axis] + dk
+        return (point[0], point[1], point[2])
+
+    inner = half - (turns - 1) * step
+    points = [at(-half if turns == 1 else -inner, -half)]  # con varias vueltas el hilo empieza bajo el puente
+    for turn in range(turns):
+        h = half - turn * step
+        points += [at(h, -h), at(h, h), at(-h, h)]
+        if turns > 1:
+            points.append(at(-h, -h + step))  # deja libre la esquina por donde entra el puente
+        if turn < turns - 1:
+            points.append(at(-h + step, -h + step))
+    if turns == 1:
+        return points + [at(-half, -half)]
+    return points + [at(-inner, -inner + step, rise), at(-inner, -half, rise), at(-inner, -half)]
+
+
+def _wire_edges(points: list[tuple[float, float, float]]) -> list[tuple[int, tuple[np.ndarray, ...]]]:
+    """Las aristas de la malla que recorre una polilínea de vértices, cada tramo a lo largo de un solo eje."""
+    edges = []
+    for start, end in zip(points, points[1:]):
+        moved = [m for m in range(3) if start[m] != end[m]]
+        if len(moved) != 1:
+            raise ValueError("el hilo tiene que ir por un eje cada vez")
+        along = moved[0]
+        lo, hi = (int(i) for i in sorted((start[along], end[along])))
+        node = [np.full(hi - lo, int(start[m])) for m in range(3)]  # la arista i va del vértice i al i + 1
+        node[along] = np.arange(lo, hi)
+        edges.append((along, tuple(node)))
+    return edges
 
 
 @dataclass
@@ -264,20 +315,19 @@ class MaxwellSolver3D:
         return _Drive(e=[(axis, cell, np.array([self.b[self._gap]]), current)])
 
     def _loop(self, antenna: Loop) -> _Drive:
-        """Pone el cuadrado de metal en la malla y devuelve la fuente de una de sus aristas: 1 V tras ``RESISTANCE``."""
+        """Pone el hilo de metal en la malla y devuelve la fuente de una de sus aristas: 1 V tras ``RESISTANCE``."""
         g, axis = self.grid, antenna.axis
         sizes = (g.nx, g.ny, g.nz)
+        if antenna.turns < 1:
+            raise ValueError("turns tiene que ser 1 o más")
         half = max(int(round(antenna.radius / g.dx)), 1)
+        step = max(int(round((antenna.pitch if antenna.pitch else 2 * g.dx) / g.dx)), 1)
+        if half - (antenna.turns - 1) * step < 2:
+            raise ValueError("no caben tantas vueltas: hace falta más radio, menos paso o menos vueltas")
         # Índice del vértice más cercano al centro: el vértice i está en x0 + (i - 1/2) dx
         middle = [int(round((c - o) / g.dx + 0.5)) for c, o in zip(antenna.center, (g.x0, g.y0, g.z0))]
         u, v = (m for m in range(3) if m != axis)
-        low = {u: middle[u] - half, v: middle[v] - half}
-        side = np.arange(2 * half)
-        wire = []  # (eje de la arista, índices de vértice por eje)
-        for along, across in ((u, v), (v, u)):
-            for end in (0, 2 * half):
-                node = {along: low[along] + side, across: low[across] + end, axis: middle[axis]}
-                wire.append((along, tuple(np.broadcast_to(node[m], side.shape) for m in range(3))))
+        wire = _wire_edges(spiral_wire(middle, axis, half, antenna.turns, step))
         for along, node in wire:
             if any(int(np.min(i)) <= self.npml + 1 or int(np.max(i)) >= n - self.npml - 2
                    for i, n in zip(node, sizes)):
@@ -288,7 +338,7 @@ class MaxwellSolver3D:
             if not np.allclose(self.b[where] * vacuum * g.dx, 1.0, atol=1e-3):
                 raise ValueError("la antena toca el cuerpo")
             self.a[where] = self.b[where] = 0.0
-        gap = {u: middle[u], v: low[v], axis: middle[axis]}  # en el centro de uno de los lados
+        gap = {u: middle[u], v: middle[v] - half, axis: middle[axis]}  # en el centro del lado de fuera
         self._gap = (u, *(gap[m] for m in (2, 1, 0)))
         lose = 0.5 / (RESISTANCE * g.dx)  # la resistencia de la fuente, como conductividad de esa arista
         self.a[self._gap] = (vacuum - lose) / (vacuum + lose)
@@ -364,4 +414,5 @@ class MaxwellSolver3D:
         return out
 
 
-__all__ = ["Dipole", "ExposureField", "Loop", "MaxwellSolver3D", "PlaneWave", "tissue_permittivities"]
+__all__ = ["Dipole", "ExposureField", "Loop", "MaxwellSolver3D", "PlaneWave", "spiral_wire",
+           "tissue_permittivities"]
