@@ -11,7 +11,6 @@ import numpy as np
 import pyopencl as cl
 
 from ..core.gpu import gpu
-from .elastic_fdtd import C1, C2
 
 FLUSH = np.float32(1e-32)  # el de _numba_kernels, que no se puede importar sin Numba
 
@@ -264,7 +263,7 @@ class OpenCLStepper:
         literal = ", ".join(f"{float(v).hex()}f" for v in memory.ravel())
         self.program = g.build(
             f"__constant float MEM[] = {{{literal}}};\n{SOURCE}", NX=nx, NY=ny, NZ=nz, CELLS=f"{self.cells}ul",
-            C1=f"{float(np.float32(C1 * solver.inv_dx)).hex()}f", C2=f"{float(np.float32(C2 * solver.inv_dx)).hex()}f",
+            **{name: f"{float(np.float32(c * solver.inv_dx)).hex()}f" for name, c in zip(("C1", "C2"), solver.stencil)},
             FLUSH=f"{float(FLUSH).hex()}f", SHEAR=int(solver.has_shear), ANISOTROPIC=int(solver.anisotropic),
             MPML=int(solver.pml_ratio > 0),
             MECHANISMS=solver.n_mech, **constants)

@@ -391,7 +391,8 @@ class ElasticSolver3D:
       - ``track_peak`` de ``run`` está desactivado por defecto: el mapa de
         presión máxima ocupa un array 3D más.
       - ``period``: periodo de una onda continua. El paso se acorta lo justo para que en él quepa un múltiplo de
-        cuatro pasos, que es lo que necesita ``track_amplitude``.
+        cuatro pasos, que es lo que necesita ``track_amplitude``, y las derivadas se ajustan a esa frecuencia
+        (``tone_stencil``).
     """
 
     def __init__(
@@ -467,19 +468,25 @@ class ElasticSolver3D:
             shear_r = dict.fromkeys(("sxy", "sxz", "syz"), mu_r)
             solid = mu_u > 0
         self.c_max = cp_u_max = float(np.sqrt(v2_max))
+        self._check_sampling(dx)
+        c1, c2 = (C1, C2) if period is None else tone_stencil(self.points_per_wavelength)
         # El peor número de onda del esquema escalonado es el de Nyquist en las tres direcciones
-        dt_limit = dx / (cp_u_max * np.sqrt(3.0) * (C1 + abs(C2)))
+        dt_limit = dx / (cp_u_max * np.sqrt(3.0) * (c1 + abs(c2)))
         if dt is not None and dt > dt_limit * (1 + 1e-9):
             raise ValueError(f"dt = {dt:.3e} s supera el límite de estabilidad 3D ({dt_limit:.3e} s)")
         self.dt = float(dt) if dt is not None else cfl * dt_limit
         self.period_steps = None
+        self._time_factor = 1.0
         if period is not None:
             if dt is not None:
                 raise ValueError("Con «period» el paso de tiempo se elige solo: no se puede dar además dt")
             self.period_steps = 4 * int(np.ceil(period / (4 * self.dt)))
             self.dt = period / self.period_steps
+            # Una diferencia en el tiempo da la derivada de un seno por sin(w dt/2) / (w dt/2). Con el mismo factor en
+            # las del espacio y en las fuentes, el paso de tiempo no cambia la velocidad de la onda
+            self._time_factor = float(np.sinc(1.0 / self.period_steps))
+        self.stencil = (c1 * self._time_factor, c2 * self._time_factor)
         dt = self.dt
-        self._check_sampling(dx)
 
         # --- coeficientes ya multiplicados por dt
         self.dtb = {c: f(dt * 2.0 / (rho + _shift(rho, ax))) for c, ax in (("vx", 2), ("vy", 1), ("vz", 0))}
@@ -529,7 +536,7 @@ class ElasticSolver3D:
         self._slip = {}
         if interface_correction and self.has_shear:
             nodes = {s: self.dt_mu[s] > 0 for s, _, _, _ in SHEAR}
-            self._slip = {k: (t, S, (W * self.inv_dx).astype(dtype))
+            self._slip = {k: (t, S, (W * self.stencil[1] * self.inv_dx).astype(dtype))
                           for k, (t, S, W) in _slip_terms(solid, nodes, self.npml).items()}
         self.sources: list[tuple[Source3D, np.ndarray]] = []
         self.receivers: dict[str, Receiver3D] = {}
@@ -573,7 +580,7 @@ class ElasticSolver3D:
 
         self._nk = nk
         f32 = np.float32
-        self._nb_c = (f32(C1 * self.inv_dx), f32(C2 * self.inv_dx))
+        self._nb_c = tuple(f32(c * self.inv_dx) for c in self.stencil)
         self._nb_pml = {k: v.pack() for k, v in self.pml.items()}
         flat, stack = np.zeros((1, 1, 1), self.dtype), np.zeros((1, 1, 1, 1), self.dtype)
         mem_t = (self.dt_mu_t["sxy"], self.dt_mu_t["sxz"], self.dt_mu_t["syz"]) if self.n_mech else (stack,) * 3
@@ -599,6 +606,7 @@ class ElasticSolver3D:
             raise ValueError(f"Tipo de fuente desconocido '{source.kind}'")
         # Escala 2 cp dt / dx de cada celda (ver ``Source3D``)
         scale = 2.0 * self.medium.cp[source.k, source.j, source.i].astype(np.float64) * self.dt * self.inv_dx
+        scale *= self._time_factor
         if source.weight is not None:
             scale *= source.weight
         self.sources.append((source, scale))
@@ -633,7 +641,7 @@ class ElasticSolver3D:
 
     # ------------------------------------------------------------------
     def _derivative(self, name: str, f: np.ndarray, out: np.ndarray, axis: int, forward: bool) -> np.ndarray:
-        _stencil(f, axis, forward, out, C1 * self.inv_dx, C2 * self.inv_dx, self._tmp)
+        _stencil(f, axis, forward, out, *(c * self.inv_dx for c in self.stencil), self._tmp)
         self.pml[name].apply(out)
         if name in self._slip:
             t, S, W = self._slip[name]
@@ -991,6 +999,20 @@ def _max_stability_modulus(c11, ct, c12, c23, mua, mut, rho) -> float:
     return best
 
 
+def tone_stencil(points_per_wavelength: float) -> tuple[float, float]:
+    """Pesos de la derivada escalonada para una sola frecuencia, en vez de los de 4.º orden (9/8 y -1/24).
+
+    Los de 4.º orden son exactos para ondas muy largas y fallan más cuanto más corta es la onda. En onda continua el
+    número de onda a lo largo de un eje está entre 0 y el de la onda más corta, y estos dos pesos reparten el error por
+    igual en ese intervalo (el criterio de Holberg, Geophys. Prospect. 35:629, 1987). Queda ocho veces menor.
+    """
+    q = 2.0 * np.pi / max(points_per_wavelength, 4.0) * np.sqrt([1e-9, 0.5, 1.0])  # rad por celda
+    near, far = (2.0 * np.sin(m * q / 2.0) / q for m in (1, 3))
+    ripple = np.array([1.0, -1.0, 1.0])
+    c1, c2, _ = np.linalg.solve(np.stack([near, far, -ripple], axis=1), np.ones(3))
+    return float(c1), float(c2)
+
+
 def _slip_terms(solid: np.ndarray, shear: dict[str, np.ndarray],
                 npml: tuple[int, int, int]) -> dict[str, tuple[np.ndarray, ...]]:
     """Términos que corrigen las derivadas de cizalla junto a una interfaz fluido-sólido (versión 3D).
@@ -1016,7 +1038,7 @@ def _slip_terms(solid: np.ndarray, shear: dict[str, np.ndarray],
     CPML sólo hace falta si es el del estencil. Así, en un medio extruido en y
     sin CPML en y, los términos de cada plano y son los del 2D y el resultado
     coincide con el del solver 2D corregido. Devuelve, por derivada, ``(t, S,
-    W)`` en índices planos: ``deriv.flat[t] += sum(W * f.flat[S], axis=1) /
+    W)`` en índices planos: ``deriv.flat[t] += C2 sum(W * f.flat[S], axis=1) /
     dx``, con cada destino una sola vez (relleno con peso 0).
     """
     shape = solid.shape
@@ -1051,7 +1073,7 @@ def _slip_terms(solid: np.ndarray, shear: dict[str, np.ndarray],
                 e = np.ravel_multi_index(tuple(ext[:, sel]), shape)
                 n_ = np.ravel_multi_index(tuple(inn), shape)
                 # -C2 f[s-1] -> -C2 f[s] ;  +C2 f[s+2] -> +C2 f[s+1]
-                w = np.full(t.size, C2 if o < 0 else -C2)
+                w = np.full(t.size, 1.0 if o < 0 else -1.0)
                 terms.setdefault(strain, []).extend([(t, e, w), (t, n_, -w)])
                 terms.setdefault(momentum, []).extend([(e, t, -w), (n_, t, w)])
     out = {}

@@ -9,8 +9,8 @@ from wavesim.core.grid3d import Grid3D
 from wavesim.materials.acoustic import ACOUSTIC
 from wavesim.phantoms.limb3d import Phantom3D, homogeneous_phantom
 from wavesim.phantoms.phantom import TISSUE_INDEX
-from wavesim.ultrasound.elastic3d import ElasticSolver3D, Source3D
-from wavesim.ultrasound.focused import Transducer, settling_time, simulate_focused
+from wavesim.ultrasound.elastic3d import ElasticSolver3D, Source3D, tone_stencil
+from wavesim.ultrasound.focused import Transducer, settling_time, simulate_focused, tone_weights
 
 F = 5e5
 WATER = ACOUSTIC["water"]
@@ -105,16 +105,37 @@ def test_el_disco_plano_en_su_eje_sigue_la_formula_exacta():
     np.testing.assert_allclose(np.abs(disc.in_water(0 * z, 0 * z, z, F)), exact, atol=0.02)
 
 
-def test_los_pesos_conservan_el_area_y_los_elementos_se_reparten():
+def test_las_celdas_emiten_la_misma_onda_que_la_superficie():
+    """Cada elemento, hacia cualquier lado: la suma de sus celdas con la fase de una onda plana en esa dirección."""
     t = Transducer.focused_at((0, 0, 0.02), (0.2, 0.1, 1), 0.012, 0.02, elements=16)
     grid = _grid(4e-4)
-    k, j, i, element, weight = t.source_cells(grid)
-    assert weight.sum() * grid.dx**2 == pytest.approx(t.area, rel=1e-6)
+    k, j, i, element, weight = t.source_cells(grid, F)
+    cells = np.stack([grid.x[i], grid.y[j], grid.z[k]], axis=1)
+    where, own, area = t.points(0.5 * grid.dx)
+    for way in ((0, 0, 1), (1, 0, 0), (0.6, 0, 0.8), (0.3, -0.4, 0.866)):
+        wave = 2j * np.pi * F / WATER.c_p * np.array(way)
+        for n in range(16):
+            exact = area * np.exp(where[own == n] @ wave).sum()
+            got = grid.dx**2 * (weight * np.exp(cells @ wave))[element == n].sum()
+            assert abs(got - exact) < 0.005 * t.area / 16
     per = np.bincount(element, weight)
     assert per.size == 16 and per.std() / per.mean() < 0.25
-    at = np.average(np.stack([grid.x[i], grid.y[j], grid.z[k]]), axis=1, weights=weight)
-    where, _, _ = t.points(2e-4)
-    np.testing.assert_allclose(at, where.mean(axis=0), atol=1e-6)
+
+
+@pytest.mark.parametrize("ppw, stencil_error, weights_error", [(6, 8e-4, 8e-3), (8, 2.5e-4, 2.5e-3)])
+def test_los_pesos_para_una_frecuencia_fallan_menos_que_los_cubicos(ppw, stencil_error, weights_error):
+    """Todas las ondas hasta la más corta: derivada escalonada e interpolación entre cuatro celdas."""
+    q = 2 * np.pi / ppw * np.linspace(0.01, 1, 100)
+
+    def slope(c1, c2):
+        return np.abs((2 * c1 * np.sin(q / 2) + 2 * c2 * np.sin(1.5 * q)) / q - 1).max()
+
+    assert slope(*tone_stencil(ppw)) < stencil_error < slope(9 / 8, -1 / 24) / 6
+    t = np.linspace(0, 1, 21)
+    waves = np.exp(1j * q * (np.arange(-1, 3)[None, :, None] - t[:, None, None]))
+    tuned = np.einsum("pa,pak->pk", tone_weights(t[:, None], ppw)[..., 0], waves)
+    cubic = np.einsum("pa,pak->pk", tone_weights(t[:, None], 1e9)[..., 0], waves)  # ondas larguísimas
+    assert np.abs(tuned - 1).max() < weights_error < np.abs(cubic - 1).max() / 3
 
 
 def test_errores_del_transductor():
@@ -123,7 +144,7 @@ def test_errores_del_transductor():
     with pytest.raises(ValueError, match="nula"):
         Transducer((0, 0, 0), (0, 0, 0), 0.05)
     with pytest.raises(ValueError, match="se sale de la malla"):
-        BOWL.source_cells(_grid(4e-4, wide=0.012))
+        BOWL.source_cells(_grid(4e-4, wide=0.012), F)
 
 
 # --------------------------------------------------------------------------
@@ -136,8 +157,8 @@ def test_el_foco_en_agua_coincide_con_rayleigh():
     n = grid.nx // 2
     axis = np.nonzero((grid.z > 0.012) & (grid.z < 0.025))[0]
     exact = BOWL.in_water(0.0, 0.0, grid.z[axis], F, 1e5)
-    np.testing.assert_allclose(np.abs(r.amplitude[axis, n, n]), np.abs(exact), atol=0.015 * np.abs(exact).max())
-    assert np.abs(np.angle(r.amplitude[axis, n, n] / exact)).max() < np.radians(10.0)
+    np.testing.assert_allclose(np.abs(r.amplitude[axis, n, n]), np.abs(exact), atol=0.006 * np.abs(exact).max())
+    assert np.abs(np.angle(r.amplitude[axis, n, n] / exact)).max() < np.radians(1.0)
     # en un fluido la potencia absorbida es 2αI, con I = p²/(2ρc)
     inner = np.s_[grid.index_of(0, 0, 0.004)[0]:-12, 12:-12, 12:-12]  # sin las celdas que emiten
     expected = WATER.alpha_np_per_m(F) * r.pressure**2 / (WATER.density * WATER.c_p)
@@ -169,8 +190,8 @@ def test_el_foco_detras_de_una_placa_de_hueso_coincide_con_la_solucion_exacta():
     axis = np.nonzero((grid.z > 0.0135) & (grid.z < 0.026))[0]
     exact = _bowl_behind_plate(grid.z[axis], BOWL, F, 0.008, 0.003)
     top = np.abs(exact).max()
-    np.testing.assert_allclose(np.abs(r.amplitude[axis, n, n]), np.abs(exact), atol=0.05 * top)
-    assert np.abs(r.amplitude[axis, n, n] - exact).max() < 0.09 * top
+    np.testing.assert_allclose(np.abs(r.amplitude[axis, n, n]), np.abs(exact), atol=0.025 * top)
+    assert np.abs(r.amplitude[axis, n, n] - exact).max() < 0.045 * top
     # y la placa se nota: sin ella habría bastante más
     assert top < 0.75 * np.abs(BOWL.in_water(0.0, 0.0, grid.z[axis], F)).max()
 
