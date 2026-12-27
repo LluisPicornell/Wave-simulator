@@ -341,7 +341,7 @@ def _sample(a: np.ndarray, g: Grid3D, points: np.ndarray) -> np.ndarray:
     Param("margen", "cantidad", "lo que se simula alrededor del foco y más allá de él", "mm", default=20.0, low=5.0,
           high=200.0),
     Param("duracion", "cantidad", "lo que se deja propagar la onda antes de medir", "us", low=1.0,
-          auto="lo que tarda en cruzarlo todo, y un tercio más", advanced=True),
+          auto="el doble de lo que tarda en cruzarlo todo", advanced=True),
     replace(_RESOLUTION, high=20.0), DEVICE,
 ], example="""onda_3d foco {
   cuerpo: cabeza

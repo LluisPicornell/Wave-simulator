@@ -292,5 +292,5 @@ def test_el_paso_cabe_justo_en_el_periodo():
 
 
 def test_el_tiempo_de_espera_cubre_la_esquina_mas_lejana():
-    grid = _grid(4e-4)
-    assert settling_time(grid, BOWL) > 0.03 / WATER.c_p
+    """Llegar a la esquina, a unos 29 mm del borde del cuenco, y otro tanto para los ecos."""
+    assert settling_time(_grid(4e-4), BOWL) * WATER.c_p == pytest.approx(2 * 0.0286, rel=0.02)

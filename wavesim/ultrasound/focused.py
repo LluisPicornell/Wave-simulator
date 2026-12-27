@@ -222,11 +222,14 @@ def tone_weights(t: np.ndarray, points_per_wavelength: float) -> np.ndarray:
 
 
 def settling_time(grid: Grid3D, transducer: Transducer) -> float:
-    """Lo que tarda la onda en llegar a la esquina más lejana de la malla, y un tercio más para los ecos."""
+    """El doble de lo que tarda la onda en llegar a la esquina más lejana de la malla: el resto es para los ecos.
+
+    Dentro del cráneo, donde más ecos hay, la presión queda a menos de un 2 % de la definitiva.
+    """
     corners = np.stack(np.meshgrid(*((a[0], a[-1]) for a in (grid.x, grid.y, grid.z))), axis=-1).reshape(-1, 3)
     where = transducer.points(0.1 * transducer.diameter)[0]
     far = max(float(np.linalg.norm(where - c, axis=1).min()) for c in corners)
-    return 1.33 * far / _WATER.c_p
+    return 2.0 * far / _WATER.c_p
 
 
 def _tone(solver: ElasticSolver3D, nt: int, frequency: float, phases: np.ndarray) -> np.ndarray:

@@ -71,16 +71,18 @@ Cráneo del cuerpo entero, transductor de 64 mm de diámetro y de radio en la si
 la izquierda del centro (x = 1655, y = 30, z = 165 mm). No hay solución exacta; esto comprueba que el cálculo está
 asentado.
 
-- **Espera.** La automática es lo que tarda la onda en llegar a la esquina más lejana de la malla, y un tercio más.
-  Aquí son 80 µs. Con 300 µs la presión en los tejidos blandos cambia un 1.2 % del máximo como mucho, y un 0.3 % en
-  media cuadrática.
+- **Espera.** La automática es el doble de lo que tarda la onda en llegar a la esquina más lejana de la malla. Aquí son
+  121 µs. Con 400 µs la presión en los tejidos blandos cambia un 1.7 % del máximo como mucho, y un 0.4 % en media
+  cuadrática.
 - **Capa absorbente.** Con la CPML clásica, el cráneo que la atraviesa amplifica la onda ×6 cada 30 µs: a los 220 µs no
   se ve y a los 300 µs el foco ha cambiado un 12 % (medido con los contornos sin suavizar). `simulate_focused` usa la
   M-PML ([estabilidad](estabilidad.md)), con la que el campo decae al apagar la fuente.
-- **Cuánto cambia el hueso.** El foco baja de 898 kPa en agua a 282 kPa detrás del cráneo. El máximo se aparta 4 mm del
-  punto elegido, en un foco de 39 × 9 mm. Con el transductor dividido en 128 elementos y `corregir: verdadero`, que ajusta
-  la fase de cada uno con una simulación al revés desde el foco, son 315 kPa.
-- **Cuánto cambian las celdas cortadas.** Con el cráneo en escalera salían 236 kPa y el máximo a 20 mm.
+- **Cuánto cambia el hueso.** En el punto elegido la presión baja de 898 kPa en agua a 283 kPa detrás del cráneo. Los
+  ecos reparten el foco en varios máximos parecidos: uno de 290 kPa a 4 mm del punto elegido y otro de 299 kPa a 20 mm,
+  más cerca del hueso. Con el transductor dividido en 128 elementos y `corregir: verdadero`, que ajusta la fase de cada
+  uno con una simulación al revés desde el foco, son 317 kPa en el punto elegido y el máximo, de 322 kPa, queda a 3 mm.
+- **Cuánto cambian las celdas cortadas.** Con el cráneo en escalera salen 237 kPa en el punto elegido y 252 kPa en el
+  máximo.
 
 ## Límites
 

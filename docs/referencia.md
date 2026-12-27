@@ -1134,7 +1134,7 @@ onda_3d foco {
 |---|---|---|---|
 | `cuerpo` | cuerpo_3d | obligatorio | Lo que se examina. |
 | `margen` | mm | 20 mm | Lo que se simula alrededor del foco y más allá de él (mínimo 5, máximo 200). |
-| `duracion` | us | lo que tarda en cruzarlo todo, y un tercio más | Lo que se deja propagar la onda antes de medir (mínimo 1). |
+| `duracion` | us | el doble de lo que tarda en cruzarlo todo | Lo que se deja propagar la onda antes de medir (mínimo 1). |
 | `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 20). |
 | `calculo` | procesador · grafica | procesador | En el procesador o en la tarjeta gráfica, que pide «pip install wavesim[gpu]». |
 
