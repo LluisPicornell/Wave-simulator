@@ -1,5 +1,9 @@
 """El backend Numba debe reproducir al de NumPy (salvo redondeo float32)."""
 
+import os
+import subprocess
+import sys
+
 import numpy as np
 import pytest
 
@@ -98,3 +102,25 @@ def test_backend_selection():
         ElasticSolver(ph, 1e6, backend="cuda")
     with pytest.raises(ValueError):
         ElasticSolver(ph, 1e6, backend="numba", dtype=np.float64)
+
+
+def test_numba_no_deja_velocidades_denormales():
+    """Delante del frente de onda los campos decaen a valores despreciables: se guardan como cero exacto."""
+    from wavesim.ultrasound._numba_kernels import FLUSH
+
+    g = Grid2D.from_size(12e-3, 12e-3, 1500.0 / 1e6 / 10, x0=-6e-3)
+    p = Phantom(g, np.full(g.shape, TISSUE_INDEX["water"], np.int16))
+    solvers = _run_both(p, 1e6, "pressure", 60)
+    tiny = {k: np.count_nonzero((s.vx != 0) & (np.abs(s.vx) < FLUSH)) for k, (s, _) in solvers.items()}
+    assert tiny["numpy"] > 0  # el caso ejercita el recorte
+    assert tiny["numba"] == 0
+    _assert_close(solvers, fields=("sxx", "szz", "vx", "vz"))
+
+
+@pytest.mark.parametrize("given, expected", [({}, "1000"), ({"GOMP_SPINCOUNT": "7"}, "7"),
+                                             ({"OMP_WAIT_POLICY": "active"}, "None")])
+def test_los_hilos_en_espera_se_duermen_salvo_que_se_pida_otra_cosa(given, expected):
+    env = {k: v for k, v in os.environ.items() if k not in ("GOMP_SPINCOUNT", "OMP_WAIT_POLICY")}
+    code = "import os, wavesim; print(os.environ.get('GOMP_SPINCOUNT'))"
+    out = subprocess.run([sys.executable, "-c", code], env={**env, **given}, capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == expected

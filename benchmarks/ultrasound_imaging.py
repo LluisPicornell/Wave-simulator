@@ -233,8 +233,8 @@ def part_layers(quick):
     sc = simulate_scan(ph, f0, "plane", arr, c0=C, medium=med, n_mechanisms=0, tgc_db_per_cm=0, pixel=LAM / 12,
                        max_depth=MAX_DEPTH, f_number=F_NUMBER)
     layers = TwoLayerSpeed(15e-3, 1450.0, 1580.0)
-    # Control: mismo dispersor en músculo homogéneo (sin grasa), reconstruido con su velocidad real. Su error de
-    # posición es el sesgo numérico del FDTD (dispersión temporal), que no tiene que ver con la capa.
+    # Control: mismo dispersor en músculo homogéneo (sin grasa), reconstruido con la velocidad del músculo. Su error de
+    # posición no tiene que ver con la capa de grasa: es el del gel (a 1500 m/s) más la dispersión espacial del FDTD.
     lab_c = labels.copy()
     lab_c[(g.z >= 4e-3) & (g.z < 15e-3), :] = TISSUE_INDEX["muscle"]
     ph_c = Phantom(g, lab_c)
@@ -247,7 +247,8 @@ def part_layers(quick):
     rc = psf_fwhm(img_c.envelope, img_c.x, img_c.z, xs, zs, search=2.5e-3)
     bias = rc["offset_z"]
     print("\n### Corrección de la velocidad en dos capas (dispersor en músculo a 21 mm bajo 11 mm de grasa)\n")
-    print(f"Control en músculo homogéneo (c = 1580 m/s): desplazamiento axial {bias * 1e3:+.2f} mm (sesgo numérico).\n")
+    print(f"Control en músculo homogéneo (c = 1580 m/s): desplazamiento axial {bias * 1e3:+.2f} mm "
+          "(gel y dispersión numérica).\n")
     print("| Reconstrucción | pico (x, z) mm | error de z (mm) | error de z sin el sesgo (mm) | FWHM lateral (mm) "
           "| FWHM axial (mm) | amplitud relativa |")
     print("|---|---|---|---|---|---|---|")

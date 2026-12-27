@@ -1,0 +1,29 @@
+# A través del hueso
+# Transmisión entre un emisor y un receptor a los dos lados: cuánto retrasa y cambia la señal una fractura.
+
+cuerpo entera { anatomia: antebrazo, ancho: 30 mm }
+cuerpo partida = entera con { fractura { tipo: transversal, hueco: 1 mm } }
+
+emisor transmisor { posicion: [0, 1] mm, ancho: 10 mm, frecuencia: 1 MHz }
+receptor sensor { posicion: [0, 30] mm, ancho: 6 mm }
+
+onda por_sana { cuerpo: entera, transmisor, sensor }
+onda por_rota { cuerpo: partida, transmisor, sensor }
+
+sea a = por_sana.senales["sensor"]
+sea b = por_rota.senales["sensor"]
+
+grafica señales {
+  curva: [a, b]
+  nombres: ["hueso sano", "hueso roto"]
+  titulo: "Señal al otro lado del brazo"
+}
+mostrar señales
+
+tabla medidas {
+  columnas: ["medida", "valor"]
+  fila: ["retardo", redondear(retardo(a, b), 0.01 us)]
+  fila: ["cambio de la señal", redondear(cambio(a, b), 0.1 dB)]
+  fila: ["amplitud que llega", redondear(db(maximo(envolvente(b)) / maximo(envolvente(a))), 0.1 dB)]
+}
+mostrar medidas

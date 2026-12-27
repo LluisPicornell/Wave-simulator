@@ -1,0 +1,22 @@
+# Ver una onda
+# Un emisor enfocado y dos receptores: la película de la propagación y lo que oye cada uno.
+
+cuerpo pierna { anatomia: tibia, ancho: 40 mm }
+
+onda viaje {
+  cuerpo: pierna
+
+  emisor {
+    posicion: [0, 1] mm
+    ancho: 16 mm
+    frecuencia: 1.5 MHz
+    foco: [0, 20] mm
+  }
+
+  receptor superficie { posicion: [12, 1] mm }
+  receptor detras { posicion: [0, 45] mm, ancho: 4 mm }
+}
+
+mostrar viaje
+mostrar viaje.presion_maxima
+escribir "Presión máxima detrás del hueso: {maximo(viaje.senales["detras"])}"

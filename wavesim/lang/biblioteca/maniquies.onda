@@ -1,0 +1,52 @@
+# Materiales para maniquíes y bancos de ensayo. Valores orientativos de tablas generales.
+
+material agar {
+  base: musculo
+  color: "#d98f7a"
+  densidad: 1030 kg/m3
+  velocidad: 1530 m/s
+  atenuacion: 0.5 dB/cm/MHz
+  ecogenicidad: 0.01
+}
+
+# Resina con carga mineral que imita el hueso cortical
+material hueso_sintetico {
+  base: hueso_cortical
+  color: "#efe3c2"
+  densidad: 1640 kg/m3
+  velocidad: 2900 m/s
+  velocidad_cizalla: 1600 m/s
+  atenuacion: 6 dB/cm/MHz
+  atenuacion_cizalla: 12 dB/cm/MHz
+}
+
+material aluminio {
+  base: hueso_cortical
+  color: "#a9b1ba"
+  densidad: 2700 kg/m3
+  velocidad: 6320 m/s
+  velocidad_cizalla: 3130 m/s
+  atenuacion: 0.01 dB/cm/MHz
+  atenuacion_cizalla: 0.02 dB/cm/MHz
+  ecogenicidad: 0
+  permitividad: 1
+  conductividad: 3.77e7 S/m
+  composicion: "Al 100"
+  densidad_protones: 0
+  susceptibilidad: 20.7 ppm
+}
+
+material nailon {
+  base: grasa
+  color: "#8fb3d9"
+  densidad: 1140 kg/m3
+  velocidad: 2600 m/s
+  velocidad_cizalla: 1100 m/s
+  atenuacion: 2 dB/cm/MHz
+  atenuacion_cizalla: 6 dB/cm/MHz
+  ecogenicidad: 0
+  permitividad: 3.5
+  conductividad: 0
+  composicion: "C 63.7, H 9.8, N 12.4, O 14.1"
+  densidad_protones: 0
+}

@@ -1,0 +1,17 @@
+# Primera ecografía
+# Una tibia sana y la misma con una fractura desplazada, y qué cambia entre las dos imágenes.
+
+cuerpo tibia_sana { anatomia: tibia, ancho: 30 mm }
+
+cuerpo tibia_rota = tibia_sana con {
+  fractura { tipo: desplazada, escalon: 1.5 mm }
+}
+
+ecografia sana { cuerpo: tibia_sana, frecuencia: 3 MHz }
+ecografia rota = sana con { cuerpo: tibia_rota }
+
+mostrar tibia_rota
+mostrar rota.pelicula como "El pulso baja, rebota en el hueso y vuelve"
+
+comparacion resultado { sana: sana, rota: rota }
+mostrar resultado

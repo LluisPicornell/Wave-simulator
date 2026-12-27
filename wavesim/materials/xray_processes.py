@@ -42,12 +42,6 @@ _AIR = {"N": 75.5, "O": 24.5}  # sin argón: sólo para el reparto de procesos d
 _EXTRA_COMPOSITION = {"air": _AIR}
 
 
-def _atomic(symbol: str) -> tuple[int, float]:
-    if symbol == "Al":
-        return 13, 26.982
-    return xd.ATOMIC[symbol]
-
-
 def shells(z: int) -> list[tuple[int, int, float]]:
     """Capas (n, electrones, exponente ζ en 1/a0) de un átomo neutro con las reglas de Slater."""
     occ, left = [], z
@@ -94,7 +88,7 @@ def composition_of(key: str) -> dict[str, float]:
 
 def _atoms_per_gram(comp: dict[str, float]) -> dict[str, float]:
     total = sum(comp.values())
-    return {e: w / total * N_A / _atomic(e)[1] for e, w in comp.items()}
+    return {e: w / total * N_A / xd.ATOMIC[e][1] for e, w in comp.items()}
 
 
 _GL_X, _GL_W = np.polynomial.legendre.leggauss(400)
@@ -127,7 +121,7 @@ def process_attenuation(key: str, energy_kev) -> dict[str, np.ndarray]:
     coh = np.zeros_like(e)
     inc = np.zeros_like(e)
     for el, n_per_g in _atoms_per_gram(composition_of(key)).items():
-        sc, si = _element_cross_sections(e, _atomic(el)[0])
+        sc, si = _element_cross_sections(e, xd.ATOMIC[el][0])
         coh += n_per_g * sc
         inc += n_per_g * si
     coh *= rho * 100.0  # cm²/g · g/cm³ = 1/cm → 1/m
@@ -144,13 +138,13 @@ def compton_s_over_z(key: str, x_grid: np.ndarray) -> np.ndarray:
         acc, norm = np.zeros_like(x_grid), 0.0
         for k, f in xd.VOLUME_MIXTURES[key]:
             w = f * xd.DENSITY_G_CM3[k] * sum(
-                n * _atomic(e)[0] for e, n in _atoms_per_gram(composition_of(k)).items())
+                n * xd.ATOMIC[e][0] for e, n in _atoms_per_gram(composition_of(k)).items())
             acc += w * compton_s_over_z(k, x_grid)
             norm += w
         return acc / norm
     num, den = np.zeros_like(x_grid), 0.0
     for el, n_per_g in _atoms_per_gram(composition_of(key)).items():
-        z = _atomic(el)[0]
+        z = xd.ATOMIC[el][0]
         num += n_per_g * incoherent_function(x_grid, z)
         den += n_per_g * z
     return num / den
@@ -170,7 +164,7 @@ def rayleigh_cdf(key: str, energy_kev: float, n_cos: int = 1024) -> np.ndarray:
     else:
         pdf = np.zeros_like(c)
         for el, n_per_g in _atoms_per_gram(composition_of(key)).items():
-            pdf += n_per_g * form_factor(x, _atomic(el)[0]) ** 2
+            pdf += n_per_g * form_factor(x, xd.ATOMIC[el][0]) ** 2
         cum = np.cumsum(pdf * (1.0 + c**2))
     return cum / cum[-1]
 

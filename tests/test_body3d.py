@@ -1,0 +1,155 @@
+"""Cuerpo entero en 3D (``phantoms.body3d``)."""
+
+import numpy as np
+import pytest
+
+from wavesim.core.grid3d import Grid3D
+from wavesim.datasets.bodyparts3d import save_atlas
+from wavesim.materials import TISSUES
+from wavesim.phantoms import TISSUE_INDEX
+from wavesim.phantoms.body3d import (LONG_BONES, REGIONS, BodyFracture, body_phantom, coronal_slice, load_atlas,
+                                     resample_labels)
+from wavesim.phantoms.organs import ORGAN_INDEX, ORGANS
+
+#: Hombre de referencia de la ICRP (publicación 89): masa en kg y margen que se acepta aquí. Los órganos de una persona
+#: concreta se apartan con facilidad un 30 %; las paredes del tubo digestivo y el páncreas de BodyParts3D son pequeños.
+REFERENCE = {"skin": (3.3, 0.2), "fat": (18.2, 0.2), "muscle": (29.0, 0.15), "liver": (1.8, 0.2), "lung": (1.2, 0.5),
+             "spleen": (0.15, 0.3), "kidney": (0.31, 0.4), "heart": (0.33, 0.4), "stomach": (0.15, 0.2),
+             "thyroid": (0.02, 0.2), "adrenal": (0.014, 0.3), "prostate": (0.017, 0.3)}
+
+
+@pytest.fixture(scope="module")
+def body():
+    return body_phantom()
+
+
+def test_every_organ_has_a_tissue_and_is_in_the_atlas(body):
+    assert {o.tissue for o in ORGANS} <= set(TISSUES)
+    assert len(ORGAN_INDEX) == len(ORGANS)
+    assert set(body.present_organs()) == {o.key for o in ORGANS} - {"outside"}
+
+
+def test_height_and_mass_are_those_of_an_adult(body):
+    x = body.grid.x[np.nonzero(body.organs.any(axis=(0, 1)))[0]]
+    assert 1.70 < np.ptp(x) < 1.75
+    assert sum(body.organ_masses().values()) == pytest.approx(73.0, rel=0.05)
+
+
+@pytest.mark.parametrize("organ", REFERENCE)
+def test_organ_mass_against_the_reference_man(body, organ):
+    mass, margin = REFERENCE[organ]
+    assert body.organ_masses()[organ] == pytest.approx(mass, rel=margin)
+
+
+def test_brain_mass(body):
+    m = body.organ_masses()
+    assert sum(m[k] for k in ("gray_matter", "white_matter", "cerebellum", "brainstem")) == pytest.approx(1.45, rel=0.1)
+
+
+def test_anatomy_is_where_it_should_be(body):
+    g = body.grid
+
+    def center(*organs):
+        k, j, i = np.nonzero(body.organ_mask(*organs))
+        return g.x[i].mean(), g.y[j].mean(), g.z[k].mean()
+
+    assert center("liver")[1] < -0.02 < 0.02 < center("spleen")[1]  # hígado a la derecha, bazo a la izquierda
+    assert center("heart", "heart_blood")[1] > 0.0
+    assert center("brainstem")[0] > center("thyroid")[0] > center("heart")[0] > center("urine")[0]
+    assert center("eye")[2] < center("cerebellum")[2]  # los ojos delante
+    # la piel envuelve al cuerpo: aparte de los ojos, que están abiertos, ningún otro órgano toca el aire de fuera
+    outside = body.organs == ORGAN_INDEX["outside"]
+    inner = ~outside & ~body.organ_mask("skin", "eye")
+    for axis in range(3):
+        a, b = (np.moveaxis(m, axis, 0) for m in (outside, inner))
+        assert not (a[1:] & b[:-1]).any() and not (a[:-1] & b[1:]).any()
+
+
+def test_spinal_cord_runs_inside_the_canal(body):
+    cord = body.organ_mask("spinal_cord")
+    length = np.count_nonzero(cord.any(axis=(0, 1))) * body.grid.dx
+    assert 0.40 < length < 0.55  # 45 cm en el adulto
+    ring = np.zeros_like(cord)
+    ring[:, 1:-1] = cord[:, 2:] | cord[:, :-2]
+    around = body.organs[ring & ~cord]
+    assert np.isin(around, [ORGAN_INDEX[k] for k in ("csf", "brainstem")]).mean() > 0.6
+
+
+@pytest.mark.parametrize("region", [r for r in REGIONS if r != "cuerpo"])
+def test_regions_and_sides(region):
+    left = body_phantom(region)
+    assert left.organ_mask("skin").any() and left.organ_mask("cortical_bone").any()
+    if REGIONS[region].paired:
+        right = body_phantom(region, side="derecha")
+        assert left.grid.y.mean() == pytest.approx(-right.grid.y.mean(), abs=0.01)
+        assert right.organ_volumes()["muscle"] == pytest.approx(left.organ_volumes()["muscle"], rel=0.1)
+
+
+def test_arm_comes_without_the_trunk():
+    arm = body_phantom("antebrazo")
+    assert set(arm.present_organs()) <= {"skin", "fat", "muscle", "cortical_bone", "spongiosa", "marrow", "artery",
+                                         "vein", "ligament", "nerve"}
+
+
+def test_finer_cells_keep_the_volumes_and_the_labels():
+    coarse, fine = body_phantom("mano"), body_phantom("mano", dx=1e-3)
+    assert fine.grid.dx == 1e-3
+    assert set(np.unique(fine.organs)) <= set(np.unique(coarse.organs))
+    for organ in ("muscle", "fat", "spongiosa"):
+        assert fine.organ_volumes()[organ] == pytest.approx(coarse.organ_volumes()[organ], rel=0.12)
+
+
+def test_resampling_a_plane_keeps_it_in_place():
+    g = Grid3D(20, 8, 8, 2e-3)
+    labels = np.zeros(g.shape, np.uint8)
+    labels[:, :, 10:] = 3
+    new = Grid3D(80, 8, 8, 0.5e-3, -0.75e-3)  # los mismos bordes que ``g``, como hace ``body_phantom``
+    out = resample_labels(labels, g, new)
+    assert np.array_equal(out[0, 0] == 3, new.x > 0.5 * (g.x[9] + g.x[10]))
+
+
+@pytest.mark.parametrize("bone", LONG_BONES)
+def test_fractures_cut_the_bone(bone):
+    region = {"femur": "muslo", "humero": "brazo", "radio": "antebrazo", "cubito": "antebrazo", "clavicula": "hombro"}
+    fr = BodyFracture(bone, 0.5, 4e-3, 20.0, "derecha")
+    ph = body_phantom(region.get(bone, "pierna"), side="derecha", fracture=fr)
+    cut = ph.fracture_mask
+    assert cut.any() and ph.meta["label"] == 1
+    assert (ph.labels[cut] == TISSUE_INDEX["hematoma"]).all()
+    center, normal = fr.plane()
+    k, j, i = np.nonzero(cut)
+    points = np.stack([ph.grid.x[i], ph.grid.y[j], ph.grid.z[k]], axis=1) - center
+    assert np.abs(points @ normal).max() <= 2e-3 + 1e-9
+    assert np.linalg.norm(points, axis=1).max() < 0.04
+
+
+def test_slices_are_2d_phantoms():
+    ph = body_phantom("muslo")
+    axial = ph.slice_x(0.68)
+    assert axial.meta["view"] == "cross_section" and "cortical_bone" in axial.present_tissues()
+    assert coronal_slice(ph, 0.153).labels.shape == (ph.grid.ny, ph.grid.nx)
+
+
+def test_gel_instead_of_air():
+    assert "air" not in body_phantom("pierna", background="water").present_tissues()
+
+
+def test_errors():
+    with pytest.raises(ValueError, match="región desconocida"):
+        body_phantom("cola")
+    with pytest.raises(ValueError, match="lado desconocido"):
+        body_phantom("mano", side="izquierdo")
+    with pytest.raises(ValueError, match="fuera de la región"):
+        body_phantom("mano", fracture=BodyFracture("femur"))
+    with pytest.raises(ValueError, match="hueso desconocido"):
+        BodyFracture("costilla")
+    with pytest.raises(KeyError, match="órgano desconocido"):
+        body_phantom("mano").organ_mask("branquias")
+
+
+def test_custom_atlas_round_trip(tmp_path):
+    g = Grid3D(12, 10, 8, 1e-3, 0.1, -0.005, 0.0)
+    organs = np.random.default_rng(1).integers(0, len(ORGANS), g.shape).astype(np.uint8)
+    save_atlas(tmp_path / "a.npz", g, organs)
+    grid, back = load_atlas(tmp_path / "a.npz")
+    assert np.array_equal(back, organs) and np.allclose(grid.x, g.x) and grid.shape == g.shape

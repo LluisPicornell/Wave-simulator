@@ -28,6 +28,7 @@ from typing import Callable
 
 import numpy as np
 
+from ..core.grid import Grid2D
 from ..core.grid3d import Grid3D
 from ..materials.tissues import tissue_keys
 from .limb import CROSS_PRESETS, PRESETS
@@ -88,6 +89,16 @@ class Phantom3D:
     def tissue_fractions(self) -> dict[str, float]:
         n = self.labels.size
         return {k: float(np.count_nonzero(self.mask(k))) / n for k in self.present_tissues()}
+
+    def slice_x(self, x: float = 0.0) -> Phantom:
+        """Corte ``x = cte`` como ``Phantom`` 2D, con la dirección lateral y como abscisa."""
+        g = self.grid
+        i = g.index_of(x, g.y0, g.z0)[2]
+        meta = dict(self.meta, x_slice=float(g.x[i]))
+        if self.meta.get("bone_axis") == "x":
+            meta["view"] = "cross_section"
+        return Phantom(Grid2D(g.ny, g.nz, g.dx, g.y0, g.z0), self.labels[:, :, i].copy(),
+                       {k: m[:, :, i].copy() for k, m in self.masks.items()}, np.zeros((g.nz, g.ny), np.float32), meta)
 
     def slice_y(self, y: float = 0.0) -> Phantom:
         """Corte ``y = cte`` como ``Phantom`` 2D (corte longitudinal si el eje del hueso va en x)."""
@@ -213,6 +224,7 @@ def leg_segment(
     lo largo de x: un tubo que la atraviesa crece lentamente en simulaciones
     muy largas sin atenuación (``docs/validacion/elastico3d.md``, del orden de
     ×3 en 3·10⁴ pasos), a costa de reflejar las ondas guiadas en los extremos.
+    La otra solución, sin cortar el hueso, es ``ElasticSolver3D(pml_ratio=0.1)``.
 
     Máscaras: "fracture" (celdas de cortical que ocupa el hueco), "hematoma"
     (todo el hueco) y "cortical" (el tubo sano, para localizarlo).

@@ -94,6 +94,42 @@ def test_shepp_logan_abanico_frente_a_paralelo_y_exacto(setup):
         assert np.mean(rec[brain]) == pytest.approx(4.0, abs=0.6)
 
 
+@pytest.mark.parametrize("curved", [True, False])
+def test_short_scan_da_la_misma_calidad_que_la_vuelta_completa(setup, curved):
+    g, r = setup
+    sl = xp.shepp_logan(0.08, 20.0)
+    ref = xp.rasterize(sl, g)
+    m = r < 0.08 * 0.95
+    rmse = lambda a: float(np.sqrt(np.mean((a - ref)[m] ** 2)))  # noqa: E731
+    geom = fb.FanGeometry.covering(g, 0.6, 1.1, curved)
+    full = np.arange(360.0)
+    e_full = rmse(fb.fan_fbp(fb.fan_exact_sinogram(sl, g, geom, full), full, geom, g))
+    arc = geom.short_scan_deg
+    assert 180 < arc < 220
+    n = int(arc)
+    ang = 40.0 + np.arange(n) * arc / n  # el arco puede empezar en cualquier ángulo
+    sino = fb.fan_exact_sinogram(sl, g, geom, ang)
+    e_short = rmse(fb.fan_fbp(sino, ang, geom, g, short_scan=True))
+    assert e_short < 1.05 * e_full
+    assert rmse(fb.fan_fbp(sino, ang, geom, g)) > 1.2 * e_full  # sin los pesos hay rayos contados dos veces
+    with pytest.raises(ValueError, match="short scan"):
+        fb.fan_fbp(sino[:180], ang[:180], geom, g, short_scan=True)
+
+
+def test_pesos_de_parker_suman_uno_en_cada_pareja_de_rayos(setup):
+    g, _ = setup
+    geom = fb.FanGeometry.covering(g, 0.6, 1.1, True)
+    n = 4000
+    ang = np.arange(n) * geom.short_scan_deg / n
+    w = fb.parker_weights(ang, geom)
+    beta = np.radians(ang)
+    for i in (0, geom.n_det // 3, geom.n_det // 2, geom.n_det - 5):
+        other = beta + np.pi + 2 * geom.gamma[i]  # el mismo rayo, medido desde el otro lado
+        both = other <= beta[-1]
+        pair = np.interp(other[both], beta, w[:, geom.n_det - 1 - i])
+        np.testing.assert_allclose(w[both, i] + pair, 1.0, atol=3e-3)
+
+
 def test_sart_con_pocos_angulos_gana_a_fbp(setup):
     g, r = setup
     sl = xp.shepp_logan(0.08, 20.0)
@@ -135,3 +171,9 @@ def test_ct_scan_abanico_en_el_tac_del_fantoma():
     assert ct.projections.geometry is geom
     with pytest.raises(ValueError):
         xray.ct_scan(p, n_angles=10, method="sart")
+    with pytest.raises(ValueError):
+        xray.ct_scan(p, n_angles=10, short_scan=True)
+    short = xray.ct_scan(p, n_angles=150, spectrum=xray.monoenergetic(60.0), photons=None, geometry=geom,
+                         short_scan=True)
+    assert short.projections.angles_deg[-1] < geom.short_scan_deg
+    assert float(np.median(short.hu[p.mask("muscle")])) == pytest.approx(expect, abs=30)

@@ -32,7 +32,7 @@ def _fresnel(n1, n2, ci):
     return 0.5 * (rs * rs + rp * rp), ct
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def run_batch(seed, nphot, mua, mus, gmap, nmap, tissue, dx, n_out, periodic, kind, src_iz, src_ix, src_x, src_z,
               dt_bin, flu, absorbed, flu_t, prof_top, prof_bot, prof_side, tof_top, tof_bot, acc):
     """Lanza ``nphot`` fotones y acumula en los arrays de salida (todos float64, se suman in situ).

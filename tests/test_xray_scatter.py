@@ -187,6 +187,34 @@ def test_ct_con_scatter_cupping_y_perdida_de_contraste():
     assert np.all(ct1.projections.scatter >= 0)
 
 
+def test_correccion_de_scatter_recupera_las_unidades_hounsfield():
+    p, g = cylinder(radius=0.07, tissue="muscle", dx=0.004)
+    X, Z = g.meshgrid()
+    p.labels[np.hypot(X - 0.035, Z) <= 0.012] = TISSUE_INDEX["cortical_bone"]
+    sp = xray.tube_spectrum(100.0, 3.0, **xray.CLINICAL_TUBE)
+    kw = dict(geometry=FanGeometry.covering(g, 0.6, 1.1, True),
+              scatter=xs.ScatterOptions(n_photons=200_000, n_views=4, slice_thickness=0.04, backend=BACKENDS[-1]))
+    centro, hueso = np.hypot(X, Z) < 0.015, np.hypot(X - 0.035, Z) < 0.008
+    ideal = xray.ct_scan(p, 120, sp, None, geometry=kw["geometry"])
+    error = {}
+    for n in (0, 2):
+        ct = xray.ct_scan(p, 120, sp, None, scatter_correction=n, **kw)
+        error[n] = [abs((ct.hu - ideal.hu)[m].mean()) for m in (centro, hueso)]
+    # medido con 6 semillas: 55-68 y 350-386 HU sin corregir; corregido, 0-20 y 0-50 HU (ruido de tan pocos fotones)
+    assert error[0][0] > 40 and error[0][1] > 300
+    assert error[2][0] < 25 and error[2][1] < 80
+    with pytest.raises(ValueError):
+        xray.ct_scan(p, 10, sp, None, scatter_correction=1)
+
+
+def test_segmentacion_de_una_reconstruccion_devuelve_los_tejidos_basicos():
+    g = Grid2D(5, 1, 1e-3)
+    keys = ("cortical_bone", "air", "muscle", "fat", "trabecular_bone")
+    mu = np.array([[float(xd.linear_attenuation(k, 60.0)) for k in keys]])
+    labels = xs.segment_ct(mu * 1.01, g, 60.0).labels[0]
+    assert labels.tolist() == [TISSUE_INDEX[k] for k in keys]
+
+
 def test_acquire_sin_scatter_no_cambia():
     p, g = cylinder(dx=0.005)
     a = xray.acquire(p, [0.0, 45.0], xray.tube_spectrum(80.0, 2.5), photons=None)

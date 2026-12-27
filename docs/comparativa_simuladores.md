@@ -10,9 +10,10 @@ señalaba, cada una con sus cifras medidas en [`validacion/`](validacion/).
 **Lectura honesta del conjunto:** se han cerrado o reducido varias brechas
 *de física y de método* (atenuación, interfaz fluido-sólido, ondas guiadas,
 Maxwell dispersivo, Monte Carlo óptico, scatter de rayos X, Bloch espacial,
-EIT con CEM y Gauss-Newton, ultrasonido 3D de dominio pequeño). **No** se han
+EIT con CEM y Gauss-Newton, ultrasonido 3D de dominio pequeño, no linealidad
+acústica, calentamiento). **No** se han
 cerrado las de escala y de validación externa: wavesim sigue sin GPU, sin 3D de
-cuerpo entero, sin no linealidad acústica, sin física completa de partículas,
+cuerpo entero, sin física completa de partículas,
 y sin validación revisada por pares. La **comparación cruzada directa** sí se
 ha hecho ya en cinco modalidades, ejecutando aquí en CPU k-Wave, Devito,
 gprMax, MCML, MCX, ASTRA, SpekPy, XCIST y pyEIT (resumen en §10.0); la RM
@@ -27,16 +28,18 @@ gprMax, MCML, MCX, ASTRA, SpekPy, XCIST y pyEIT (resumen en §10.0); la RM
 | Ondas S, conversión de modo y ondas guiadas (U3-U5) | **Verificadas** frente a analítico, con excepciones | R(θ) ≤ 0.7 % hasta 22°, crítico P ±0.15°; Lamb S0/A0 ≤ 2 %. Fuera de tolerancia: \|R\| 4-5 % en bordes de zona y 9-17 % cerca de los críticos. [elastico](validacion/elastico.md) |
 | Cortical anisótropa (US) | **Cerrada, opcional** (`anisotropic_bone`, desactivada); c13 no verificado | qP/qSV vs Christoffel ≤ 0.1 %. [anisotropia](validacion/anisotropia.md) |
 | Inestabilidad de la CPML con ondas guiadas (US) | **Corregida** con M-PML automática | Sin crecimiento en 40 000 pasos; reflexión −28 dB (amplitud) en hueso, −53 dB en agua. [estabilidad](validacion/estabilidad.md) |
-| Sólo 2D (US) | **Parcialmente cerrada**: solver 3D de dominio pequeño | Velocidades ≤ 0.4 %; 2D extruido = 3D a ~1e-6; ~27 Mceldas·paso/s por hilo; sin M-PML, sin speckle ni porosidad. [elastico3d](validacion/elastico3d.md) |
-| Sonda realista, STA, formadores de haz (US) | **Cerrada** en la cadena; sin sondas reales ni no linealidad | Lateral ≤ 12 % de la teoría; **axial +9 a +17 % (no cumple 10 %)**; SNR de speckle 1.85 vs 1.91. [imagen_ultrasonido](validacion/imagen_ultrasonido.md) |
+| Sólo 2D (US) | **Parcialmente cerrada**: solver 3D de dominio pequeño | Velocidades ≤ 0.4 %; 2D extruido = 3D a ~1e-6; ~40 Mceldas·paso/s por hilo; M-PML opcional; sin speckle ni porosidad. [elastico3d](validacion/elastico3d.md) |
+| Sonda realista, STA, formadores de haz (US) | **Cerrada** en la cadena, con imagen armónica; sin sondas reales | Lateral ≤ 13 % de la teoría; **axial +6 a +13 % (cumple el 10 % sólo con onda plana)**; SNR de speckle 1.85 vs 1.91. [imagen_ultrasonido](validacion/imagen_ultrasonido.md) |
 | Maxwell de banda estrecha (EM) | **Cerrada**: Debye multipolo (ADE), banda ancha, Numba | Debye ≤ 0.7 %; β ≤ 0.23 %, α ≤ 1.6 %; losa ≤ 0.31 dB; Mie 1.7-3.3 %. Sigue 2D TM, sin antenas. [maxwell](validacion/maxwell.md) |
 | Monte Carlo óptico (óptica) | **Cerrada** (índice único por tejido) | van de Hulst ≤ 1.6 σ; Fresnel 1e-7; balístico ≤ 1.2 σ; la difusión da ×1.27 menos fluencia cerca de la piel. [optica](validacion/optica.md) |
-| Scatter, líneas K, abanico, iterativo, detector (rayos X) | **Parcialmente cerrada** | Abanico = paralelo; OS-SART −25-32 % de RMSE con 30-60 vistas; HVL vs SpekPy ±5 % a 80-120 kVp pero −6.6/−5.2 % a 50/70 kVp; sin cono 3D ni corrección de scatter. [rayos_x](validacion/rayos_x.md) |
-| RM: Bloch espacial y artefactos | **Cerrada** en 2D cartesiano | Señal vs analítico 1e-11 o mejor; desplazamiento químico exacto; cilindro de susceptibilidad ≤ 0.7 % (B0 alineado). Sin comparar con KomaMRI/JEMRIS. [rm](validacion/rm.md) |
-| EIT: CEM, Gauss-Newton, solver rápido | **Cerrada** en 2D; sin FEM, 3D ni GREIT | CEM vs Fourier ≤ 1.5 %; GN-TV 0.08 mm en el disco; multigrid 922 → 13-16 iteraciones. [eit](validacion/eit.md), [rendimiento_em](validacion/rendimiento_em.md) |
+| Scatter, líneas K, abanico, haz cónico, iterativo, detector (rayos X) | **Parcialmente cerrada** | Abanico = paralelo; OS-SART −25-32 % de RMSE con 30-60 vistas; *short scan* con pesos de Parker; corrección de scatter por Monte Carlo sobre la imagen segmentada; HVL vs SpekPy 0.4 % de media (máx. 1.2 %) en 14 casos reservados; sin cono 3D. [rayos_x](validacion/rayos_x.md) |
+| RM: Bloch espacial y artefactos | **Cerrada** en 2D, con lecturas cartesiana, radial y espiral | Señal vs analítico 1e-11 o mejor; radial y espiral ≤ 1.5 %; desplazamiento químico exacto; cilindro de susceptibilidad ≤ 0.7 % (B0 alineado). Sin comparar con KomaMRI/JEMRIS. [rm](validacion/rm.md) |
+| EIT: CEM, Gauss-Newton, solver rápido | **Cerrada** en 2D; sin FEM ni 3D | CEM vs Fourier ≤ 1.5 %; GN-TV 0.08 mm en el disco; GREIT a 2.2 mm de la fractura con 20 ruidos; multigrid 922 → 13-16 iteraciones. [eit](validacion/eit.md), [rendimiento_em](validacion/rendimiento_em.md) |
 | GPU y escala | **Abierta** | Sólo CPU (Numba). |
 | 3D de cuerpo entero, fantomas segmentados | **Abierta** | Anatomía paramétrica 2D (+ tibia tubular 3D). |
-| No linealidad acústica, terapia | **Abierta** | Acústica lineal. |
+| No linealidad acústica (US) | **Cerrada en 2D** y tejidos blandos (Westervelt), con imagen armónica; sin choques ni 3D | 2.º armónico: Fubini ≤ 0.9 % (σ ≤ 0.6), con atenuación ≤ 0.7 % a 6 cm, k-Wave ≤ 1.5 % en un haz enfocado a través de capas. [no_lineal](validacion/no_lineal.md) |
+| Calentamiento por ultrasonido y microondas | **Cerrada en 2D**, sin contrastar con otro programa | Calor del ultrasonido a ≤ 1 % del flujo de energía, también en hueso con ondas S; Pennes a ≤ 0.3 % de soluciones exactas. [termico](validacion/termico.md) |
+| Terapia (cavitación, coagulación, planificación) | **Abierta** | Sin modelo de burbujas ni de cambios del tejido. |
 | Física completa de partículas (GATE, MC-GPU) | **Abierta** | Scatter MC sin electrones ni fluorescencia. |
 | Comparación cruzada directa | **Hecha en 5 modalidades** (k-Wave, Devito, gprMax, MCML, MCX, ASTRA, SpekPy, XCIST, pyEIT); abierta en RM, CEM de EIT, FBP de abanico y Field II/SimSonic | §10.0 y `validacion/cruzada_*.md`. |
 | Validación externa revisada por pares | **Abierta** | Toda la validación es interna. |
@@ -75,13 +78,13 @@ modalidades:
 
 | Modalidad | Qué resuelve realmente | Límites principales |
 |---|---|---|
-| Ultrasonido | FDTD elástico velocidad-tensión, 4.º orden en espacio, leapfrog; CPML con M-PML automática si una capa sólida la cruza; atenuación GSLS con un peso por mecanismo (2 mecanismos por defecto, error < 2 % frente a la ley α₀·f^y en la banda del pulso); corrección de la interfaz fluido-sólido; speckle por fluctuación de densidad, rugosidad de interfaces; cortical transversalmente isótropa opcional; sonda con respuesta de elemento, onda plana, focalizada y STA, DAS/CF/DMAS/SLSC | 2D, CPU, float32, acústica lineal, tejidos blandos como fluido (`mu = 0`), sonda ideal; FWHM axial de un dispersor puntual +9-17 % sobre la teoría; reflexión de la M-PML −28 dB en el hueso |
-| Ultrasonido 3D | `ElasticSolver3D` (9 campos, CPML, GSLS, cortical anisótropa opcional, corrección de interfaz) y tibia tubular | Dominios de pocos cm a ≲ 1 MHz (~27 Mceldas·paso/s por hilo); CPML clásica (cortical anisótropa sin atenuación inestable en la capa); sin speckle ni porosidad |
+| Ultrasonido | FDTD elástico velocidad-tensión, 4.º orden en espacio, leapfrog; CPML con M-PML automática si una capa sólida la cruza; atenuación GSLS con un peso por mecanismo (2 mecanismos por defecto, error < 2 % frente a la ley α₀·f^y en la banda del pulso); corrección de la interfaz fluido-sólido; speckle por fluctuación de densidad, rugosidad de interfaces; cortical transversalmente isótropa opcional; sonda con respuesta de elemento, onda plana, focalizada y STA, DAS/CF/DMAS/SLSC | 2D, CPU, float32, no linealidad opcional sin choques, tejidos blandos como fluido (`mu = 0`), sonda ideal; FWHM axial de un dispersor puntual +6-13 % sobre la teoría; reflexión de la M-PML −28 dB en el hueso |
+| Ultrasonido 3D | `ElasticSolver3D` (9 campos, CPML, GSLS, cortical anisótropa opcional, corrección de interfaz) y tibia tubular | Dominios de pocos cm a ≲ 1 MHz (~40 Mceldas·paso/s por hilo); CPML clásica por defecto (cortical anisótropa sin atenuación inestable en la capa) o M-PML con `pml_ratio`; sin speckle ni porosidad |
 | Maxwell | FDTD de Yee 2D modo TM, CPML; banda estrecha o **banda ancha** con Debye multipolo (ADE), promedio sub-celda, Numba; SAR | 2D TM, sin antenas ni fuentes realistas; Debye sólo vale dentro de la banda ajustada |
 | Óptica | Difusión estacionaria (FD + gradiente conjugado), atenuación balística y **Monte Carlo de fotones** (MCML/MCX en 2D extruido, Fresnel, resolución temporal, Numba) | n único por tejido y g = 0.9 para todos (no verificado); superficie curva en escalera; sin fluorescencia |
-| Rayos X/TAC | Beer-Lambert NIST/ICRU-44, espectro de tubo con líneas K, ánodo y filtros, haz paralelo y en abanico (FBP, OS-SART con TV), scatter Monte Carlo, detector (MTF, NPS) | 2D; scatter sin electrones ni fluorescencia; sin corrección de scatter, short scan ni cono 3D; HVL −5 a −7 % frente a SpekPy a 50-70 kVp |
-| RM | Ecuaciones de señal analíticas (rápidas, por defecto) o **Bloch espacial** (isocromatos, desplazamiento químico, B0 por susceptibilidad, T2*, bobina, ruido en k-space) | 2D cartesiano, spoiling ideal, sin flujo ni movimiento, sin comparar con KomaMRI/JEMRIS |
-| EIT | Cuasi-estático div(σ*∇φ) = 0 con la admitividad de Gabriel, COCG con multigrid, electrodos ideales o **CEM**, matriz de sensibilidad, reconstrucción de un paso y **Gauss-Newton** (Tikhonov, Laplaciano, NOSER, TV), métricas GREIT | 2D con diferencias finitas (sin FEM ni 3D), sin GREIT entrenado; impedancia de contacto sin valor de referencia verificado |
+| Rayos X/TAC | Beer-Lambert NIST/ICRU-44, espectro de tubo con líneas K, ánodo y filtros, haz paralelo, en abanico (FBP con *short scan*, OS-SART con TV) y cónico (FDK), scatter Monte Carlo y su corrección, detector (MTF, NPS) | 2D; scatter sin electrones ni fluorescencia; sin cono 3D |
+| RM | Ecuaciones de señal analíticas (rápidas, por defecto) o **Bloch espacial** (isocromatos, desplazamiento químico, B0 por susceptibilidad, T2*, bobina, ruido en k-space) | 2D, spoiling ideal, sin flujo ni movimiento, sin comparar con KomaMRI/JEMRIS |
+| EIT | Cuasi-estático div(σ*∇φ) = 0 con la admitividad de Gabriel, COCG con multigrid, electrodos ideales o **CEM**, matriz de sensibilidad, reconstrucción de un paso y **Gauss-Newton** (Tikhonov, Laplaciano, NOSER, TV), GREIT entrenado con cada cuerpo y sus métricas | 2D con diferencias finitas (sin FEM ni 3D); impedancia de contacto sin valor de referencia verificado |
 
 Qué lo distingue: **una sola anatomía paramétrica 2D (tibia, antebrazo,
 muslo; cortes longitudinales y transversales), con máscara de verdad de
@@ -138,7 +141,7 @@ Brechas de la primera redacción, con su estado actual:
   opcional (tensor de Rho 1996; c13 y densidad no verificados). Velocidades
   P/S a ≤ 0.4 % y 2D extruido = 3D a ~1e-6 ([elastico3d](validacion/elastico3d.md),
   [anisotropia](validacion/anisotropia.md)). **Sigue por detrás de SimSonic,
-  Sim4Life y COMSOL**: ~27 Mceldas·paso/s por hilo (dominios de pocos cm a
+  Sim4Life y COMSOL**: ~40 Mceldas·paso/s por hilo (dominios de pocos cm a
   ≲ 1 MHz), CPML clásica (una cortical anisótropa sin atenuación que entra en la
   capa es inestable), sin speckle, porosidad ni rugosidad, y sólo a 0.5 MHz en
   el caso de aplicación. Un B-mode 3D a 3 MHz necesitaría GPU. Los ejes de la
@@ -187,8 +190,13 @@ Brechas de la primera redacción, con su estado actual:
   electrónico ni observador, ninguna variante mejora de forma clara la visibilidad
   de la fisura de 0.15 mm. No hay sondas reales (curvadas, matriciales,
   geometría de un fabricante) ni Field II.
-- **No linealidad, terapia, transductores reales: abierta.** k-Wave, Field II y
-  FOCUS; wavesim es de acústica lineal.
+- **No linealidad: cerrada en 2D.** Término de Westervelt en los tejidos blandos,
+  contrastado con k-Wave ([no_lineal](validacion/no_lineal.md)); sin choques, sin
+  hueso no lineal y sin 3D, que k-Wave sí tiene.
+- **Calentamiento: cerrada en 2D** ([termico](validacion/termico.md)). k-Wave lo
+  hace también en 3D, con el calor calculado como en una onda plana salvo que se
+  programe otra cosa; aquí sale de la disipación del modelo, ondas S incluidas.
+- **Cavitación, planificación de terapias y transductores reales: abierta.**
 - **Hueso trabecular desde µCT** (SimSonic): abierta; wavesim lo trata como
   medio efectivo (con red trabecular dibujada en el modo realista).
 - **Validación publicada y revisada por pares: abierta.** k-Wave, Field II,
@@ -323,18 +331,21 @@ inversión (NIRFAST o Toast++).
   es un 17-29 % menor que la de una cifra de la literatura que no se pudo
   verificar: **no hay validación cuantitativa del scatter**. Sin fluorescencia,
   transporte de electrones ni Doppler; el scatter de un TAC se calcula en pocas
-  vistas y se interpola; no hay corrección de scatter en la reconstrucción.
-- **Espectro y líneas K: parcialmente cerrada.** Frente a SpekPy 2.5.4
-  (ejecutado en la sesión), la HVL cae dentro de ±5 % de 80 a 120 kVp pero a
-  **−6.6 % y −5.2 % a 50 y 70 kVp (fuera del objetivo)**; los dos parámetros libres se
-  ajustaron a esos mismos casos, así que no es una predicción independiente. Las
+  vistas y se interpola. `ct_scan(scatter_correction=n)` lo corrige segmentando la
+  imagen y repitiendo el Monte Carlo sobre ella.
+- **Espectro y líneas K: cerrada frente a SpekPy.** Ajustado a 15 espectros de
+  SpekPy 2.5.4 (50-150 kVp), predice la HVL de otros 14 a un 0.4 % de media
+  (máx. 1.2 %). Es la concordancia entre dos modelos, no con medidas. Las
   tablas de Cu y W y las energías de las líneas K están de memoria, sin
   verificar.
 - **Geometrías reales y reconstrucción iterativa: parcialmente cerrada.**
   Abanico curvo y plano con FBP exacta (RMSE del disco 0.014-0.016, igual al haz
   paralelo) y OS-SART con TV: con 30-60 vistas el RMSE baja un 25-32 % respecto de
-  FBP, pero con 180 vistas ya no gana. **Siguen abiertos** el haz cónico 3D, el
-  *short scan* con pesos de Parker y los proyectores en GPU de ASTRA/TIGRE.
+  FBP, pero con 180 vistas ya no gana. *Short scan* con pesos de Parker: el mismo
+  RMSE que la vuelta completa. Haz cónico con FDK sobre segmentos 3D: igual al
+  abanico en objetos extruidos (1e-11) y HU exactas con una sola energía, pero
+  sin radiación dispersa ni comparación con ASTRA/TIGRE. **Siguen abiertos** los
+  proyectores en GPU de esos dos.
 - **Detector y calidad de imagen: cerrada en lo básico.** MTF por el método
   del borde (error ≤ 0.027 hasta MTF ≈ 0.6) y NPS del TAC (Parseval al 0.3 %); no hay
   referencia cuantitativa verificada para la forma del NPS.
@@ -358,18 +369,20 @@ GATE), CBCT/geometrías reales en 3D (XCIST, TIGRE, ASTRA).
 
 **Qué hacen mejor ellos.** Brechas de la primera redacción:
 
-- **Bloch espacial y artefactos: cerrada en 2D cartesiano.** `engine="bloch"`
+- **Bloch espacial y artefactos: cerrada en 2D.** `engine="bloch"`
   da desplazamiento químico de la grasa (1.7 píxeles con 130 Hz/píxel a 1.5 T,
   idéntico al esperado), distorsión y pérdida de señal por el campo B0 de la
   susceptibilidad (cilindro infinito a ≤ 0.7 % con B0 alineado con la malla;
   2.6-5.5 % con B0 oblicuo, por la escalera), desfase intravóxel y sensibilidad de
   bobina. Una imagen de pierna de 128×128 tarda ~1 s en modo estacionario
-  y ~50 s línea a línea ([rm](validacion/rm.md)).
+  y ~50 s línea a línea ([rm](validacion/rm.md)). Hay lecturas cartesiana,
+  radial (también desde el centro, para el UTE) y espiral con los límites de
+  gradiente de un equipo, con la amplitud correcta al 1.5 %.
 - **Abiertas:** 3D, perfil de corte y pulsos selectivos reales, flujo,
-  movimiento y difusión, trayectorias radial y espiral, spoiling con gradientes
+  movimiento y difusión, spoiling con gradientes
   reales y ecos estimulados residuales, secuencias Pulseq, GPU. **No se ha
   comparado numéricamente con KomaMRI ni con JEMRIS** (la validación es frente a
-  soluciones exactas); el UTE sigue en el motor analítico. La χ de los tejidos
+  soluciones exactas). La χ de los tejidos
   blandos se aproxima por la del agua y la del hueso viene de una costilla bovina.
 
 **Qué aporta wavesim.** Valores de T1/T2/PD de fractura (edema, hematoma)
@@ -404,7 +417,12 @@ realización de ruido**, no es una cifra firme); un modelo ideal con datos CEM
 falla en 27 mm salvo con el Laplaciano. El multigrid pasa de 922 a 13-16
 iteraciones (16 inyecciones: ~255 s → 0.7 s).
 
-**Siguen abiertos:** FEM (geometrías curvas), 3D, GREIT entrenado, patrones
+También hay un GREIT entrenado con el jacobiano de cada cuerpo: en la misma
+pierna el máximo cae a 2.2 mm de la fractura en las 20 realizaciones de ruido
+probadas (60-80 dB), incluso con datos CEM y modelo ideal, y en el disco es algo
+más nítido que el de pyEIT ([cruzada_eit](validacion/cruzada_eit.md)).
+
+**Siguen abiertos:** FEM (geometrías curvas), 3D, patrones
 de inyección no adyacentes y electrodos de forma arbitraria. El valor típico de
 z_c de un electrodo real no se pudo verificar y, con la piel del fantoma, el
 contacto apenas cambia la imagen. EIDORS y pyEIT siguen siendo los estándares
@@ -444,6 +462,15 @@ o variabilidad entre sujetos (VP, XCAT).
 - El generador de datasets etiquetados (`wavesim/datasets/`) y la
   reproducibilidad por semilla a cualquier resolución.
 - Coste cero de entrada: `pip install -e .` con sólo NumPy y Matplotlib.
+- Un **lenguaje de escenas** propio ([lenguaje](lenguaje.md)) en el que se
+  escriben el cuerpo, la lesión, el equipo y la simulación con unidades, y que
+  comprueba el montaje y estima el coste antes de calcular. Vale igual para
+  todas las simulaciones y sus combinaciones.
+- Una **aplicación local** ([aplicacion](aplicacion.md)) con editor, formularios,
+  visores, consola y un asistente que se conecta a la API de un modelo de
+  lenguaje. De los simuladores abiertos de las tablas, algunos tienen interfaz
+  (MRiLab, por ejemplo), pero para una sola física. Sim4Life y COMSOL, comerciales,
+  cubren varias, con mucha más capacidad de geometría y CAD.
 
 Límite de esta afirmación: "no apareció" en una búsqueda web limitada, no
 una revisión sistemática.
@@ -468,20 +495,20 @@ de referencia están guardados en `benchmarks/data/cross_*/` y los tests
 
 | Modalidad | Referencia | Resultado medido | Detalle |
 |---|---|---|---|
-| Ultrasonido, fluido | k-Wave (k-wave-python 0.6.2) | R y T de dos capas a ≤ 0.28 % entre códigos; α a ±1.1 % y c(f) a ≤ 0.22 % (el −7.7 % de §10.3 era la convención de `sound_speed` de k-Wave). Tejido heterogéneo: forma de onda a 0.3-0.9 % con CFL 0.3, pero **6-8 % con la CFL 0.9 por defecto** (dispersión temporal de wavesim; no cumple el 3 %) | [cruzada_ultrasonido](validacion/cruzada_ultrasonido.md) |
+| Ultrasonido, fluido | k-Wave (k-wave-python 0.6.2) | R y T de dos capas a ≤ 0.28 % entre códigos; α a ±1.1 % y c(f) a ≤ 0.22 % (el −7.7 % de §10.3 era la convención de `sound_speed` de k-Wave). Tejido heterogéneo: forma de onda (descontado el retardo) a 0.6-1.7 % con la CFL 0.9 por defecto y la corrección de la dispersión que usan `simulate_scan` y `acquire_fmc` (6-8 % sin ella; 0.3-0.9 % con CFL 0.3) | [cruzada_ultrasonido](validacion/cruzada_ultrasonido.md) |
 | Ultrasonido, elástico | Devito 4.8.23 (mismo esquema, orden 4) | Devito coincide a ≤ 0.01 % con wavesim *sin* la corrección de interfaz; con ella, \|R\| a 45° queda a 0.11-0.69 % de la analítica frente a 1.4-3.2 % de Devito. Lamb S0/A0 ≤ 0.47 %. k-wave-python no tiene solver elástico | ídem |
 | Maxwell | gprMax 4.0.1 (mismos polos de Debye) | Losa 0.5-6 GHz: 0.013 dB y 0.00°. Pierna a 0.5 mm, banda ancha: \|E\| 0.04 % y SAR 0.13 % de mediana; banda estrecha: 0.62 % y 1.24 %; pico de SAR en la misma celda (cociente 0.993-1.011). La banda estrecha se separa ~0.5 % sin causa identificada. Meep no instaló | [cruzada_maxwell](validacion/cruzada_maxwell.md) |
 | Óptica | MCML 1.2 y MCX (pmcxcl 0.8.1, CPU) | R, A y T totales a ≤ 0.0008 de MCML (≤ 0.15 % de R); perfiles R(x), T(x) y fluencia a ≤ 2.5 % (MCX frente a MCML: ≤ 4.8 %). La difusión se aparta hasta −25 % bajo la fuente. Un solo escenario (800 nm, g = 0.9) | [cruzada_optica](validacion/cruzada_optica.md) |
-| Rayos X, geometría | ASTRA 2.5.0 (CPU) | Proyector a 0.09-0.40 %; FBP paralela y SIRT a 1-4 % del error frente al objeto. Sin referencia para el abanico curvo ni su FBP (ASTRA sólo en GPU; TIGRE exige CUDA) | [cruzada_rayos_x](validacion/cruzada_rayos_x.md) |
-| Rayos X, espectro | SpekPy 2.5.4, 23 casos fuera del ajuste | HVL: error medio 2.8 %, máx. 7.4 % (**+6-7 % a 140-150 kVp, −6 % a 50-60 kVp**); energía media ≤ 2.5 % | ídem |
+| Rayos X, geometría | ASTRA 2.5.0 (CPU) | Proyector a 0.09-0.40 %; FBP paralela y SIRT a 1-4 % del error frente al objeto. Sin referencia para el abanico curvo ni su FBP (ASTRA sólo en GPU; TIGRE exige CUDA) | [cruzada_xray](validacion/cruzada_xray.md) |
+| Rayos X, espectro | SpekPy 2.5.4, 14 casos fuera del ajuste | HVL: error medio 0.4 %, máx. 1.2 %; energía media ≤ 0.4 % | ídem |
 | Rayos X, scatter | XCIST 1.6.9 | **No concuerdan**: SPR wavesim/XCIST = 1.3 (10 cm), 3.0 (20 cm), 8.3 (35 cm). XCIST usa un núcleo de convolución calibrado, no un Monte Carlo: no decide cuál acierta | ídem |
 | EIT | pyEIT 1.2.4 (FEM) | dV con inclusión a 0.5 % (dx = 0.25 mm); tensiones absolutas de wavesim a 1.3 % de la analítica puntual (electrodo de tamaño finito); posición reconstruida 0-0.9 mm en ambos. pyEIT no tiene CEM | [cruzada_eit](validacion/cruzada_eit.md) |
 
 Lectura: donde hay una referencia independiente del mismo tipo (k-Wave, gprMax,
 MCML/MCX, ASTRA, pyEIT), wavesim coincide con ella al nivel del error de malla
-o estadístico. Los puntos débiles que la comparación deja a la vista son la
-dispersión temporal del ultrasonido con la CFL por defecto, el espectro de
-rayos X fuera de 70-120 kVp y el scatter, que sigue sin una referencia física
+o estadístico. La comparación dejó a la vista tres puntos débiles. Dos están
+corregidos: la dispersión numérica del ultrasonido con la CFL por defecto y el
+espectro de rayos X fuera de 70-120 kVp. Queda el scatter, sin una referencia física
 independiente (haría falta GATE o MC-GPU). La comparación con pyEIT destapó un
 fallo (reconstrucción de un paso singular con una celda aislada), ya corregido.
 **Sin comparación cruzada todavía:** RM (KomaMRI, JEMRIS), ultrasonido frente a
@@ -658,19 +685,19 @@ hizo sin el simulador externo se indica.
 | U6 | Transmisión axial con tejido blando: primer arribo, onda lateral | Bossy et al. 2004; Fotiadis et al. | Reproduce los intervalos publicados | **Parcial** ([elastico3d](validacion/elastico3d.md)): 3D a 0.5 MHz, FAS de 3518 m/s (tubo) frente a 3508 (placa); decae como d^−2.97 (3D) frente a d^−1.87 (2D). Sin comparar con Bossy (no verificado si afirman lo mismo); sin 1 MHz ni tubo anisótropo |
 | U7 | Fractura transversal con hueco w (0.1-2 mm), 200 kHz | Dodd, Humphrey, Li | Misma tendencia; < 3 dB | **Parcial**: una sola fractura de 1 mm a 0.5 MHz, −3 a −7 dB y +0.3 µs de retardo, tendencia coherente con la publicada (cifras en dB no verificadas); sin barrido de w ni razón S0/A0 |
 | U8 | Benchmark transcraneal BM1-BM2 | Aubry et al. 2022 | < 10 % y < 1 mm | **Pendiente** |
-| U9 | B-mode de dispersor puntual y de speckle | Field II y k-Wave | FWHM ≤ 10 %, SNR ≈ 1.91 | **Parcial** ([imagen_ultrasonido](validacion/imagen_ultrasonido.md)): FWHM lateral ≤ 12 % de la teoría; axial **+9 a +17 %** (no cumple; interfaz plana +1.9 %); SNR de speckle 1.85 ± 0.10 (Hann). Sin Field II: la referencia es la teoría de apertura |
+| U9 | B-mode de dispersor puntual y de speckle | Field II y k-Wave | FWHM ≤ 10 %, SNR ≈ 1.91 | **Parcial** ([imagen_ultrasonido](validacion/imagen_ultrasonido.md)): FWHM lateral ≤ 13 % de la teoría; axial **+6 a +13 %** (con STA y focalizada no cumple; interfaz plana +0.7 %); SNR de speckle 1.85 ± 0.10 (Hann). Sin Field II: la referencia es la teoría de apertura |
 
 ### 11.2 Resto de modalidades
 
 | Modalidad | Caso | Referencia | Estado y resultado |
 |---|---|---|---|
-| Maxwell | Losa multicapa (piel/grasa/músculo/hueso) a 128 MHz y 2.45 GHz | Matriz de transferencia; Meep y openEMS | **Hecho** frente a la matriz de transferencia ([maxwell](validacion/maxwell.md)): ≤ 0.11 dB y 0.9° (banda estrecha), ≤ 0.31 dB en 0.1-10 GHz (banda ancha, dx 0.125 mm). **Pendiente** Meep/openEMS |
+| Maxwell | Losa multicapa (piel/grasa/músculo/hueso) a 128 MHz y 2.45 GHz | Matriz de transferencia; Meep y openEMS | **Hecho** frente a la matriz de transferencia ([maxwell](validacion/maxwell.md)): ≤ 0.11 dB y 0.9° (banda estrecha), ≤ 0.31 dB en 0.1-10 GHz (banda ancha, dx 0.125 mm). Frente a gprMax (§10.0), 0.013 dB en la losa y 0.04-0.6 % en la pierna. **Pendiente** Meep/openEMS |
 | Maxwell | Cilindro dieléctrico en onda plana | Mie 2D | **Hecho**: 1.7-3.3 % dentro del cilindro con 15-20 ppw y sub-celda (sin sub-celda 6-11 %); ~0.8 % fuera en el hueso sin explicar |
-| Óptica | Losa homogénea y de dos capas | MCX y MCML | **Parcial** ([optica](validacion/optica.md)): frente a van de Hulst (tabla 35), Fresnel exacto y balístico, no frente a MCX ni MCML ejecutados; la losa dispersiva con n = 1.5 no tiene referencia verificada |
-| Rayos X | Cilindros agua/hueso/aire a 80 kVp | NIST XCOM, MC-GPU o GATE; ASTRA/TIGRE; MTF | **Parcial** ([rayos_x](validacion/rayos_x.md)): HU y NIST < 1.5 %, FBP exacta, abanico = paralelo, MTF y NPS; espectro frente a SpekPy (±5 % a 80-120 kVp, −6.6/−5.2 % a 50/70 kVp). **Pendiente**: scatter frente a MC-GPU/GATE, FBP frente a ASTRA |
+| Óptica | Losa homogénea y de dos capas | MCX y MCML | **Parcial** ([optica](validacion/optica.md)): frente a van de Hulst (tabla 35), Fresnel exacto y balístico, y frente a MCML y MCX ejecutados aquí (§10.0): totales ≤ 0.15 %, perfiles ≤ 2.5 %; la losa dispersiva con n = 1.5 no tiene referencia verificada |
+| Rayos X | Cilindros agua/hueso/aire a 80 kVp | NIST XCOM, MC-GPU o GATE; ASTRA/TIGRE; MTF | **Parcial** ([rayos_x](validacion/rayos_x.md)): HU y NIST < 1.5 %, FBP exacta, abanico = paralelo, MTF y NPS; espectro frente a SpekPy (HVL a ≤ 1.2 % en los casos reservados). Proyector y FBP frente a ASTRA en §10.0. **Pendiente**: scatter frente a MC-GPU/GATE |
 | RM | T1/T2/PD con SE, IR, GRE | KomaMRI.jl y JEMRIS | **Parcial** ([rm](validacion/rm.md)): frente a las ecuaciones de señal (1e-11), al desplazamiento químico esperado y al cilindro de susceptibilidad exacto; **pendiente** KomaMRI/JEMRIS (Julia y C++ no disponibles) |
 | Fantomas | Espesores, fracciones y radios óseos | VP/XCAT o literatura | **Pendiente** |
-| EIT | Disco homogéneo con inclusión | Analítico y EIDORS/pyEIT | **Parcial** ([eit](validacion/eit.md)): CEM frente a la serie de Fourier ≤ 1.5 % y electrodos puntuales ≤ 1.3 %; GN con métricas GREIT. **Pendiente** EIDORS/pyEIT |
+| EIT | Disco homogéneo con inclusión | Analítico y EIDORS/pyEIT | **Parcial** ([eit](validacion/eit.md)): CEM frente a la serie de Fourier ≤ 1.5 % y electrodos puntuales ≤ 1.3 %; GN con métricas GREIT. Frente a pyEIT (§10.0), 0.5 %. **Pendiente** EIDORS y el CEM |
 
 ### 11.3 Orden de trabajo (actualizado)
 
@@ -678,10 +705,11 @@ hizo sin el simulador externo se indica.
    analíticamente sin software externo; Maxwell frente a la matriz de
    transferencia y Mie; óptica frente a van de Hulst; rayos X, RM y EIT frente a
    soluciones exactas o internas.
-2. **Pendiente, lo que más falta:** ejecutar de verdad otro simulador y comparar
-   señal a señal: SimSonic (U6-U7, fractura en hueso largo), k-Wave elástico
-   (MATLAB), Field II (U9), MCX, gprMax o Meep, KomaMRI, EIDORS. Hasta entonces toda la
-   validación es interna.
+2. **Hecho en parte:** la comparación señal a señal con otros simuladores (k-Wave,
+   también en no lineal, Devito, gprMax, MCML, MCX, ASTRA, SpekPy y pyEIT; §10.0).
+   **Pendiente, lo que más falta:** SimSonic (U6-U7, fractura en hueso largo),
+   k-Wave elástico (MATLAB), Field II (U9), KomaMRI, EIDORS, y una validación con
+   medidas o hecha por otros.
 3. Barrido de la anchura de la fractura (U7), 1 MHz y tubo anisótropo en U6,
    benchmark transcraneal U8 y fantomas frente a VP/XCAT.
 4. Registrar cada caso como test en `tests/` cuando tenga umbral estable (ya

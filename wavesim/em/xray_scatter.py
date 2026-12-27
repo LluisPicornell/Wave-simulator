@@ -31,11 +31,15 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..core.grid import Grid2D
+from ..core.parallel import map_threads
 from ..materials import xray as xd
 from ..materials import xray_processes as xpr
 from ..phantoms.phantom import TISSUE_INDEX, Phantom
 from .fanbeam import FanGeometry
 from .projection import detector_axis
+
+#: Tejidos entre los que reparte una reconstrucción la corrección de scatter (``segment_ct``)
+CORRECTION_TISSUES = ("air", "fat", "muscle", "trabecular_bone", "cortical_bone")
 
 ACC_NAMES = ("n_emitted", "e_emitted", "n_photoelectric", "e_photoelectric", "e_compton_electron", "n_below_cutoff",
              "e_below_cutoff", "n_outside_detector", "e_outside_detector", "n_grid_rejected", "e_grid_rejected",
@@ -463,6 +467,18 @@ def smooth_profile(values: np.ndarray, sigma: float) -> np.ndarray:
     return out.reshape(values.shape)
 
 
+def segment_ct(mu: np.ndarray, grid: Grid2D, e_kev: float) -> Phantom:
+    """Fantoma de tejidos básicos a partir de una reconstrucción ``mu`` (1/m): el de atenuación más próxima a ``e_kev``.
+
+    Es el objeto con el que se estima el scatter en la corrección de ``xray.ct_scan``: como en un escáner, sólo se
+    conoce la imagen.
+    """
+    order = sorted(CORRECTION_TISSUES, key=lambda k: float(xd.linear_attenuation(k, e_kev)))
+    levels = np.array([float(xd.linear_attenuation(k, e_kev)) for k in order])
+    index = np.searchsorted(0.5 * (levels[1:] + levels[:-1]), mu)
+    return Phantom(grid, np.array([TISSUE_INDEX[k] for k in order], np.int16)[index])
+
+
 def scatter_sinogram(phantom: Phantom, angles_deg, spectrum, geometry: FanGeometry | None = None,
                      det: np.ndarray | None = None, options: ScatterOptions | None = None):
     """Scatter relativo ``S/I0`` en cada ángulo y elemento: devuelve ``(n_ángulos, n_det)`` y la lista de
@@ -474,9 +490,14 @@ def scatter_sinogram(phantom: Phantom, angles_deg, spectrum, geometry: FanGeomet
     period = 360.0 if geometry is not None else 180.0
     views = np.arange(opt.n_views) * period / opt.n_views
     prep = prepare(phantom, spectrum)
-    results = [simulate_scatter(phantom, v, spectrum, geometry, det, opt.n_photons, opt.slice_thickness,
+
+    def run(k):
+        return simulate_scatter(phantom, views[k], spectrum, geometry, det, opt.n_photons, opt.slice_thickness,
                                 opt.det_height, opt.grid_acceptance_deg, opt.backend, opt.seed + k, prep)
-               for k, v in enumerate(views)]
+
+    # Cada vista tiene su semilla: en paralelo salen los mismos fotones que una a una
+    numba = _resolve_backend(opt.backend) == "numba"
+    results = map_threads(run, range(opt.n_views)) if numba else [run(k) for k in range(opt.n_views)]
     n_det = results[0].n_det
     sigma = opt.smooth_sigma if opt.smooth_sigma is not None else n_det / 30.0
     prof = smooth_profile(np.array([r.scatter_rel for r in results]), sigma)

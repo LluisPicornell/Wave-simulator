@@ -59,8 +59,8 @@ electrodo se cancela casi por completo.
 ## 2. Reconstrucción de diferencias
 
 Inclusión de r = 4 mm, sigma x2, en tres posiciones; pyEIT en su malla de reconstrucción h0 = 0.05 (JAC "kotre" p = 0.5 y
-GREIT "dist"); wavesim con su modelo de malla 1 mm y bloques de 3x3 mm, electrodos ideales (un paso NOSER 1e-2 y
-Gauss-Newton NOSER 3e-2). Imágenes de pyEIT interpoladas a la malla de wavesim y evaluadas con `greit_metrics`. "Error del
+GREIT "dist"); wavesim con su modelo de malla 1 mm y bloques de 3x3 mm, electrodos ideales (un paso NOSER 1e-2,
+Gauss-Newton NOSER 3e-2 y GREIT entrenado con cifra de ruido 1). Imágenes de pyEIT interpoladas a la malla de wavesim y evaluadas con `greit_metrics`. "Error del
 máximo" = distancia del píxel máximo al centro verdadero. Con ruido (SNR 70 dB, 3 realizaciones) los números cambian en el
 segundo decimal, por lo que se muestran sin ruido. Datos de wavesim (electrodos ideales de 3 mm, malla 0.5 mm):
 
@@ -68,14 +68,17 @@ segundo decimal, por lo que se muestran sin ruido. Datos de wavesim (electrodos 
 |---|---|---|---|---|---|---|---|
 | intermedia | wavesim un paso | 3.0 | 0.54 | 0.63 | 0.208 | 0.19 | 0.30 |
 | intermedia | wavesim GN | 3.0 | 0.92 | 0.89 | 0.208 | 0.19 | 0.23 |
+| intermedia | wavesim GREIT | 0.0 | 0.43 | 0.71 | 0.340 | 0.08 | 0.09 |
 | intermedia | pyEIT JAC lamb 1e-4 | 0.0 | 0.22 | 0.67 | 0.257 | 0.06 | 0.24 |
 | intermedia | pyEIT JAC lamb 1e-3 | 0.0 | 0.34 | 0.66 | 0.286 | 0.05 | 0.20 |
 | intermedia | pyEIT GREIT lamb 1e-3 | 1.0 | 0.17 | 0.60 | 0.412 | 0.01 | 0.08 |
 | periferia | wavesim un paso | 3.2 | 0.54 | 0.67 | 0.244 | 0.11 | 0.38 |
 | periferia | wavesim GN | 3.2 | 0.65 | 1.02 | 0.240 | 0.14 | 0.24 |
+| periferia | wavesim GREIT | 1.0 | 0.19 | 0.71 | 0.295 | 0.11 | 0.06 |
 | periferia | pyEIT JAC lamb 1e-3 | 1.0 | 0.20 | 0.68 | 0.272 | 0.04 | 0.21 |
 | periferia | pyEIT GREIT lamb 1e-3 | 1.0 | 0.45 | 0.67 | 0.353 | 0.10 | 0.05 |
 | centro | wavesim un paso / GN | 1.4 / 1.4 | 0.00 / 0.00 | 0.64 / 0.81 | 0.255 | 0.05 | 0.17 / 0.13 |
+| centro | wavesim GREIT | 1.4 | 0.00 | 0.68 | 0.390 | 0.04 | 0.10 |
 | centro | pyEIT JAC lamb 1e-3 | 0.0 | 0.07 | 0.65 | 0.345 | 0.04 | 0.16 |
 | centro | pyEIT GREIT lamb 1e-3 | 0.0 | 0.00 | 0.55 | 0.495 | 0.01 | 0.07 |
 
@@ -90,6 +93,10 @@ datos de pyEIT los números son prácticamente los mismos: error del máximo id�
   más deformación (SD 0.05-0.21 frente a 0.01-0.10) y más *ringing* (0.13-0.38 frente a 0.05-0.24): la clásica relación
   de compromiso, no una ventaja neta. La amplitud AR de wavesim GN (0.8-1.0) es la más cercana a 1 porque es no lineal;
   JAC y GREIT dan 0.5-0.7, el nivel esperado de un método lineal regularizado.
+- GREIT frente a GREIT: el de wavesim es más nítido (RES 0.30-0.39 frente a 0.35-0.50) y conserva mejor la amplitud
+  (0.68-0.71 frente a 0.55-0.67), con *ringing* (0.06-0.10 y 0.05-0.08) y error de posición (0.0-0.4 mm) parecidos. Con
+  más regularización (lamb 1e-2) el de pyEIT empeora en todo menos en la deformación. Los dos parámetros no son
+  equivalentes, así que no prueba que uno sea mejor que el otro con su mejor ajuste.
 - Los lamb de pyEIT y las regularizaciones de wavesim no son equivalentes: la comparación es de familias de métodos con
   un parámetro razonable, no de óptimos.
 - Hallazgo en wavesim, no en pyEIT: con un disco cuyo radio coincide exactamente con un punto de la malla (`<= R`) queda

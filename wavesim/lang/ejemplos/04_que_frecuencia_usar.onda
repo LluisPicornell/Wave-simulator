@@ -1,0 +1,24 @@
+# Qué frecuencia usar
+# Un barrido: la misma fractura vista a varias frecuencias. Más frecuencia da más detalle y menos penetración.
+
+cuerpo rota {
+  anatomia: antebrazo
+  ancho: 24 mm
+  fractura { tipo: fisura, hueco: 0.3 mm }
+}
+
+sea frecuencias = [1.5, 2, 3, 4] MHz
+
+para f en frecuencias {
+  ecografia sana[f] { cuerpo: rota.intacto, frecuencia: f }
+  ecografia eco[f] { cuerpo: rota, frecuencia: f }
+}
+
+grafica {
+  curva: curva(frecuencias, [visibilidad(sana[f], eco[f]) para f en frecuencias], "fisura de 0.3 mm")
+  titulo: "Cuánto cambia la imagen en la zona de la fisura"
+  eje_x: "frecuencia"
+  eje_y: "visibilidad"
+}
+
+mostrar eco[1.5 MHz], eco[4 MHz]

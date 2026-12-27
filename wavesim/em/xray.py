@@ -16,7 +16,7 @@ por ángulo para cualquier espectro.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -25,7 +25,7 @@ from ..phantoms.phantom import Phantom
 from .fanbeam import FanGeometry, fan_fbp, fan_project, os_sart
 from .projection import detector_axis, fbp, project
 from .xray_detector import DetectorModel, blur_signal, detect_counts
-from .xray_scatter import ScatterOptions, scatter_sinogram
+from .xray_scatter import ScatterOptions, scatter_sinogram, segment_ct
 
 
 @dataclass
@@ -47,16 +47,21 @@ def monoenergetic(energy_kev: float) -> XraySpectrum:
 # NO verificadas en esta sesión (sin acceso a la fuente).
 W_K_EDGE_KEV = 69.525
 W_K_LINES = ((59.318, 1.00), (57.982, 0.58), (67.245, 0.22), (69.067, 0.08))
-# Fotones de las líneas K por electrón: proporcionales a (U-1)^1.67 con U = kVp / borde K
-# (exponente de Green & Cosslett para la ionización de la capa K), no a la intensidad del
-# continuo. La constante está anclada a que valgan el 4 % de los fotones del continuo a
-# 100 kVp: calibración heurística, no un ajuste a datos publicados.
-_K_YIELD_FRAC_100, _K_YIELD_P = 0.04, 1.67
+# Los parámetros que siguen se ajustaron a la vez, por mínimos cuadrados, a 15 espectros de SpekPy 2.5.4
+# (50-150 kVp, ánodo a 10-20°, Al y Cu); en otros 14 no usados la HVL sale a 0.4 % de media y 1.2 % como
+# máximo (docs/validacion/cruzada_xray.md). No son valores medidos.
+# Fotones de las líneas K por electrón: proporcionales a (U-1)^p con U = kVp / borde K (la forma de Green &
+# Cosslett para la ionización de la capa K), como fracción de los del continuo a 100 kVp.
+_K_YIELD_FRAC_100, _K_YIELD_P = 0.0211, 1.764
+# Forma del continuo respecto a la ley de Kramers: 1 + c1 u + c2 u², con u = E / kVp.
+_SHAPE_C1, _SHAPE_C2 = -0.865, 0.832
 _W_CM3 = 19.3
-# Profundidad media de creación de los fotones: fracción del alcance de Kanaya-Okayama. Ajustada
-# (junto con la fracción de líneas K) para que la HVL concuerde con SpekPy 2.5.4 en 6 casos
-# (50-120 kVp, 12°, 2.5 y 4 mm Al; ver docs/validacion/rayos_x.md); no es un valor medido.
-_DEPTH_FRACTION = 0.27
+#: Tubo de las adquisiciones sin espectro explícito: el modelo calibrado, con el ángulo de ánodo habitual
+#: en diagnóstico. La ley de Kramers sola da un haz demasiado blando (la HVL, un 10-30 % menor).
+CLINICAL_TUBE = {"characteristic": True, "anode_angle_deg": 12.0}
+# Profundidad máxima de creación de los fotones: fracción del alcance de Kanaya-Okayama a 100 kVp y
+# exponente con que cambia con la tensión.
+_DEPTH_FRACTION, _DEPTH_P = 0.342, -0.657
 
 
 def _kanaya_okayama_um(e_kev):
@@ -76,7 +81,8 @@ def anode_self_attenuation(e_kev: np.ndarray, kvp: float, anode_angle_deg: float
     take = np.radians(anode_angle_deg - takeoff_offset_deg)
     if take <= 0:
         raise ValueError("El ángulo de despegue debe ser positivo")
-    depth_m = _DEPTH_FRACTION * 1e-6 * (_kanaya_okayama_um(kvp) - _kanaya_okayama_um(e_kev))
+    fraction = _DEPTH_FRACTION * (kvp / 100.0) ** _DEPTH_P
+    depth_m = fraction * 1e-6 * (_kanaya_okayama_um(kvp) - _kanaya_okayama_um(e_kev))
     x = xd.filter_attenuation("tungsten", e_kev) * np.maximum(depth_m, 1e-12) / np.sin(take)
     return (1.0 - np.exp(-x)) / x
 
@@ -91,17 +97,24 @@ def tube_spectrum(kvp: float = 80.0, al_filter_mm: float = 2.5, bin_kev: float =
     - ``cu_filter_mm``: filtración adicional de cobre.
     - ``characteristic``: añade las líneas Kα1, Kα2, Kβ1 y Kβ2 del W si ``kvp`` supera el borde K
       (69.525 keV); sus energías son líneas aparte, no se reparten en el histograma.
-    - ``anode_angle_deg``: autoabsorción en el ánodo (ver ``anode_self_attenuation``); con
-      ``takeoff_offset_deg`` se modela el efecto talón fuera del eje.
+    - ``anode_angle_deg``: autoabsorción en el ánodo (ver ``anode_self_attenuation``) y la corrección
+      de forma del continuo que va ajustada con ella; con ``takeoff_offset_deg`` se modela el efecto
+      talón fuera del eje. Junto con ``characteristic`` es el modelo calibrado con SpekPy (50-150 kVp).
     """
+
+    def continuum(e, v):
+        u = e / v
+        shape = 1.0 + _SHAPE_C1 * u + _SHAPE_C2 * u**2 if anode_angle_deg is not None else 1.0
+        return (v - e) / e * shape
+
     e = np.arange(10.0 + bin_kev / 2, kvp, bin_kev)
-    phi = (kvp - e) / e
+    phi = continuum(e, kvp)
     energies = e
     if characteristic and kvp > W_K_EDGE_KEV:
         line_e = np.array([le for le, _ in W_K_LINES])
         rel = np.array([r for _, r in W_K_LINES])
         e100 = np.arange(10.0 + bin_kev / 2, 100.0, bin_kev)
-        n_brems_100 = ((100.0 - e100) / e100).sum()
+        n_brems_100 = continuum(e100, 100.0).sum()
         u_ratio = (kvp / W_K_EDGE_KEV - 1.0) / (100.0 / W_K_EDGE_KEV - 1.0)
         total_lines = _K_YIELD_FRAC_100 * n_brems_100 * u_ratio**_K_YIELD_P
         energies = np.concatenate([e, line_e])
@@ -167,6 +180,14 @@ def basis_coefficients(tissue: str, spectrum: XraySpectrum) -> tuple[float, floa
     return float(sol[0]), float(sol[1])
 
 
+def transmission(water: np.ndarray, bone: np.ndarray, spectrum: XraySpectrum) -> np.ndarray:
+    """``I/I0`` tras longitudes equivalentes de agua y de hueso (m), sumada en energías."""
+    e = spectrum.energies_kev
+    expo = np.exp(-(water[..., None] * xd.linear_attenuation("water", e)
+                    + bone[..., None] * xd.linear_attenuation("cortical_bone", e)))
+    return np.sum(spectrum.weights * expo, axis=-1)
+
+
 @dataclass
 class Projections:
     angles_deg: np.ndarray
@@ -193,7 +214,7 @@ def acquire(phantom: Phantom, angles_deg, spectrum: XraySpectrum | None = None, 
     (``DetectorModel``) se aplica el desenfoque del detector a la señal esperada y se añade su ruido
     electrónico.
     """
-    spectrum = spectrum or tube_spectrum()
+    spectrum = spectrum or tube_spectrum(**CLINICAL_TUBE)
     g = phantom.grid
     det = detector_axis(g, det_spacing) if geometry is None else geometry.u
     # Los coeficientes son lineales en mu: la mezcla lineal de la porosidad es exacta
@@ -204,11 +225,7 @@ def acquire(phantom: Phantom, angles_deg, spectrum: XraySpectrum | None = None, 
         lw, lb = project(maps, g, angles_deg, det)  # longitudes equivalentes de agua y hueso (m)
     else:
         lw, lb = fan_project(maps, g, geometry, angles_deg)
-    e = spectrum.energies_kev
-    mu_w = xd.linear_attenuation("water", e)
-    mu_b = xd.linear_attenuation("cortical_bone", e)
-    expo = np.exp(-(lw[..., None] * mu_w + lb[..., None] * mu_b))
-    intensity = np.sum(spectrum.weights * expo, axis=-1)
+    intensity = transmission(lw, lb, spectrum)
     primary = scattered = None
     if scatter is not None:
         primary = intensity
@@ -230,7 +247,7 @@ def acquire(phantom: Phantom, angles_deg, spectrum: XraySpectrum | None = None, 
 
 def radiograph(phantom: Phantom, angle_deg: float = 0.0, spectrum: XraySpectrum | None = None, **kw) -> Projections:
     """Radiografía de un corte 2D: un perfil 1D de transmisión (por defecto 60 kVp, típico de extremidades)."""
-    return acquire(phantom, [angle_deg], spectrum or tube_spectrum(60.0, 2.5), **kw)
+    return acquire(phantom, [angle_deg], spectrum or tube_spectrum(60.0, 2.5, **CLINICAL_TUBE), **kw)
 
 
 @dataclass
@@ -243,42 +260,65 @@ class CTImage:
 def ct_scan(phantom: Phantom, n_angles: int = 360, spectrum: XraySpectrum | None = None, photons: float | None = 1e5,
             beam_hardening_correction: bool = True, rng: np.random.Generator | None = None,
             geometry: FanGeometry | None = None, method: str = "fbp", scatter: ScatterOptions | None = None,
-            detector: DetectorModel | None = None, **recon_kw) -> CTImage:
+            detector: DetectorModel | None = None, short_scan: bool = False, scatter_correction: int = 0,
+            **recon_kw) -> CTImage:
     """TAC y reconstrucción en la malla del fantoma. Por defecto haz paralelo sobre 180° y FBP.
 
-    Con ``geometry`` (``FanGeometry``) el haz es en abanico y ``n_angles`` vistas cubren 360°.
+    Con ``geometry`` (``FanGeometry``) el haz es en abanico y ``n_angles`` vistas cubren 360° o, con
+    ``short_scan``, media vuelta más el abanico (pesos de Parker en la FBP): menos tiempo y dosis.
     ``method="sart"`` reconstruye con ``fanbeam.os_sart`` (``recon_kw``: ``n_iter``, ``subset_size``,
     ``tv_weight``...) y exige ``geometry``; sirve para pocos ángulos o ruido alto. ``scatter``
     (``ScatterOptions``) añade la radiación dispersa sin corregirla: baja el contraste y produce
-    *cupping*. ``detector`` (``DetectorModel``) añade desenfoque y ruido electrónico.
+    *cupping*. ``scatter_correction`` es el número de pasadas de corrección: en cada una se segmenta la
+    reconstrucción en tejidos básicos (``xray_scatter.segment_ct``), se calcula por Monte Carlo el scatter de ese
+    objeto y se resta de la medida antes de volver a reconstruir. La primera pasada sobrecorrige (parte de una
+    imagen con las atenuaciones bajas); con dos el error queda en ~5 HU.
+    ``detector`` (``DetectorModel``) añade desenfoque y ruido electrónico.
 
     Con ``beam_hardening_correction`` las proyecciones se linealizan para agua
     (como hace un escáner real): el agua y los tejidos blandos salen sin
     "cupping"; el hueso conserva el endurecimiento residual (bandas oscuras
     entre huesos), igual que en la clínica.
     """
-    spectrum = spectrum or tube_spectrum(120.0, 6.0)  # TAC clínico típico
+    spectrum = spectrum or tube_spectrum(120.0, 6.0, **CLINICAL_TUBE)  # TAC clínico típico
     if method not in ("fbp", "sart"):
         raise ValueError(f"método desconocido '{method}' (use 'fbp' o 'sart')")
     if method == "sart" and geometry is None:
         raise ValueError("method='sart' requiere una geometría en abanico")
-    angles = np.arange(n_angles) * (180.0 if geometry is None else 360.0) / n_angles
+    if short_scan and geometry is None:
+        raise ValueError("short_scan requiere una geometría en abanico")
+    if scatter_correction and scatter is None:
+        raise ValueError("scatter_correction requiere scatter: la medida no tiene nada que corregir")
+    arc = 180.0 if geometry is None else geometry.short_scan_deg if short_scan else 360.0
+    angles = np.arange(n_angles) * arc / n_angles
     proj = acquire(phantom, angles, spectrum, photons, rng=rng, geometry=geometry, scatter=scatter,
                    detector=detector)
     e_ref = float(np.clip(spectrum.mean_energy, xd.ENERGIES_KEV[0], xd.ENERGIES_KEV[-1]))
     mu_ref = float(xd.linear_attenuation("water", e_ref))
-    sino = proj.line_integrals
-    if beam_hardening_correction and spectrum.energies_kev.size > 1:
-        sino = water_linearize(sino, spectrum, mu_ref)
+    linearize = beam_hardening_correction and spectrum.energies_kev.size > 1
+    if linearize or spectrum.energies_kev.size == 1:
         mu_w = mu_ref
     else:
-        mu_w = effective_water_mu(spectrum, typical_path(proj)) if spectrum.energies_kev.size > 1 else mu_ref
-    if geometry is None:
-        mu = fbp(sino, angles, proj.det, phantom.grid)
-    elif method == "fbp":
-        mu = fan_fbp(sino, angles, geometry, phantom.grid)
-    else:
-        mu = os_sart(sino, angles, geometry, phantom.grid, **recon_kw)
+        mu_w = effective_water_mu(spectrum, typical_path(proj))
+
+    def reconstruct(sino):
+        if linearize:
+            sino = water_linearize(sino, spectrum, mu_ref)
+        if geometry is None:
+            return fbp(sino, angles, proj.det, phantom.grid)
+        if method == "fbp":
+            return fan_fbp(sino, angles, geometry, phantom.grid, short_scan=short_scan)
+        return os_sart(sino, angles, geometry, phantom.grid, **recon_kw)
+
+    mu = reconstruct(proj.line_integrals)
+    for n in range(scatter_correction):
+        # Otra semilla que la medida: el ruido Monte Carlo de la estimación es independiente
+        options = replace(scatter, seed=scatter.seed + 1000 * (n + 1))
+        estimate, _ = scatter_sinogram(segment_ct(mu, phantom.grid, e_ref), angles, spectrum, geometry,
+                                       None if geometry else proj.det, options)
+        # Donde el ruido deje la estimación por encima de la medida, se conserva un resto positivo
+        primary = np.maximum(proj.intensity - estimate, 0.05 * proj.intensity)
+        mu = reconstruct(-np.log(primary))
     return CTImage(mu, xd.hounsfield(mu, mu_w, 0.0), proj)
 
 

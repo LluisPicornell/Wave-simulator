@@ -1,13 +1,15 @@
 # Validación de rayos X / TAC
 
-Resultados de `benchmarks/xray_validation.py` (completo: unos 4.5 minutos con Numba y un hilo; las secciones
+Resultados de `benchmarks/xray_validation.py` (completo: unos 5.5 minutos con Numba y un hilo; las secciones
 `hvl` y `fan` tardan unos 20 s). Código: `wavesim/em/xray.py` (espectro, `acquire`, `ct_scan`),
-`fanbeam.py` (abanico, FBP, SART), `xray_phantoms.py` (Shepp-Logan exacto), `xray_scatter.py` y
+`fanbeam.py` (abanico, FBP, SART), `conebeam.py` (haz cónico, FDK), `xray_phantoms.py` (Shepp-Logan exacto), `xray_scatter.py` y
 `_numba_xray.py` (Monte Carlo), `xray_detector.py` (detector, MTF, NPS) y
 `materials/xray_processes.py` (secciones eficaces por proceso). Tests rápidos: `tests/test_xray_*.py`.
 
-Los valores por defecto de `ct_scan`, `radiograph` y `acquire` no cambian: todo lo nuevo son opciones
-(`characteristic`, `anode_angle_deg`, `cu_filter_mm`, `geometry`, `method`, `scatter`, `detector`).
+`ct_scan`, `radiograph` y `acquire` usan por defecto un tubo clínico (`xray.CLINICAL_TUBE`: líneas K y ánodo de
+12°); antes era el espectro de Kramers sin más, que da HVL un 13-30 % más bajas que SpekPy. `tube_spectrum()` sin
+opciones sigue siendo Kramers. El resto son opciones (`cu_filter_mm`, `geometry`, `short_scan`, `method`, `scatter`,
+`scatter_correction`, `detector`).
 
 **Qué no se pudo verificar.** La sesión no tenía acceso a la base NIST (XCOM, tablas de coeficientes) ni a
 las páginas de la norma; la lista de abajo dice qué cifras salen de memoria.
@@ -24,15 +26,18 @@ las páginas de la norma; la lista de abajo dice qué cifras salen de memoria.
 ## 1. Espectro del tubo
 
 Modelo: Kramers $(E_0-E)/E$ en fotones, con (opcional) las cuatro líneas K, la autoabsorción en el ánodo de
-W y filtración de Al y Cu.
+W con una corrección de forma del continuo, y filtración de Al y Cu. Las constantes son un ajuste a 15 espectros de
+SpekPy 2.5.4 (50-150 kVp, 1-10 mm Al, 0-1 mm Cu, ánodo de 10-20°); otros 14 se reservaron para comprobarlo
+([cruzada_xray](cruzada_xray.md) §2).
 
-- Líneas K: sólo si `kvp > 69.525`. Los fotones de línea por electrón crecen como $(U-1)^{1.67}$, con
-  $U = kVp/69.525$; la constante está anclada a que valgan el 4 % de los fotones del continuo a 100 kVp. Es
-  una calibración heurística (el 4 % y la profundidad del ánodo se ajustaron a la vez a SpekPy), no un modelo
-  de ionización.
-- Ánodo: los fotones de energía $E$ nacen a profundidad uniforme entre 0 y $0.27\,[R_{KO}(E_0)-R_{KO}(E)]$
-  ($R_{KO}$ = alcance de Kanaya-Okayama) y salen con ángulo de despegue `anode_angle_deg - takeoff_offset_deg`;
-  `takeoff_offset_deg > 0` reproduce el efecto talón (haz más duro hacia el lado del ánodo).
+- Líneas K: sólo si `kvp > 69.525`. Los fotones de línea por electrón crecen como $(U-1)^{1.764}$, con
+  $U = kVp/69.525$, y valen el 2.1 % de los del continuo a 100 kVp. Es una calibración, no un modelo de ionización.
+- Ánodo: los fotones de energía $E$ nacen a profundidad uniforme entre 0 y $f\,[R_{KO}(E_0)-R_{KO}(E)]$, con
+  $f = 0.342\,(kVp/100)^{-0.657}$ ($R_{KO}$ = alcance de Kanaya-Okayama), y salen con ángulo de despegue
+  `anode_angle_deg - takeoff_offset_deg`; `takeoff_offset_deg > 0` reproduce el efecto talón (haz más duro hacia el
+  lado del ánodo).
+- Forma del continuo: Kramers se multiplica por $1 - 0.865\,u + 0.832\,u^2$, con $u = E/E_0$. Sólo se aplica con
+  ánodo, porque se ajustó junto con la autoabsorción.
 - HVL: bisección sobre el kerma en aire $\sum w_i E_i (\mu_{en}/\rho)_{aire,i}\,e^{-\mu_{Al,i} t}$.
 
 **Calidades IEC 61267 (RQR).** Se ajusta sólo el espesor total de Al hasta obtener la HVL de la norma (error de
@@ -41,16 +46,16 @@ para un tubo diagnóstico (2.5-5 mm) y cómo cambia con el modelo:
 
 | calidad | kVp | HVL norma (mm Al) | Al ajustado, Kramers | Al ajustado, ánodo 12° | Al ajustado, líneas K + ánodo 12° |
 |---|---|---|---|---|---|
-| RQR3 | 50 | 1.78 | 3.20 | 2.91 | 2.91 |
-| RQR5 | 70 | 2.58 | 3.65 | 3.12 | 3.12 |
-| RQR6 | 80 | 3.01 | 3.93 | 3.26 | 3.14 |
-| RQR7 | 90 | 3.48 | 4.25 | 3.44 | 3.15 |
-| RQR8 | 100 | 3.97 | 4.58 | 3.61 | 3.17 |
-| RQR9 | 120 | 5.00 | 5.21 | 3.93 | 3.27 |
-| RQR10 | 150 | 6.57 | 6.03 | 4.25 | 3.53 |
+| RQR3 | 50 | 1.78 | 3.20 | 2.59 | 2.59 |
+| RQR5 | 70 | 2.58 | 3.65 | 2.85 | 2.85 |
+| RQR6 | 80 | 3.01 | 3.93 | 3.03 | 2.96 |
+| RQR7 | 90 | 3.48 | 4.25 | 3.25 | 3.09 |
+| RQR8 | 100 | 3.97 | 4.58 | 3.48 | 3.22 |
+| RQR9 | 120 | 5.00 | 5.21 | 3.94 | 3.53 |
+| RQR10 | 150 | 6.57 | 6.03 | 4.52 | 4.06 |
 
 Sin ánodo el modelo necesita más filtración que la real a bajo kV (Kramers sin autofiltración es demasiado
-blando) y menos a 150 kV; con ánodo y líneas K los espesores quedan entre 2.9 y 3.5 mm. No se pudo verificar la
+blando) y menos a 150 kV; con ánodo y líneas K los espesores van de 2.6 a 4.1 mm. No se pudo verificar la
 filtración total que usa un laboratorio para cada RQR, así que esta tabla no es una validación frente a la
 norma más allá de la HVL.
 
@@ -59,17 +64,16 @@ paréntesis, error relativo de la HVL; sin filtración inherente). Objetivo orie
 
 | kVp | Al (mm) | SpekPy | Kramers | ánodo 12° | líneas K + ánodo 12° |
 |---|---|---|---|---|---|
-| 50 | 2.5 | 1.750 / 32.2 | 1.528 (-12.7 %) / 31.0 | 1.635 (-6.6 %) / 31.5 | 1.635 (-6.6 %) / 31.5 |
-| 70 | 2.5 | 2.397 / 39.4 | 1.996 (-16.7 %) / 37.5 | 2.272 (-5.2 %) / 38.6 | 2.272 (-5.2 %) / 38.6 |
-| 80 | 2.5 | 2.734 / 42.9 | 2.199 (-19.6 %) / 40.4 | 2.591 (-5.2 %) / 41.9 | 2.643 (-3.3 %) / 42.5 |
-| 100 | 2.5 | 3.458 / 49.1 | 2.584 (-25.3 %) / 45.7 | 3.260 (-5.7 %) / 48.0 | 3.492 (+1.0 %) / 49.3 |
-| 120 | 2.5 | 4.219 / 54.4 | 2.964 (-29.7 %) / 50.6 | 3.993 (-5.4 %) / 53.8 | 4.399 (+4.3 %) / 54.8 |
-| 120 | 4.0 | 5.305 / 57.1 | 4.201 (-20.8 %) / 54.3 | 5.045 (-4.9 %) / 56.6 | 5.483 (+3.3 %) / 57.2 |
+| 50 | 2.5 | 1.750 / 32.2 | 1.528 (-12.7 %) / 31.0 | 1.747 (-0.2 %) / 32.2 | 1.747 (-0.2 %) / 32.2 |
+| 70 | 2.5 | 2.397 / 39.4 | 1.996 (-16.7 %) / 37.5 | 2.402 (+0.2 %) / 39.4 | 2.402 (+0.2 %) / 39.4 |
+| 80 | 2.5 | 2.734 / 42.9 | 2.199 (-19.6 %) / 40.4 | 2.713 (-0.8 %) / 42.6 | 2.742 (+0.3 %) / 42.9 |
+| 100 | 2.5 | 3.458 / 49.1 | 2.584 (-25.3 %) / 45.7 | 3.334 (-3.6 %) / 48.5 | 3.471 (+0.4 %) / 49.3 |
+| 120 | 2.5 | 4.219 / 54.4 | 2.964 (-29.7 %) / 50.6 | 3.978 (-5.7 %) / 54.0 | 4.222 (+0.1 %) / 54.6 |
+| 120 | 4.0 | 5.305 / 57.1 | 4.201 (-20.8 %) / 54.3 | 5.039 (-5.0 %) / 56.9 | 5.307 (+0.0 %) / 57.2 |
 
-Con líneas K y ánodo se cumple ±5 % de 80 a 120 kVp, pero a 50 y 70 kVp el error es -6.6 % y -5.2 % (no se
-alcanza el objetivo). Los dos parámetros libres (fracción de líneas, profundidad del ánodo) se ajustaron a estos mismos
-seis casos de SpekPy, de modo que la comparación mide la calidad del ajuste, no una predicción independiente.
-La energía media coincide con SpekPy en menos de 3.5 %.
+Con líneas K y ánodo la HVL queda a ±0.4 % y la energía media a ±0.4 % en estos seis casos (antes de recalibrar: −6.6 a
++4.3 % y hasta 2.2 %). Tres de los seis entraron en el ajuste; en los 14 casos reservados el error medio de la HVL es del
+0.4 % y el máximo del 1.2 %. SpekPy es otro modelo, no una medida: la concordancia es con él.
 
 ## 2. Haz en abanico y reconstrucción
 
@@ -77,18 +81,22 @@ Geometría: fuente puntual a `sid` del isocentro, detector a `sdd` de la fuente,
 Proyector: muestreo bilineal a lo largo del rayo; `fan_back` es su adjunto exacto (test: $\langle Ax,y\rangle =
 \langle x,A^Ty\rangle$ a 1e-10). FBP de abanico (ponderación de coseno, rampa con la corrección $(\gamma/\sin\gamma)^2$
 en el detector curvo, retroproyección con $1/L^2$), elegida frente al *rebinning* porque no remuestrea los datos y
-sirve igual para curvo y plano. Exige 360° con ángulos uniformes (sin *short scan* ni pesos de Parker).
+sirve igual para curvo y plano. Los ángulos son uniformes en 360° o, con `short_scan`, en 180° más el abanico
+(`FanGeometry.short_scan_deg`), con los pesos de Parker para los rayos que se miden dos veces.
 
 Rejilla 128x128 de 1.56 mm, sinogramas analíticos exactos de elipses (no se genera con el proyector que reconstruye), RMSE en 1/m dentro del objeto:
 
 | método | RMSE disco | RMSE Shepp-Logan | valor del disco (exacto 20) | cerebro SL (exacto 4) |
 |---|---|---|---|---|
 | paralelo (360 vistas / 180°) | 0.016 | 0.793 | 19.99 | 3.98 |
-| abanico curvo (720 vistas) | 0.015 | 0.782 | 20.00 | 3.98 |
-| abanico plano (720 vistas) | 0.014 | 0.759 | 20.00 | 3.98 |
+| abanico curvo (720 vistas / 360°) | 0.015 | 0.782 | 20.00 | 3.98 |
+| abanico curvo (*short scan*, 415 vistas / 207°) | 0.015 | 0.784 | 20.00 | 3.98 |
+| abanico plano (720 vistas / 360°) | 0.014 | 0.759 | 20.00 | 3.98 |
+| abanico plano (*short scan*, 415 vistas / 207°) | 0.014 | 0.760 | 20.00 | 3.98 |
 
 El abanico iguala al haz paralelo (el RMSE del Shepp-Logan, 0.76-0.79 de 20, está dominado por el
-suavizado de los bordes por la ventana y la malla, igual en los tres).
+suavizado de los bordes por la ventana y la malla, igual en todos). El *short scan* da la misma imagen con un 42 %
+menos de vistas y de dosis; sin los pesos de Parker su RMSE casi se duplica (1.42-1.43).
 
 **SART/OS-SART frente a FBP** (Shepp-Logan, rejilla 64x64, 10 iteraciones, subconjuntos de 5 vistas entrelazadas,
 no negatividad; el ruido es gaussiano aditivo con desviación típica relativa al máximo del sinograma; TV con
@@ -184,17 +192,24 @@ la tabla anterior (0.06 para 20 cm y corte de 1 cm a 100 kVp) son sólo lo obten
 ligeramente con el kVp y sube con el diámetro y con la apertura del corte, como se espera.
 
 **(e) Efecto en el TAC** (abanico, cilindro de músculo de 18 cm con insertos de hueso cortical y grasa, 100 kVp con 3 mm Al,
-sin ruido; con corrección de endurecimiento del agua, sin corrección de scatter):
+sin ruido; con corrección de endurecimiento del agua):
 
 | corte | caso | HU centro | HU borde | *cupping* (borde-centro) | HU hueso | HU grasa | contraste hueso-músculo | contraste músculo-grasa |
 |---|---|---|---|---|---|---|---|---|
 | 1 cm | sin scatter | 45.1 | 47.1 | 2.0 | 1947 | -117 | 1902 | 162 |
 | 1 cm | con scatter | 17.4 | 38.6 | 21.3 | 1759 | -128 | 1742 | 146 |
+| 1 cm | corregido (2 pasadas) | 40.4 | 47.1 | 6.7 | 1955 | -119 | 1914 | 159 |
 | 4 cm | sin scatter | 45.1 | 47.1 | 2.0 | 1947 | -117 | 1902 | 162 |
 | 4 cm | con scatter | -37.4 | 17.0 | 54.5 | 1377 | -157 | 1414 | 119 |
+| 4 cm | corregido (2 pasadas) | 44.2 | 47.2 | 3.0 | 1973 | -117 | 1928 | 162 |
 
 El scatter produce *cupping* (+21 y +54 HU) y reduce el contraste hueso-músculo un 8 % (corte de 1 cm) y un 26 %
 (4 cm), y el músculo-grasa un 10 % y un 27 %.
+
+La corrección (`ct_scan(scatter_correction=2)`) segmenta la imagen en cinco tejidos, estima su scatter por Monte
+Carlo con otra semilla, lo resta y repite. Deja el *cupping* en 3-7 HU y los contrastes a menos del 2 % de los
+ideales. Es un caso favorable: estima el scatter el mismo Monte Carlo que lo generó y el objeto se compone de tejidos de
+la segmentación. Con una pasada sobrecorrige; con tres no mejora.
 
 ## 4. Detector y calidad de imagen
 
@@ -237,6 +252,55 @@ Parseval se cumple al 0.3 % y el cociente de varianzas con 4 veces más fotones 
 NPS (sube con la frecuencia, ramp, y cae por la ventana de Shepp-Logan y el *interpolation* de la retroproyección)
 es la típica del FBP; no hay una referencia verificada con la que compararla cuantitativamente.
 
+## 5. Haz cónico
+
+`conebeam.py`: radiografías de un volumen 3D (`radiograph`) y TAC de haz cónico con detector plano (`cbct_scan`,
+reconstrucción FDK). El volumen es un `Phantom3D`, por ejemplo `leg_segment`, y la órbita gira alrededor del hueso.
+Tablas de `benchmarks/xray_validation.py --only cone` (~1 min).
+
+En un objeto que no cambia a lo largo del eje, todas las filas de la proyección y todas las rebanadas de la FDK
+coinciden con el abanico 2D de §2 a 1e-11 (en los tests). Donde sí cambia:
+
+**(a) Proyección de una bola de 8 mm descentrada** frente a la cuerda exacta de cada rayo:
+
+| celda (mm) | error RMS / diámetro | suma / suma exacta |
+|---|---|---|
+| 1 | 2.17 % | 1.0314 |
+| 0.5 | 1.03 % | 1.0070 |
+| 0.25 | 0.47 % | 1.0006 |
+
+**(b) HU medias en una tibia tubular** (celda de 0.25 mm, 360 vistas, sin ruido):
+
+| tejido | valor a 50 keV | cono a 50 keV | cono a 90 kVp | abanico 2D a 90 kVp |
+|---|---|---|---|---|
+| médula | -104 | -104 | 30 | 30 |
+| cortical | 2590 | 2590 | 2646 | 2646 |
+| músculo | 47 | 47 | 54 | 54 |
+| grasa | -126 | -126 | -174 | -174 |
+
+Con una sola energía cada tejido sale en su valor. A 90 kVp la médula lee 134 HU de más por el endurecimiento del haz
+en el anillo de hueso, que la corrección para agua no quita; el abanico da lo mismo. Los valores son iguales en la
+rebanada central y en la del extremo.
+
+**(c) Fractura transversal completa de 1 mm** (celda de 0.5 mm, fuente a 40 cm), a varias distancias del plano central:
+
+| distancia (mm) | ángulo del cono (°) | contraste / contraste real |
+|---|---|---|
+| 0 | 0.0 | 0.75 |
+| 10 | 1.4 | 0.75 |
+| 20 | 2.9 | 0.74 |
+| 30 | 4.3 | 0.70 |
+| 40 | 5.7 | 0.66 |
+
+En el centro ya se pierde un 25 % porque la grieta ocupa dos celdas. A 40 mm se pierde otro 12 %: una órbita circular
+no mide bien las caras perpendiculares al eje fuera de su plano. Es un límite de la medida, no de la FDK; al
+planificar, conviene centrar la fractura.
+
+**(d) Tiempo**: 152 × 148 × 120 celdas y 360 vistas de 129 × 213 píxeles, 35 s con un hilo.
+
+No incluye radiación dispersa, que con haz cónico es mayor que en abanico, ni el desenfoque del detector: las HU de un
+equipo real serán peores. Los segmentos 3D son tubos de capas homogéneas.
+
 ## Pendientes y limitaciones
 
 - El Monte Carlo trata el objeto como infinito en $y$ y no incluye fluorescencia, transporte de electrones,
@@ -244,6 +308,7 @@ es la típica del FBP; no hay una referencia verificada con la que compararla cu
   (no XCOM) y no pueden contrastarse con NIST desde esta sesión.
 - El scatter de un TAC completo se calcula en pocas vistas y se interpola y suaviza (`ScatterOptions`): válido
   para componentes de baja frecuencia, no resuelve estructura fina del scatter.
-- Falta una corrección de scatter en la reconstrucción (sólo se simula el efecto), *short scan* con pesos de
-  Parker y haz cónico 3D.
+- La corrección de scatter usa el mismo Monte Carlo que lo genera, así que no mide el error que tendría un escáner
+  real por no conocer bien la física o la geometría; sólo el de segmentar mal el objeto y el ruido de la estimación.
+- Haz cónico (§5): sin radiación dispersa ni modelo de detector; sólo órbita circular y FDK.
 - El tiempo del benchmark completo y de los tests se recoge en el informe final de la sesión.

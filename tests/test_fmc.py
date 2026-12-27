@@ -3,6 +3,9 @@
 Agua con un dispersor puntual a 2 MHz, 8 elementos: cada FMC son 8 simulaciones pequeñas.
 """
 
+import importlib.util
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -42,7 +45,8 @@ def test_plane_wave_from_fmc_equals_direct_simulation(setup, angle):
     g, ph, medium, arr, fmc = setup
     delays = arr.plane_wave_delays(angle, C)
     synth = synthesize_rf(fmc, delays)
-    solver = ElasticSolver(ph, F0, npml=NPML, n_mechanisms=0, medium=medium)
+    solver = ElasticSolver(ph, F0, npml=NPML, n_mechanisms=0, medium=medium, dispersion_correction=True,
+                           reference_speed=1540.0)
     nt = fmc.t.size
     t = solver.time_axis(nt)
     solver.add_source(arr.transmit_source(g, t, delays))
@@ -106,3 +110,16 @@ def test_fmc_save_load_roundtrip(tmp_path, setup):
     back = FMCData.load(tmp_path / "f.npz")
     assert np.array_equal(back.rf, fmc.rf) and back.t_peak == fmc.t_peak and back.array_z == fmc.array_z
     assert np.abs(analytic_signal(back.rf[0, 0])).max() > 0
+
+
+def test_study_fit_has_no_residual_with_two_points():
+    """Por dos puntos pasa una recta exacta: su residuo es redondeo y no debe ordenar piernas sanas y rotas."""
+    bench = Path(__file__).resolve().parents[1] / "benchmarks" / "estudio_emisores_receptores.py"
+    spec = importlib.util.spec_from_file_location("estudio_emisores_receptores", bench)
+    estudio = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(estudio)
+    x = np.array([-15e-3, -5e-3, 5e-3, 15e-3])
+    slope, res = estudio._fit(x, np.array([31.3e-6, np.nan, 30.1e-6, np.nan]))
+    assert slope == pytest.approx(-1.2e-6 / 20e-3) and np.isnan(res).all()
+    _, res = estudio._fit(x, np.array([31e-6, 31e-6, 34e-6, np.nan]))
+    np.testing.assert_allclose(res[:3], [0.5e-6, -1e-6, 0.5e-6], atol=1e-12)

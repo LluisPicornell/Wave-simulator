@@ -121,7 +121,7 @@ class LinearArray:
     x_center: float = 0.0
     f0: float = 3e6
     bandwidth: float = 0.6
-    amplitude: float = 1e5  # Pa (no influye en la física lineal, sólo en la escala)
+    amplitude: float = 1e5  # Pa por elemento (sólo una escala, salvo con ``nonlinear=True``)
     kerf: float | None = None
     response: ElementResponse | None = None
 

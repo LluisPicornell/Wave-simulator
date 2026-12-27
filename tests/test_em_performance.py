@@ -150,3 +150,43 @@ def test_precondicionador_invalido():
     p, _ = _disco_con_piel(n=20)
     with pytest.raises(ValueError, match="precondicionador"):
         QuasiStaticSolver(p, 50e3, preconditioner="ilu")
+
+
+# --------------------------------------------------------------------------
+# Difusión óptica y Monte Carlo
+# --------------------------------------------------------------------------
+@pytest.mark.parametrize("source", ["top", (2e-3, 9e-3)])
+def test_difusion_multigrid_misma_solucion_con_menos_iteraciones(source):
+    from wavesim.em import optics
+    from wavesim.phantoms import cross_section_limb
+
+    p = cross_section_limb("antebrazo", None, dx=0.6e-3).replace_tissue("water", "air")
+    a, b = (optics.solve_diffusion(p, 800, source, preconditioner=k) for k in ("jacobi", "multigrid"))
+    assert b.residual < 1e-13
+    assert b.iterations * 3 < a.iterations
+    assert np.abs(a.fluence - b.fluence).max() < 1e-11 * a.fluence.max()
+    # La luz que sale por abajo es ~1e-6 de la que entra y también tiene que coincidir
+    assert b.transmission_reliable and b.transmission == pytest.approx(a.transmission, rel=1e-5)
+
+
+def test_montecarlo_no_depende_del_numero_de_hilos():
+    """Cada tanda (o vista) siembra su generador: repartirlas entre hilos no cambia ni un bit del resultado."""
+    import numba
+
+    from wavesim.em import montecarlo, xray, xray_scatter
+    from wavesim.phantoms import cross_section_limb
+
+    p = cross_section_limb("antebrazo", None, dx=1e-3).replace_tissue("water", "air")
+    m = montecarlo.medium_from_phantom(p, 800.0)
+    opt = xray_scatter.ScatterOptions(n_photons=5_000, n_views=5, backend="numba")
+    out = []
+    n0 = numba.get_num_threads()
+    try:
+        for n in (1, n0):
+            numba.set_num_threads(n)
+            out.append((montecarlo.simulate(m, 2_000, seed=1, backend="numba").fluence,
+                        xray_scatter.scatter_sinogram(p, [0.0, 40.0], xray.tube_spectrum(80), options=opt)[0]))
+    finally:
+        numba.set_num_threads(n0)
+    for a, b in zip(*out):
+        assert a.any() and np.array_equal(a, b)

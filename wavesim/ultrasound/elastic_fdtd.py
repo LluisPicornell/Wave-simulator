@@ -26,6 +26,19 @@ y ``mu`` es C55; el caso isótropo conserva su propio camino, más barato.
 - Atenuación viscoelástica GSLS (ver ``attenuation.py``) con memorias
   actualizadas por Crank-Nicolson.
 - Bordes absorbentes CPML en los cuatro lados.
+- No linealidad acústica de los fluidos (opcional, ver abajo).
+
+No linealidad (``ElasticSolver(nonlinear=True)``): a presiones de diagnóstico
+(~1 MPa) las crestas del pulso viajan más deprisa que los valles y la onda se
+deforma y genera armónicos. En los fluidos la ecuación de la presión pasa a ser
+
+    d/dt [p - (beta/K) p²] = -K div v        beta = 1 + B/2A,  K = rho c²
+
+que con la del movimiento es la ecuación de Westervelt. Se aplica sumando, tras
+el paso lineal ``p -> p*``, el incremento ``(beta/K) (p*² - p²)``: 2.º orden en
+el tiempo y sin coste cuando no se usa. Desprecia los efectos locales, que sólo
+cuentan donde se cruzan ondas intensas, y el hueso sigue siendo lineal. Validación
+con la solución de Fubini y con atenuación en ``docs/validacion/no_lineal.md``.
 
 Disposición en la malla (índices [j, i] = [z, x]):
     sxx, szz : (i, j)         vx : (i+1/2, j)
@@ -36,14 +49,17 @@ from __future__ import annotations
 
 import time
 import warnings
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 
 import numpy as np
 
 from ..core.pml import CPMLDerivative
+from ..core.progress import Progress, report
 from ..phantoms.phantom import Phantom
 from . import attenuation as att
-from .medium import ElasticMedium, christoffel_speeds, elastic_medium
+from .dispersion import correct, predistorted
+from .medium import ElasticMedium, christoffel_speeds, default_mechanisms, elastic_medium
 
 C1, C2 = 9.0 / 8.0, -1.0 / 24.0
 
@@ -122,6 +138,58 @@ class Receiver:
     quantity: str = "p"  # "p", "vx" o "vz"
 
 
+class _HeatMeter:
+    """Acumula la energía disipada en cada celda a partir de las memorias viscoelásticas.
+
+    Cada mecanismo del GSLS equivale a un muelle ``dM`` en serie con un amortiguador de tiempo ``tau``, y la memoria
+    ``r`` es la tensión de esa rama dividida por ``-tau``. El amortiguador disipa ``tau r · dM⁻¹ · r`` por unidad de
+    tiempo. Así cuentan por igual las ondas P y S, los ecos y los armónicos, sin suponer una onda plana como hace la
+    fórmula habitual ``2 alfa I``.
+    """
+
+    def __init__(self, solver: "ElasticSolver"):
+        s = self.solver = solver
+        # Los coeficientes y las memorias del solver llevan un factor dt cada uno: en la energía por paso se cancelan
+        if s.anisotropic:
+            c11, c33, c13 = s.dt_c11_t, s.dt_c33_t, s.dt_c13_t
+        else:
+            c11 = c33 = s.dt_pi_t
+            c13 = s.dt_pi_t - s.dt_mu2_t
+        tau = np.asarray(s.medium.tau_sigma, dtype=s.dtype)[:, None, None]
+        det = c11 * c33 - c13 * c13
+        solid = s.dt_mu2_t > 0 if not s.anisotropic else det > 1e-6 * c11 * c33
+        with np.errstate(divide="ignore", invalid="ignore"):
+            # Inversa de la matriz 2x2 de cada celda; en un fluido es singular, pero allí rxx = rzz
+            self.xx = np.where(solid, tau * c33 / det, np.where(c11 > 0, tau / c11, 0.0)).astype(s.dtype)
+            self.zz = np.where(solid, tau * c11 / det, 0.0).astype(s.dtype)
+            self.cross = np.where(solid, -2.0 * tau * c13 / det, 0.0).astype(s.dtype)
+            self.shear = np.where(s.dt_mu_t_xz > 0, tau / s.dt_mu_t_xz, 0.0).astype(s.dtype)
+        self.normal, self.tangential = np.zeros(s.grid.shape, s.dtype), np.zeros(s.grid.shape, s.dtype)
+        self.tmp = np.empty(s.grid.shape, s.dtype)
+
+    def add(self) -> None:
+        s, tmp = self.solver, self.tmp
+        if s.backend == "numba":
+            s._nk.add_dissipation(s._mem["rxx"], s._mem["rzz"], s._mem["rxz"], self.xx, self.zz, self.cross,
+                                  self.shear, s._nb_shear_rows, self.normal, self.tangential)
+            return
+        for m in range(s.n_mech):
+            a, b = s.rxx[m], s.rzz[m]
+            for coef, u, v in ((self.xx[m], a, a), (self.zz[m], b, b), (self.cross[m], a, b)):
+                np.multiply(u, v, out=tmp)
+                tmp *= coef
+                self.normal += tmp
+            if s.has_shear:
+                np.multiply(s.rxz[m], s.rxz[m], out=tmp)
+                tmp *= self.shear[m]
+                self.tangential += tmp
+
+    def total(self, every: int) -> np.ndarray:
+        """Energía por unidad de volumen (J/m³); ``every`` son los pasos que hay entre dos medidas."""
+        t = self.tangential  # vive en las esquinas de las celdas
+        return every * (self.normal + 0.25 * (t + _back(t, 0) + _back(t, 1) + _back(_back(t, 0), 1)))
+
+
 @dataclass
 class SimulationResult:
     dt: float
@@ -130,6 +198,7 @@ class SimulationResult:
     snapshots: list[np.ndarray] = field(default_factory=list)
     snapshot_times: list[float] = field(default_factory=list)
     peak_pressure: np.ndarray | None = None
+    heat: np.ndarray | None = None  # energía que los tejidos convierten en calor, en J/m³
     elapsed_s: float = 0.0
 
 
@@ -139,16 +208,23 @@ class ElasticSolver:
     Parámetros principales:
       - ``npml``: grosor de la capa absorbente (celdas).
       - ``n_mechanisms``: mecanismos de relajación para la atenuación (0 = sin
-        atenuación). Con 1 el error frente a la ley de potencia llega al
+        atenuación). Por defecto 2, o 3 con ``nonlinear`` para cubrir el 2.º
+        armónico. Con 1 el error frente a la ley de potencia llega al
         ~14 % en la banda del pulso; con 2, < 2 % en [0.5, 1.8]·f0; con 3,
         < 2 % en [0.3, 2.5]·f0, para exponentes de 1 a 2 (ver ``attenuation``).
       - ``scattering``: escala de la heterogeneidad que produce speckle.
-      - ``cfl``: fracción del paso temporal máximo estable.
+      - ``cfl``: fracción del paso temporal máximo estable. Por defecto 0.9; con ``nonlinear``, además, no
+        pasa del paso que mantiene en fase la fundamental y el 2.º armónico (``_matched_step``).
       - ``backend``: "numpy" (referencia), "numba" (kernels fusionados y
         paralelos de ``_numba_kernels``; error si Numba no está instalado o si
         ``dtype`` no es float32) o "auto" (Numba si está disponible, si no NumPy).
       - ``anisotropic_bone``: cortical transversalmente isótropa (ver
         ``medium.elastic_medium``). Si se pasa ``medium``, manda el medio.
+      - ``dispersion_correction``: quita la dispersión temporal del esquema filtrando las señales de las
+        fuentes y las trazas (``dispersion``) y, si se da ``reference_speed`` (m/s), también la espacial de
+        una onda de esa velocidad. Los snapshots se quedan en el tiempo de la simulación.
+      - ``nonlinear``: propagación no lineal en los fluidos (ver arriba). La amplitud de las fuentes deja de ser
+        una escala arbitraria y la malla tiene que resolver al menos el 2.º armónico (``dx`` para ``2 f0``).
     """
 
     def __init__(
@@ -156,21 +232,28 @@ class ElasticSolver:
         phantom: Phantom,
         f0: float,
         npml: int = 20,
-        n_mechanisms: int = 2,
+        n_mechanisms: int | None = None,
         scattering: float = 1.0,
         attenuation: bool = True,
-        cfl: float = 0.9,
+        cfl: float | None = None,
         medium: ElasticMedium | None = None,
         dtype=np.float32,
         backend: str = "auto",
         anisotropic_bone: bool = False,
         pml_ratio: float | None = None,
+        dispersion_correction: bool = False,
+        reference_speed: float | None = None,
+        nonlinear: bool = False,
     ):  # ``pml_ratio``: cociente de la M-PML; None = ``PML_RATIO`` sólo si una capa sólida cruza la CPML
         self.backend = self._resolve_backend(backend, dtype)
+        self.dispersion_correction, self.reference_speed = dispersion_correction, reference_speed
         self.phantom = phantom
         self.grid = phantom.grid
         self.f0 = f0
         self.dtype = dtype
+        self.nonlinear = nonlinear
+        if n_mechanisms is None:
+            n_mechanisms = default_mechanisms(nonlinear)
         self.medium = medium or elastic_medium(phantom, f0, n_mechanisms, scattering, attenuation, anisotropic_bone)
         m = self.medium
         dx = self.grid.dx
@@ -203,7 +286,10 @@ class ElasticSolver:
             pi_u = pi_r * relax_p
             v2 = pi_u / m.rho
         cp_u_max = float(np.sqrt(np.max(v2)))
-        self.dt = cfl * dx / (cp_u_max * np.sqrt(2.0) * (C1 + abs(C2)))
+        self.dt = (cfl or 0.9) * dx / (cp_u_max * np.sqrt(2.0) * (C1 + abs(C2)))
+        if nonlinear and cfl is None:
+            # Con mallas finas el paso igualado sería muy corto y el desfase ya no importa: suelo en CFL 0.3
+            self.dt = min(self.dt, max(_matched_step(m, f0, dx), self.dt / 3))
         dt = self.dt
 
         self._check_sampling(dx)
@@ -268,6 +354,12 @@ class ElasticSolver:
         self.sources: list[Source] = []
         self.receivers: dict[str, Receiver] = {}
         self.cp_local = m.cp
+        if nonlinear:
+            if m.beta is None:
+                raise ValueError("nonlinear=True necesita el coeficiente de no linealidad del medio (medium.beta)")
+            # p² = (sxx + szz)²/4: el 1/4 va en el coeficiente. En los sólidos, nulo
+            self._nl_coef = f(np.where(mu_u > 0, 0.0, m.beta / (4.0 * m.rho * m.cp**2)))
+            self._nl_old, self._nl_tmp = z(), z()
         if self.backend == "numba":
             self._init_numba()
 
@@ -296,18 +388,19 @@ class ElasticSolver:
     def _init_numba(self) -> None:
         """Prepara los argumentos de los kernels (se importan aquí: Numba es opcional)."""
         from . import _numba_kernels as nk
+        from . import _numba_kernels3d as nk3
 
         self._nk = nk
+        # La corrección de interfaz trabaja con índices planos: vale el mismo kernel en 2D y en 3D
+        self._nb_slip_velocity, self._nb_slip_stress = nk3.slip_velocity, nk3.slip_stress
         f32 = np.float32
         self._nb_c1 = f32(C1 * self.inv_dx)
         self._nb_c2 = f32(C2 * self.inv_dx)
         self._nb_pml = {k: nk.pack_pml(v) for k, v in self.pml.items()}
         # Marcadores de posición para los coeficientes que el kernel no lee
         flat, stack = np.zeros((1, 1), self.dtype), np.zeros((1, 1, 1), self.dtype)
-        if self.n_mech:
-            self._nb_mem = (np.asarray(self.mem_a, np.float64), np.asarray(self.mem_b, np.float64))
-        else:
-            self._nb_mem = (np.zeros(0), np.zeros(0))
+        self._nb_mem = nk.pack_memory(self.mem_a, self.mem_b) if self.n_mech else np.zeros((0, 4), f32)
+        self._nb_shear_rows = np.any((self.dt_mu2 > 0) | (self.dt_mu_xz > 0), axis=1)
         xz_t = self.dt_mu_t_xz if self.n_mech else stack
         if self.anisotropic:
             self._nb_iso = (flat, self.dt_mu2, self.dt_mu_xz, stack, stack, xz_t)
@@ -328,11 +421,12 @@ class ElasticSolver:
             for theta in np.linspace(0.0, np.pi / 2, 7):
                 speeds += list(christoffel_speeds(m.stiffness[:, solid], theta))
         c_min = float(np.concatenate(speeds).min())
-        ppw = c_min / (self.f0 * dx)
+        f_max, name = (2 * self.f0, "2 f0 (2.º armónico)") if self.nonlinear else (self.f0, "f0")
+        ppw = c_min / (f_max * dx)
         self.points_per_wavelength = ppw
         if ppw < 6:
             warnings.warn(
-                f"Sólo {ppw:.1f} puntos por longitud de onda a f0 (c_min = {c_min:.0f} m/s). "
+                f"Sólo {ppw:.1f} puntos por longitud de onda a {name} (c_min = {c_min:.0f} m/s). "
                 "Habrá dispersión numérica: reduce dx o la frecuencia.",
                 stacklevel=3,
             )
@@ -388,23 +482,20 @@ class ElasticSolver:
         efecto de la corrección en los pocos nodos de la interfaz (fuera de la CPML).
         """
         if stage == "velocity":
-            for name, field, coef in (("sxz_z", self.vx, self.dtbx), ("sxz_x", self.vz, self.dtbz)):
+            for name, v, coef in (("sxz_z", self.vx, self.dtbx), ("sxz_x", self.vz, self.dtbz)):
                 if name in self._slip:
-                    t, vals = self._slip_delta(name, self.sxz)
-                    field.reshape(-1)[t] += coef.reshape(-1)[t] * vals
+                    self._nb_slip_velocity(v.reshape(-1), coef.reshape(-1), self.sxz.reshape(-1),
+                                           *self._slip[name])
             return
-        sxz = self.sxz.reshape(-1)
+        L = self.n_mech
+        # misma corrección en las memorias (Crank-Nicolson, ver ``_memory``), con el peso de cada mecanismo
+        coef_t = self.dt_mu_t_xz.reshape(L, -1) if L else np.zeros((0, 1), self.dtype)
+        mem_b = self.mem_b if L else np.zeros(0)
         for name, f in (("exz_a", self.vx), ("exz_b", self.vz)):
-            if name not in self._slip:
-                continue
-            t, vals = self._slip_delta(name, f)
-            sxz[t] += self.dt_mu_xz.reshape(-1)[t] * vals
-            if self.n_mech:
-                # misma corrección en las memorias (Crank-Nicolson, ver ``_memory``), con el peso de cada mecanismo
-                for m in range(self.n_mech):
-                    forcing = self.dt_mu_t_xz[m].reshape(-1)[t] * vals
-                    sxz[t] -= (0.5 * self.mem_b[m]) * forcing
-                    self.rxz[m].reshape(-1)[t] -= self.mem_b[m] * forcing
+            if name in self._slip:
+                self._nb_slip_stress(self.sxz.reshape(-1), self.dt_mu_xz.reshape(-1), coef_t,
+                                     self._mem["rxz"].reshape(L, -1) if L else coef_t, mem_b, f.reshape(-1),
+                                     *self._slip[name])
 
     def _apply_force_sources(self, n: int) -> None:
         for s in self.sources:
@@ -413,13 +504,18 @@ class ElasticSolver:
                 # de partícula sólo para la onda P en un fluido; la onda S en un sólido sale
                 # ~cp/cs veces mayor (la física no se corrige, sólo se documenta).
                 target = self.vx if s.kind == "force_x" else self.vz
-                inc = s.signals[s.channel, n] * (2.0 * self.cp_local[s.j, s.i] * self.dt * self.inv_dx)
+                vals = s.signals[s.channel, n]
+                if not vals.any():  # el pulso ya terminó: es la mayor parte de la simulación
+                    continue
+                inc = vals * (2.0 * self.cp_local[s.j, s.i] * self.dt * self.inv_dx)
                 np.add.at(target, (s.j, s.i), inc)
 
     def _apply_pressure_sources(self, n: int) -> None:
         for s in self.sources:
             if s.kind == "pressure":
                 vals = s.signals[s.channel, n]
+                if not vals.any():
+                    continue
                 # Fuente de presión aditiva: emite ~``vals`` Pa hacia cada lado
                 inc = vals * (2.0 * self.cp_local[s.j, s.i] * self.dt * self.inv_dx)
                 np.subtract.at(self.sxx, (s.j, s.i), inc)
@@ -436,15 +532,19 @@ class ElasticSolver:
         if self._slip:
             self._slip_correct_numba("velocity")
         self._apply_force_sources(n)
+        if self.nonlinear:
+            nk.pressure_square(self.sxx, self.szz, self._nl_coef, self._nl_old)
         nk.stress_kernel(
             self.vx, self.vz, self.sxx, self.szz, self.sxz,
             self._mem["rxx"], self._mem["rzz"], self._mem["rxz"],
-            *self._nb_iso, *self._nb_mem,
-            self.has_shear, self._nb_c1, self._nb_c2,
+            *self._nb_iso, self._nb_mem,
+            self._nb_shear_rows, self._nb_c1, self._nb_c2,
             pml["exx"], pml["ezz"], pml["exz_a"], pml["exz_b"], *self._nb_aniso,
         )  # fmt: skip
         if self._slip:
             self._slip_correct_numba("stress")
+        if self.nonlinear:
+            nk.add_nonlinear(self.sxx, self.szz, self._nl_coef, self._nl_old)
         self._apply_pressure_sources(n)
 
     def step(self, n: int) -> None:
@@ -472,6 +572,9 @@ class ElasticSolver:
         ezz = d("ezz", self.vz, 0, False)
         exz = self.exz
         np.add(d("exz_a", self.vx, 0, True), d("exz_b", self.vz, 1, True), out=exz)
+
+        if self.nonlinear:
+            self._pressure_square(self._nl_old)
 
         # --- tensiones (parte no relajada)
         div, a1, a2 = self.div, self.acc2, self.acc3
@@ -520,7 +623,19 @@ class ElasticSolver:
                     np.multiply(self.dt_mu_t_xz[m], exz, out=f_xx)
                     self._memory(self.sxz, self.rxz[m], f_xx, m, a2)
 
+        if self.nonlinear:
+            q = self._nl_tmp
+            self._pressure_square(q)
+            q -= self._nl_old
+            self.sxx -= q
+            self.szz -= q
         self._apply_pressure_sources(n)
+
+    def _pressure_square(self, out) -> None:
+        """``out = (beta/K) p²``, el término cuya variación en el paso se suma a la presión."""
+        np.add(self.sxx, self.szz, out=out)
+        out *= out
+        out *= self._nl_coef
 
     def _memory(self, stress, r, forcing, mech, tmp):
         """sigma += (r_new + r_old)/2 ;  r_new = A r_old - B F  (Crank-Nicolson)."""
@@ -555,9 +670,18 @@ class ElasticSolver:
         snapshot_field: str = "p",
         snapshot_decimate: int = 1,
         track_peak: bool = True,
-        progress: bool = False,
+        track_heat: bool = False,
+        heat_from: int = 0,
+        progress: Progress = False,
     ) -> SimulationResult:
-        """Ejecuta ``nt`` pasos. Devuelve trazas, snapshots y mapa de presión máxima."""
+        """Ejecuta ``nt`` pasos. Devuelve trazas, snapshots y mapa de presión máxima.
+
+        ``track_heat``: suma además el calor depositado por unidad de volumen (ver ``_dissipated``) desde el paso
+        ``heat_from``. Con un pulso es la energía de cada disparo, si la simulación dura hasta que la onda se
+        apaga; con una onda continua, dividida entre el tiempo sumado es la potencia.
+
+        ``progress``: ver ``core.progress`` (``True`` lo escribe; una función recibe la fracción hecha).
+        """
         for s in self.sources:
             if s.signals.shape[1] < nt:
                 raise ValueError("Las señales de la fuente son más cortas que la simulación")
@@ -566,22 +690,31 @@ class ElasticSolver:
         peak = np.zeros(self.grid.shape, self.dtype) if track_peak else None
         steps_per_period = max(int(1.0 / (self.f0 * self.dt)), 1)
         peak_every = max(steps_per_period // 10, 1)
+        heat = _HeatMeter(self) if track_heat and self.n_mech else None
         t_start = time.time()
-        for n in range(nt):
-            self.step(n)
+        spacing = (self.grid.dx, self.reference_speed) if self.reference_speed else None
+        with predistorted(self.sources, nt, self.dt, spacing) if self.dispersion_correction else nullcontext():
+            for n in range(nt):
+                self.step(n)
+                for k, r in self.receivers.items():
+                    traces[k][:, n] = self._sample(r)
+                if track_peak and n % peak_every == 0:
+                    np.maximum(peak, np.abs(self.pressure()), out=peak)
+                if heat and n >= heat_from and n % peak_every == 0:
+                    heat.add()
+                if snapshot_every and n % snapshot_every == 0:
+                    res.snapshots.append(self._snapshot(snapshot_field, snapshot_decimate))
+                    res.snapshot_times.append(float(res.t[n]))
+                if n % 200 == 0 and not np.isfinite(self.vx[::8, ::8]).all():
+                    raise FloatingPointError(f"La simulación se ha vuelto inestable en el paso {n}")
+                report(progress, n, nt)
+        if self.dispersion_correction:
             for k, r in self.receivers.items():
-                traces[k][:, n] = self._sample(r)
-            if track_peak and n % peak_every == 0:
-                np.maximum(peak, np.abs(self.pressure()), out=peak)
-            if snapshot_every and n % snapshot_every == 0:
-                res.snapshots.append(self._snapshot(snapshot_field, snapshot_decimate))
-                res.snapshot_times.append(float(res.t[n]))
-            if n % 200 == 0 and not np.isfinite(self.vx[::8, ::8]).all():
-                raise FloatingPointError(f"La simulación se ha vuelto inestable en el paso {n}")
-            if progress and n % max(nt // 10, 1) == 0:
-                print(f"  paso {n}/{nt} ({100 * n / nt:.0f} %)", flush=True)
+                traces[k] = correct(traces[k], self.dt, 0.0 if r.quantity == "p" else 0.5, spacing)
         res.traces = traces
         res.peak_pressure = peak
+        if track_heat:
+            res.heat = heat.total(peak_every) if heat else np.zeros(self.grid.shape, self.dtype)
         res.elapsed_s = time.time() - t_start
         return res
 
@@ -597,6 +730,28 @@ class ElasticSolver:
         else:
             raise ValueError(f"Campo desconocido '{name}'")
         return np.array(f[::dec, ::dec], dtype=np.float32)
+
+
+def _matched_step(m: ElasticMedium, f0: float, dx: float) -> float:
+    """Paso temporal con el que la fundamental y el 2.º armónico viajan a la misma velocidad en la malla.
+
+    El 2.º armónico se genera a lo largo de todo el camino y sólo se acumula si va en fase con la fundamental.
+    El error de velocidad de fase del esquema es ``(w dt)²/24 - 3 (k dx)⁴/640``: el temporal adelanta y el espacial
+    retrasa, así que a ``f0`` y a ``2 f0`` es el mismo con ``c dt/dx = (3/4) k dx``. Con el paso máximo estable, a 16
+    celdas por longitud de onda, faltaba un 13 % del armónico a 4 cm; igualarlo cuesta el doble de pasos en vez de
+    las 8 veces de una malla con la mitad de celda (``docs/validacion/no_lineal.md``). Con hueso en el dominio el paso
+    estable ya suele ser menor. Se toma la velocidad mediana de los fluidos; en diagonal queda algo de desfase.
+    """
+    fluid = (m.cs == 0) & (m.beta > 0) if m.beta is not None else np.zeros(1, bool)
+    if not fluid.any():
+        return np.inf
+    c = float(np.median(m.cp[fluid]))
+    return 0.75 * (2.0 * np.pi * f0 * dx / c) * dx / c
+
+
+def _back(a: np.ndarray, axis: int) -> np.ndarray:
+    """Vecino -1 a lo largo del eje (replicando el borde)."""
+    return np.concatenate([a.take([0], axis), a.take(range(a.shape[axis] - 1), axis)], axis)
 
 
 def _shift(a: np.ndarray, axis: int) -> np.ndarray:

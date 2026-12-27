@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.16)
+project(wavesim_geant4 CXX)
+find_package(Geant4 REQUIRED)
+include(${Geant4_USE_FILE})
+foreach(name laminas nuclear)
+  add_executable(${name} ${name}.cc)
+  target_link_libraries(${name} ${Geant4_LIBRARIES})
+endforeach()

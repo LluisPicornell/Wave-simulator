@@ -286,6 +286,26 @@ def test_axial_fwhm_of_a_step_reflector_is_the_round_trip_pulse():
     assert fwhm_1d(z[sel], prof[sel]) == pytest.approx(th, rel=0.06)
 
 
+def test_electronic_noise_level_and_reproducibility():
+    from wavesim.phantoms import longitudinal_limb
+
+    p = longitudinal_limb("tibia", dx=0.2e-3, width=16e-3, depth=14e-3, seed=1)
+    kw = dict(phantom=p, f0=1e6, mode="plane", angles=(-4.0, 4.0))
+    clean = simulate_scan(**kw)
+    noisy = simulate_scan(**kw, noise_db=-50.0, rng=np.random.default_rng(3))
+    again = simulate_scan(**kw, noise_db=-50.0, rng=np.random.default_rng(3))
+    assert clean.noise_rms == 0.0
+    np.testing.assert_array_equal(noisy.image.db, again.image.db)
+    added = np.stack([n - c for n, c in zip(noisy.rf, clean.rf)])
+    listening = np.stack(clean.rf) != 0.0  # el tramo del pulso emitido sigue borrado
+    assert np.all(added[~listening] == 0.0)
+    assert np.std(added[listening]) == pytest.approx(noisy.noise_rms, rel=0.1)
+    assert abs(np.corrcoef(added[0].ravel(), added[1].ravel())[0, 1]) < 0.1  # independiente en cada emisión
+    # El nivel se fija con la emisión, no con los ecos: 20 dB menos de ruido, diez veces menos
+    quieter = simulate_scan(**kw, noise_db=-70.0)
+    assert quieter.noise_rms == pytest.approx(noisy.noise_rms / 10.0, rel=1e-12)
+
+
 def test_simulate_bmode_is_simulate_scan_plane():
     g, ph, arr = _setup(F0_PSF, 14e-3, 16e-3)
     med = point_scatterer_medium(g, F0_PSF, [(0.0, 10e-3)])

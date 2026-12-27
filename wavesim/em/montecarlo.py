@@ -61,7 +61,7 @@ independientes; el error estándar de cada magnitud es la desviación entre
 tandas dividida por ``sqrt(n_batches)``.
 
 BACKENDS. ``backend="numpy"`` vectoriza muchos fotones a la vez; ``"numba"``
-usa un kernel escalar compilado (``_numba_mc.py``, un solo hilo); ``"auto"``
+usa un kernel escalar compilado (``_numba_mc.py``, una tanda por hilo); ``"auto"``
 elige Numba si está instalado (mismo patrón que ``ElasticSolver``). Los dos
 usan generadores distintos y son iguales sólo en sentido estadístico.
 """
@@ -73,6 +73,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from ..core.parallel import map_threads
 from ..materials import optical
 from ..phantoms.phantom import TISSUE_INDEX, Phantom
 from . import optics
@@ -488,8 +489,8 @@ def simulate(medium: MCMedium, n_photons: int = 100_000, source: str = "top", so
         mua, mus, gm, nm = (np.ascontiguousarray(a, dtype=np.float64) for a in (medium.mua, medium.mus, medium.g,
                                                                                medium.n))
     children = np.random.SeedSequence(seed).spawn(n_batches)
-    batches = []
-    for b in range(n_batches):
+
+    def run(b):
         sk = _Sinks(medium.shape, nt, nx, nz, ntof)
         if be == "numba":
             bseed = int(children[b].generate_state(1)[0] % (2**31 - 1))
@@ -500,7 +501,10 @@ def simulate(medium: MCMedium, n_photons: int = 100_000, source: str = "top", so
         else:
             rng = np.random.default_rng(children[b])
             _run_batch_numpy(medium, int(per[b]), rng, kind, src_iz, src_ix, src_x, src_z, dt_bin, periodic_x, sk)
-        batches.append(sk)
+        return sk
+
+    # Las tandas son independientes y cada una siembra su generador: en paralelo salen los mismos fotones
+    batches = map_threads(run, range(n_batches)) if be == "numba" else [run(b) for b in range(n_batches)]
     seconds = time.perf_counter() - t0
 
     # ---- normalización y estadística entre tandas

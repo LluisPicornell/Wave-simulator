@@ -1,0 +1,57 @@
+# Armónicos
+# A la presión de un ecógrafo la onda se deforma al avanzar. Los armónicos que nacen en el tejido limpian la imagen.
+
+cuerpo bloque { anatomia: vacio, relleno: musculo, ancho: 16 mm, profundidad: 32 mm }
+
+onda suave {
+  cuerpo: bloque
+  no_lineal: verdadero
+  moteado: falso
+  emisor { posicion: [0, 1] mm, ancho: 14 mm, frecuencia: 1.5 MHz, amplitud: 60 kPa }
+  receptor lejos { posicion: [0, 30] mm }
+}
+onda fuerte {
+  cuerpo: bloque
+  no_lineal: verdadero
+  moteado: falso
+  emisor { posicion: [0, 1] mm, ancho: 14 mm, frecuencia: 1.5 MHz, amplitud: 1200 kPa }
+  receptor lejos { posicion: [0, 30] mm }
+}
+
+funcion nivel(onda) {
+  sea e = recortar(espectro(onda.senales["lejos"]), 0.5 MHz, 6 MHz)
+  devolver db(e / maximo(e))
+}
+grafica {
+  titulo: "Lo que se oye a 30 mm"
+  curva: [nivel(suave), nivel(fuerte)]
+  nombres: ["60 kPa", "1200 kPa"]
+  marca: [3 MHz, "segundo armónico"]
+}
+
+# La misma idea en imagen: se emite a 2 MHz y se escucha a 4 MHz.
+cuerpo quiste {
+  anatomia: vacio
+  relleno: musculo
+  ancho: 20 mm
+  profundidad: 20 mm
+  capa { desde: 4 mm, grosor: 3 mm, material: grasa }
+  circulo { centro: [0, 15] mm, radio: 2.5 mm, material: sangre }
+}
+ecografia a_2_mhz { cuerpo: quiste, frecuencia: 2 MHz }
+ecografia a_4_mhz { cuerpo: quiste, frecuencia: 4 MHz }
+ecografia armonica = a_2_mhz con { armonico: verdadero }
+
+mostrar a_2_mhz
+mostrar armonica
+
+funcion contraste(eco) {
+  devolver db(media_en(eco.amplitud, [0, 15] mm, 1.8 mm) / media_en(eco.amplitud, [5, 15] mm, 1.8 mm))
+}
+tabla {
+  titulo: "Eco del quiste frente al músculo"
+  columnas: ["emite", "escucha", "contraste"]
+  fila: [2 MHz, 2 MHz, contraste(a_2_mhz)]
+  fila: [4 MHz, 4 MHz, contraste(a_4_mhz)]
+  fila: [2 MHz, 4 MHz, contraste(armonica)]
+}

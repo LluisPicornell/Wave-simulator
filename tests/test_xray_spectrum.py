@@ -70,5 +70,5 @@ def test_hvl_y_energia_media_frente_a_spekpy(case):
     kvp, t = case
     hvl_ref, em_ref = SPEKPY[case]
     sp = xray.tube_spectrum(kvp, t, characteristic=True, anode_angle_deg=12.0)
-    assert xray.half_value_layer(sp) == pytest.approx(hvl_ref, rel=0.08)
-    assert sp.mean_energy == pytest.approx(em_ref, rel=0.04)
+    assert xray.half_value_layer(sp) == pytest.approx(hvl_ref, rel=0.01)
+    assert sp.mean_energy == pytest.approx(em_ref, rel=0.01)

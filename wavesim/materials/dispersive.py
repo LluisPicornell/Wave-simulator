@@ -42,7 +42,7 @@ from functools import lru_cache
 import numpy as np
 
 from . import dielectric, porous
-from .tissues import tissue_keys
+from .tissues import ORGAN_TISSUES, tissue_keys
 
 EPS0 = dielectric.EPS0
 
@@ -310,9 +310,10 @@ def tissue_debye_model(band: tuple[float, float], n_poles: int | None = None, ti
                        include_porous: bool = True) -> TissueDebyeModel:
     """Modelo de Debye de los tejidos en la banda ``(f_min, f_max)`` (Hz).
 
-    Por defecto ajusta **todos** los tejidos del registro con los mismos polos
-    (el modelo no depende del fantoma y se calcula una vez por banda) y tiene
-    en cuenta las mezclas porosas de ``POROUS_FIT_LEVELS`` al elegir los polos.
+    Por defecto ajusta con los mismos polos todos los tejidos del registro menos
+    los ``ORGAN_TISSUES`` (así el modelo de una extremidad no depende del fantoma
+    y se calcula una vez por banda; ``BroadbandMaxwellTMSolver`` añade los órganos
+    que tenga el cuerpo) y tiene en cuenta las mezclas porosas de ``POROUS_FIT_LEVELS`` al elegir los polos.
     Con ``n_poles=None`` usa el menor número de polos (de 2 a ``max_poles``)
     cuyo error relativo máximo en ``eps'`` y ``sigma`` no supera ``tolerance``.
     """
@@ -321,7 +322,9 @@ def tissue_debye_model(band: tuple[float, float], n_poles: int | None = None, ti
         raise ValueError(f"banda no válida: {band}")
     if f_max > dielectric.GABRIEL_MAX_FREQ:
         raise ValueError("el modelo de Debye se ajusta al Cole-Cole de Gabriel, válido hasta 100 GHz")
-    keys = tuple(tissues) if tissues is not None else tuple(tissue_keys())
+    if tissues is None:
+        tissues = [k for k in tissue_keys() if k not in ORGAN_TISSUES]
+    keys = tuple(tissues)
     levels = POROUS_FIT_LEVELS if include_porous else ()
     if n_poles is not None:
         return _tissue_model((f_min, f_max), keys, int(n_poles), levels)

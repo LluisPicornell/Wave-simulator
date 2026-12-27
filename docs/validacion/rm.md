@@ -126,8 +126,8 @@ desvíos arbitrarios (test) y a 1.9e-14 en la pierna de 128×128.
 
 El ancho de banda por píxel `BW` fija el tiempo de lectura `1/BW`, el gradiente
 `BW/(γ̄ Δx)` y el desplazamiento de un desvío `Δf`: `Δf/BW` píxeles. Si la
-lectura no cabe (TE < 1/BW en SE, TE < 1/(2 BW) en GRE, o el UTE, que necesita
-lectura radial) se lanza un error que dice el BW mínimo. La reconstrucción es la
+lectura no cabe (TE < 1/BW en SE, TE < 1/(2 BW) en GRE) se lanza un error que
+dice el BW mínimo; el UTE usa lectura radial (§2.8). La reconstrucción es la
 FFT inversa con el factor `exp(i k·origen)` que lleva la fase de los gradientes
 (referida al isocentro) a la malla de la imagen; los ejes `x`, `z` son los de
 `mri_scan`.
@@ -196,6 +196,29 @@ Biot-Savart); también se acepta un mapa complejo o una función. El ruido es
 gaussiano complejo en el k-space con `σ_k = σ_img √N`, de modo que la imagen
 tiene `σ_img = señal analítica del músculo / snr` por canal (la definición de
 `mri_scan`); la magnitud tiene así estadística de Rice.
+
+### 2.8 Lecturas radial y espiral (`noncartesian.py`)
+
+El pulso, los isocromatos y los artefactos son los mismos; cambia el recorrido
+del espacio k (`trajectory="radial"` o `"spiral"`, y `shots`):
+
+- **Radial**: diámetros con el centro en TE, que alternan el sentido de la
+  lectura. Si no cabe medio diámetro antes de TE (UTE), radios que empiezan en
+  TE. Es la lectura por defecto con TE < 1 ms, con el ancho de banda que da un
+  gradiente de 40 mT/m.
+- **Espiral**: espirales de Arquímedes entrelazadas, integradas con un gradiente
+  máximo de 40 mT/m y una subida de 150 T/m/s (un equipo clínico corriente).
+
+La señal es la suma directa sobre los isocromatos y la imagen la suma directa
+sobre las muestras, pesada con el área del espacio k de cada una: no hay malla
+intermedia ni error de interpolación. Fuera de resonancia estas lecturas no
+desplazan, emborronan: con la radial, un punto de grasa se abre en un anillo de
+`Δf/BW` píxeles, y con pocos disparos aparecen rayas.
+
+A lo largo de cada radio se toman dos muestras por `2π/FOV`. Con una, la imagen
+salía un 5 % más intensa: el filtro que equivale al peso `|k|` tiene colas largas
+y se pliega sobre sí mismo. Es el mismo motivo por el que los equipos leen al
+doble de densidad.
 
 ## 3. Resultados
 
@@ -424,6 +447,28 @@ gestión de los estados de desfase de cada TR y el campo B0 son NumPy con los
 dos backends, por eso la ganancia es de 1.2-1.8×. Los 56 tests de
 `tests/test_mri_bloch.py` tardan ~1.5 s; el benchmark completo, ~3.5 min.
 
+### (g) Lecturas radial y espiral
+
+Cada muestra coincide con la de simular el TR evento a evento, con grasa,
+susceptibilidad y T2' (error < 1e-10 del máximo, en los tests). Imagen de un disco
+uniforme en aire, vóxel de 0.75 mm, sin ruido ni artefactos, dividida por la señal
+exacta del tejido (`python benchmarks/mri_validation.py --only g`):
+
+| tejido, secuencia | cartesiana | radial | espiral |
+|---|---|---|---|
+| músculo, T1 (radio 5 / 9 mm) | 0.999 / 0.999 | 0.997 / 1.011 | 0.991 / 1.000 |
+| músculo, UTE | - | 1.003 / 1.015 | 0.991 / 1.000 |
+| cortical, UTE | - | 0.934 / 0.969 | 0.680 / 0.756 |
+
+- La amplitud es correcta al 1.5 % cuando el tejido no decae durante la lectura.
+  Fuera del disco queda un 1 % de la señal, como en la cartesiana.
+- La cortical pierde un 3-7 % con la radial (0.74 ms de lectura) y un 24-32 % con
+  la espiral (varios ms): es la pérdida real de resolución de un tejido con T2* de
+  menos de 1 ms, no un error. El motor analítico no la ve.
+
+Antebrazo, malla de 0.2 mm y vóxel de 0.4 mm, un hilo: cartesiana 0.4 s, radial 12 s
+(393 diámetros), espiral 18 s (16 de 19 ms), UTE radial 14 s (786 radios).
+
 ## 4. Limitaciones y diferencias con KomaMRI y JEMRIS
 
 - **2D**: no hay perfil de corte ni selección de corte, ni flujo, movimiento o
@@ -432,8 +477,9 @@ dos backends, por eso la ganancia es de 1.2-1.8×. Los 56 tests de
 - **Spoiling ideal** (la hipótesis de las ecuaciones analíticas): no se simulan
   los gradientes de destrucción ni la fase de RF variable, ni por tanto los
   ecos estimulados residuales que dejan en un equipo real.
-- **Sólo trayectorias cartesianas**: sin radial ni espiral (el UTE sigue en el
-  motor analítico); no se leen secuencias Pulseq.
+- **Lecturas**: cartesiana, radial y espiral, sin corregir el emborronamiento
+  por desvío de frecuencia ni reconstruir con pocos datos (SENSE, compressed
+  sensing). El gradiente radial sube al instante. No se leen secuencias Pulseq.
 - **Pulsos con forma**: relajación y T2' microscópico con separación simétrica
   (no exactos dentro del pulso); el resto del motor es exacto.
 - **Grasa**: agua y grasa de un tejido comparten T1 y T2; la saturación

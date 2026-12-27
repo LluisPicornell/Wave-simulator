@@ -5,7 +5,7 @@ A baja frecuencia no hay propagación: se resuelve div(sigma* grad(phi)) = 0 con
 midiendo las tensiones entre los demás pares. La fractura (hematoma, que
 conduce mucho más que la cortical) cambia el camino de la corriente.
 
-Uso:  python examples/10_impedancia_eit.py   → outputs/10_impedancia_eit.png  (~3 min)
+Uso:  python examples/10_impedancia_eit.py   → outputs/10_impedancia_eit.png  (~5 s con Numba, ~50 s sin él)
 """
 
 from pathlib import Path

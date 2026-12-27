@@ -15,8 +15,10 @@ from matplotlib.patches import Patch  # noqa: E402
 
 from ..materials.tissues import TISSUES, tissue_keys  # noqa: E402
 
-_KEYS = tissue_keys()
-TISSUE_CMAP = ListedColormap([TISSUES[k].color for k in _KEYS])
+
+def tissue_cmap() -> ListedColormap:
+    """Un color por tejido, con los materiales propios registrados hasta ahora."""
+    return ListedColormap([info.color for info in TISSUES.values()])
 
 
 def plot_phantom(phantom, ax=None, title: str | None = None, show_fracture: bool = True, legend: bool = True,
@@ -30,13 +32,14 @@ def plot_phantom(phantom, ax=None, title: str | None = None, show_fracture: bool
         _, ax = plt.subplots(figsize=(7, 6))
     ext = phantom.grid.extent_mm()
     labels = phantom.display_labels() if show_pores else phantom.labels
-    ax.imshow(labels, cmap=TISSUE_CMAP, vmin=-0.5, vmax=len(_KEYS) - 0.5, extent=ext, interpolation="nearest")
+    keys = tissue_keys()
+    ax.imshow(labels, cmap=tissue_cmap(), vmin=-0.5, vmax=len(keys) - 0.5, extent=ext, interpolation="nearest")
     if show_fracture and phantom.has_fracture:
         g = phantom.grid
         ax.contour(g.x * 1e3, g.z * 1e3, phantom.fracture_mask.astype(float), levels=[0.5], colors="red",
                    linewidths=0.8)
     if legend:
-        present = [k for k in _KEYS if np.any(labels == _KEYS.index(k))]
+        present = [keys[i] for i in np.unique(labels)]
         handles = [Patch(facecolor=TISSUES[k].color, edgecolor="k", lw=0.3, label=TISSUES[k].name) for k in present]
         ax.legend(handles=handles, loc="center left", bbox_to_anchor=(1.01, 0.5), fontsize=8, frameon=False)
     ax.set_xlabel("x [mm]")

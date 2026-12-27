@@ -7,7 +7,7 @@ un entorno aparte (`venv_<nombre>` en el directorio de trabajo); ninguna está e
 
 | herramienta | versión | resultado de la instalación |
 |---|---|---|
-| ASTRA Toolbox | 2.5.0 (`pip install astra-toolbox`) | funciona en CPU (`astra.use_cuda() == False`) |
+| ASTRA Toolbox | 2.5.0 (`pip install astra-toolbox`) | funciona en CPU (`astra.use_cuda() == False`); la 2.6.0 da los mismos datos bit a bit |
 | SpekPy | 2.5.4 (`pip install spekpy`) | funciona |
 | XCIST (gecatsim) | 1.6.9 | `pip install gecatsim` **falla** (los scripts de compilación del sdist tienen finales de línea CRLF: `BuildLinux64: line 2: $'\r': command not found`); funciona tras descargar el sdist, convertir a LF los ficheros de `clib_build` y `reconstruction` e instalar desde la carpeta |
 | TIGRE | pytigre | **no instala**: `OSError: The CUDA path could not be located in $PATH or $CUDAHOME` (necesita `nvcc`; esta máquina no tiene GPU ni CUDA). No se ha comparado |
@@ -106,52 +106,50 @@ dos fantomas son pequeños (64-66 píxeles) y sólo hay un par de geometrías.
 `Spek(kvp, th).filter("Al", t).filter("Cu", t)` (HVL1 en mm Al, energía media en keV, espectro de fluencia
 agrupado en celdas de 1 keV de 10 keV a `kvp`, normalizado a 1; los fotones de SpekPy por debajo de 10 keV se
 descartan porque wavesim no los tiene). "L1" es $\sum_i |p_i^{wavesim}-p_i^{SpekPy}|$ (0 = idéntico, 2 = disjuntos). Los
-seis primeros casos son los del ajuste de `_DEPTH_FRACTION` y la fracción de líneas K (de `rayos_x.md`); los
-demás no intervinieron en él.
+casos se reparten alternados: 15 entraron en el ajuste de las constantes del espectro (líneas K, profundidad del ánodo y
+forma del continuo, ver `rayos_x.md` §1) y los otros 14 ("predicción") no intervinieron en él.
 
 | tipo | kVp | Al (mm) | Cu (mm) | ánodo (°) | HVL SpekPy | E media SpekPy | error HVL | error E media | L1 |
 |---|---|---|---|---|---|---|---|---|---|
-| ajuste | 50 | 2.5 | 0 | 12 | 1.750 | 32.2 | -6.6 % | -2.2 % | 0.080 |
-| ajuste | 70 | 2.5 | 0 | 12 | 2.397 | 39.4 | -5.2 % | -2.0 % | 0.056 |
-| ajuste | 80 | 2.5 | 0 | 12 | 2.734 | 42.9 | -3.3 % | -1.0 % | 0.050 |
-| ajuste | 100 | 2.5 | 0 | 12 | 3.458 | 49.1 | +1.0 % | +0.3 % | 0.100 |
-| ajuste | 120 | 2.5 | 0 | 12 | 4.219 | 54.4 | +4.3 % | +0.7 % | 0.144 |
-| ajuste | 120 | 4.0 | 0 | 12 | 5.305 | 57.1 | +3.4 % | +0.3 % | 0.154 |
-| predicción | 60 | 2.5 | 0 | 12 | 2.082 | 36.0 | -6.0 % | -2.2 % | 0.067 |
-| predicción | 90 | 2.5 | 0 | 12 | 3.092 | 46.2 | -1.1 % | -0.2 % | 0.067 |
-| predicción | 110 | 2.5 | 0 | 12 | 3.843 | 51.9 | +2.6 % | +0.5 % | 0.120 |
-| predicción | 140 | 2.5 | 0 | 12 | 4.989 | 59.1 | +6.6 % | +0.7 % | 0.178 |
-| predicción | 150 | 2.5 | 0 | 12 | 5.372 | 61.4 | +7.4 % | +0.7 % | 0.194 |
-| predicción | 100 | 1.0 | 0 | 12 | 2.068 | 45.1 | +0.4 % | +0.5 % | 0.084 |
-| predicción | 100 | 6.0 | 0 | 12 | 5.416 | 54.3 | +0.9 % | -0.1 % | 0.123 |
-| predicción | 150 | 10.0 | 0 | 12 | 9.059 | 70.7 | +0.8 % | -1.3 % | 0.211 |
-| predicción | 100 | 2.5 | 0.1 | 12 | 5.460 | 54.4 | +0.2 % | -0.2 % | 0.122 |
-| predicción | 100 | 2.5 | 0.3 | 12 | 7.585 | 60.0 | -0.7 % | -0.8 % | 0.145 |
-| predicción | 120 | 2.5 | 0.2 | 12 | 7.728 | 63.2 | +0.5 % | -0.8 % | 0.172 |
-| predicción | 120 | 2.5 | 0.5 | 12 | 9.767 | 69.4 | -1.5 % | -1.7 % | 0.177 |
-| predicción | 120 | 2.5 | 1.0 | 12 | 11.282 | 75.5 | -2.5 % | -2.1 % | 0.160 |
-| predicción | 150 | 2.5 | 0.5 | 12 | 11.034 | 77.5 | -2.0 % | -2.3 % | 0.200 |
-| predicción | 150 | 2.5 | 1.0 | 12 | 12.608 | 85.1 | -2.8 % | -2.5 % | 0.164 |
-| predicción | 100 | 2.5 | 0 | 10 | 3.576 | 49.5 | +0.8 % | +0.2 % | 0.105 |
-| predicción | 100 | 2.5 | 0 | 15 | 3.330 | 48.7 | +1.2 % | +0.4 % | 0.093 |
-| predicción | 100 | 2.5 | 0 | 20 | 3.189 | 48.2 | +1.6 % | +0.6 % | 0.085 |
-| predicción | 120 | 2.5 | 0 | 10 | 4.379 | 54.9 | +4.1 % | +0.5 % | 0.152 |
-| predicción | 120 | 2.5 | 0 | 20 | 3.847 | 53.3 | +4.8 % | +1.1 % | 0.122 |
-| predicción | 80 | 2.5 | 0 | 20 | 2.559 | 42.2 | -2.4 % | -0.6 % | 0.037 |
-| predicción | 140 | 2.5 | 0 | 10 | 5.189 | 59.7 | +6.3 % | +0.5 % | 0.187 |
-| predicción | 140 | 2.5 | 0 | 20 | 4.512 | 57.7 | +7.4 % | +1.3 % | 0.151 |
+| ajuste | 50 | 2.5 | 0 | 12 | 1.750 | 32.2 | -0.2 % | -0.1 % | 0.026 |
+| predicción | 70 | 2.5 | 0 | 12 | 2.397 | 39.4 | +0.2 % | -0.0 % | 0.020 |
+| ajuste | 80 | 2.5 | 0 | 12 | 2.734 | 42.9 | +0.3 % | +0.1 % | 0.018 |
+| predicción | 100 | 2.5 | 0 | 12 | 3.458 | 49.1 | +0.4 % | +0.3 % | 0.023 |
+| ajuste | 120 | 2.5 | 0 | 12 | 4.219 | 54.4 | +0.1 % | +0.3 % | 0.035 |
+| predicción | 120 | 4.0 | 0 | 12 | 5.305 | 57.1 | +0.0 % | +0.3 % | 0.039 |
+| ajuste | 60 | 2.5 | 0 | 12 | 2.082 | 36.0 | +0.1 % | -0.1 % | 0.023 |
+| predicción | 90 | 2.5 | 0 | 12 | 3.092 | 46.2 | +0.3 % | +0.2 % | 0.018 |
+| ajuste | 110 | 2.5 | 0 | 12 | 3.843 | 51.9 | +0.0 % | +0.3 % | 0.026 |
+| predicción | 140 | 2.5 | 0 | 12 | 4.989 | 59.1 | -0.2 % | +0.3 % | 0.048 |
+| ajuste | 150 | 2.5 | 0 | 12 | 5.372 | 61.4 | -0.3 % | +0.3 % | 0.056 |
+| predicción | 100 | 1.0 | 0 | 12 | 2.068 | 45.1 | +1.2 % | +0.4 % | 0.023 |
+| ajuste | 100 | 6.0 | 0 | 12 | 5.416 | 54.3 | -0.1 % | +0.2 % | 0.028 |
+| predicción | 150 | 10.0 | 0 | 12 | 9.059 | 70.7 | -0.0 % | +0.1 % | 0.065 |
+| ajuste | 100 | 2.5 | 0.1 | 12 | 5.460 | 54.4 | -0.7 % | +0.0 % | 0.026 |
+| predicción | 100 | 2.5 | 0.3 | 12 | 7.585 | 60.0 | -0.8 % | -0.1 % | 0.031 |
+| ajuste | 120 | 2.5 | 0.2 | 12 | 7.728 | 63.2 | -0.5 % | +0.1 % | 0.042 |
+| predicción | 120 | 2.5 | 0.5 | 12 | 9.767 | 69.4 | -0.5 % | +0.1 % | 0.044 |
+| ajuste | 120 | 2.5 | 1 | 12 | 11.282 | 75.5 | -0.3 % | +0.2 % | 0.044 |
+| predicción | 150 | 2.5 | 0.5 | 12 | 11.034 | 77.5 | -0.5 % | +0.0 % | 0.058 |
+| ajuste | 150 | 2.5 | 1 | 12 | 12.608 | 85.1 | -0.4 % | +0.1 % | 0.048 |
+| predicción | 100 | 2.5 | 0 | 10 | 3.576 | 49.5 | +0.6 % | +0.3 % | 0.027 |
+| ajuste | 100 | 2.5 | 0 | 15 | 3.330 | 48.7 | +0.0 % | +0.2 % | 0.018 |
+| predicción | 100 | 2.5 | 0 | 20 | 3.189 | 48.2 | -0.2 % | +0.2 % | 0.014 |
+| ajuste | 120 | 2.5 | 0 | 10 | 4.379 | 54.9 | +0.3 % | +0.3 % | 0.041 |
+| predicción | 120 | 2.5 | 0 | 20 | 3.847 | 53.3 | -0.3 % | +0.4 % | 0.023 |
+| ajuste | 80 | 2.5 | 0 | 20 | 2.559 | 42.2 | -0.3 % | +0.0 % | 0.012 |
+| predicción | 140 | 2.5 | 0 | 10 | 5.189 | 59.7 | -0.1 % | +0.2 % | 0.055 |
+| ajuste | 140 | 2.5 | 0 | 20 | 4.512 | 57.7 | -0.2 % | +0.6 % | 0.035 |
 
-Resumen: ajuste, error medio $|\Delta$HVL$|$ 4.0 % (máx. 6.6 %), energía media 1.1 % (máx. 2.2 %), L1 medio 0.097. **Predicción
-(23 casos)**: HVL 2.8 % (máx. 7.4 %), energía media 0.9 % (máx. 2.5 %), L1 medio 0.135 (máx. 0.211).
+Resumen: ajuste (15 casos), error medio $|\Delta$HVL$|$ 0.3 % (máx. 0.7 %), energía media 0.2 % (máx. 0.6 %), L1 medio
+0.032. **Predicción (14 casos)**: HVL 0.4 % (máx. 1.2 %), energía media 0.2 % (máx. 0.4 %), L1 medio 0.035 (máx. 0.065).
 
-**Lectura.** Fuera del ajuste el modelo no es peor que dentro: la HVL queda a menos del 3 % en la mayoría de los casos
-con otras filtraciones, con cobre (la tabla de Cu era una estimación recordada y aun así sale a -2.8...+0.5 %) y con otros
-ángulos de ánodo (la tendencia con el ángulo se reproduce: de 10° a 20° la HVL de SpekPy baja 10.8 % y el error de wavesim
-sólo cambia de +0.8 a +1.6 %). Los puntos débiles son sistemáticos en el kVp: **+6.3...+7.4 % a 140-150 kVp** (fuera del
-rango 50-120 kVp del ajuste: el modelo de líneas K y de profundidad del ánodo se calibró a 100 kVp) y -6 % a 50-60 kVp. El
-objetivo orientativo de ±5 % de `rayos_x.md` no se cumple ahí. El error L1 del espectro (0.04-0.21, es decir, 2-10 % de
-los fotones en la celda equivocada) es mayor a kVp altos y con filtración fuerte: no es sólo la HVL lo que falla, la
-forma del espectro filtrado difiere (la causa no se ha investigado). Es una medida de predicción real, y se mantiene como límite de validez del espectro (50-120 kVp, ±6 %).
+**Lectura.** El modelo anterior, ajustado a seis casos de 50-120 kVp, erraba la HVL en un 2.8 % de media y hasta un 7.4 %
+(−6 % a 50-60 kVp, +6 a +7 % a 140-150 kVp), con L1 de 0.135. La causa era la forma del continuo: Kramers sobra a
+energías medias y, para compensarlo, el ajuste ponía el doble de fotones en las líneas K. Con la corrección cuadrática en
+$E/kVp$ y la profundidad del ánodo dependiente del kVp desaparece la tendencia con la tensión. Siete casos más, calculados
+después y fuera de la tabla (30-135 kVp, ánodo de 7-17°), dan una HVL a menos del 1.1 %. Límite de validez: 30-150 kVp y
+ánodo de W de 7-20°. SpekPy es otro modelo; no se ha comparado con espectros medidos.
 
 ## 3. XCIST 1.6.9 (CPU): SPR de un cilindro de agua
 

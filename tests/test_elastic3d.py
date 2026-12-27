@@ -183,7 +183,8 @@ def test_fuente_puntual_decae_como_1_r_y_sigue_la_funcion_de_green():
 # ----------------------------------------------------------------------------
 # Equivalencia con el solver 2D
 # ----------------------------------------------------------------------------
-def test_medio_extruido_con_fuente_uniforme_en_y_reproduce_el_2d():
+@pytest.mark.parametrize("ratio", [0.0, 0.5], ids=["CPML", "M-PML"])
+def test_medio_extruido_con_fuente_uniforme_en_y_reproduce_el_2d(ratio):
     """Tibia con fractura extruida en y: con una fuente uniforme en y el 3D es el 2D salvo redondeo.
 
     Mismo dt (el 2D con cfl = 0.6 cabe en el límite 3D), sin speckle en 2D y la
@@ -194,8 +195,7 @@ def test_medio_extruido_con_fuente_uniforme_en_y_reproduce_el_2d():
     ph = longitudinal_limb("tibia", Fracture(displacement=1e-3), width=8e-3, depth=14e-3, dx=1450 / f0 / 8)
     g = ph.grid
     nt = 500
-    # el 3D sólo tiene la CPML clásica: se compara con la misma capa (sin M-PML) en 2D
-    s2 = ElasticSolver(ph, f0, npml=10, cfl=0.6, n_mechanisms=2, scattering=0.0, pml_ratio=0.0)
+    s2 = ElasticSolver(ph, f0, npml=10, cfl=0.6, n_mechanisms=2, scattering=0.0, pml_ratio=ratio)
     i = np.arange(g.nx // 3, g.nx // 3 + 3)
     j = np.full(i.size, 14)
     sig = gaussian_pulse(s2.time_axis(nt), f0)[None, :]
@@ -207,7 +207,7 @@ def test_medio_extruido_con_fuente_uniforme_en_y_reproduce_el_2d():
     r2 = s2.run(nt, track_peak=False)
     p3 = extrude(ph, ny=6)
     s3 = ElasticSolver3D(p3, f0, npml=(10, 0, 10), n_mechanisms=2, dt=s2.dt,
-                         interface_correction=hasattr(s2, "_slip"))
+                         interface_correction=hasattr(s2, "_slip"), pml_ratio=ratio)
     ny = p3.grid.ny
     s3.add_source(Source3D(np.repeat(j, ny), np.tile(np.arange(ny), i.size), np.repeat(i, ny),
                            np.zeros(i.size * ny, int), sig, "pressure"))
@@ -246,13 +246,15 @@ def _leg(dx=0.25e-3, fracture=True):
 
 
 @pytest.mark.filterwarnings("ignore:Sólo")  # mallas diminutas: pocos puntos por longitud de onda
-@pytest.mark.parametrize("aniso, kind", [(False, "pressure"), (True, "force_y")])
-def test_backends_numpy_y_numba_coinciden(aniso, kind):
+@pytest.mark.parametrize("aniso, kind, ratio", [(False, "pressure", 0.0), (True, "force_y", 0.0),
+                                                (True, "force_x", 0.5)])
+def test_backends_numpy_y_numba_coinciden(aniso, kind, ratio):
     pytest.importorskip("numba")
     ph = _tube()
     out = {}
     for backend in ("numpy", "numba"):
-        s = ElasticSolver3D(ph, 1.5e6, npml=4, n_mechanisms=2, anisotropic_bone=aniso, backend=backend)
+        s = ElasticSolver3D(ph, 1.5e6, npml=4, n_mechanisms=2, anisotropic_bone=aniso, backend=backend,
+                            pml_ratio=ratio)
         g = ph.grid
         t = s.time_axis(160)
         k, j, i = g.index_of(-1.5e-3, 0.0, 1.1e-3)

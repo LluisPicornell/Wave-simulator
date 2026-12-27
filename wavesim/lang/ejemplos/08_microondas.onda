@@ -1,0 +1,19 @@
+# Microondas
+# Cuánto entra una onda electromagnética en la pierna según su frecuencia, y dónde deja la energía.
+
+cuerpo pierna { anatomia: tibia, ancho: 60 mm }
+
+para f en [1, 2.45, 5.8] GHz {
+  microondas onda_em[f] { cuerpo: pierna, frecuencia: f }
+  mostrar onda_em[f].campo como "Campo eléctrico a {f}"
+}
+mostrar onda_em[2.45 GHz].sar
+
+tabla {
+  titulo: "Profundidad de penetración"
+  columnas: ["frecuencia", "grasa", "músculo"]
+  para f en [1, 2.45, 5.8] GHz {
+    fila: [f, redondear(profundidad_de_penetracion(grasa, f, "electromagnetica"), 0.1 mm),
+              redondear(profundidad_de_penetracion(musculo, f, "electromagnetica"), 0.1 mm)]
+  }
+}

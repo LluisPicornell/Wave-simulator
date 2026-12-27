@@ -171,27 +171,25 @@ def part_extrusion(nt=1500):
     f0 = 2e6
     ph = longitudinal_limb("tibia", Fracture(displacement=1e-3), width=10e-3, depth=16e-3, dx=1450 / f0 / 8)
     g = ph.grid
-    s2 = ElasticSolver(ph, f0, npml=12, cfl=0.6, n_mechanisms=2, scattering=0.0)
-    has_slip = hasattr(s2, "_slip")
     i = np.arange(g.nx // 3, g.nx // 3 + 3)
     j = np.full(i.size, 14)
-    sig = gaussian_pulse(s2.time_axis(nt), f0)[None, :]
-    s2.add_source(Source(j, i, np.zeros(i.size, int), sig, "pressure"))
     rj = np.array([20, 20, 20, g.nz // 2, g.nz // 2, g.nz - 20])
     ri = np.array([g.nx // 4, g.nx // 2, 3 * g.nx // 4, g.nx // 3, 2 * g.nx // 3, g.nx // 2])
-    for q in ("p", "vx", "vz"):
-        s2.add_receiver(q, Receiver(rj, ri, np.arange(rj.size), rj.size, q))
-    r2 = s2.run(nt, track_peak=False)
     rows = []
-    for corr in ((has_slip,) if has_slip else (False, True)):
+    # La misma capa en los dos: por defecto el 2D pasa a la M-PML cuando la cortical la cruza y el 3D no
+    for ratio in (0.0, 0.5):
+        s2 = ElasticSolver(ph, f0, npml=12, cfl=0.6, n_mechanisms=2, scattering=0.0, pml_ratio=ratio)
+        sig = gaussian_pulse(s2.time_axis(nt), f0)[None, :]
+        s2.add_source(Source(j, i, np.zeros(i.size, int), sig, "pressure"))
         p3 = extrude(ph, ny=6)
-        s3 = ElasticSolver3D(p3, f0, npml=(12, 0, 12), n_mechanisms=2, dt=s2.dt, interface_correction=corr)
+        s3 = ElasticSolver3D(p3, f0, npml=(12, 0, 12), n_mechanisms=2, dt=s2.dt, pml_ratio=ratio)
         ny = p3.grid.ny
         s3.add_source(Source3D(np.repeat(j, ny), np.tile(np.arange(ny), i.size), np.repeat(i, ny),
                                np.zeros(i.size * ny, int), sig, "pressure"))
         for q in ("p", "vx", "vz"):
+            s2.add_receiver(q, Receiver(rj, ri, np.arange(rj.size), rj.size, q))
             s3.add_receiver(q, Receiver3D(rj, np.full(rj.size, ny // 2), ri, np.arange(rj.size), rj.size, q))
-        r3 = s3.run(nt)
+        r2, r3 = s2.run(nt, track_peak=False), s3.run(nt)
         errs = []
         # la presión 2D (-(sxx + szz)/2) y la 3D (-(sxx + syy + szz)/3) sólo coinciden en un fluido
         fluid = s2.medium.cs[rj, ri] == 0
@@ -199,9 +197,8 @@ def part_extrusion(nt=1500):
             a, b = r2.traces[q], r3.traces[q]
             sel = fluid if q == "p" else np.ones(rj.size, bool)
             errs.append(np.max(np.abs(a - b).max(axis=1)[sel] / np.abs(a).max(axis=1)[sel]))
-        label = f"3D {'con' if corr else 'sin'} corrección frente a 2D {'con' if has_slip else 'sin'} ella"
-        rows.append((label, nt, *(f"{e:.1e}" for e in errs)))
-    table(("caso", "pasos", "máx |Δp|/máx|p|", "Δvx", "Δvz"), rows)
+        rows.append(("M-PML 0.5" if ratio else "CPML", nt, *(f"{e:.1e}" for e in errs)))
+    table(("capa absorbente", "pasos", "máx \\|Δp\\|/máx\\|p\\|", "Δvx", "Δvz"), rows)
     print("(diferencia máxima entre 6 receptores, sólo los que están en fluido para la presión; cada traza normalizada "
           "por su máximo)\n")
 
@@ -399,14 +396,15 @@ def part_oblicua(ppw=12):
 # ----------------------------------------------------------------------------
 # 6. Estabilidad a largo plazo
 # ----------------------------------------------------------------------------
-def long_run(nt, attenuation, aniso, short, npml=6):
+def long_run(nt, attenuation, aniso, short, npml=6, pml_ratio=0.0):
     spec = LegSegmentSpec(outer_radius=2.5e-3, cortex=1e-3, muscle=0.5e-3, fat=0.5e-3, skin=0.5e-3, standoff=1e-3)
     dx, length = 0.3e-3, 8e-3
     ph = leg_segment(spec, TransverseFracture3D(gap=0.6e-3, position=0.4e-3, arc_deg=200.0), length=length, dx=dx,
                      margin=0.9e-3, bone_length=(length - 2 * (npml + 3) * dx) if short else None)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        s = ElasticSolver3D(ph, 1e6, npml=npml, attenuation=attenuation, anisotropic_bone=aniso)
+        s = ElasticSolver3D(ph, 1e6, npml=npml, attenuation=attenuation, anisotropic_bone=aniso,
+                            pml_ratio=pml_ratio)
     t = s.time_axis(nt)
     k, j, i = ph.grid.index_of(0.0, 0.0, 0.6e-3)
     s.add_source(Source3D(np.array([k]), np.array([j]), np.array([i]), np.array([0]), gaussian_pulse(t, 1e6)[None, :]))
@@ -425,15 +423,16 @@ def part_estabilidad(nt=30000):
     print(f"## Estabilidad a largo plazo ({nt} pasos, tubo con fractura incompleta)\n")
     rows = []
     for aniso in (False, True):
-        for att, short in ((False, False), (False, True), (True, False)):
-            h = long_run(nt, att, aniso, short)
+        for att, short, ratio_pml in ((False, False, 0.0), (False, False, 0.1), (False, True, 0.0),
+                                      (True, False, 0.0)):
+            h = long_run(nt, att, aniso, short, pml_ratio=ratio_pml)
             k5 = min(10, h.size - 1)  # paso 5000: la onda ya ha salido del dominio
             late = h[k5:]
             ratio = late[-1] / late.min()
             rows.append(("anisótropa" if aniso else "isótropa", "sí" if att else "no",
-                         "termina antes" if short else "entra en la CPML", f"{h.max():.1e}", f"{h[k5]:.1e}",
-                         f"{h[-1]:.1e}", f"{ratio:.1f}"))
-    table(("cortical", "atenuación", "tubo en x", "rms(v) máx", "rms(v) paso 5000", "rms(v) final",
+                         "termina antes" if short else "entra en la capa", f"{ratio_pml:g}", f"{h.max():.1e}",
+                         f"{h[k5]:.1e}", f"{h[-1]:.1e}", f"{ratio:.1f}"))
+    table(("cortical", "atenuación", "tubo en x", "pml_ratio", "rms(v) máx", "rms(v) paso 5000", "rms(v) final",
            "final / mín. tardío"), rows)
 
 

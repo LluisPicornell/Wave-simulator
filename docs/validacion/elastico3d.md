@@ -2,7 +2,7 @@
 
 Script: `benchmarks/elastic3d_validation.py` (partes `velocidades`,
 `extrusion`, `green`, `reflexion`, `oblicua`, `estabilidad`, `rendimiento` y
-`aplicacion`). Tests rápidos: `tests/test_elastic3d.py` (22 tests, ~25 s con
+`aplicacion`). Tests rápidos: `tests/test_elastic3d.py` (24 tests, ~25 s con
 Numba y 1 hilo).
 
 ## Por qué
@@ -105,11 +105,13 @@ P axial 4040.7 frente a 4024 (+0.41 %), P transversal 3228.6 frente a 3221
 Tolerancia pedida ≤ 1 %: cumplida.
 
 **Equivalencia con el 2D** (tibia con fractura desplazada extruida en y,
-fuente uniforme en y, mismo dt, 1500 pasos, 2 mecanismos): diferencia máxima
-de las trazas normalizadas 2.4e-6 (p, receptores en fluido), 5.0e-6 (vx),
-1.8e-6 (vz) sin corrección frente al 2D de esta rama (sin ella); con la
-corrección frente al 2D corregido (aa3145e), ~1e-6. Con la corrección frente
-al 2D sin ella la diferencia es del 10 % (es lo que corrige). Pedido ≤ 2-3 %.
+fuente uniforme en y, mismo dt, 1500 pasos, 2 mecanismos, corrección de
+interfaz en los dos): diferencia máxima de las trazas normalizadas 2.5e-6 (p,
+receptores en fluido), 5.0e-6 (vx) y 1.9e-6 (vz) con la CPML, y 2.3e-6, 2.1e-6 y
+1.8e-6 con la M-PML (`pml_ratio=0.5`). Hay que fijar la misma capa en los dos: el
+2D pasa solo a la M-PML cuando la cortical la cruza y el 3D no, y en este dominio
+de 10 mm ese cambio de borde altera las trazas hasta un 68 %. Con la corrección de
+interfaz sólo en uno la diferencia es del 10 % (es lo que corrige). Pedido ≤ 2-3 %.
 
 **Fuente puntual en agua** frente a p = dx² s'(t − r/c)/(2π r c):
 
@@ -134,21 +136,45 @@ idéntico en los tres planos (el 2D corregido da 3.6 → 0.8 %).
 
 **Estabilidad** (tubo pequeño con fractura incompleta, 30 000 pasos):
 
-| cortical | atenuación | tubo en x | rms(v) final / mínimo tardío |
-|---|---|---|---|
-| isótropa | no | entra en la CPML | 2.5 (crece despacio) |
-| isótropa | no | termina antes (`bone_length`) | 1.1 (decae) |
-| isótropa | sí | entra en la CPML | 1.3 (decae) |
-| anisótropa | no | entra en la CPML | 3·10⁶ (**inestable**) |
-| anisótropa | no | termina antes | 1.0 (decae) |
-| anisótropa | sí | entra en la CPML | 1.2 (decae) |
+| cortical | atenuación | tubo en x | `pml_ratio` | rms(v) final / mínimo tardío |
+|---|---|---|---|---|
+| isótropa | no | entra en la CPML | 0 | 2.5 (crece despacio) |
+| isótropa | no | entra en la capa | 0.1 | 1.0 (decae) |
+| isótropa | no | termina antes (`bone_length`) | 0 | 1.1 (decae) |
+| isótropa | sí | entra en la CPML | 0 | 1.5 (decae) |
+| anisótropa | no | entra en la CPML | 0 | 3·10⁶ (**inestable**) |
+| anisótropa | no | entra en la capa | 0.1 | 1.0 (decae) |
+| anisótropa | no | termina antes | 0 | 1.0 (decae) |
+| anisótropa | sí | entra en la CPML | 0 | 1.1 (decae) |
 
 Como el 2D, una cortical sólida que atraviesa la CPML crece sin atenuación;
 anisótropa, de forma exponencial (duplica cada ~1500 pasos; la inestabilidad
-conocida de la PML en medios anisótropos). Con la atenuación por defecto no
-se observa en 3·10⁴ pasos. Recomendación: con cortical anisótropa o sin
-atenuación, usar `leg_segment(..., bone_length=...)` para que el hueso
-termine antes de la capa.
+conocida de la PML en medios anisótropos). En este tubo, con la atenuación por
+defecto, no se observa en 3·10⁴ pasos.
+
+En un hueso curvo y fino sí. Un trozo de cráneo de 20 × 23 × 23 mm que entra en
+la CPML (250 kHz, celdas de 0.67 mm, isótropo, con su atenuación) crece ×6 cada
+400 pasos desde el paso 1000, y con `pml_ratio=0.1` decae
+(`tests/test_estabilidad.py`). Antes de unos 2000 pasos no se nota.
+
+La M-PML (`ElasticSolver3D(..., pml_ratio=p)`, el mismo esquema que en
+[estabilidad](estabilidad.md)) la quita con p = 0.05, 0.1 y 0.5, a cambio de
+reflejar más. Pico del error frente a un dominio mayor, relativo al pico de la
+traza, en un tubo anisótropo (0.6 MHz, sin atenuación) con receptores a 2 / 4 /
+6 mm de la fuente, es decir, a 5.2 / 3.2 / 1.2 mm de la capa:
+
+| `pml_ratio` | p en el fluido (dB) | vx en el hueso (dB) |
+|---|---|---|
+| 0 | −58 / −49 / −41 | −32 / −35 / −24 |
+| 0.1 | −44 / −28 / −18 | −26 / −25 / −13 |
+| 0.5 | −31 / −15 / −8 | −19 / −18 / −7 |
+
+Por eso el 3D no la activa solo, al contrario que el 2D. Cortar el hueso antes de
+la capa tampoco es gratis: el extremo refleja −27 / −24 / −17 dB en el fluido y
+−10 / −8 / +5 dB en el hueso, peor que p = 0.1. Coste: ~1.6× por paso.
+Recomendación: la CPML clásica en simulaciones de menos de ~2000 pasos, y
+`pml_ratio=0.1` en las más largas si un hueso atraviesa la capa. Es lo que usa
+`simulate_focused`.
 
 
 ## Memoria y tiempo
@@ -166,7 +192,13 @@ Memoria: ~145-155 B por celda en total, es decir **~150 MB por millón de
 celdas** (112 B/celda del solver: 9 campos, 3 densidades inversas, 5 módulos,
 6 memorias y 5 coeficientes de memoria; 20 B del medio; 8-16 B de la CPML; los
 términos de interfaz, el resto). El pico de la construcción añade ~60 %
-(temporales en float64). Velocidad con 1 hilo: ~27 Mceldas·paso/s. (*) Con
+(temporales en float64). Velocidad con 1 hilo: ~27 Mceldas·paso/s.
+
+Esas medidas son anteriores a la vectorización de los kernels. Con los actuales, en una tibia tubular de 100³ celdas
+y la máquina libre: 42, 74 y 130 Mceldas·paso/s con 1, 2 y 4 hilos (la versión anterior, en la misma máquina: 16, 24
+y 30).
+
+(*) Con
 4 hilos la escala fue irregular (2.6× a 0.5 MHz, peor que 1 hilo a 1 MHz):
 la máquina no estaba libre; con 2 hilos y carga baja se midió 1.7×. La
 corrección de interfaz cuesta ~20 % del paso en un tubo.
@@ -224,10 +256,10 @@ Lectura honesta:
 
 ## Limitaciones y pendientes
 
-- Rendimiento CPU: ~27 Mceldas·paso/s por hilo; dominios de pocos cm a
+- Rendimiento CPU: ~40 Mceldas·paso/s por hilo; dominios de pocos cm a
   ≤ 1 MHz. A 3 MHz (B-mode) un volumen útil necesitaría GPU.
 - Cortical anisótropa dentro de la CPML: inestable sin atenuación (ver
-  arriba); usar `bone_length`.
+  arriba); usar `pml_ratio=0.1` o `bone_length`.
 - Sin speckle, porosidad, rugosidad ni modo realista en 3D; capas
   concéntricas.
 - Caso de aplicación sólo a 0.5 MHz, isótropo y con un criterio de FAS

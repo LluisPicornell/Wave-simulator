@@ -19,6 +19,8 @@ AVISO SOBRE LA PRECISIÓN. Estas tablas son las menos precisas del paquete:
   - Parámetros de scattering (a, b) y composiciones: representativos.
   - Fascia y periostio: estimación como dermis sin melanina (colágeno denso,
     poca sangre), con el scattering de la piel.
+  - Órganos del cuerpo entero: hígado (a = 9.2, b = 1.05) y encéfalo (a = 24.2, b = 1.61) de la tabla 1 de Jacques
+    (2013), de memoria; lo demás, estimaciones por su contenido de sangre y de agua.
 Sirven para estimar cuánto penetra la luz (orden de magnitud), no para
 dosimetría óptica. Sustitúyelos por datos medidos si necesitas precisión.
 """
@@ -105,6 +107,7 @@ class OpticalComposition:
     scat_b: float = 1.0
     baseline: bool = True
     anisotropy: float = 0.9  # g
+    absorption: float | None = None  # mu_a fijo [cm⁻¹], en lugar de la composición (``materials.custom``)
 
 
 OPTICAL: dict[str, OpticalComposition] = {
@@ -122,12 +125,35 @@ OPTICAL: dict[str, OpticalComposition] = {
     "edema": OpticalComposition(blood=0.05, so2=0.7, water=0.45, fat=0.5, scat_a=16.0, scat_b=0.7),
     "fascia": OpticalComposition(blood=0.01, so2=0.7, water=0.65, fat=0.02, scat_a=46.0, scat_b=1.421),
     "periosteum": OpticalComposition(blood=0.03, so2=0.7, water=0.65, fat=0.02, scat_a=46.0, scat_b=1.421),
+    # callo blando: colágeno e hidratación de cartílago con los capilares que lo invaden (estimación)
+    "soft_callus": OpticalComposition(blood=0.03, so2=0.7, water=0.72, fat=0.02, scat_a=30.0, scat_b=1.0),
+    "lung": OpticalComposition(blood=0.15, so2=0.85, water=0.35, scat_a=25.0, scat_b=0.5),
+    "liver": OpticalComposition(blood=0.15, so2=0.6, water=0.7, fat=0.03, scat_a=9.2, scat_b=1.05),
+    "kidney": OpticalComposition(blood=0.12, so2=0.75, water=0.77, scat_a=12.0, scat_b=1.0),
+    "spleen": OpticalComposition(blood=0.25, so2=0.7, water=0.77, scat_a=12.0, scat_b=1.0),
+    "pancreas": OpticalComposition(blood=0.06, so2=0.7, water=0.7, fat=0.06, scat_a=15.0, scat_b=1.0),
+    "heart": OpticalComposition(blood=0.06, so2=0.7, water=0.77, fat=0.03, scat_a=13.0, scat_b=0.9),
+    "gut_wall": OpticalComposition(blood=0.03, so2=0.7, water=0.75, fat=0.03, scat_a=16.0, scat_b=0.9),
+    "gut_content": OpticalComposition(water=0.8, fat=0.03, scat_a=15.0, scat_b=0.9),
+    "gray_matter": OpticalComposition(blood=0.04, so2=0.65, water=0.82, fat=0.05, scat_a=24.2, scat_b=1.611),
+    "white_matter": OpticalComposition(blood=0.02, so2=0.65, water=0.70, fat=0.15, scat_a=60.0, scat_b=1.0),
+    "csf": OpticalComposition(water=0.99, scat_a=0.1, baseline=False),
+    "cartilage": OpticalComposition(water=0.75, scat_a=30.0, scat_b=1.0),
+    "tooth": OpticalComposition(water=0.10, scat_a=60.0, scat_b=0.7),
+    "vitreous": OpticalComposition(water=0.99, scat_a=0.05, baseline=False),
+    "lens": OpticalComposition(water=0.65, scat_a=0.5, scat_b=2.0, baseline=False),
+    "urine": OpticalComposition(water=0.96, scat_a=0.1),
+    "bile": OpticalComposition(water=0.85, scat_a=2.0, absorption=5.0),
+    "gland": OpticalComposition(blood=0.05, so2=0.7, water=0.77, fat=0.02, scat_a=15.0, scat_b=1.0),
+    "nerve": OpticalComposition(blood=0.02, so2=0.7, water=0.70, fat=0.12, scat_a=50.0, scat_b=1.0),
 }
 
 
 def mu_a(key: str, lam_nm):
     """Coeficiente de absorción en 1/m."""
     c = OPTICAL[key]
+    if c.absorption is not None:
+        return np.full(np.shape(lam_nm), c.absorption * 100.0)
     val = (
         c.blood * mu_a_blood(lam_nm, c.so2)
         + c.water * mu_a_water(lam_nm)

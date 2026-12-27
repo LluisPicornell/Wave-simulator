@@ -1,0 +1,94 @@
+# Materiales de implantes, prótesis e inmovilización.
+#
+# Son valores orientativos, de tablas generales de materiales: la aleación, el fabricante y el tratamiento los
+# cambian. Copia el material y ajusta lo que sepas con «material mio = titanio con { … }».
+
+# Metales. Conducen miles de veces mejor que el tejido: en microondas la onda no entra en ellos.
+material titanio {
+  base: hueso_cortical
+  color: "#7d8a99"
+  densidad: 4430 kg/m3
+  velocidad: 6100 m/s
+  velocidad_cizalla: 3120 m/s
+  atenuacion: 0.01 dB/cm/MHz
+  atenuacion_cizalla: 0.02 dB/cm/MHz
+  ecogenicidad: 0
+  permitividad: 1
+  conductividad: 5.8e5 S/m
+  composicion: "Ti 90, Al 6, V 4"
+  densidad_protones: 0
+  susceptibilidad: 182 ppm
+}
+
+# Acero quirúrgico 316L, sin el molibdeno (2.5 %), que las tablas de rayos X no cubren.
+material acero = titanio con {
+  color: "#5b6470"
+  densidad: 7990 kg/m3
+  velocidad: 5750 m/s
+  velocidad_cizalla: 3130 m/s
+  conductividad: 1.35e6 S/m
+  composicion: "Fe 68, Cr 17, Ni 13, Mn 2"
+  susceptibilidad: 4000 ppm
+}
+
+# Polímeros
+material cemento_oseo {
+  base: grasa
+  color: "#c9b7d8"
+  densidad: 1190 kg/m3
+  velocidad: 2730 m/s
+  velocidad_cizalla: 1370 m/s
+  atenuacion: 1.3 dB/cm/MHz
+  atenuacion_cizalla: 3 dB/cm/MHz
+  ecogenicidad: 0
+  permitividad: 2.6
+  conductividad: 0
+  composicion: "C 60, H 8, O 32"
+  densidad_protones: 0
+  susceptibilidad: -9.1 ppm
+}
+
+material peek = cemento_oseo con {
+  color: "#c8a26a"
+  densidad: 1310 kg/m3
+  velocidad: 2560 m/s
+  velocidad_cizalla: 1100 m/s
+  atenuacion: 3 dB/cm/MHz
+  atenuacion_cizalla: 9 dB/cm/MHz
+  permitividad: 3.2
+  composicion: "C 79.2, H 4.2, O 16.6"
+}
+
+material polietileno = cemento_oseo con {
+  color: "#b9d3c2"
+  densidad: 940 kg/m3
+  velocidad: 2300 m/s
+  velocidad_cizalla: 950 m/s
+  atenuacion: 4 dB/cm/MHz
+  atenuacion_cizalla: 12 dB/cm/MHz
+  permitividad: 2.3
+  composicion: "C 85.6, H 14.4"
+}
+
+material silicona = cemento_oseo con {
+  color: "#e3a6b8"
+  densidad: 1100 kg/m3
+  velocidad: 1000 m/s
+  velocidad_cizalla: 0 m/s
+  atenuacion: 8 dB/cm/MHz
+  atenuacion_cizalla: 0 dB/cm/MHz
+  permitividad: 2.9
+  composicion: "Si 37.9, O 21.6, C 32.4, H 8.1"
+}
+
+# Inmovilización
+material yeso = cemento_oseo con {
+  color: "#ddd8cc"
+  densidad: 1100 kg/m3
+  velocidad: 2300 m/s
+  velocidad_cizalla: 1300 m/s
+  atenuacion: 6 dB/cm/MHz
+  atenuacion_cizalla: 12 dB/cm/MHz
+  permitividad: 3
+  composicion: "Ca 23.3, S 18.6, O 55.8, H 2.3"
+}

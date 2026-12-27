@@ -38,7 +38,7 @@ class DetectorModel:
 
 
 def blur_signal(signal: np.ndarray, spacing: float, model: DetectorModel) -> np.ndarray:
-    """Aplica la MTF del detector a lo largo del último eje (relleno por reflexión en los bordes)."""
+    """Aplica la MTF del detector a lo largo del último eje (los bordes se rellenan repitiendo la última muestra)."""
     if model.blur_sigma <= 0 and model.pixel_pitch <= 0:
         return signal
     n = signal.shape[-1]

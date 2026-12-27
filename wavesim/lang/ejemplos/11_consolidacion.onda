@@ -1,0 +1,17 @@
+# Consolidación
+# La misma fractura a lo largo de tres meses: el hematoma da paso al callo, y el callo al hueso.
+
+cuerpo reciente {
+  anatomia: antebrazo
+  ancho: 24 mm
+  fractura { tipo: transversal, hueco: 1 mm }
+}
+
+sea semanas_vistas = [1, 3, 6, 12] semanas
+
+para t en semanas_vistas {
+  cuerpo dia[t] = reciente con { fractura { tipo: transversal, hueco: 1 mm, semanas: t } }
+  ecografia eco[t] { cuerpo: dia[t], frecuencia: 3 MHz }
+  mostrar dia[t] como "Antebrazo a las {t}"
+  mostrar eco[t] como "Ecografía a las {t}"
+}

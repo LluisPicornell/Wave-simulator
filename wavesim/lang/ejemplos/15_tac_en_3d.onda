@@ -1,0 +1,18 @@
+# Fractura incompleta en 3D
+# Una grieta que rompe un solo lado del hueso. De frente se ve en un borde; de lado es una sombra tenue. El TAC la enseña.
+
+segmento_3d tibia_rota {
+  hueso: tibia
+  longitud: 24 mm
+  hueco: 1 mm
+  arco: 140 grados
+  giro: 90 grados
+}
+mostrar tibia_rota
+
+radiografia_3d de_frente { cuerpo: tibia_rota }
+radiografia_3d de_lado { cuerpo: tibia_rota, angulo: 90 grados }
+mostrar de_frente, de_lado
+
+tac_3d volumen { cuerpo: tibia_rota, proyecciones: 180 }
+mostrar volumen

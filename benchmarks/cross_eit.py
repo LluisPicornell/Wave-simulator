@@ -31,7 +31,9 @@ import numpy as np
 
 from wavesim.core.grid import Grid2D
 from wavesim.em import QuasiStaticSolver, Sensitivity, reconstruct_difference, ring_electrodes, simulate_eit
-from wavesim.em.eit import EITModel, add_noise, disc_cem_series, disc_point_voltage, gauss_newton, greit_metrics
+from wavesim.em.eit import (
+    EITModel, add_noise, disc_cem_series, disc_point_voltage, gauss_newton, greit_matrix, greit_metrics,
+)
 from wavesim.em.quasistatic import adjacent_protocol
 from wavesim.phantoms.phantom import TISSUE_INDEX, Phantom
 
@@ -247,6 +249,7 @@ def section_recon(store):
     model = EITModel(rec, F, ring_electrodes(rec, N_EL, 3e-3, start_deg=-90.0), factor=3, current=CURRENT, y0=y0)
     _, jac = model.forward(np.zeros(model.n_params), jacobian=True)
     sens = Sensitivity(jac, model._coarse_shape, model.factor, model.active)
+    trained = greit_matrix(sens)
     x, z = rec.grid.meshgrid()
     ph0, y0f = disc(0.5e-3)
     el_f = ring_electrodes(ph0, N_EL, 3e-3, start_deg=-90.0)
@@ -254,6 +257,8 @@ def section_recon(store):
     methods = {
         "wavesim un paso (NOSER 1e-2)": lambda v1, v0: np.where(
             model.tissue, model.to_fine(reconstruct_difference(sens, v1 - v0, 1e-2)), 0.0),
+        "wavesim GREIT (cifra de ruido 1)": lambda v1, v0: np.where(
+            model.tissue, model.to_fine(trained @ np.concatenate([np.real(v1 - v0), np.imag(v1 - v0)])), 0.0),
         "wavesim GN (NOSER 3e-2)": lambda v1, v0: gauss_newton(model, v1, "noser", 3e-2, 8, data_ref=v0).image(),
     }
     for lamb in (1e-4, 1e-3, 1e-2):

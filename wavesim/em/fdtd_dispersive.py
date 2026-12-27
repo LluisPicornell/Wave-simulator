@@ -41,6 +41,7 @@ import numpy as np
 
 from ..materials.acoustic import ACOUSTIC
 from ..materials.dispersive import DebyeMedium, TissueDebyeModel, debye_maps, tissue_debye_model
+from ..materials.tissues import ORGAN_TISSUES, tissue_keys
 from ..phantoms.phantom import Phantom
 from .fdtd_tm import C0, EPS0, ETA0, EMResult, YeeTMGrid
 
@@ -118,7 +119,7 @@ class BroadbandMaxwellTMSolver(YeeTMGrid):
 
     - ``band = (f_min, f_max)``: banda del pulso y del ajuste de Debye.
     - ``model``: ajuste de los tejidos (``materials.dispersive.tissue_debye_model``);
-      por defecto el de todos los tejidos con ``n_poles`` polos (``None`` = los
+      por defecto el de los tejidos de las extremidades y los órganos presentes con ``n_poles`` polos (``None`` = los
       necesarios para un error < 1 %).
     - ``medium``: mapas de Debye por celda que sustituyen a los del fantoma
       (p. ej. promediados en las interfaces con ``em.subpixel``); deben usar los
@@ -135,7 +136,10 @@ class BroadbandMaxwellTMSolver(YeeTMGrid):
                  medium: DebyeMedium | None = None, backend: str = "auto"):
         self.band = (float(band[0]), float(band[1]))
         if medium is None:
-            model = model or tissue_debye_model(self.band, n_poles)
+            if model is None:
+                organs = set(ORGAN_TISSUES) & set(phantom.present_tissues())
+                keys = [k for k in tissue_keys() if k not in ORGAN_TISSUES or k in organs]
+                model = tissue_debye_model(self.band, n_poles, keys)
             medium = debye_maps(phantom, model)
         self.model, self.medium = model, medium
         g = phantom.grid

@@ -4,10 +4,11 @@ Imprime las tablas de ``docs/validacion/eit.md``.
 
 Uso (desde la raíz del repositorio, con ``NUMBA_NUM_THREADS=1`` si hay otros procesos):
 
-    python benchmarks/eit_validation.py analytic   # disco homogéneo frente a las soluciones analíticas  (~3 min)
-    python benchmarks/eit_validation.py disc       # inclusión en un disco: un paso frente a Gauss-Newton  (~10 min)
-    python benchmarks/eit_validation.py leg        # pierna con fractura, ideal frente a CEM            (~30 min)
-    python benchmarks/eit_validation.py            # las tres
+    python benchmarks/eit_validation.py analytic   # disco homogéneo frente a las soluciones analíticas  (~5 s)
+    python benchmarks/eit_validation.py disc       # inclusión en un disco: un paso frente a Gauss-Newton  (~50 s)
+    python benchmarks/eit_validation.py leg        # pierna con fractura, ideal frente a CEM            (~40 s)
+    python benchmarks/eit_validation.py greit      # la misma pierna: un paso frente a GREIT con 20 ruidos  (~10 s)
+    python benchmarks/eit_validation.py            # las cuatro
 """
 
 from __future__ import annotations
@@ -25,7 +26,8 @@ from wavesim.em import (  # noqa: E402
     QuasiStaticSolver, Sensitivity, quasistatic, reconstruct_difference, ring_electrodes, simulate_eit,
 )
 from wavesim.em.eit import (  # noqa: E402
-    EITModel, add_noise, coarsen_phantom, disc_cem_series, disc_point_voltage, gauss_newton, greit_metrics,
+    EITModel, add_noise, coarsen_phantom, disc_cem_series, disc_point_voltage, gauss_newton, greit_matrix,
+    greit_metrics,
 )
 from wavesim.phantoms import RingFracture, cross_section_limb  # noqa: E402
 from wavesim.phantoms.phantom import TISSUE_INDEX, Phantom  # noqa: E402
@@ -229,6 +231,41 @@ def leg(snr=70.0):
                   f"{m.position_error * 1e3:.1f} | {m.amplitude:.2f} | {m.resolution:.3f} |", flush=True)
 
 
+def greit(n_noise=20, zc=0.03):
+    """Datos en 0.5 mm y modelo en 1 mm; con contacto real en los datos e ideal en el modelo, el desajuste habitual."""
+    print(f"## D. La misma pierna: un paso (NOSER 1e-2) frente a GREIT, mediana y percentil 90 de {n_noise} ruidos\n")
+    healthy = cross_section_limb("pierna", None, dx=0.5e-3, seed=3)
+    broken = cross_section_limb("pierna", RingFracture(angle_deg=0.0), dx=0.5e-3, seed=3)
+    electrodes = ring_electrodes(healthy, 16, 8e-3)
+    rec = coarsen_phantom(healthy, 2)
+    model = EITModel(rec, F, ring_electrodes(rec, 16, 8e-3), factor=3, current=CURRENT)
+    _, jac = model.forward(np.zeros(model.n_params), jacobian=True)
+    sens = Sensitivity(jac, model._coarse_shape, model.factor, model.active)
+    trained = greit_matrix(sens)
+    x, z = rec.grid.meshgrid()
+    hx, hz = healthy.grid.meshgrid()
+    hm = broken.masks["hematoma"]
+    away = np.hypot(x - hx[hm].mean(), z - hz[hm].mean())
+    print("| datos | SNR (dB) | método | error del máximo (mm) | mayor mancha a más de 15 mm / máximo |")
+    print("|---|---|---|---|---|")
+    for name, contact in (("ideal", None), (f"CEM {zc:g}", zc)):
+        a, b = (simulate_eit(QuasiStaticSolver(p, F), electrodes, CURRENT, contact_impedance=contact).voltages
+                for p in (healthy, broken))
+        for snr in (80.0, 70.0, 60.0):
+            out = {"un paso": [], "GREIT": []}
+            for seed in range(n_noise):
+                rng = np.random.default_rng(seed)
+                dv = add_noise(b, snr, rng) - add_noise(a, snr, rng)
+                for k, v in (("un paso", reconstruct_difference(sens, dv, 1e-2)),
+                             ("GREIT", trained @ np.concatenate([dv.real, dv.imag]))):
+                    img = np.where(model.tissue, model.to_fine(v), 0.0)
+                    out[k].append((away.ravel()[np.argmax(img)] * 1e3, np.abs(img[away > 15e-3]).max() / img.max()))
+            for k, v in out.items():
+                mid, p90 = np.median(v, 0), np.percentile(v, 90, 0)
+                print(f"| {name} | {snr:.0f} | {k} | {mid[0]:.1f} ({p90[0]:.1f}) | {mid[1]:.2f} ({p90[1]:.2f}) |",
+                      flush=True)
+
+
 if __name__ == "__main__":
     part = sys.argv[1] if len(sys.argv) > 1 else "all"
     if part in ("analytic", "all"):
@@ -239,3 +276,6 @@ if __name__ == "__main__":
         print()
     if part in ("leg", "all"):
         leg()
+        print()
+    if part in ("greit", "all"):
+        greit()

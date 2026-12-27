@@ -1,0 +1,20 @@
+# Tomografía de impedancia
+# Dieciséis electrodos alrededor de la pierna. La sangre conduce mucho mejor que el hueso, y eso delata la fractura.
+
+cuerpo pierna_rota {
+  anatomia: pierna
+  fractura { angulo: 0 grados, hueco: 1.5 mm, hematoma: 2 mm }
+}
+
+electrodos corona { numero: 16, ancho: 8 mm }
+
+impedancia eit {
+  cuerpo: pierna_rota
+  referencia: pierna_rota.intacto
+  electrodos: corona
+  frecuencia: 50 kHz
+}
+
+mostrar eit.corriente como "Por dónde va la corriente"
+mostrar eit.reconstruccion como "Dónde ha cambiado la impedancia"
+mostrar eit.cambio

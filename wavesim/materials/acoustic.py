@@ -7,6 +7,11 @@ Valores representativos a ~37 °C dentro de los rangos publicados en:
     soft tissues", ARLO 1, 37 (2000).
   - Velocidad de cizalla del hueso cortical: Bossy et al. (2004), Grimal et al.
 
+Los órganos del cuerpo entero (de ``lung`` en adelante) llevan la densidad de IT'IS (en su mayoría comprobada en la
+tabla de PMC8097345); la velocidad, la atenuación y B/A están transcritas de memoria de Duck e IT'IS sin poder
+contrastarlas (itis.swiss no era accesible). El contenido digestivo, la glándula y el humor vítreo son estimaciones. El
+pulmón inflado es un fluido lento que refleja casi todo: el modelo no resuelve los alveolos.
+
 La variabilidad entre personas es grande (±5 % en velocidad, ±50 % en
 atenuación). El hueso trabecular se trata como medio efectivo homogéneo y sus
 valores son especialmente inciertos.
@@ -25,9 +30,31 @@ Duck 1990), que es como la cruza el haz de una ecografía. La atenuación
 ecogénicas en la imagen es el salto de impedancia con la grasa
 (R ≈ 0.17) y su textura fibrosa (``SCATTER_STRENGTH``).
 
+El callo blando toma los valores del cartílago hialino (IT'IS, de memoria): tampoco hay medidas directas del callo
+fibrocartilaginoso humano.
+
 Los tejidos blandos tienen módulos de cizalla de kPa (ondas S de pocos m/s que
 se atenúan en micras a frecuencias de MHz), así que se tratan como fluidos
 (``c_s = 0``).
+
+No linealidad: ``b_over_a`` es el parámetro B/A, el segundo término de la
+relación entre presión y densidad. Valores:
+
+  - Piel 7.9, músculo 7.5, grasa 10 y sangre 6.1: tabla 1 de Conti et al. (Med
+    Phys 53:e70520, 2026), que los toma de la bibliografía. Fernandes et al.
+    (Bioengineering 12:946, 2025) miden ex vivo 7.2 ± 0.9 en piel, 6.6 a 7.6
+    en músculo y 10.8 ± 1.5 en grasa.
+  - Fascia y periostio 7.1 (tendón 7.05, ligamento 7.21) y callo blando 8.1
+    (cartílago 8.12): medidas de Fernandes et al.
+  - Agua 5.0: 4.96 a 20 °C (Hamilton et al., Ultrason Imaging 45:22, 2023).
+  - Aire 0.4: gas ideal, B/A = γ - 1.
+  - Médula amarilla 10 (como la grasa, que es casi todo lo que contiene),
+    hematoma 6.1 (como la sangre) y edema 7 (entre el agua y la grasa) son
+    **estimaciones**.
+  - El hueso no lleva valor: el solver lo trata como lineal. Su no linealidad
+    es de otro tipo (con histéresis, ligada a las microfisuras) y los B/A que se
+    le miden dispersan mucho (13 en cortical y 81 ± 21 en trabecular en
+    Fernandes et al.).
 """
 
 from __future__ import annotations
@@ -47,11 +74,17 @@ class AcousticProps:
     alpha_p: float = 0.0  # dB/(cm·MHz^y)
     alpha_s: float = 0.0  # dB/(cm·MHz^y)
     y: float = 1.0  # exponente de la ley de potencia
+    b_over_a: float | None = None  # parámetro de no linealidad B/A; None = se trata como lineal
 
     @property
     def impedance(self) -> float:
         """Impedancia acústica Z = rho * c (Rayl = kg/(m²·s))."""
         return self.density * self.c_p
+
+    @property
+    def beta(self) -> float:
+        """Coeficiente de no linealidad ``1 + B/2A`` (0 si el material se trata como lineal)."""
+        return 0.0 if self.b_over_a is None else 1.0 + self.b_over_a / 2.0
 
     def alpha_np_per_m(self, f_hz: float, shear: bool = False) -> float:
         """Atenuación de amplitud en Np/m a la frecuencia ``f_hz``."""
@@ -61,25 +94,48 @@ class AcousticProps:
 
 ACOUSTIC: dict[str, AcousticProps] = {
     # agua a ~22 °C (como gel de acoplamiento); atenuación ∝ f^2
-    "water": AcousticProps(1000.0, 1500.0, 0.0, 0.0022, 0.0, 2.0),
+    "water": AcousticProps(1000.0, 1500.0, 0.0, 0.0022, 0.0, 2.0, 5.0),
     # el aire refleja prácticamente todo el ultrasonido (por eso se usa gel)
-    "air": AcousticProps(1.2, 343.0, 0.0, 1.6, 0.0, 1.0),
-    "skin": AcousticProps(1109.0, 1615.0, 0.0, 1.8, 0.0, 1.0),
-    "fat": AcousticProps(911.0, 1450.0, 0.0, 0.6, 0.0, 1.0),
-    "muscle": AcousticProps(1090.0, 1580.0, 0.0, 1.09, 0.0, 1.0),
-    "blood": AcousticProps(1050.0, 1578.0, 0.0, 0.2, 0.0, 1.2),
+    "air": AcousticProps(1.2, 343.0, 0.0, 1.6, 0.0, 1.0, 0.4),
+    "skin": AcousticProps(1109.0, 1615.0, 0.0, 1.8, 0.0, 1.0, 7.9),
+    "fat": AcousticProps(911.0, 1450.0, 0.0, 0.6, 0.0, 1.0, 10.0),
+    "muscle": AcousticProps(1090.0, 1580.0, 0.0, 1.09, 0.0, 1.0, 7.5),
+    "blood": AcousticProps(1050.0, 1578.0, 0.0, 0.2, 0.0, 1.2, 6.1),
     "cortical_bone": AcousticProps(1908.0, 3500.0, 1800.0, 5.0, 9.7, 1.0),
     "trabecular_bone": AcousticProps(1178.0, 2100.0, 1000.0, 15.0, 31.5, 1.0),
     # médula amarilla de la diáfisis: casi toda grasa
-    "marrow": AcousticProps(980.0, 1450.0, 0.0, 0.6, 0.0, 1.0),
+    "marrow": AcousticProps(980.0, 1450.0, 0.0, 0.6, 0.0, 1.0, 10.0),
     # sangre coagulada en el foco de fractura
-    "hematoma": AcousticProps(1060.0, 1580.0, 0.0, 0.3, 0.0, 1.2),
+    "hematoma": AcousticProps(1060.0, 1580.0, 0.0, 0.3, 0.0, 1.2, 6.1),
     # médula con más agua por el edema
-    "edema": AcousticProps(1010.0, 1500.0, 0.0, 0.5, 0.0, 1.0),
+    "edema": AcousticProps(1010.0, 1500.0, 0.0, 0.5, 0.0, 1.0, 7.0),
     # tejido conectivo denso (estimación, ver arriba)
-    "fascia": AcousticProps(1120.0, 1650.0, 0.0, 2.5, 0.0, 1.0),
+    "fascia": AcousticProps(1120.0, 1650.0, 0.0, 2.5, 0.0, 1.0, 7.1),
     # capa fibrosa del periostio: como la fascia (estimación)
-    "periosteum": AcousticProps(1120.0, 1650.0, 0.0, 2.5, 0.0, 1.0),
+    "periosteum": AcousticProps(1120.0, 1650.0, 0.0, 2.5, 0.0, 1.0, 7.1),
+    # callo blando: como el cartílago (estimación); su cizalla (~MPa) da ondas S de ~30 m/s, así que es un fluido
+    "soft_callus": AcousticProps(1100.0, 1640.0, 0.0, 5.0, 0.0, 1.0, 8.1),
+    # órganos (ver arriba)
+    "lung": AcousticProps(394.0, 949.0, 0.0, 41.0, 0.0, 0.6),
+    "liver": AcousticProps(1079.0, 1586.0, 0.0, 0.5, 0.0, 1.05, 6.8),
+    "kidney": AcousticProps(1066.0, 1554.0, 0.0, 1.0, 0.0, 1.0, 7.4),
+    "spleen": AcousticProps(1089.0, 1567.0, 0.0, 0.4, 0.0, 1.3, 7.8),
+    "pancreas": AcousticProps(1087.0, 1591.0, 0.0, 0.9, 0.0, 1.0, 6.8),
+    "heart": AcousticProps(1081.0, 1561.0, 0.0, 0.52, 0.0, 1.0, 7.1),
+    "gut_wall": AcousticProps(1045.0, 1550.0, 0.0, 0.8, 0.0, 1.0, 7.0),
+    "gut_content": AcousticProps(1040.0, 1520.0, 0.0, 0.5, 0.0, 1.0, 6.0),
+    "gray_matter": AcousticProps(1045.0, 1540.0, 0.0, 0.6, 0.0, 1.3, 6.7),
+    "white_matter": AcousticProps(1041.0, 1552.0, 0.0, 0.85, 0.0, 1.2, 6.9),
+    "csf": AcousticProps(1007.0, 1505.0, 0.0, 0.0022, 0.0, 2.0, 5.0),
+    "cartilage": AcousticProps(1100.0, 1640.0, 0.0, 5.0, 0.0, 1.0, 8.1),
+    # promedio de dentina (~3800 m/s) y esmalte (~5800 m/s)
+    "tooth": AcousticProps(2180.0, 4200.0, 2200.0, 10.0, 19.1, 1.0),
+    "vitreous": AcousticProps(1005.0, 1526.0, 0.0, 0.05, 0.0, 1.0, 5.2),
+    "lens": AcousticProps(1076.0, 1643.0, 0.0, 0.8, 0.0, 1.0, 7.0),
+    "urine": AcousticProps(1024.0, 1552.0, 0.0, 0.0022, 0.0, 2.0, 5.5),
+    "bile": AcousticProps(1010.0, 1589.0, 0.0, 0.03, 0.0, 1.5, 6.1),
+    "gland": AcousticProps(1050.0, 1570.0, 0.0, 0.6, 0.0, 1.1, 7.0),
+    "nerve": AcousticProps(1075.0, 1630.0, 0.0, 1.0, 0.0, 1.0, 7.0),
 }
 
 
