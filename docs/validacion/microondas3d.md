@@ -57,12 +57,12 @@ W/m²:
 
 | Frecuencia | Celda | SAR media (W/kg) |
 |---|---|---|
-| 40 MHz | 8 mm | 0.0114 |
-| **70 MHz** | 8 / 12 / 16 mm | **0.0314 / 0.0315 / 0.0316** |
-| 100 MHz | 8 mm | 0.0164 |
-| 200 MHz | 8 mm | 0.0089 |
-| 450 MHz | 8 mm | 0.0071 |
-| 900 MHz | 5 mm | 0.0077 |
+| 40 MHz | 8 mm | 0.0115 |
+| **70 MHz** | 8 / 12 / 16 mm | **0.0313 / 0.0314 / 0.0317** |
+| 100 MHz | 8 mm | 0.0166 |
+| 200 MHz | 8 mm | 0.0091 |
+| 450 MHz | 8 mm | 0.0072 |
+| 900 MHz | 5 mm | 0.0076 |
 
 El máximo sale a unos 70 MHz, donde el cuerpo mide casi media onda. Es donde lo dan los cálculos publicados con el
 maniquí digital japonés TARO, también sin tocar el suelo (Chakarothai et al., Front. Public Health 9, 2021, 725310). Sus

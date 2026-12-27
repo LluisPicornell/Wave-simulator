@@ -537,8 +537,8 @@ esas herramientas, sin necesidad de instalarlas.
   en el campo B0 con B0 oblicuo a la malla. Comparada con MRzeroCore,
   no con KomaMRI ni JEMRIS.
 
-- **EIT**: diferencias finitas, sin FEM. En 3D, la resistencia de la mano al pie sale un 45-50 % por encima
-  de la medida en personas, y hace falta Numba. En 2D, la imagen de GREIT es
+- **EIT**: diferencias finitas, sin FEM. En 3D, la resistencia de la mano al pie sale un 20-25 % por encima
+  de la medida en personas de su grosor (la mitad es la malla, de 3-4 mm), y hace falta Numba. En 2D, la imagen de GREIT es
   borrosa (una fractura de 4 mm ocupa unos 17); los resultados de Gauss-Newton son de una sola realización de
   ruido (70 dB) y un tamaño de inclusión.
 - **Rendimiento**: una ecografía de 3 MHz y 24×22 mm con 3 ángulos tarda ~8 s

@@ -33,8 +33,11 @@ Los nombres de las regiones están en `body3d.REGIONS` y los de los órganos, en
    quedaba al aire (un 2 % de la superficie). Los ojos están abiertos.
 4. **Lo que falta en las mallas.** Pulmones, médula espinal, líquido cefalorraquídeo, tiroides, faringe y parte de los
    músculos no vienen o vienen incompletos. Se **deducen**: el pulmón es el hueco de la caja torácica unido al árbol
-   bronquial; la médula sigue el centro de los agujeros vertebrales; el músculo que falta es lo que queda entre
-   músculos y huesos a más de 12 mm de la piel, y el resto es grasa.
+   bronquial; la médula sigue el centro de los agujeros vertebrales; el músculo que falta en el tronco es lo que queda
+   junto a músculos y huesos a más de 12 mm de la superficie, y el resto es grasa. En brazos y piernas los músculos de la
+   base están todos, pero acaban a 10-12 mm de la superficie. Crecen hasta 8 mm, que son 2 de piel y 6 de grasa: la media
+   de siete sitios de brazo, antebrazo, muslo y pierna medidos con ecógrafo en 59 hombres (Abe et al., J. Frailty Aging
+   8, 2019, PMC12275733).
 
 5. **Celdas de menos de 2 mm.** Repetir cada celda del atlas dejaría escalones, y en una ecografía cada escalón es un
    eco que no existe. Los contornos se suavizan antes de afinar (`body3d.resample_labels`): en una pendiente de 1 en 6,
@@ -43,24 +46,27 @@ Los nombres de las regiones están en `body3d.REGIONS` y los de los órganos, en
 
 ## Contraste con el hombre de referencia
 
-Masas del atlas con las densidades de `materials.xray`, frente al hombre de referencia de la ICRP (publicación 89: 1.76 m
-y 73 kg). Los valores de la ICRP están escritos **de memoria**. La publicación no era accesible desde aquí.
+Masas del atlas con las densidades de `materials.xray`, frente al hombre de referencia de la ICRP (1.76 m y 73 kg). La
+publicación 89 no cuenta la sangre que hay dentro de cada órgano; la 133 sí. Las dos se han leído en artículos que las
+reproducen: la 89 en la tabla 2 de PMC3859249 y la 133 en la tabla 6 de PMC9418401.
 
-| Órgano | Atlas (g) | ICRP 89 (g) |
-|---|---|---|
-| Cuerpo entero | 70 700 | 73 000 |
-| Músculo | 30 530 | 29 000 |
-| Grasa | 17 680 | 18 200 |
-| Piel | 3 750 | 3 300 |
-| Hígado | 1 540 | 1 800 |
-| Encéfalo | 1 490 | 1 450 |
-| Pulmones | 1 660 | 1 200 |
-| Riñones | 204 | 310 |
-| Bazo | 117 | 150 |
-| Corazón (pared) | 227 | 330 |
-| Páncreas | 68 | 140 |
-| Tiroides (deducido) | 18 | 20 |
-| Suprarrenales | 16 | 14 |
+| Órgano | Atlas (g) | ICRP 89, sin sangre (g) | ICRP 133, con sangre (g) |
+|---|---|---|---|
+| Cuerpo entero | 70 550 | 73 000 | 73 000 |
+| Músculo | 28 940 | 29 000 * | 29 800 |
+| Grasa | 19 120 | 18 200 * | 17 500 |
+| Piel | 3 750 | 3 300 | 3 470 |
+| Hígado | 1 540 | 1 800 | 2 360 |
+| Encéfalo | 1 490 | 1 450 | 1 520 |
+| Pulmones | 1 660 | | 1 200 |
+| Riñones | 204 | 310 | 422 |
+| Bazo | 117 | 150 * | 228 |
+| Corazón (pared) | 227 | 330 | 386 |
+| Páncreas | 68 | 140 | 174 |
+| Tiroides (deducido) | 18 | 20 * | 23 |
+| Suprarrenales | 16 | 14 | 17 |
+
+\* Escrito de memoria: esa tabla no los trae.
 
 `tests/test_body3d.py` comprueba estas masas, que la piel envuelva todo el cuerpo, que cada órgano esté en su lado y a su
 altura, que la médula vaya por dentro del canal y que las fracturas corten el hueso que toca.
@@ -74,7 +80,9 @@ altura, que la médula vaya por dentro del canal y que las fracturas corten el h
   y el hueco se ha repartido entre la corteza y el líquido.
 - A 2 mm una cortical fina (costillas, cráneo, muñeca) ocupa una sola celda, y la piel también. Con `dx` menor los
   contornos se suavizan, pero no hay más detalle que el del atlas.
-- La mayoría de los músculos profundos y toda la grasa son deducidos.
+- La mayoría de los músculos profundos del tronco y toda la grasa son deducidos. En la superficie de brazos y piernas el
+  grosor de la grasa es el mismo en todas partes; en una persona cambia de un sitio a otro (0.5 cm en la pierna y 0.8 en
+  el muslo).
 
 ## Propiedades de los órganos
 

@@ -56,23 +56,28 @@ de una sola celda no vale: en las esquinas de los escalones entre el líquido y 
 afinar. Por eso `tejidos` da el 1 % más alto y no el máximo. El percentil 95 de Huang et al. es del conjunto de sus
 montajes; el de aquí, del de la frente a la nuca.
 
-**Resistencia de la mano al pie a 50 kHz**, dividida por la altura (1.76 m), con los cuatro electrodos de la
-bioimpedancia:
+**Resistencia de la mano al pie a 50 kHz**, con los cuatro electrodos de la bioimpedancia
+(`python benchmarks/bioimpedancia3d.py 6 4 3`). `H` es la altura, 1.72 m aquí. Un cuerpo delgado resiste más, así que la
+última columna multiplica por una sección media `A` sacada de los perímetros de brazo, gemelo y cintura, con `L = 1.1 H`:
 
-| | R/H [Ω/m] | Xc/H [Ω/m] |
-|---|---|---|
-| hombres que hacen CrossFit (Heliyon 10, 2024, e29139) | 255 ± 33 | 34 ± 5 |
-| hombres mayores sin sarcopenia (Sensors 23, 2023, 7090) | 267 ± 22 | 28 ± 3 |
-| wavesim, celdas de 8, 6 y 4 mm | 436, 423, 388 | 27, 26, 23 |
-| el mismo sin fibras en el músculo, 6 y 4 mm | 585, 543 | 35, 31 |
-| con la piel seca, 6 mm | 468 | 31 |
+| | R/H [Ω/m] | Xc/H [Ω/m] | R·A/L [Ω·cm] |
+|---|---|---|---|
+| 836 hombres de 21 a 49 años (NHANES; Buffa et al., PLoS ONE 8, 2013, e58533) | 264 ± 37 | 34 ± 5 | 402 ± 63 |
+| 1116 hombres deportistas (Campa et al., 2019, PMC6950502) | 252 ± 33 | 34 ± 5 | |
+| hombres mayores sin sarcopenia (Sensors 23, 2023, 7090) | 267 ± 22 | 28 ± 3 | |
+| wavesim, celdas de 6, 4 y 3 mm | 416, 393, 381 | 26, 24, 23 | 529, 500, 484 |
+| extrapolado a celda cero (el error baja como la celda) | 346 | | 440 |
+| sin fibras en el músculo, 6 y 4 mm | 562, 532 | 35, 32 | 714, 676 |
+| con la piel seca, 6 mm | 466 | 28 | 592 |
 
-Sale **un 45-50 % alta**. La muñeca, el tobillo y la rodilla, 30 cm entre los tres, ponen más de un tercio de la caída:
-ahí este cuerpo tiene poco músculo y casi todo es hueso, grasa y tendón. Además las fibras se toman paralelas al eje del
-cuerpo, y en el antebrazo se apartan 10-12°. No se ha ajustado nada para acercarla. Los resultados que son un cociente o
-un cambio, como la tomografía, dependen mucho menos de esto.
+La resistencia sale **alta: un 45-50 % por altura a 3-4 mm, y un 20-25 % si se tiene en cuenta el grosor**. Parte es la
+malla: con celdas de 6 a 3 mm baja como el tamaño de la celda, y al extrapolar queda un 9 % por encima en la última
+columna, dentro de lo que varía de una persona a otra. El resto es de esta persona, delgada: 31.6 cm de brazo y 77 de
+cintura, frente a los 33.8 y 95.7 de la muestra. Las fibras, además, se toman paralelas al eje del cuerpo, y en el
+antebrazo se apartan 10-12°. No se ha ajustado nada para acercarla. La reactancia sale baja, un 20-30 %. Los resultados
+que son un cociente o un cambio, como la tomografía, dependen mucho menos de esto.
 
-**Corazón.** Un dipolo de 6.4 mA·mm hacia abajo y a la izquierda deja 1.0 mV en la derivación II, que es lo habitual en un
+**Corazón.** Un dipolo de 6.4 mA·mm hacia abajo y a la izquierda deja 1.1 mV en la derivación II, que es lo habitual en un
 adulto. No es una comprobación, porque la fuerza del dipolo se ha elegido; dice qué orden de magnitud hay que poner.
 
 ## Tomografía
@@ -89,7 +94,7 @@ con músculo, 16 electrodos por anillo y una bola de sangre:
 
 Con un anillo no se sabe a qué altura está algo que no esté en su plano: la segunda fila sale en el plano de los
 electrodos. En el tórax, con dos anillos separados 60 mm, una bola de sangre de 30 mm de radio en (1250, 80, 185) mm sale en
-(1251, 82, 187) con celdas de 5 mm y en (1250, 81, 183) con celdas de 7. La comparación no lleva ruido, y las dos medidas
+(1254, 81, 188) con celdas de 5 mm y en (1252, 81, 186) con celdas de 7. La comparación no lleva ruido, y las dos medidas
 comparten malla y anatomía: con datos reales sale peor.
 
 ## Rendimiento

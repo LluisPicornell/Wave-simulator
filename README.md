@@ -536,8 +536,8 @@ those tools, without needing to install them.
   off-resonance correction for radial and spiral readouts, soft-tissue χ ≈ water, 2.6-5.5 % error in the B0 field
   when B0 is oblique to the grid. Compared with MRzeroCore,
   not with KomaMRI or JEMRIS.
-- **EIT**: finite differences, no FEM. In 3D the hand-to-foot resistance comes out 45-50 % above what is
-  measured in people, and Numba is required. In 2D the GREIT image is blurry
+- **EIT**: finite differences, no FEM. In 3D the hand-to-foot resistance comes out 20-25 % above what is
+  measured in people of the same build (half of it is the 3-4 mm grid), and Numba is required. In 2D the GREIT image is blurry
   (a 4 mm fracture spreads over about 17); the Gauss-Newton results come from a single noise realisation
   (70 dB) and one inclusion size.
 - **Performance**: a 3 MHz, 24×22 mm ultrasound image with 3 angles takes
