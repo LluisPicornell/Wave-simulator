@@ -71,7 +71,8 @@ La secuencia es una lista de eventos y la evolución entre ellos es exacta:
   desvío de cada isocromato (grasa, ΔB0, gradientes durante el pulso). Se
   comprueba con la fórmula de Rabi de un pulso rectangular fuera de
   resonancia (1e-12). La relajación y el desfase microscópico durante el
-  pulso se aplican medio antes y medio después (error `O((d/T2)²)`).
+  pulso se aplican medio antes y medio después (error proporcional a `d/T2`:
+  0.3 % con 3 ms y T2 = 50 ms, [cruzada_rm](cruzada_rm.md)).
 - **Precesión libre**: fase `Δω t + γ (A_x x + A_z z)` y dos exponenciales. Un
   lóbulo de gradiente sólo entra por su área: la rotación en z y la
   relajación conmutan, así que el estado final no depende de la forma del
@@ -488,10 +489,9 @@ Antebrazo, malla de 0.2 mm y vóxel de 0.4 mm, un hilo: cartesiana 0.4 s, radial
   ≈ agua; corrección de Lorentz isótropa (discutible en tejidos anisótropos);
   error de discretización con B0 oblicuo a la malla (tabla (d)).
 - **Bobina**: modelo de la espira en su eje, no Biot-Savart.
-- **No se ha comparado numéricamente con KomaMRI ni JEMRIS** (Julia y C++ no
-  están en el entorno): la validación es frente a soluciones exactas. Un
-  siguiente paso sería exportar el fantoma y la secuencia a KomaMRI y comparar
-  la señal por vóxel, como propone el plan de `comparativa_simuladores.md`.
+- **No se ha comparado con KomaMRI ni JEMRIS**, que no se pueden instalar en el
+  entorno. Sí con MRzeroCore, a una parte por millón en la señal de seis
+  secuencias, y con Sycomore en un pulso con forma ([cruzada_rm](cruzada_rm.md)).
 
 ## 5. Referencias y estado de verificación
 

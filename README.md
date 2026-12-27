@@ -347,7 +347,7 @@ docs/           guides, language reference, comparison and validation results
 
 ## Validation
 
-`pytest` (1029 tests) compares each solver
+`pytest` (1284 tests) compares each solver
 with analytic solutions and checks the phantoms and datasets. The scripts in
 `benchmarks/` repeat the comparisons at higher resolution and write their
 tables to [`docs/validacion/`](docs/validacion/) (one document per topic, with
@@ -437,6 +437,7 @@ environment; they are not project dependencies; details in
 | Maxwell | gprMax | slab 0.013 dB; leg: field 0.04-0.6 %, SAR 0.13-1.2 % |
 | Light | MCML, MCX | totals ≤ 0.15 %; profiles ≤ 2.5 % |
 | X-rays | ASTRA, SpekPy, Geant4, XCIST | projector ≤ 0.4 %; HVL 0.4 % on average; scatter within 0.7-3.0 % of Geant4 (XCIST uses a generic kernel and does not agree) |
+| MRI | MRzeroCore, Sycomore | complex signal of six sequences to one part per million; shaped pulse 0.3 % |
 | EIT | pyEIT | voltage change 0.5 %; position 0-0.9 mm |
 
 The `tests/test_cross_*.py` tests compare wavesim with stored results from
@@ -502,7 +503,8 @@ those tools, without needing to install them.
   real data; the spectrum is fitted to SpekPy, not to measurements.
 - **MRI**: 2D (no slice profile, flow or motion), ideal spoiling, no
   off-resonance correction for radial and spiral readouts, soft-tissue χ ≈ water, 2.6-5.5 % error in the B0 field
-  when B0 is oblique to the grid. Not compared with KomaMRI or JEMRIS.
+  when B0 is oblique to the grid. Compared with MRzeroCore,
+  not with KomaMRI or JEMRIS.
 - **EIT**: 2D with finite differences (no FEM or 3D); the GREIT image is blurry
   (a 4 mm fracture spreads over about 17); the Gauss-Newton results come from a single noise realisation
   (70 dB) and one inclusion size.
@@ -510,8 +512,8 @@ those tools, without needing to install them.
   ~8 s with Numba and 4 threads (2 mechanisms); ~2 min with NumPy. At
   7-10 MHz the grid grows a lot (several minutes or more). 2D runs do not use the GPU.
 - **Partial cross-validation**: done with k-Wave, Devito, gprMax, MCML, MCX,
-  ASTRA, SpekPy, XCIST and pyEIT (see above); missing for MRI (KomaMRI,
-  JEMRIS), the 3D solver and against SimSonic or Field II. The X-ray scatter does
+  ASTRA, SpekPy, XCIST, pyEIT, Geant4 and MRzeroCore (see above); missing for
+  the 3D solver and against SimSonic or Field II. The X-ray scatter does
   not agree with XCIST, which is not a physical reference; it does with Geant4, to 0.7-3.0 %. `ElasticSolver` used
   directly does not correct the numerical dispersion by default
   (`dispersion_correction=False`): its waveform differs by 6-8 % from k-Wave at the CFL
@@ -519,8 +521,7 @@ those tools, without needing to install them.
 
 ## Possible next steps
 
-- Complete the cross-validation: KomaMRI or JEMRIS for MRI, SimSonic or elastic
-  k-Wave for bone.
+- Complete the cross-validation: SimSonic or elastic k-Wave for bone.
 - Time the GPU backend on a real card and extend it to high-frequency B-mode images.
 - A material-dependent p for the M-PML.
 - Flow and motion in MRI; FEM in EIT; antennas

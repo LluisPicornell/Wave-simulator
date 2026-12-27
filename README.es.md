@@ -345,7 +345,7 @@ docs/           guías, referencia del lenguaje, comparativa y resultados de val
 
 ## Validación
 
-`pytest` (943 tests) compara cada solver con
+`pytest` (1284 tests) compara cada solver con
 soluciones analíticas y comprueba los fantomas y los datasets. Los benchmarks
 de `benchmarks/` repiten las comparaciones con más resolución y escriben sus
 tablas en [`docs/validacion/`](docs/validacion/) (un documento por tema, con
@@ -434,6 +434,7 @@ entorno aparte; no son dependencias del proyecto; detalle en
 | Maxwell | gprMax | losa 0.013 dB; pierna: campo 0.04-0.6 %, SAR 0.13-1.2 % |
 | Luz | MCML, MCX | totales ≤ 0.15 %; perfiles ≤ 2.5 % |
 | Rayos X | ASTRA, SpekPy, Geant4, XCIST | proyector ≤ 0.4 %; HVL 0.4 % de media; radiación dispersa a un 0.7-3.0 % de Geant4 (XCIST usa un núcleo genérico y no concuerda) |
+| Resonancia | MRzeroCore, Sycomore | señal compleja de seis secuencias a una parte por millón; pulso con forma 0.3 % |
 | EIT | pyEIT | cambio de tensiones 0.5 %; posición 0-0.9 mm |
 
 Los tests `tests/test_cross_*.py` comparan wavesim con resultados guardados de
@@ -500,8 +501,9 @@ esas herramientas, sin necesidad de instalarlas.
   favorable que con datos reales; el espectro está ajustado a SpekPy, no a medidas.
 - **RM**: 2D (sin perfil de corte, flujo ni movimiento), spoiling ideal, lecturas
   radial y espiral sin corregir el desvío de frecuencia, χ de los tejidos blandos ≈ agua, error de 2.6-5.5 %
-  en el campo B0 con B0 oblicuo a la malla. No se ha comparado con KomaMRI ni
-  JEMRIS.
+  en el campo B0 con B0 oblicuo a la malla. Comparada con MRzeroCore,
+  no con KomaMRI ni JEMRIS.
+
 - **EIT**: 2D con diferencias finitas (sin FEM ni 3D); la imagen de GREIT es
   borrosa (una fractura de 4 mm ocupa unos 17); los resultados de Gauss-Newton son de una sola realización de
   ruido (70 dB) y un tamaño de inclusión.
@@ -509,7 +511,7 @@ esas herramientas, sin necesidad de instalarlas.
   con Numba y 4 hilos (2 mecanismos); con NumPy ~2 min. A 7-10 MHz la malla crece
   mucho (varios minutos o más). Los cálculos 2D no usan la GPU.
 - **Comparación cruzada parcial**: hecha con k-Wave, Devito, gprMax, MCML, MCX,
-  ASTRA, SpekPy, XCIST y pyEIT (ver arriba); falta en RM (KomaMRI, JEMRIS), en el
+  ASTRA, SpekPy, XCIST, pyEIT, Geant4 y MRzeroCore (ver arriba); falta en el
   solver 3D y frente a SimSonic o Field II. La radiación dispersa de los
   rayos X no concuerda con XCIST, que no es una referencia física, y sí con Geant4, a un
   0.7-3.0 %. `ElasticSolver` usado directamente no corrige
@@ -518,8 +520,7 @@ esas herramientas, sin necesidad de instalarlas.
 
 ## Próximos pasos posibles
 
-- Completar la comparación cruzada: KomaMRI o JEMRIS para la RM, SimSonic o k-Wave
-  elástico para el hueso.
+- Completar la comparación cruzada: SimSonic o k-Wave elástico para el hueso.
 - Medir la GPU en una tarjeta de verdad y llevar a ella los B-mode a frecuencias altas.
 - Un p de la M-PML dependiente del material.
 - Flujo y movimiento en RM; FEM en EIT; antenas y 3D en Maxwell.
