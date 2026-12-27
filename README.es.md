@@ -330,8 +330,9 @@ el eco del hueso. Ver `docs/validacion/ecografia3d.md`.
 
 `microondas_3d` da la potencia que absorbe el cuerpo de una emisora lejana o de una antena
 cerca de la piel: un dipolo, una espira de una o varias vueltas (la inductancia de la bobina queda a un 3-15 % de
-las fórmulas de Grover y de Mohan) o un parche sobre su plano de masa (resuena un 2.8 % por debajo de la fórmula de
-Balanis, y la sonda sigue la ley del coseno al cuadrado dentro de un 20 %). Una antena como la de un móvil, de 0.25 W a
+las fórmulas de Grover y de Mohan) o un parche sobre su plano de masa, con sustrato o sin él (resuena un 2.8 % por
+debajo de la fórmula de Balanis en aire y un 8-10 % con FR-4, y la sonda sigue la ley del coseno al cuadrado dentro de
+un 20 %). Una antena como la de un móvil, de 0.25 W a
 900 MHz y a 2 cm de la oreja,
 deja 1.0 W/kg de media en 10 g, la mitad del límite para el público. Ver
 `docs/validacion/microondas3d.md`.
@@ -535,8 +536,8 @@ esas herramientas, sin necesidad de instalarlas.
 - **Maxwell**: en 2D están las dos polarizaciones, pero la de banda ancha sólo en TM, y con
   el campo en el plano el error con superficies curvas dobla al de la otra (9 % frente a
   3 % con 20 celdas por longitud de onda). En 3D, una frecuencia en cada cálculo, dipolos y
-  espiras (de una o varias vueltas) y parches alineados con los ejes como únicas antenas (el parche sin sustrato
-  dieléctrico), y los cuerpos de 10-20 celdas de radio
+  espiras (de una o varias vueltas) y parches alineados con los ejes como únicas antenas (el sustrato del parche, sin
+  pérdidas), y los cuerpos de 10-20 celdas de radio
   absorben un 5-17 % de más (la mitad es la escalera de la superficie y la otra mitad, la
   malla frente a la onda). En 2D, la fuente de onda plana de banda ancha debe estar en una
   zona homogénea, y el error de campo fuera del cilindro de hueso se queda en ~0.8 % sin
@@ -576,6 +577,6 @@ esas herramientas, sin necesidad de instalarlas.
 
 - Completar la comparación cruzada: SimSonic o k-Wave elástico para el hueso.
 - Medir la GPU en una tarjeta de verdad y llevar a ella los B-mode a frecuencias altas.
-- FEM en EIT; cajas de móvil y sustratos dieléctricos del parche en Maxwell.
+- FEM en EIT; cajas de móvil en Maxwell.
 - Anatomía de mujer y de niño (hace falta otro atlas); entrenamiento de la red
   neuronal (PyTorch) sobre los datasets generados.

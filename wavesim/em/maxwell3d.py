@@ -133,8 +133,9 @@ class Patch:
     dónde radia. La sonda que lo alimenta va a ``feed`` del centro, a lo largo del lado que resuena: cuanto más cerca
     del borde, mayor es la impedancia que ve.
 
-    Entre el parche y la masa está lo que haya en la malla, que es aire salvo que el cuerpo llegue hasta ahí; no hay
-    sustrato dieléctrico, así que la antena es un parche suspendido.
+    Entre el parche y la masa está lo que haya en la malla, que es aire salvo que ``substrate`` ponga ahí un
+    dieléctrico de esa permitividad relativa, sin pérdidas, tan ancho como el plano de masa: 4.4 es el FR-4 de las
+    placas de circuito y 2.2, el politetrafluoretileno con fibra de vidrio.
     """
 
     center: tuple[float, float, float]
@@ -144,6 +145,7 @@ class Patch:
     feed: float = 0.0
     margin: float = 0.0
     along: int | None = None
+    substrate: float = 1.0
 
 
 @dataclass
@@ -236,11 +238,16 @@ class MaxwellSolver3D:
         """S/m de cada etiqueta, con las pérdidas dieléctricas."""
         return -2.0 * np.pi * self.f * EPS0 * self.permittivity.imag
 
-    def _material(self) -> None:
+    def _material(self, extra: np.ndarray | None = None, epsilon: float = 1.0) -> None:
+        """Coeficientes de cada arista. ``extra`` marca celdas con permitividad ``epsilon`` y sin pérdidas, que es el
+        sustrato de un parche; el resto sale de los tejidos del fantoma."""
         labels = np.pad(self.phantom.labels, [(self.pad, self.pad + 1)] * 3, constant_values=TISSUE_INDEX["air"])
         self.a, self.b = np.empty_like(self.e), np.empty_like(self.e)
         store_all, lose_all = (t[labels].astype(np.float32) for t in (EPS0 / self.dt * self.permittivity.real,
                                                                       0.5 * self.conductivity))
+        if extra is not None:
+            store_all = np.where(extra, np.float32(EPS0 / self.dt * epsilon), store_all)
+            lose_all = np.where(extra, np.float32(0.0), lose_all)
         for axis in range(3):
             store, lose = store_all, lose_all
             for other in (0, 1, 2):
@@ -363,17 +370,30 @@ class MaxwellSolver3D:
             if any(lo <= self.npml + 1 or hi >= n - self.npml - 2
                    for (lo, hi), n in zip((corners[m] for m in range(3)), sizes)):
                 raise ValueError("la antena se sale de la malla: hay que ampliar la región")
+        if antenna.substrate < 1.0:
+            raise ValueError("la permitividad del sustrato no puede ser menor que la del vacío")
         vacuum = EPS0 / self.dt
-        for plane, du, dv in plates:  # el metal son las aristas de dentro de cada chapa, en sus dos direcciones
+        metal = []  # las aristas de dentro de cada chapa, en sus dos direcciones
+        for plane, du, dv in plates:
             for along, reach in ((u, (du, dv)), (v, (dv, du))):
-                across = v if along == u else u
+                other = v if along == u else u
                 where = {along: slice(middle[along] - reach[0], middle[along] + reach[0]),
-                         across: slice(middle[across] - reach[1], middle[across] + reach[1] + 1),
+                         other: slice(middle[other] - reach[1], middle[other] + reach[1] + 1),
                          axis: slice(plane, plane + 1)}
-                box = (along, *(where[m] for m in (2, 1, 0)))
-                if not np.allclose(self.b[box] * vacuum * g.dx, 1.0, atol=1e-3):
-                    raise ValueError("la antena toca el cuerpo")
-                self.a[box] = self.b[box] = 0.0
+                metal.append((along, *(where[m] for m in (2, 1, 0))))
+        for box in metal:  # se mira antes de tocar nada, porque el sustrato cambia los coeficientes
+            if not np.allclose(self.b[box] * vacuum * g.dx, 1.0, atol=1e-3):
+                raise ValueError("la antena toca el cuerpo")
+        if antenna.substrate > 1.0:  # el dieléctrico ocupa de una chapa a la otra, tan ancho como el plano de masa
+            inside = np.zeros(self.e.shape[1:], bool)
+            _, du, dv = plates[1]
+            deep = sorted((middle[axis] - tall, middle[axis]))
+            where = {u: slice(middle[u] - du, middle[u] + du + 1), v: slice(middle[v] - dv, middle[v] + dv + 1),
+                     axis: slice(deep[0], deep[1])}  # las celdas entre los dos planos de chapa
+            inside[tuple(where[m] for m in (2, 1, 0))] = True
+            self._material(inside, antenna.substrate)
+        for box in metal:
+            self.a[box] = self.b[box] = 0.0
         low, high = sorted((middle[axis] - tall, middle[axis]))
         probe = {u: middle[u] + int(round(antenna.feed / g.dx)), v: middle[v], axis: low}
         stem = (axis, *(slice(low, high) if m == axis else slice(probe[m], probe[m] + 1) for m in (2, 1, 0)))

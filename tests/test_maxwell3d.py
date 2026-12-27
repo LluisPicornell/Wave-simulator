@@ -155,11 +155,12 @@ def test_la_bobina_da_la_inductancia_que_dicen_las_formulas():
     assert got[2] > 2 * got[1], "dos vueltas tienen que dar bastante más que el doble de camino"
 
 
-def _patch_resonance(length, width, height):
-    """La frecuencia a la que resuena un parche suspendido (Balanis, con la extensión de los bordes y eps_r = 1)."""
+def _patch_resonance(length, width, height, eps=1.0):
+    """La frecuencia a la que resuena un parche, con la permitividad efectiva y la extensión de los bordes (Balanis)."""
     ratio = width / height
-    delta = 0.412 * height * 1.3 * (ratio + 0.264) / (0.742 * (ratio + 0.8))
-    return C0 / (2 * (length + 2 * delta))
+    eff = 0.5 * (eps + 1) + 0.5 * (eps - 1) / np.sqrt(1 + 12 / ratio)
+    delta = 0.412 * height * (eff + 0.3) * (ratio + 0.264) / ((eff - 0.258) * (ratio + 0.8))
+    return C0 / (2 * (length + 2 * delta) * np.sqrt(eff))
 
 
 @needs_numba
@@ -178,6 +179,21 @@ def test_el_parche_resuena_donde_dice_la_formula():
     on, off, middle = (got[k] for k in got)
     assert on.real > 5 * off.real, "fuera de la resonancia tiene que acoplar mucho menos"
     assert on.real > 5 * middle.real, "pinchada en el centro del parche casi no se ve el modo"
+
+
+@needs_numba
+def test_el_sustrato_del_parche_baja_la_resonancia():
+    """Con FR-4 debajo, el parche resuena donde manda la permitividad efectiva, y en el aire ahí ya no acopla."""
+    g, labels = _cube(48, 0.002)
+    size, height, eps = (0.025, 0.020), 0.004, 4.4
+    f = _patch_resonance(*size, height, eps)
+    assert f == pytest.approx(0.558 * _patch_resonance(*size, height), rel=0.02)  # baja con la raíz de eps_eff
+    got = [MaxwellSolver3D(Phantom3D(g, labels), f).run(
+        Patch((0.0, 0.0, 0.0), size, height, axis=2, feed=0.4 * size[0], margin=0.006, substrate=s),
+        tol=2e-3, max_periods=60).impedance for s in (eps, 1.0)]
+    assert got[0].real > 5 * got[1].real, "con el sustrato tiene que acoplar mucho más a esa frecuencia"
+    with pytest.raises(ValueError, match="permitividad del sustrato"):
+        MaxwellSolver3D(Phantom3D(g, labels), f).run(Patch((0.0, 0.0, 0.0), size, height, substrate=0.5))
 
 
 @needs_numba

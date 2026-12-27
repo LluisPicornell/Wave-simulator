@@ -112,6 +112,23 @@ Es decir, la resistencia que ve la sonda sigue la ley del coseno al cuadrado del
 midiendo desde el borde que radia. Y el parche que no está en su frecuencia casi no acopla: a 2500 MHz, el de 50 mm
 presenta 232 Ω, el de 44 mm (que resonaría a 2880) 38 Ω y el de 56 mm (que resonaría a 2341) 14 Ω.
 
+Con `substrate` (`sustrato` en el lenguaje) entre las dos chapas hay un dieléctrico sin pérdidas, tan ancho como el
+plano de masa. Un parche de 25 × 20 mm con 4 mm de FR-4 (εᵣ = 4.4), cuya permitividad efectiva es 3.62:
+
+| Celda | Celdas de sustrato | Pico de la resistencia | Fórmula | Diferencia |
+|---|---|---|---|---|
+| 2 mm | 2 | 2488 MHz (282 Ω) | 2765 MHz | −10.0 % |
+| 1 mm | 4 | 2544 MHz (312 Ω) | 2765 MHz | −8.0 % |
+
+Al afinar la malla sube hacia la fórmula, así que parte de la diferencia es la celda. El resto es de la fórmula misma:
+está pensada para sustratos finos (hasta unas 0.02 λ) y aquí el sustrato mide 0.037 λ, grosor con el que el campo de los
+bordes alarga el parche más de lo que ella cuenta, es decir, hacia donde está la medida. El parche en aire, con el
+sustrato en 1, no acopla nada a esa frecuencia: 2.2 Ω frente a los 21 Ω del que lleva FR-4.
+
+Con los lados automáticos, el lenguaje dimensiona el parche para la frecuencia que se le pida y el sustrato que lleve: a
+2.4 GHz salen 56.9 mm de lado en aire, 40.0 mm con εᵣ = 2.2 y 28.7 mm con FR-4, que es lo que miden las antenas de WiFi
+de placa.
+
 ## Frente a gprMax
 
 Un dipolo de media onda delante de una cubeta plana con un líquido que imita a los tejidos de la cabeza, que es el montaje
@@ -152,8 +169,8 @@ menos.
 - La SAR en 10 g usa cubos de unos 21 mm. Con celdas de más de 10 mm sólo es orientativa.
 - Las antenas son el dipolo recto, la espira cuadrada de una o varias vueltas y el parche sobre su plano de masa,
   todas alineadas con los ejes. No hay cajas de móvil, y el metal es perfecto.
-- El parche no lleva sustrato dieléctrico: entre la chapa y la masa está lo que haya en la malla, que es aire. Un
-  parche con FR-4 o con cerámica resuena bastante más abajo, y eso no se puede reproducir poniendo sólo la altura.
+- El sustrato del parche es un dieléctrico sin pérdidas y uniforme: no tiene tangente de pérdidas ni anisotropía, y
+  con él la resonancia sale un 8-10 % por debajo de la fórmula (en aire, un 2.8 %).
 - La bobina de varias vueltas se compara con fórmulas, no con medidas, y las vueltas van en espiral en un plano: no hay
   solenoides ni jaulas de pájaro.
 - Una frecuencia en cada cálculo. En un corte, `microondas` sí tiene banda ancha.

@@ -637,6 +637,7 @@ antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia
 | `altura` | mm | una cincuentava parte de la longitud de onda | En un parche, lo que lo separa del plano de masa (mínimo 0.5, máximo 500). |
 | `sonda` | mm | tres décimas de la longitud | En un parche, a cuánto del centro se pincha: cuanto más al borde, más impedancia (mínimo 0, máximo 2500). |
 | `masa` | mm | tres veces la altura | En un parche, cuánto sobresale el plano de masa por cada lado (mínimo 0, máximo 1000). |
+| `sustrato` | número | 1 | En un parche, la permitividad de lo que hay entre la chapa y la masa: 1 es aire, 4.4 el FR-4 de las placas de circuito (mínimo 1, máximo 100). |
 | `potencia` | W | 1 W | La que entrega la antena: lo que radia y lo que absorbe el cuerpo (mínimo 0, máximo 100000). |
 
 Va dentro de «microondas_3d».

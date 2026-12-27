@@ -41,16 +41,20 @@ def _patch_axes(source: Patch) -> tuple[int, int]:
     return along, next(m for m in range(3) if m not in (source.axis, along))
 
 
-def _patch_sides(wave: float, tall: float, length: float | None, wide: float | None) -> tuple[float, float]:
-    """Los lados del parche. El que resuena es media onda menos lo que se alarga por los bordes (Balanis, eps_r = 1).
+def _patch_sides(wave: float, tall: float, length: float | None, wide: float | None,
+                 eps: float = 1.0) -> tuple[float, float]:
+    """Los lados del parche. El que resuena es media onda en el sustrato menos lo que se alarga por los bordes.
 
-    Con los dos lados automáticos sale un parche cuadrado, y basta con repetir la cuenta un par de veces porque el
-    alargamiento de los bordes depende poco del lado de través.
+    Las dos cuentas son las de Balanis (cap. 14): la permitividad efectiva, que mezcla el sustrato con el aire de
+    fuera, y el alargamiento de los bordes. Con los dos lados automáticos sale un parche cuadrado, y basta con repetir
+    la cuenta un par de veces porque el alargamiento depende poco del lado de través.
     """
     side = length or 0.5 * wave
     for _ in range(0 if length else 3):
         ratio = (wide or side) / tall
-        side = 0.5 * wave - 2 * (0.412 * tall * 1.3 * (ratio + 0.264) / (0.742 * (ratio + 0.8)))
+        eff = 0.5 * (eps + 1) + 0.5 * (eps - 1) / np.sqrt(1 + 12 / ratio)
+        delta = 0.412 * tall * (eff + 0.3) * (ratio + 0.264) / ((eff - 0.258) * (ratio + 0.8))
+        side = 0.5 * wave / np.sqrt(eff) - 2 * delta
     return side, wide or side
 
 
@@ -97,6 +101,8 @@ def _reach(source: Dipole | Loop | Patch) -> np.ndarray:
           "mm", low=0.0, high=2500.0, auto="tres décimas de la longitud", advanced=True),
     Param("masa", "cantidad", "en un parche, cuánto sobresale el plano de masa por cada lado", "mm", low=0.0,
           high=1000.0, auto="tres veces la altura", advanced=True),
+    Param("sustrato", "cantidad", "en un parche, la permitividad de lo que hay entre la chapa y la masa: 1 es aire, "
+          "4.4 el FR-4 de las placas de circuito", default=1.0, low=1.0, high=100.0, advanced=True),
     Param("potencia", "cantidad", "la que entrega la antena: lo que radia y lo que absorbe el cuerpo", "W",
           default=1.0, low=0.0, high=1e5),
 ], example="antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia: 0.25 W }",
@@ -156,7 +162,8 @@ class Microwaves3D(Simulation3D):
             raise SceneError("la antena no apunta al cuerpo", self.antenna.span,
                              "Cambia «punto» o «angulo» para que apunte a él.")
         loop, patch = a["tipo"] == "espira", a["tipo"] == "parche"
-        for kind, names in (("espira", ("vueltas", "paso")), ("parche", ("ancho", "altura", "sonda", "masa"))):
+        for kind, names in (("espira", ("vueltas", "paso")),
+                            ("parche", ("ancho", "altura", "sonda", "masa", "sustrato"))):
             if a["tipo"] != kind:
                 for name in names:
                     if self.antenna.args.given(name):
@@ -169,7 +176,7 @@ class Microwaves3D(Simulation3D):
                                "Elige otro eje, o cambia «angulo».")
         tall = (a["altura"] * MM if a["altura"] else 0.02 * wave) * (-1.0 if way[normal] > 0 else 1.0)
         length, across = _patch_sides(wave, abs(tall), a["longitud"] * MM if a["longitud"] else None,
-                                      a["ancho"] * MM if a["ancho"] else None)
+                                      a["ancho"] * MM if a["ancho"] else None, a["sustrato"])
         if not patch:
             length = a["longitud"] * MM if a["longitud"] else (0.1 if loop else _HALF_WAVE) * wave
 
@@ -178,7 +185,7 @@ class Microwaves3D(Simulation3D):
             if patch:
                 return Patch(middle, (length, across), tall, normal,
                              a["sonda"] * MM if a["sonda"] is not None else 0.3 * length,
-                             a["masa"] * MM if a["masa"] is not None else 3 * abs(tall), axis)
+                             a["masa"] * MM if a["masa"] is not None else 3 * abs(tall), axis, a["sustrato"])
             if not loop:
                 return Dipole(middle, length, axis)
             return Loop(middle, 0.5 * length, axis, a["vueltas"], a["paso"] * MM if a["paso"] else None)
