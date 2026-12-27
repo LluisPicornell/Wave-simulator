@@ -1,11 +1,14 @@
 """El cuerpo en tres dimensiones, sus cortes y la dosis, desde el lenguaje de escenas."""
 
+import base64
+
 import numpy as np
 import pytest
 
 from wavesim.core.grid3d import Grid3D
 from wavesim.lang import SceneError, Session
 from wavesim.lang.values import Family, Image, Volume
+from wavesim.lang.views import save_views
 from wavesim.particles import NUCLIDES, spread_out_peak
 from wavesim.phantoms.phantom import TISSUE_INDEX
 
@@ -74,6 +77,38 @@ def test_drawing_of_a_body(session):
     assert [m["label"] for m in p["masks"]] == ["tumor"] and p["values"] is None
     names = {t["name"] for t in p["tissues"]["legend"]}
     assert "hígado" in names and "sustancia gris" not in names
+    assert {t["name"]: t["layer"] for t in p["tissues"]["legend"]}["hígado"] == "organo"
+    assert p["sides"]["x"] == ["pies", "cabeza"] and p["beams"] == []
+    # la lesión llega con ocho celdas por byte, la primera en el bit más bajo
+    bits = np.unpackbits(np.frombuffer(base64.b64decode(p["masks"][0]["bits"]), np.uint8), bitorder="little")
+    mask = session.names["vientre"].volume.masks["tumor"]
+    assert np.array_equal(bits[:mask.size].reshape(mask.shape), mask)
+
+
+def test_drawing_of_the_beams(session, tmp_path):
+    """El montaje enseña por dónde entra cada haz: su borde a la altura del centro y los rayos que lo limitan."""
+    session.run(BELLY + "dosis plan { cuerpo: vientre\n haz { campo: [60, 40] mm }\n haz { angulo: 90 grados } }")
+    view = session.names["plan"].setup_view()
+    p = view.payload()
+    first, second = (b["lines"] for b in p["beams"])
+    assert p["at"] == pytest.approx([1080, -60, 120]) and len(first) == 5 and len(second) == 5
+    border = np.array(first[0])
+    assert border[:, 2] == pytest.approx(120) and np.ptp(border[:, 0]) == pytest.approx(60)
+    assert np.ptp(border[:, 1]) == pytest.approx(40) and np.array_equal(border[0], border[-1])
+    enter, leave = np.array(first[1])
+    z = 1e3 * session.names["vientre"].volume.grid.z
+    assert enter[2] < z[0] < z[-1] < leave[2]  # de delante a detrás, y de lado a lado del cuerpo
+    assert abs(leave[0] - 1080) > abs(enter[0] - 1080)  # y abriéndose
+    assert np.ptp(np.array(second[0])[:, 1]) == pytest.approx(0, abs=0.1)  # a 90 grados, el campo mira de lado
+    save_views([view], tmp_path / "montaje.png")
+    assert (tmp_path / "montaje.png").stat().st_size > 10_000
+
+
+def test_drawing_of_the_seeds(session):
+    session.run(BELLY + "dosis d { cuerpo: vientre\n"
+                "  fuente { nucleido: I125, actividad: 1 MBq, posiciones: [[1080, -60, 120], [1090, -60, 120]] mm } }")
+    p = session.names["d"].setup_view().payload()
+    assert p["beams"][0]["label"] == "semillas" and p["beams"][0]["lines"] == [[(1080, -60, 120)], [(1090, -60, 120)]]
 
 
 @pytest.mark.parametrize("code, message", [

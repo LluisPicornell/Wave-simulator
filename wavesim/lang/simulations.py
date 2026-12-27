@@ -1181,7 +1181,7 @@ class ConeTomography(ConeBeam):
         nz, ny, nx = d["hu"].shape
         grid = Grid3D(nx, ny, nz, step * float(d["x"][1] - d["x"][0]), *(float(d[a][0]) for a in "xyz"))
         return Volume(d["hu"], grid, "densidad [HU]", name=self.titled("TAC"), vmin=center - width / 2,
-                      vmax=center + width / 2, masks=d["masks"], at=self.at)
+                      vmax=center + width / 2, masks=d["masks"], at=self.at, patient=self.whole)
 
     def prop_transversal(self) -> Image:
         return self._plane("transversal", "y", "z", ("lateral y", "profundidad z"))

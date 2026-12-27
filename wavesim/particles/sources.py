@@ -187,6 +187,21 @@ class Beam:
             energy = np.maximum(energy * (1.0 + self.spread * rng.normal(size=n)), ENERGY[0])
         return _rows(PARTICLES[self.particle], energy, origin, going, 1.0, phantom)
 
+    def border(self, points: int = 24) -> tuple[np.ndarray, np.ndarray]:
+        """Puntos del borde del campo a la altura de ``target`` (m) y la dirección con la que los cruza el haz.
+
+        De un campo rectangular da las cuatro esquinas; de uno redondo, ``points`` puntos.
+        """
+        axes = _basis(self.direction)
+        if np.ndim(self.field):
+            across = 0.5 * np.asarray(self.field, float) * [[1, 1], [1, -1], [-1, -1], [-1, 1]]
+        else:
+            phi = np.linspace(0.0, 2.0 * np.pi, points, endpoint=False)
+            across = 0.5 * self.field * np.stack([np.cos(phi), np.sin(phi)], axis=1)
+        aim = across @ axes[:2]
+        going = np.broadcast_to(axes[2], aim.shape) if self.distance is None else aim + self.distance * axes[2]
+        return aim + np.asarray(self.target, float), going / np.linalg.norm(going, axis=1, keepdims=True)
+
 
 def gantry(angle: float) -> tuple[float, float, float]:
     """Dirección del haz con el brazo a ``angle`` grados: 0 entra por delante, 90 por la izquierda del paciente."""

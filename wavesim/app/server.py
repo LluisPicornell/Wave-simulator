@@ -28,6 +28,7 @@ from ..lang.session import CONSTANTS
 from ..lang.units import UNITS
 from ..lang.values import SceneObject
 from ..lang.views import FORMATS, View, save_views
+from ..lang.volumes import ORGAN_NAMES
 from . import edits
 from .assistant import Assistant
 from .kernel import Job, Kernel
@@ -147,7 +148,7 @@ class App:
         materials = sorted(k for k, v in CONSTANTS.items() if isinstance(v, SceneObject))
         return {**as_dict(), "statements": [list(s) for s in STATEMENTS], "gallery": gallery(),
                 "libraries": libraries(), "keywords": sorted(KEYWORDS), "units": sorted(UNITS), "materials": materials,
-                "commands": COMMANDS, "formats": FORMATS, "workdir": str(self.workdir),
+                "organs": sorted(ORGAN_NAMES), "commands": COMMANDS, "formats": FORMATS, "workdir": str(self.workdir),
                 "assistant": self.assistant.status(), "names": self.names, "busy": self.kernel.busy}
 
     def check(self, text: str) -> dict:

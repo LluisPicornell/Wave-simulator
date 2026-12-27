@@ -94,7 +94,12 @@ const editor = new Editor($("editor"), language, {
 });
 const panel = new ScenePanel($("panel-scene"), info, {
   text: () => editor.text,
-  apply: (text) => { editor.setText(text); clearTimeout(state.timer); return check(); },
+  apply: (text, cursor) => {
+    editor.setText(text);
+    if (cursor !== null) editor.goTo(cursor, cursor, false);
+    clearTimeout(state.timer);
+    return check();
+  },
   select: (start, focus = true) => { editor.goTo(start, start, focus); panel.chooseAt(start); preview(); drawHint(start); },
 });
 const terminal = new Terminal($("terminal"), language, { onView: (seq) => { showResults("results"); cards.get(seq)?.node.scrollIntoView(); } });
@@ -154,8 +159,10 @@ const preview = (() => {
       root.replaceChildren(h("div", { class: "empty" }, h("p", {}, "Aquí se ve el cuerpo con los aparatos en su sitio, antes de simular. Añade un cuerpo para empezar.")));
       return;
     }
-    const inner = h("div", { class: "body" });
-    root.replaceChildren(h("article", { class: "view" }, h("header", {}, h("h3", {}, data.title)), inner));
+    const inner = h("div");
+    inner.style.position = "relative";
+    root.replaceChildren(h("article", { class: "view" }, h("header", {}, h("h3", {}, data.title)),
+      h("div", { class: "body" }, inner)));
     render(inner, data, Math.max(root.clientHeight - 170, 300));
   };
   const ask = async () => {

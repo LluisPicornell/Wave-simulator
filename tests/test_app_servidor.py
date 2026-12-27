@@ -117,7 +117,8 @@ def test_unknown_paths(client, path):
 def test_info_describes_the_language(client):
     info = client.get("/api/info")
     assert {"cuerpo", "ecografia"} <= {c["name"] for c in info["components"]}
-    assert "mm" in info["units"] and "musculo" in info["materials"] and len(info["gallery"]) >= 10
+    assert "mm" in info["units"] and "musculo" in info["materials"] and "higado" in info["organs"]
+    assert len(info["gallery"]) >= 10
     assert info["assistant"]["provider"] in ("anthropic", "openai") and "key" not in info["assistant"]
 
 

@@ -276,6 +276,7 @@ class Volume:
     tissues: np.ndarray | None = None
     masks: dict[str, np.ndarray] = field(default_factory=dict)
     at: tuple[float, float, float] | None = None  # punto (m) por el que se corta al enseñarlo
+    patient: bool = False  # si los ejes son los del cuerpo entero: pies a cabeza, izquierda y hacia atrás
 
     def data_bytes(self) -> bytes:
         return b"" if self.data is None else np.ascontiguousarray(self.data).tobytes()

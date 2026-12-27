@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 
 from .. import particles as pt
@@ -15,7 +17,7 @@ from .registry import Child, Param, component
 from .simulations import _NOISE_SEED, BODY_3D, DEVICE, Simulation3D, _param_error, _spectrum, _threads, backend
 from .units import DOSE, LENGTH, NONE, Quantity, make
 from .values import Args, Curve, Curves, Image, SceneObject, Volume
-from .views import Outline
+from .views import Beamlines, Outline, VolumeView
 from .volumes import _FILLING, ORGAN_LABELS, ORGAN_NAMES, Body3D, shown_masks
 
 _PARTICLES = {"fotones": "foton", "electrones": "electron", "protones": "proton", "positrones": "positron"}
@@ -117,6 +119,23 @@ def _skin(phantom: Phantom3D, point: np.ndarray, direction: np.ndarray) -> np.nd
     return at[np.argmax(solid)]
 
 
+def _outline(beam: pt.Beam, phantom: Phantom3D) -> list[list[tuple[float, float, float]]]:
+    """Borde del haz (mm): su contorno a la altura del centro y los rayos de las esquinas, hasta salir de la caja."""
+    g = phantom.grid
+    low = np.array([g.x0, g.y0, g.z0]) - 0.02
+    high = np.array([g.x[-1], g.y[-1], g.z[-1]]) + 0.02
+    points, going = beam.border()
+    every = 1 if len(points) == 4 else len(points) // 4
+    out = [[*points, points[0]]]
+    for p, w in zip(points[::every], going[::every]):
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t = np.stack([(low - p) / w, (high - p) / w])
+        start, end = np.nanmax(t.min(axis=0)), np.nanmin(t.max(axis=0))
+        if start < end:
+            out.append([p + start * w, p + end * w])
+    return [[tuple(round(float(1e3 * v), 2) for v in p) for p in line] for line in out]
+
+
 # --------------------------------------------------------------------------
 # Simulación
 # --------------------------------------------------------------------------
@@ -197,6 +216,21 @@ class Dose(Simulation3D):
         if a["organos"]:
             return pt.OrganSource(nuclide, tuple(self._key(name, None) for name in a["organos"]))
         return pt.OrganSource(nuclide, activity=(~phantom.mask("air")).astype(np.uint8))
+
+    def setup_view(self) -> VolumeView:
+        """El cuerpo con el contorno de cada haz, o con las semillas."""
+        ph = self.body.volume
+        (view,) = self.body.views()
+        if self.inner is not None:
+            seeds = self.inner.args["posiciones"] or ()
+            lines = [Beamlines("semillas", [[tuple(p)] for p in seeds])] if seeds else []
+            at = tuple(MM * v for v in seeds[0]) if seeds else view.at
+        else:
+            beams = [self._beam(b, ph) for b in self.beam_list]
+            lines = [Beamlines(f"{b['args']['particula']}, {b['args']['energia']:g} MeV", _outline(beam, ph))
+                     for b, beam in zip(self.beam_list, beams)]
+            at = tuple(float(v) for v in beams[0].target)
+        return replace(view, title=self.titled("montaje"), at=at, beams=tuple(lines))
 
     # --- cálculo ------------------------------------------------------------
     def estimate(self) -> Estimate:
@@ -331,13 +365,14 @@ class Dose(Simulation3D):
     def prop_volumen(self) -> Volume:
         ph = self.body.volume
         return Volume(self.data["dose"], ph.grid, self.quantity, self.dim, self.titled("dosis"), "calor", 0.0,
-                      self._picture_max(), ph.labels, shown_masks(ph), self.data["at"])
+                      self._picture_max(), ph.labels, shown_masks(ph), self.data["at"], isinstance(self.body, Body3D))
 
     def prop_error(self) -> Volume:
         ph = self.body.volume
         error = np.where(self.data["dose"] > 0.1 * self._picture_max(), 100.0 * self.data["error"], 0.0)
         return Volume(error, ph.grid, "error estadístico [%]", name=self.titled("error por celda"), cmap="calor",
-                      vmin=0.0, tissues=ph.labels, masks=shown_masks(ph), at=self.data["at"])
+                      vmin=0.0, tissues=ph.labels, masks=shown_masks(ph), at=self.data["at"],
+                      patient=isinstance(self.body, Body3D))
 
     def _cut(self, plane: str) -> Image:
         ph = self.body.volume

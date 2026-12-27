@@ -4,8 +4,10 @@
 import { guard, h, menu, post } from "./api.js";
 import { plain } from "./lang.js";
 
+const LESIONS = ["esfera", "cilindro"];  // lo que se dibuja en un cuerpo_3d y puede llevar nombre
+
 export class ScenePanel {
-  // `apply(texto)` cambia el código; `select(componente)` lleva el cursor hasta él.
+  // `apply(texto, cursor)` cambia el código; `select(componente)` lleva el cursor hasta él.
   constructor(root, info, { text, apply, select }) {
     this.root = root;
     this.info = info;
@@ -64,7 +66,8 @@ export class ScenePanel {
   edit(change) {
     return guard(async () => {
       const result = await post("edit", { text: this.text(), ...change });
-      await this.apply(result.text);  // hasta que el árbol esté al día
+      // Se espera a que el árbol esté al día. Al cambiar un campo, el cursor se queda en su componente
+      await this.apply(result.text, change.action === "param" ? change.start : null);
       return result;
     })();
   }
@@ -174,11 +177,20 @@ export class ScenePanel {
       const own = this.outline.filter((o) => o.type === "material").map((o) => o.name);
       return pick([...own, ...this.info.materials, ...Object.values(this.info.libraries).flat()]);
     }
-    return h("input", {
+    const write = h("input", {
       id, value: value ?? "", placeholder: fallback, autocomplete: "off", spellcheck: "false",
       onchange: (e) => set(this.complete(p, e.target.value.trim())),
       onkeydown: (e) => { if (e.key.startsWith("Arrow")) this.nudge(e, p); },
     });
+    if (p.kind !== "organo") return write;
+    // Son muchos y pueden ir varios: se escriben, o se van añadiendo de la lista
+    const now = (value ?? "").replace(/^\[|\]$/g, "").split(",").map((x) => x.trim()).filter(Boolean);
+    const lesions = [...new Set(this.outline.flatMap((o) => o.children ?? []).filter((c) => c.name && LESIONS.includes(c.type))
+      .map((c) => c.name))];
+    return h("div", { class: "grow" }, write, h("select", { "aria-label": `Añadir a ${p.name}`,
+      onchange: (e) => set(now.length ? `[${[...now, e.target.value].join(", ")}]` : e.target.value) },
+    h("option", { value: "" }, "Añadir…"),
+    [...lesions, ...this.info.organs].filter((o) => !now.includes(o)).map((o) => h("option", { value: o }, o))));
   }
 
   // Escribir «30» en un campo de milímetros quiere decir «30 mm», y «0, 12» en un punto, «[0, 12] mm».

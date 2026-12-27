@@ -56,6 +56,25 @@ devuelve entera; al pasar el ratón se lee el valor. Las gráficas se pueden ver
 que tienen sentido para cada una: `.png`, `.svg` y `.pdf` para todas, `.csv` y `.npz` con los datos, `.gif` para las
 películas.
 
+### Los volúmenes
+
+Un `cuerpo_3d`, un `tac_3d` o una `dosis` se enseñan con tres cortes y una vista en tres dimensiones.
+
+- Los tres cortes pasan por la misma cruz. Al pulsar o arrastrar en uno, los otros dos se mueven con él; los
+  deslizadores, la rueda y las flechas pasan de corte en corte (la rueda, después de pulsar en él: si no, mueve la
+  página).
+- En 3D se gira arrastrando, la rueda acerca y doble clic lo deja como al principio. Se elige ver la **piel**, los
+  **órganos** o los **huesos**, y las lesiones se ven siempre. **desde** es el valor a partir del que se dibuja la dosis
+  o la densidad.
+- **abrir** quita el trozo de delante hasta la cruz, para ver por dentro.
+- El montaje de una `dosis` lleva el contorno de cada haz, o las semillas.
+
+![Montaje de un tratamiento con tres haces](img/app_volumen.png)
+
+La vista en 3D la dibuja la tarjeta gráfica con WebGL2. Si el navegador no lo tiene, quedan los cortes.
+
+### Mientras calcula
+
 El botón **Ejecutar** dice cuánto va a tardar. Mientras calcula se puede seguir editando, y **Parar** corta la simulación
 al momento. Lo que ya está calculado no se repite: si cambias una sola simulación, las demás salen de la memoria.
 

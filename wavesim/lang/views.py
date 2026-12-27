@@ -32,7 +32,7 @@ SERIES_COLORS = (("#257de0", "#338ced"), ("#f47230", "#e76624"), ("#00b894", "#0
 COLORMAPS = ("gris", "campo", "calor")
 
 #: Tamaño máximo de lo que se manda al visor (píxeles por lado, fotogramas y celdas de un volumen).
-MAX_PIXELS, MAX_MOVIE_PIXELS, MAX_FRAMES, MAX_VOXELS = 900, 400, 90, 3_000_000
+MAX_PIXELS, MAX_MOVIE_PIXELS, MAX_FRAMES, MAX_VOXELS = 900, 400, 90, 5_000_000
 FEW_POINTS = 25  # las curvas con tan pocos puntos los marcan: la línea entre ellos no está calculada
 #: Nombre y color de las lesiones en los dibujos.
 MASK_COLORS = {"fracture": ("fractura", "#ec4647"), "hematoma": ("hematoma", "#f2a600"), "edema": ("edema", "#00b894"),
@@ -323,6 +323,29 @@ class MovieView(View):
 
 #: Cortes de un volumen: eje que se fija, ejes horizontal y vertical, y si el vertical crece hacia arriba. Así los
 #: transversales se ven como en un TAC y los otros dos, con la cabeza arriba.
+#: Capas del visor en tres dimensiones, para poder quitar lo de fuera. Lo demás es un órgano o, si es denso, hueso.
+_LAYERS = {"aire": ("air", "water"), "piel": ("skin",), "blando": ("fat", "muscle", "fascia"),
+           "hueso": ("trabecular_bone", "marrow", "edema", "periosteum", "soft_callus")}
+_BONE_DENSITY = 1300.0
+#: Lo que hay en el extremo bajo y en el alto de cada eje de un cuerpo entero.
+_SIDES = {"x": ["pies", "cabeza"], "y": ["dcha.", "izq."], "z": ["delante", "detrás"]}
+
+
+def _layer(key: str) -> str:
+    return next((name for name, keys in _LAYERS.items() if key in keys),
+                "hueso" if ACOUSTIC[key].density > _BONE_DENSITY else "organo")
+
+
+@dataclass
+class Beamlines:
+    """Haz sobre un volumen: líneas en el espacio, cada una como una lista de puntos (x, y, z) en mm."""
+
+    label: str
+    lines: list[list[tuple[float, float, float]]]
+
+    COLOR = "#ffb224"
+
+
 PLANES = {"transversal": ("x", "y", "z", False), "sagital": ("y", "z", "x", True), "coronal": ("z", "y", "x", True)}
 
 
@@ -340,6 +363,8 @@ class VolumeView(View):
     vmax: float
     masks: dict[str, np.ndarray]
     at: tuple[float, float, float]
+    patient: bool = False
+    beams: tuple[Beamlines, ...] = ()
 
     kind = "volumen"
     #: Hueco entre los cortes y a los lados, y lo que se reserva para la leyenda (fracciones del ancho).
@@ -362,13 +387,13 @@ class VolumeView(View):
         middle = tuple(float(0.5 * (a[0] + a[-1])) for a in (g.x, g.y, g.z))
         vmin, vmax = vmin or 0.0, 1.0 if vmax is None else vmax
         return cls(v.name or v.label, g, v.tissues, data, label, v.cmap, vmin, vmax if vmax > vmin else vmin + 1.0,
-                   v.masks, v.at or middle)
+                   v.masks, v.at or middle, v.patient)
 
     def _legend(self) -> tuple[np.ndarray, list[dict]]:
         present, inverse = np.unique(self.tissues, return_inverse=True)
         keys = tissue_keys()
-        legend = [{"name": TISSUES[keys[i]].name, "color": TISSUES[keys[i]].color,
-                   "density": 0.0 if keys[i] == "air" else ACOUSTIC[keys[i]].density} for i in present]
+        legend = [{"name": TISSUES[keys[i]].name, "color": TISSUES[keys[i]].color, "layer": _layer(keys[i])}
+                  for i in present]
         return inverse.reshape(self.tissues.shape).astype(np.uint8), legend
 
     def payload(self) -> dict:
@@ -379,7 +404,9 @@ class VolumeView(View):
         thin = np.s_[::step, ::step, ::step]
         out = {"kind": self.kind, "title": self.title, "shape": [-(-n // step) for n in g.shape],
                "dx": 1e3 * step * g.dx, "origin": [1e3 * (v - 0.5 * g.dx) for v in (g.x0, g.y0, g.z0)],
-               "at": [1e3 * v for v in self.at], "note": "", "tissues": None, "values": None, "masks": []}
+               "at": [1e3 * v for v in self.at], "sides": _SIDES if self.patient else None, "note": "",
+               "beams": [{"label": b.label, "color": b.COLOR, "lines": b.lines} for b in self.beams],
+               "tissues": None, "values": None, "masks": []}
         if self.tissues is not None:
             index, legend = self._legend()
             out["tissues"] = {"data": _b64(index[thin], "u1"), "legend": legend}
@@ -390,7 +417,8 @@ class VolumeView(View):
                              "label": self.label, "lut": lut(self.cmap), "floor": self.FLOOR}
         for name, mask in self.masks.items():
             label, color = MASK_COLORS.get(name, (name, "#257de0"))
-            out["masks"].append({"label": label, "color": color, "data": _b64(mask[thin], "u1")})
+            bits = np.packbits(mask[thin], bitorder="little")  # ocho veces menos: casi todo son ceros
+            out["masks"].append({"label": label, "color": color, "bits": _b64(bits, "u1")})
         return out
 
     def plane(self, a: np.ndarray, name: str) -> np.ndarray:
@@ -449,6 +477,10 @@ class VolumeView(View):
                 if cut.any() and not cut.all():
                     sub.contour(1e3 * a, 1e3 * b, cut.astype(float), levels=[0.5], linewidths=0.9,
                                 colors=MASK_COLORS.get(key, (key, "#257de0"))[1])
+            for beam in self.beams:
+                for line in beam.lines:
+                    p = np.array(line).T
+                    sub.plot(p["xyz".index(across)], p["xyz".index(up)], color=beam.COLOR, lw=1.0)
             sub.set(xlim=extent[:2], ylim=extent[2:] if grows else extent[:1:-1])
             where = 1e3 * self.at["xyz".index(fixed)]
             sub.set_title(f"{name}, {fixed} = {format_number(round(where) + 0.0)} mm", fontsize=9)

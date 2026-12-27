@@ -2,36 +2,10 @@
 // Todo se dibuja en un lienzo con los números que manda el servidor, así que se pueden leer con el ratón.
 
 import { get, h, menu } from "./api.js";
+import { boundary, canvas, colorbar, css, decode, legend, number, pixels, ringLegend, ticks, Tip } from "./draw.js";
+import { drawVolume } from "./volume.js";
 
-const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const dark = () => document.documentElement.dataset.theme === "dark";
-
-const TYPES = { "<f4": Float32Array, u1: Uint8Array, i1: Int8Array };
-
-function decode(text, type) {
-  const bytes = Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
-  return new TYPES[type](bytes.buffer);
-}
-
-export function number(v) {
-  if (v === null || v === undefined || Number.isNaN(v)) return "sin dato";
-  if (v === 0) return "0";
-  const size = Math.abs(v);
-  if (size >= 1e5 || size < 1e-3) return v.toExponential(2).replace("e+", "e");
-  return String(Number(v.toPrecision(4)));
-}
-
-// Marcas redondas para un eje entre `a` y `b`.
-function ticks(a, b, count) {
-  const raw = Math.abs(b - a) / Math.max(count, 1);
-  const base = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 5, 10].map((m) => m * base).find((s) => s >= raw);
-  const out = [];
-  for (let k = Math.ceil(Math.min(a, b) / step - 1e-9); k * step <= Math.max(a, b) + step * 1e-9; k += 1) {
-    out.push(Number((k * step).toPrecision(12)));
-  }
-  return out;
-}
 
 function logTicks(a, b) {
   const out = [];
@@ -39,70 +13,6 @@ function logTicks(a, b) {
     for (const m of [1, 2, 5]) if (m * 10 ** e >= a * 0.999 && m * 10 ** e <= b * 1.001) out.push(m * 10 ** e);
   }
   return out.length > 9 ? out.filter((v) => Math.abs(Math.log10(v) - Math.round(Math.log10(v))) < 1e-9) : out;
-}
-
-function canvas(width, height) {
-  const node = h("canvas");
-  const scale = window.devicePixelRatio || 1;
-  node.width = Math.round(width * scale);
-  node.height = Math.round(height * scale);
-  node.style.width = `${width}px`;
-  node.style.height = `${height}px`;
-  const g = node.getContext("2d");
-  g.scale(scale, scale);
-  g.font = "12px system-ui, sans-serif";
-  return [node, g];
-}
-
-// Lado de las celdas marcadas que da a celdas sin marcar, como trazo en coordenadas de la malla.
-function boundary({ shape, data }) {
-  const [nz, nx] = shape, mask = decode(data, "u1"), path = new Path2D();
-  const at = (j, i) => j >= 0 && i >= 0 && j < nz && i < nx && mask[j * nx + i] > 0;
-  for (let j = 0; j <= nz; j += 1) {
-    for (let i = 0; i <= nx; i += 1) {
-      if (j < nz && at(j, i) !== at(j, i - 1) && i > 0 && i < nx) { path.moveTo(i, j); path.lineTo(i, j + 1); }
-      if (i < nx && at(j, i) !== at(j - 1, i) && j > 0 && j < nz) { path.moveTo(i, j); path.lineTo(i + 1, j); }
-    }
-  }
-  return path;
-}
-
-function pixels(shape, color) {
-  const [nz, nx] = shape;
-  const node = document.createElement("canvas");
-  node.width = nx;
-  node.height = nz;
-  const g = node.getContext("2d"), image = g.createImageData(nx, nz);
-  for (let k = 0; k < nx * nz; k += 1) color(k, image.data, 4 * k);
-  g.putImageData(image, 0, 0);
-  return node;
-}
-
-function legend(items) {
-  if (!items.length) return null;
-  return h("div", { class: "legend" }, items.map(({ name, color, kind = "" }) => {
-    const mark = h("i", { class: kind });
-    mark.style.background = color;
-    if (kind === "ring") mark.style.borderColor = color;
-    return h("span", {}, mark, name);
-  }));
-}
-
-// Etiqueta que sigue al ratón.
-class Tip {
-  constructor(host) { this.node = h("div", { class: "tip", hidden: true }); host.append(this.node); this.host = host; }
-
-  show(event, ...content) {
-    this.node.replaceChildren(...content);
-    this.node.hidden = false;
-    const box = this.host.getBoundingClientRect();
-    const x = event.clientX - box.left, y = event.clientY - box.top;
-    const left = x + 14 + this.node.offsetWidth > box.width ? x - this.node.offsetWidth - 14 : x + 14;
-    this.node.style.left = `${Math.max(left, 0)}px`;
-    this.node.style.top = `${Math.max(y - this.node.offsetHeight - 8, 0)}px`;
-  }
-
-  hide() { this.node.hidden = true; }
 }
 
 // --- cortes en mm: imagen, cuerpo y película ---------------------------------
@@ -115,7 +25,7 @@ class Section {
     this.area = [...data.extent];
     this.right = right;
     this.size = [width, height];
-    this.outlines = (data.outlines ?? []).map((o) => ({ ...o, path: boundary(o) })).filter((o) => o.data);
+    this.outlines = (data.outlines ?? []).map((o) => ({ ...o, path: boundary(o.shape, decode(o.data, "u1")) })).filter((o) => o.data);
     this.markers = data.markers ?? [];
     this.names = data.axes ?? ["x", "profundidad z"];
     this.holder = h("div");
@@ -251,24 +161,6 @@ class Section {
     return j * shape[1] + i;
   }
 }
-
-function colorbar(g, x, y, height, table, low, high, label) {
-  for (let k = 0; k < height; k += 1) {
-    const c = 3 * Math.round(255 * (1 - k / height));
-    g.fillStyle = `rgb(${table[c]} ${table[c + 1]} ${table[c + 2]})`;
-    g.fillRect(x, y + k, 12, 1.5);
-  }
-  g.fillStyle = css("--muted");
-  for (const t of ticks(low, high, height / 40)) g.fillText(number(t), x + 17, y + height * (1 - (t - low) / (high - low)) + 4);
-  g.save();
-  g.translate(x + 68, y + height / 2);
-  g.rotate(-Math.PI / 2);
-  g.textAlign = "center";
-  g.fillText(label, 0, 0, height);
-  g.restore();
-}
-
-const ringLegend = (outlines) => legend(outlines.map((o) => ({ name: o.label, color: o.color, kind: "ring" })));
 
 function drawImage(host, data, width, height) {
   const values = decode(data.data, "<f4"), table = decode(data.lut, "u1");
@@ -480,7 +372,7 @@ function table(columns, rows, numeric) {
 // Dibuja unos datos en `host`, al ancho disponible.
 export function render(host, data, height = 460) {
   const width = Math.max(host.clientWidth, 240);
-  const draw = { imagen: drawImage, cuerpo: drawBody, pelicula: drawMovie, grafica: drawPlot }[data.kind];
+  const draw = { imagen: drawImage, cuerpo: drawBody, pelicula: drawMovie, grafica: drawPlot, volumen: drawVolume }[data.kind];
   if (draw) draw(host, data, width, height);
   else if (data.kind === "tabla") host.append(table(data.columns, data.rows, data.numeric));
   else if (data.kind === "figura") host.append(h("img", { src: `data:image/png;base64,${data.png}`, alt: data.title }));

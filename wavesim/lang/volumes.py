@@ -277,7 +277,8 @@ class Body3D(SceneObject):
 
     def views(self) -> list:
         ph = self.volume
-        return Volume(None, ph.grid, name=self.label, tissues=ph.labels, masks=shown_masks(ph), at=self.center).views()
+        return Volume(None, ph.grid, name=self.label, tissues=ph.labels, masks=shown_masks(ph), at=self.center,
+                      patient=True).views()
 
     def prop_centro(self) -> list:
         return [length(v) for v in self.center]
