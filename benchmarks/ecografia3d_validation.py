@@ -1,6 +1,6 @@
-"""Ecografía en volumen frente a la teoría: la mancha de un punto y el nivel del moteado.
+"""Ecografía en volumen frente a la teoría: la mancha de un punto, y el nivel y la ley de frecuencia del moteado.
 
-Uso (desde la raíz; con 4 núcleos y Numba, ~3 min el punto y ~10 min el moteado):
+Uso (desde la raíz; con 4 núcleos y Numba, ~7 min el punto y ~15 min el moteado):
 
     python benchmarks/ecografia3d_validation.py --parte punto
     python benchmarks/ecografia3d_validation.py --parte moteado [--semillas 6]
@@ -11,7 +11,8 @@ Uso (desde la raíz; con 4 núcleos y Numba, ~3 min el punto y ~10 min el motead
 2. ``moteado``: coeficiente de retrodispersión de un líquido con la densidad de cada celda al azar, medido como en el
    laboratorio, por comparación con un objeto conocido (aquí un punto a la misma profundidad), frente al de Born
    (``backscatter_coefficient``), y estadística de la envolvente, que en un moteado desarrollado tiene una media de 1.91
-   desviaciones.
+   desviaciones. Después, con qué potencia de la frecuencia crece lo que oyen los canales cuando el líquido dispersa
+   como un tejido: el cociente con los ecos de celdas independientes, que crecen con f⁴, entre 1 y 2 MHz.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from wavesim.ultrasound import matrix  # noqa: E402
 from wavesim.ultrasound.elastic3d import elastic_medium_3d  # noqa: E402
 from wavesim.ultrasound.matrix import (Emission, MatrixArray, beamform, image_grid, simulate_volume,  # noqa: E402
                                        speckle_density)
+from wavesim.ultrasound.medium import SCATTER_EXPONENT, SCATTER_STRENGTH  # noqa: E402
 
 F0, C0, NPML = 1.5e6, 1500.0, 16
 
@@ -58,11 +60,19 @@ def width(profile: np.ndarray, step: float) -> float:
 
 
 def ideal_echoes(array: MatrixArray, emission: Emission, at: np.ndarray, t: np.ndarray) -> np.ndarray:
-    """Ecos de un punto que dispersa con f² en todas las direcciones por igual."""
-    x, y = array.x, array.y[:, None]
+    """Ecos de un punto que dispersa con f² en todas las direcciones por igual.
+
+    Una onda plana o divergente le llega entera; con foco, suma de lo que emite cada elemento.
+    """
+    x, y = np.meshgrid(array.x, array.y)
     back = np.sqrt((x - at[0]) ** 2 + (y - at[1]) ** 2 + at[2] ** 2)
-    way = emission.path(*at) - emission.path(x, y, 0.0).min() + back
-    pulse = gaussian_pulse(t - way[..., None] / C0, F0, array.bandwidth)
+    way = emission.path(*at) - emission.path(x, y, 0.0)[emission.active(x, y)].min() + back
+    if emission.focus is None:
+        pulse = gaussian_pulse(t - way[..., None] / C0, F0, array.bandwidth)
+    else:
+        there = emission.start(array) + back
+        pulse = sum(gaussian_pulse(t - (d + back[..., None]) / C0, F0, array.bandwidth) / s
+                    for d, s in zip(there.ravel(), back.ravel()))
     return np.gradient(np.gradient(pulse, axis=-1), axis=-1) / back[..., None]
 
 
@@ -78,10 +88,16 @@ def point() -> None:
     h = 0.05e-3
     lines = [Grid3D(161, 1, 1, h, at[0] - 80 * h, at[1], at[2]), Grid3D(1, 161, 1, h, at[0], at[1] - 80 * h, at[2]),
              Grid3D(1, 1, 81, h, at[0], at[1], at[2] - 40 * h)]
+    steps = [(np.arange(4) - 1.5) * side / 4 for side in array.size]
+    corners = tuple(Emission(source=0.5 * array.pitch, center=(u, v), aperture=array.pitch)
+                    for u in steps[0] for v in steps[1])
     print("| Emisión | Formador | Error de posición (mm) | Anchura en x, y, z (mm) | De un punto ideal (mm) |")
     print("|---|---|---|---|---|")
     for name, emissions in (("plana", (Emission(),)), ("plana a 15°", (Emission((15.0, 0.0)),)),
-                            ("cinco planas (0, ±8°)", five), ("divergente desde 12 mm", (Emission(source=12e-3),))):
+                            ("cinco planas (0, ±8°)", five), ("divergente desde 12 mm", (Emission(source=12e-3),)),
+                            ("con foco en el punto", (Emission(focus=tuple(at)),)),
+                            ("con foco 3 mm más hondo", (Emission(focus=(at[0], at[1], at[2] + 3e-3)),)),
+                            ("sintética, 4 × 4", corners)):
         # Se resta la imagen sin el punto: lo que queda de la onda emitida es más débil, pero no nulo
         scans = [simulate_volume(ph, array, emissions, image_grid(array, 12e-3, C0), C0, NPML, medium=m,
                                  tgc_db_per_cm=0.0) for m in (replace(medium, rho=rho), medium)]
@@ -98,7 +114,7 @@ def point() -> None:
 
 def speckle(seeds: int, strength: float = 0.025) -> None:
     array = MatrixArray((24, 24), 0.5 * 1540.0 / F0, f0=F0)
-    matrix.SCATTER_STRENGTH = {**matrix.SCATTER_STRENGTH, "water": strength}  # agua con moteado
+    SCATTER_STRENGTH["water"], SCATTER_EXPONENT["water"] = strength, 4.0  # agua con moteado de celdas independientes
     depths, change = (8e-3, 10e-3, 12e-3), 0.2
     print("| Celdas por onda | Medido / Born | Media / desviación de la envolvente |")
     print("|---|---|---|")
@@ -128,12 +144,45 @@ def speckle(seeds: int, strength: float = 0.025) -> None:
         print(f"| {per_wave} | {np.mean(ratio):.3f} ± {np.std(ratio) / np.sqrt(seeds):.3f} | {np.mean(snr):.2f} |")
 
 
+def growth(seeds: int, strength: float = 0.025) -> None:
+    array = MatrixArray((24, 24), 0.5 * 1540.0 / F0, f0=F0)
+    ph, medium = tank(array, 17e-3, 8)
+    SCATTER_STRENGTH["water"] = strength
+
+    def channels(m):
+        s = simulate_volume(ph, array, c0=C0, npml=NPML, medium=m, tgc_db_per_cm=0.0)
+        return s.rf[0], s.t[1] - s.t[0]
+
+    def power(exponent):
+        SCATTER_EXPONENT["water"] = exponent
+        total = 0.0
+        for seed in range(seeds):
+            rf = channels(speckle_density(ph, medium, 1.0, np.random.default_rng(seed)))[0] - empty
+            total = total + (np.abs(np.fft.rfft(rf, axis=-1)) ** 2).sum(axis=(0, 1))
+        return total
+
+    empty, dt = channels(medium)
+    f = np.fft.rfftfreq(empty.shape[-1], dt)
+    band = (f > 1e6) & (f < 2e6)
+    reference = power(4.0)
+    print("| Exponente pedido | En los ecos |")
+    print("|---|---|")
+    for tissue in ("liver", "fat"):
+        asked = SCATTER_EXPONENT[tissue]
+        slope = np.polyfit(np.log(f[band]), np.log(power(asked) / reference)[band], 1)[0]
+        print(f"| {asked} | {4.0 + slope:.2f} |")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--parte", choices=("punto", "moteado"), required=True)
     ap.add_argument("--semillas", type=int, default=6)
     args = ap.parse_args()
-    point() if args.parte == "punto" else speckle(args.semillas)
+    if args.parte == "punto":
+        point()
+    else:
+        speckle(args.semillas)
+        growth(max(args.semillas // 3, 1))
 
 
 if __name__ == "__main__":

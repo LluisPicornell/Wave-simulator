@@ -21,6 +21,11 @@ Dispersor puntual = una celda con densidad ×4; speckle = ruido de densidad (σ 
 Teoría lateral: diagrama monocromático de la apertura dinámica (rect → 1.206·λ·F#; ida y vuelta en STA y focalizada).
 Teoría axial: envolvente del pulso de ida y vuelta (h∗h).
 
+En los cuerpos, el speckle tiene desde entonces la ley de frecuencia de cada tejido ([ecografia3d](ecografia3d.md)), con el nivel de
+siempre a 3 MHz. Ese nivel se ajustó a la vista: la retrodispersión que se mide en el laboratorio es de un volumen, y un corte 2D
+no tiene una equivalente. Frente a una interfaz plana, el fondo sale unos 15 dB más claro de lo que daría la medida en 3D; se
+puede bajar con `scattering`, o con la `ecogenicidad` de un material.
+
 ## PSF (FWHM a -6 dB de amplitud, mm)
 
 | Modo | Ventana | Lateral medido / teoría | Error | Axial medido (z = 8/14/20) | Error vs h∗h (0.478) |

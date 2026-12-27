@@ -34,7 +34,7 @@ NPML = 16
 _EDGE = NPML + 3  # celdas por encima de la sonda, y a los lados de lo que se ve
 _GEL = 1e-3  # m entre la sonda y el punto más saliente de la piel
 _BEYOND, _DEEPEST = 10e-3, 40e-3  # m: lo que se ve más allá del punto al que se apunta, y el máximo si no se pide más
-_SOFT_SPEEDUP = 2.2  # lo que se gana si no hay hueso: no se calculan las ondas transversales (medido)
+_SOFT_SPEEDUP = 5.0  # lo que se gana si no hay hueso: ni ondas transversales ni M-PML en la capa (medido)
 
 
 @component("sonda_matricial", "Equipo", "Sonda de ecografía con los elementos en cuadrícula, para ver en volumen.", [
@@ -91,6 +91,7 @@ class Echo3D(Simulation3D):
             self.warn(f"el punto al que apunta la sonda está a {self.target / MM:.0f} mm y se ve hasta "
                       f"{self.depth / MM:.0f}: para llegar a él, sube «profundidad» (y baja la frecuencia)")
         self.spread = np.tan(np.radians(0.5 * a["campo"])) if a["emision"] == "divergente" else 0.0
+        self.focus = a["foco"] * MM if a["foco"] else min(self.target, self.depth)
         reach = 0.5 * rough * np.array(elements) + self.spread * self.depth
         self.tissues = self._below(reach)
         self.dx = self._cell()
@@ -166,13 +167,28 @@ class Echo3D(Simulation3D):
         return fixed * MM if fixed else auto
 
     def _emissions(self) -> tuple[Emission, ...]:
-        a = self.args
-        if a["emision"] == "divergente":
-            if a.given("angulos"):
-                raise _param_error("los ángulos son para la emisión plana", "angulos")
-            return (Emission(source=0.5 * max(self.array.size) / self.spread),)
-        if a.given("campo"):
-            raise _param_error("«campo» es para la emisión divergente", "campo", "Pon «emision: divergente».")
+        a, kind, array = self.args, self.args["emision"], self.array
+        for param, needed, what in (("angulos", ("plana",), "los ángulos son para la emisión plana"),
+                                    ("campo", ("divergente",), "«campo» es para la emisión divergente"),
+                                    ("foco", ("focalizada",), "el foco es para la emisión focalizada"),
+                                    ("disparos", ("focalizada", "sintetica"),
+                                     "«disparos» es para las emisiones focalizada y sintética")):
+            if a.given(param) and kind not in needed:
+                raise _param_error(what, param, f"Pon «emision: {needed[-1]}».")
+        if kind == "divergente":
+            return (Emission(source=0.5 * max(array.size) / self.spread),)
+        if kind != "plana":
+            shots = a["disparos"] or [1 if kind == "focalizada" else 4]
+            if len(shots) > 2:
+                raise _param_error("«disparos» son uno o dos números", "disparos", "Por ejemplo, [4, 1].")
+            if kind == "sintetica" and any(n > m for n, m in zip(tuple(shots) * 2, array.elements)):
+                raise _param_error("hay más disparos que elementos en un lado de la sonda", "disparos")
+            across, down = ((np.arange(n) - 0.5 * (n - 1)) * size / n for n, size in zip(tuple(shots) * 2, array.size))
+            if kind == "focalizada":
+                return tuple(Emission(focus=(float(u), float(v), self.focus)) for v in down for u in across)
+            half = 0.5 * array.pitch  # cada una sale de uno a cuatro elementos vecinos, centrada en ellos
+            return tuple(Emission(source=half, center=(float(u), float(v)), aperture=2 * half)
+                         for v in half * np.rint(down / half) for u in half * np.rint(across / half))
         tilts = [t for angle in dict.fromkeys(a["angulos"])
                  for t in ([(angle, 0.0), (0.0, angle)] if angle else [(0.0, 0.0)])]
         return tuple(Emission(t) for t in tilts)
@@ -331,12 +347,20 @@ class Echo3D(Simulation3D):
 
 
 @component("ecografia_3d", "Simulaciones", "Ecografía en volumen con una sonda matricial.", [
-    BODY_3D, Param("emision", "opcion", "«plana» ilumina lo que queda justo debajo de la sonda, y «divergente», una "
-                   "pirámide que se abre con la profundidad", default="plana", options=("plana", "divergente")),
+    BODY_3D, Param("emision", "opcion", "«plana» ilumina lo que queda justo debajo de la sonda; «divergente», una "
+                   "pirámide que se abre con la profundidad; «focalizada» concentra la onda en un punto, y sólo se ve "
+                   "el doble cono que ilumina; «sintetica» emite desde varios puntos de la sonda, uno tras otro, y al "
+                   "sumarlos queda enfocado todo el volumen", default="plana",
+                   options=("plana", "divergente", "focalizada", "sintetica")),
     Param("angulos", "cantidad", "inclinaciones de las ondas planas que se suman; cada una se emite dos veces, "
           "inclinada hacia cada lado de la sonda", "grados", default=(0.0,), many=True, low=-45.0, high=45.0),
     Param("campo", "cantidad", "ángulo entero de la pirámide, con «emision: divergente»", "grados", default=40.0,
           low=5.0, high=100.0),
+    Param("foco", "cantidad", "profundidad del foco, con «emision: focalizada»", "mm", low=1.0, high=300.0,
+          auto="la del punto al que apunta la sonda"),
+    Param("disparos", "entero", "cuántos haces, o puntos desde los que se emite, se reparten a lo largo de cada lado "
+          "de la sonda: uno o dos números. Cada uno es una simulación", many=True, low=1, high=64,
+          auto="uno con «focalizada» y cuatro por lado, 16 en total, con «sintetica»"),
     Param("profundidad", "cantidad", "hasta dónde se ve, desde la sonda", "mm", low=3.0, high=300.0,
           auto="10 mm más allá del punto al que apunta, sin pasar de 40"),
     Param("formador", "opcion", "cómo se combinan los canales: das (retardar y sumar), cf (coherencia) o dmas "
@@ -364,7 +388,8 @@ class Echo3D(Simulation3D):
     children=(Child("sonda_matricial", "la sonda", many=False, starter=True),),
     notes="Los ejes de la imagen son los de la sonda: x e y a lo largo de sus lados y z en profundidad, con el cero en "
           "el centro de su cara. Cada emisión ilumina todo el volumen, y entre emisión y emisión el tiempo se suma: "
-          "tres ángulos son cinco simulaciones. Con «armonico» la propagación es no lineal: cada emisión se repite con "
-          "el pulso invertido y al sumar los ecos se anula la frecuencia emitida.")
+          "tres ángulos son cinco simulaciones, y una apertura sintética de 4 x 4, dieciséis. Con «armonico» la "
+          "propagación es no lineal: cada emisión se repite con el pulso invertido y al sumar los ecos se anula la "
+          "frecuencia emitida.")
 def _build_echo_3d(args: Args, ctx, name):
     return Echo3D("ecografia_3d", args, ctx, name)

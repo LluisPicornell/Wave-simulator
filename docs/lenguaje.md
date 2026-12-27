@@ -365,8 +365,12 @@ mostrar frente.fluencia, frente.detectores
 `ecografia_3d` apoya una `sonda_matricial` en la piel que hay encima del punto al que `apunta` y da la imagen entera. Los
 ejes son los de la sonda: x e y a lo largo de sus lados y z en profundidad. El plano A y el B son los de una ecografía
 normal, y el C es paralelo a la sonda. `eco.tejidos` enseña qué hay de verdad en esos mismos ejes. El tiempo crece con la
-cuarta potencia de la frecuencia ([validación](validacion/ecografia3d.md)). Con `armonico: verdadero` se escucha al doble
-de la frecuencia emitida, y tarda unas 30 veces más: conviene emitir a menos de 1 MHz.
+cuarta potencia de la frecuencia ([validación](validacion/ecografia3d.md)). Una onda plana lo ilumina todo de una vez,
+pero no enfoca: `emision: sintetica` emite desde varios puntos de la sonda y afina la imagen en todo el volumen, a una
+simulación por disparo, y `emision: focalizada` concentra la onda en un punto y sólo enseña lo que ilumina el haz.
+
+Con `armonico: verdadero` se escucha al doble de la frecuencia emitida, y tarda unas 30 veces más: conviene emitir a menos
+de 1 MHz.
 
 ```onda
 segmento_3d tramo { hueso: tibia, hueco: 3 mm, arco: 200 grados }

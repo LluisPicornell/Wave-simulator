@@ -43,6 +43,24 @@ SCATTER_STRENGTH: dict[str, float] = {
 #: ejemplos a 3 MHz (λ/8 en agua), de modo que sus resultados no cambian.
 DX_REF = 60e-6
 
+#: Exponente ``n`` de la retrodispersión de cada tejido, que crece como ``f^n``. Medidos en personas: hígado
+#: 4.5e-5·f^1.6 y riñón 2.3e-5·f^2.1 cm⁻¹ sr⁻¹ (Wear et al., J Acoust Soc Am 98:1852, 1995) y grasa 0.6e-4·f^2.49
+#: (Nasief et al. 2015, PMC4618705). En animales: miocardio, de 2.2 a 2.6 en perros (Wear et al. 1989,
+#: doi 10.1121/1.398465), y músculo, de 1.5 a 2 en ratas (Topp y O'Brien 2000, doi 10.1121/1.428282). La sangre
+#: dispersa como partículas sueltas, f⁴ (Kuo y Shung 1994, doi 10.1109/10.277268), y las trabéculas y los conductos
+#: del hueso, como cilindros largos, f³ (Wear 1999, PMC8215534). La médula ósea toma el de la grasa y los demás, el
+#: típico de las partes blandas medidas, ``DEFAULT_EXPONENT`` (estimaciones).
+SCATTER_EXPONENT: dict[str, float] = {
+    "liver": 1.6, "kidney": 2.1, "fat": 2.5, "marrow": 2.5, "heart": 2.4, "muscle": 1.8,
+    "blood": 4.0, "hematoma": 4.0, "cortical_bone": 3.0, "trabecular_bone": 3.0,
+}
+DEFAULT_EXPONENT = 2.0
+
+#: Frecuencia (Hz) a la que ``SCATTER_STRENGTH`` da el nivel del moteado; a las demás lo da ``SCATTER_EXPONENT``.
+F_REF = 3e6
+#: Por debajo de esta frecuencia (Hz) la ley de potencias se aplana: los grumos del tejido no crecen sin límite.
+_F_FLOOR = 0.25e6
+
 #: Puntos por longitud de onda por debajo de los cuales la onda S de una celda
 #: porosa se suprime (el mismo umbral con el que avisa ``ElasticSolver``). Una
 #: celda con poco sólido tiene una velocidad de cizalla tan baja que la malla
@@ -151,16 +169,51 @@ def elastic_medium(phantom: Phantom, f0: float, n_mechanisms: int = 2, scatterin
     stiffness = _anisotropic_cortex(phantom, f0, rho, cp, cs) if anisotropic_bone else None
 
     if scattering > 0 and phantom.heterogeneity is not None:
-        # La heterogeneidad es ruido blanco *por celda*: la varianza de densidad por unidad
-        # de área escala como s²·dx², y en 2D la intensidad retrodispersada va como s²·dx²
-        # (una celda más pequeña aporta menos dispersor por celda pero hay más celdas por
-        # longitud de onda). Sin corrección, afinar la malla bajaba el speckle ~6 dB por
-        # cada mitad de dx. Escalar s con DX_REF/dx deja la intensidad constante.
-        strength = phantom.property_map(lambda k: SCATTER_STRENGTH.get(k, 0.0), physics="acoustic") * scattering
-        strength = strength * (DX_REF / phantom.grid.dx)
-        rho = rho * (1.0 + strength * np.clip(phantom.heterogeneity, -3, 3))
+        strength = phantom.property_map(lambda k: scatter_level(k, 2), physics="acoustic") * scattering
+        rho = rho * (1.0 + strength * scatter_texture(phantom, phantom.heterogeneity))
     beta = phantom.property_map(lambda k: ACOUSTIC[k].beta)
     return ElasticMedium(rho, cp, cs, tau_p, tau_s, tau_sigma, f0, stiffness, beta)
+
+
+def scatter_level(tissue: str, dims: int) -> float:
+    """``SCATTER_STRENGTH`` de un tejido, corregida para que valga a ``F_REF`` con su velocidad y no con la del agua."""
+    n = SCATTER_EXPONENT.get(tissue, DEFAULT_EXPONENT)
+    return SCATTER_STRENGTH.get(tissue, 0.0) * (ACOUSTIC[tissue].c_p / 1540.0) ** (0.5 * (n - dims - 1))
+
+
+def scatter_texture(phantom, noise: np.ndarray) -> np.ndarray:
+    """Fluctuación de la densidad de cada celda, por unidad de ``scatter_level``, en un fantoma 2D o 3D.
+
+    ``noise``: ruido blanco de varianza 1, un valor por celda. La potencia dispersada va con el cuadrado de la
+    fluctuación por el área (2D) o el volumen (3D) de la celda, de modo que se reparte como ``dx^-1`` o ``dx^-3/2``:
+    así el nivel no depende de la malla.
+
+    El ruido blanco es un tejido de granos mucho menores que la onda, y su retrodispersión crece con f⁴ en 3D y con f³
+    en 2D. Los tejidos tienen grumos de todos los tamaños y crecen más despacio. Como el eco de vuelta a la frecuencia
+    ``f`` lo da la componente de la fluctuación con periodo de media onda, filtrar el ruido en el espacio con la
+    potencia adecuada del número de onda deja la ley ``f^n`` de cada tejido (``SCATTER_EXPONENT``).
+    """
+    dims, dx = noise.ndim, phantom.grid.dx
+    noise = np.clip(noise, -3.0, 3.0) * noise.dtype.type((DX_REF / dx) ** (0.5 * dims))
+    keys = [k for k in phantom.present_tissues() if SCATTER_STRENGTH.get(k, 0.0) > 0]
+    white = dims + 1.0  # exponente del ruido sin filtrar
+    spectrum = wavenumber = None
+    out = np.zeros(noise.shape, noise.dtype)
+    for n in sorted({SCATTER_EXPONENT.get(k, DEFAULT_EXPONENT) for k in keys}):
+        texture = noise
+        if n != white:
+            if spectrum is None:
+                spectrum = np.fft.rfftn(noise)
+                axes = [2 * np.pi * np.fft.fftfreq(m, dx) for m in noise.shape[:-1]]
+                axes.append(2 * np.pi * np.fft.rfftfreq(noise.shape[-1], dx))
+                wavenumber = sum(a**2 for a in np.meshgrid(*axes, indexing="ij", sparse=True))
+            floor, reference = ((4 * np.pi * f / 1540.0) ** 2 for f in (_F_FLOOR, F_REF))
+            gain = ((wavenumber + floor) / (reference + floor)) ** (0.25 * (n - white))
+            texture = np.fft.irfftn(spectrum * gain, noise.shape, axes=range(dims)).astype(noise.dtype)
+        same = [TISSUE_INDEX[k] for k in keys if SCATTER_EXPONENT.get(k, DEFAULT_EXPONENT) == n]
+        cells = np.isin(phantom.labels, same)
+        out[cells] = texture[cells]
+    return out
 
 
 def _porous_cells(phantom: Phantom, f0: float, band: np.ndarray, tau_sigma: np.ndarray, rho, cp, cs, tau_p,

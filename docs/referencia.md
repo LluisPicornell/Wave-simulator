@@ -1094,9 +1094,11 @@ ecografia_3d eco {
 | Parámetro | Qué se escribe | Por defecto | Qué es |
 |---|---|---|---|
 | `cuerpo` | cuerpo_3d o segmento_3d | obligatorio | Lo que se examina. |
-| `emision` | plana · divergente | plana | «plana» ilumina lo que queda justo debajo de la sonda, y «divergente», una pirámide que se abre con la profundidad. |
+| `emision` | plana · divergente · focalizada · sintetica | plana | «plana» ilumina lo que queda justo debajo de la sonda; «divergente», una pirámide que se abre con la profundidad; «focalizada» concentra la onda en un punto, y sólo se ve el doble cono que ilumina; «sintetica» emite desde varios puntos de la sonda, uno tras otro, y al sumarlos queda enfocado todo el volumen. |
 | `angulos` | lista de: grados | [0] grados | Inclinaciones de las ondas planas que se suman; cada una se emite dos veces, inclinada hacia cada lado de la sonda (mínimo -45, máximo 45). |
 | `campo` | grados | 40 grados | Ángulo entero de la pirámide, con «emision: divergente» (mínimo 5, máximo 100). |
+| `foco` | mm | la del punto al que apunta la sonda | Profundidad del foco, con «emision: focalizada» (mínimo 1, máximo 300). |
+| `disparos` | lista de: entero | uno con «focalizada» y cuatro por lado, 16 en total, con «sintetica» | Cuántos haces, o puntos desde los que se emite, se reparten a lo largo de cada lado de la sonda: uno o dos números. Cada uno es una simulación (mínimo 1, máximo 64). |
 | `profundidad` | mm | 10 mm más allá del punto al que apunta, sin pasar de 40 | Hasta dónde se ve, desde la sonda (mínimo 3, máximo 300). |
 | `formador` | das · cf · dmas | das | Cómo se combinan los canales: das (retardar y sumar), cf (coherencia) o dmas (retardar, multiplicar y sumar). |
 | `rango` | dB | 60 dB | Rango dinámico de la imagen (mínimo 10, máximo 120). |
@@ -1121,7 +1123,7 @@ Dentro lleva: `sonda_matricial`, la sonda.
 | `.pelicula` | El pulso propagándose (primera emisión) |
 | `.senales` | Lo que oye la fila central de elementos |
 
-Los ejes de la imagen son los de la sonda: x e y a lo largo de sus lados y z en profundidad, con el cero en el centro de su cara. Cada emisión ilumina todo el volumen, y entre emisión y emisión el tiempo se suma: tres ángulos son cinco simulaciones. Con «armonico» la propagación es no lineal: cada emisión se repite con el pulso invertido y al sumar los ecos se anula la frecuencia emitida.
+Los ejes de la imagen son los de la sonda: x e y a lo largo de sus lados y z en profundidad, con el cero en el centro de su cara. Cada emisión ilumina todo el volumen, y entre emisión y emisión el tiempo se suma: tres ángulos son cinco simulaciones, y una apertura sintética de 4 x 4, dieciséis. Con «armonico» la propagación es no lineal: cada emisión se repite con el pulso invertido y al sumar los ecos se anula la frecuencia emitida.
 
 ### `impedancia_3d`
 

@@ -17,7 +17,7 @@ mostrar eco.volumen, eco.tejidos
 # El hueso devuelve casi todo lo que le llega; por la rotura, el pulso pasa
 mostrar eco.pelicula
 
-# Para probar: «emision: divergente» ve más ancho; «angulos: [-10, 0, 10] grados» suma cinco disparos y afina la imagen
-# (y tarda cinco veces más); y con otro cuerpo, la sonda se apoya en la piel que haya encima del punto al que apunta:
+# Para probar: «emision: divergente» ve más ancho; «emision: sintetica, disparos: 3» emite desde nueve puntos y afina la
+# imagen (y tarda nueve veces más); y con otro cuerpo, la sonda se apoya en la piel que haya encima del punto al que apunta:
 #   cuerpo_3d cuello { region: cuello }
 #   sonda_matricial { apunta: [1460, 14, 140] mm, elementos: [32, 40] }

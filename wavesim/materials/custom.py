@@ -120,9 +120,10 @@ def _check_composition(composition: dict[str, float]) -> None:
 
 def _register_scattering(key: str, base: str, echogenicity: float | None) -> None:
     # Importación local: medium depende de phantoms, que a su vez depende de materials
-    from ..ultrasound.medium import SCATTER_STRENGTH
+    from ..ultrasound.medium import DEFAULT_EXPONENT, SCATTER_EXPONENT, SCATTER_STRENGTH
 
     SCATTER_STRENGTH[key] = SCATTER_STRENGTH[base] if echogenicity is None else float(echogenicity)
+    SCATTER_EXPONENT[key] = SCATTER_EXPONENT.get(base, DEFAULT_EXPONENT)
 
 
 def _register_xray(key: str, base: str, density: float | None, composition: dict[str, float] | None) -> None:
