@@ -278,7 +278,8 @@ class MovieView(View):
         top = float(np.percentile(np.abs(f), 99.95)) or 1.0
         floor = 10.0 ** (-MOVIE_DB / 20.0)
         a = np.clip(np.abs(f) / top, floor, 1.0)
-        return np.sign(f) * (np.log10(a / floor) / np.log10(1.0 / floor)), self.times[::step]
+        # el recorte final: con float32 el logaritmo puede dar 1 + 6e-8, que no vale como opacidad
+        return np.sign(f) * np.clip(np.log10(a / floor) / np.log10(1.0 / floor), 0.0, 1.0), self.times[::step]
 
     def payload(self) -> dict:
         c, times = self._compressed()
@@ -286,7 +287,8 @@ class MovieView(View):
         return {"kind": self.kind, "title": self.title, "shape": list(c.shape), "data": _b64(np.round(c * 127), "i1"),
                 "times": [float(t) for t in times], "extent": list(self.extent_mm), "lut": lut("campo"),
                 "background": {"shape": list(bg.shape), "data": _b64(np.round(bg * 255), "u1")}, "label": self.label,
-                "axes": list(self.axes), "rangeDb": MOVIE_DB, "note": f"Escala logarítmica de {MOVIE_DB:.0f} dB: el color indica el signo."}
+                "axes": list(self.axes), "rangeDb": MOVIE_DB,
+                "note": f"Escala logarítmica de {MOVIE_DB:.0f} dB: el color indica el signo."}
 
     def _frame(self, ax, k: int):
         c, times = self._compressed()
@@ -310,7 +312,7 @@ class MovieView(View):
 
         def update(k):
             im.set_data(c[k])
-            im.set_alpha(np.clip(np.abs(c[k]) ** 0.5, 0, 1))
+            im.set_alpha(np.abs(c[k]) ** 0.5)
             ax.set_title(f"{self.title}, t = {times[k] * 1e6:.2f} µs")
             return (im,)
 

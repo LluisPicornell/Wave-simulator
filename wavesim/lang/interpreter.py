@@ -56,7 +56,8 @@ class _Collector:
     def __init__(self, spec: Component, base: SceneObject | None):
         self.spec = spec
         self.given = base.args.explicit if base else {}
-        self.children = list(base.args.children) if base else []
+        self.inherited = list(base.args.children) if base else []
+        self.children = list(self.inherited)
         self.spans: dict[str, Span] = {}
         self.written: set[str] = set()
 
@@ -349,13 +350,19 @@ class Interpreter:
         return spec
 
     def _component(self, node: n.Component, name: str | None = None) -> SceneObject | Pending:
-        # «fractura { … }» dentro de «cuerpo con { … }» modifica la fractura que ya había
-        base = None
-        if self.collector is not None and self.collector.spec.child(node.type) is None:
-            slot = next((p for p in self.collector.spec.params if node.type in p.types and not p.many), None)
-            inherited = self.collector.given.get(slot.key) if slot else None
-            base = inherited if isinstance(inherited, SceneObject) and inherited.type == node.type else None
+        base = None if self.collector is None else self._inherited(node.type, name)
         return self._build(self._spec(node.type, node.type_span), node.body, base, node.type_span, name)
+
+    def _inherited(self, type_: str, name: str | None) -> SceneObject | None:
+        """Lo que modifica «fractura { … }» dentro de «cuerpo con { … }»: la fractura que ya había."""
+        outer = self.collector
+        child = outer.spec.child(type_)
+        if child is not None:  # de los que puede haber varios, el que se llama igual
+            return next((c for c in outer.inherited if c.type == type_ and (not child.many or name and c.name == name)),
+                        None)
+        slot = next((p for p in outer.spec.params if type_ in p.types and not p.many), None)
+        inherited = outer.given.get(slot.key) if slot else None
+        return inherited if isinstance(inherited, SceneObject) and inherited.type == type_ else None
 
     def _build(self, spec: Component, body: list[n.Node], base: SceneObject | None, span: Span,
                name: str | None) -> SceneObject | Pending:

@@ -10,7 +10,7 @@ from wavesim.lang import SceneError, Session
 from wavesim.lang.reference import gallery, help_text, libraries, markdown
 from wavesim.lang.registry import COMPONENTS, FUNCTIONS
 from wavesim.lang.units import to_unit
-from wavesim.lang.views import MovieView
+from wavesim.lang.views import MovieView, save_views
 from wavesim.materials.tissues import TISSUES
 from wavesim.phantoms.phantom import TISSUE_INDEX
 
@@ -123,6 +123,23 @@ def test_with_modifies_only_what_it_says(session):
     assert b.fracture.args["tipo"] == "fisura" and b.fracture.args["hueco"] == 0.4
     assert a.fracture.args["semanas"] is None
     assert without.fracture is None
+
+
+def test_with_also_modifies_what_goes_inside(session):
+    """«fractura_3d», «transductor» o un emisor con nombre son componentes de dentro, no parámetros."""
+    session.run("""
+        cuerpo_3d a { region: pierna, fractura_3d { hueco: 3 mm, inclinacion: 30 grados } }
+        cuerpo_3d b = a con { fractura_3d { hueco: 5 mm } }
+    """)
+    before, after = (session.names[k].fracture for k in ("a", "b"))
+    assert (before.gap, after.gap) == pytest.approx((3e-3, 5e-3)) and after.tilt_deg == pytest.approx(30)
+    session.run(SMALL + """
+        onda a { cuerpo: c, duracion: 3 us
+                 emisor uno { posicion: [0, 1] mm, ancho: 6 mm }, emisor dos { posicion: [3, 1] mm, ancho: 5 mm } }
+        onda b = a con { emisor uno { frecuencia: 2 MHz } }
+    """)
+    one, two = sorted(session.names["b"].args.of_type("emisor"), key=lambda e: e.name != "uno")
+    assert (one.name, one.args["ancho"], one.args["frecuencia"]) == ("uno", 6, 2) and two.args["ancho"] == 5
 
 
 @pytest.mark.parametrize("shape, area", [
@@ -244,6 +261,16 @@ def test_movie_leaves_out_the_absorbing_border(session):
     assert isinstance(movie, MovieView)
     assert movie.frames.shape[1:] == movie.background.shape
     assert movie.extent_mm == pytest.approx((-7, 7, 0, 16), abs=0.6)
+
+
+def test_movie_frame_can_be_saved_as_an_image(tmp_path):
+    """La opacidad se calcula en float32 y no debe pasar de 1, ni por el redondeo: matplotlib la rechaza."""
+    tops = np.linspace(0.1, 3, 400, dtype=np.float32)
+    frames = np.broadcast_to(tops, (4, 6, 400)) * np.float32([1, -1])[None, [0, 1] * 3, None]
+    view = MovieView("p", frames, np.arange(4) * 1e-6, (0, 40, 0, 6), np.zeros((6, 400)))
+    assert np.abs(view._compressed()[0]).max() == 1
+    save_views([view], tmp_path / "p.png")
+    assert (tmp_path / "p.png").stat().st_size > 1000
 
 
 def test_results_are_reused(session):
