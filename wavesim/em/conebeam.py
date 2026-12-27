@@ -297,7 +297,7 @@ def cbct_scan(phantom: Phantom3D, n_angles: int = 360, spectrum: XraySpectrum | 
     arc = geometry.central_fan.short_scan_deg if short_scan else 360.0
     angles = np.arange(n_angles) * arc / n_angles
     proj = acquire(phantom, angles, spectrum, photons, geometry, axis, rng, backend, scatter, progress)
-    e_ref = float(np.clip(proj.spectrum.mean_energy, xd.ENERGIES_KEV[0], xd.ENERGIES_KEV[-1]))
+    e_ref = float(np.clip(proj.spectrum.mean_energy, *xd.ENERGY_RANGE_KEV))
     mu_water = float(xd.linear_attenuation("water", e_ref))
 
     def reconstruct(sino: np.ndarray) -> np.ndarray:

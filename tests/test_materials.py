@@ -70,9 +70,31 @@ def test_water_is_opaque_to_terahertz():
     assert dielectric.penetration_depth("water", 1e12) < 100e-6
 
 
-def test_xray_basis_decomposition_reproduces_muscle_table():
-    est = xray.decomposed_mass_attenuation(xray.COMPOSITION["muscle"])
-    np.testing.assert_allclose(est, xray.TABLES["muscle"], rtol=0.015)
+#: ``mu/rho`` (cm²/g) del NIST, SRD 126, a 10, 20, 30, 60, 100, 300 y 1000 keV
+NIST_KEV = np.array([10.0, 20.0, 30.0, 60.0, 100.0, 300.0, 1000.0])
+NIST = {
+    "water": [5.329, 0.8096, 0.3756, 0.2059, 0.1707, 0.1186, 0.07072],
+    "air": [5.120, 0.7779, 0.3538, 0.1875, 0.1541, 0.1067, 0.06358],
+    "muscle": [5.356, 0.8205, 0.3783, 0.2048, 0.1693, 0.1176, 0.07010],
+    "cortical_bone": [28.51, 4.001, 1.331, 0.3148, 0.1855, 0.1113, 0.06566],
+    "aluminum": [26.23, 3.441, 1.128, 0.2778, 0.1704, 0.1042, 0.06146],
+    "copper": [215.9, 33.79, 10.92, 1.593, 0.4584, 0.1119, 0.05901],
+}
+
+
+@pytest.mark.parametrize("key", NIST)
+def test_xray_attenuation_is_that_of_nist(key):
+    np.testing.assert_allclose(xray.mass_attenuation(xray.COMPOSITION[key], NIST_KEV)["total"], NIST[key], rtol=4e-3)
+
+
+def test_xray_k_edges_are_sharp():
+    """A cada lado del borde K del yodo, el wolframio y el plomo, los valores de las mismas tablas."""
+    for element, energies, values in (("I", [30.0, 33.16, 33.18, 60.0], [8.561, 6.553, 35.83, 7.577]),
+                                      ("W", [60.0, 69.5, 69.55, 200.0], [3.713, 2.552, 11.23, 0.7845]),
+                                      ("Pb", [60.0, 87.9, 88.1, 100.0], [5.02, 1.91, 7.684, 5.549])):
+        np.testing.assert_allclose(xray.mass_attenuation({element: 100.0}, energies)["total"], values, rtol=8e-3)
+    with pytest.raises(ValueError, match="fuera del rango"):
+        xray.linear_attenuation("water", 5.0)
 
 
 def test_xray_bone_attenuates_more_than_soft_tissue():

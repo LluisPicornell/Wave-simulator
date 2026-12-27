@@ -64,7 +64,7 @@ material titanio {
 | `ecogenicidad` | número | la de la base | Variación relativa de la impedancia dentro del material (0 = sin moteado) (mínimo 0, máximo 0.3). |
 | `permitividad` | número | la de la base | Permitividad relativa, constante con la frecuencia (mínimo 1). |
 | `conductividad` | S/m | la de la base | Conductividad eléctrica, constante con la frecuencia (mínimo 0). |
-| `composicion` | texto | la de la base | Elementos y tanto por ciento de masa, para los rayos X (hasta Z = 30). |
+| `composicion` | texto | la de la base | Elementos y tanto por ciento de masa, para los rayos X (del H al U). |
 | `absorcion_luz` | cm^-1 | el de la base | Coeficiente de absorción óptica (mínimo 0). |
 | `dispersion_luz` | cm^-1 | el de la base | Coeficiente de dispersión óptica reducido (mínimo 0). |
 | `densidad_protones` | número | la de la base | Densidad de protones relativa al agua, para la resonancia (mínimo 0, máximo 2). |

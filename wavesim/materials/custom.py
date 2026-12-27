@@ -12,11 +12,8 @@ tablas en caché.
 
 Límites:
 
-- Rayos X: la atenuación sale de la composición elemental con la descomposición agua + hueso de ``materials.xray``,
-  que sólo vale por encima del borde K. Se admiten elementos hasta el zinc (Z = 30, borde K a 9.7 keV). Frente a
-  las tablas de los dos elementos puros que hay en el paquete, el error es de hasta un 5 % en el aluminio (10-400 keV)
-  y de hasta un 8 % en el cobre por encima de 20 keV (``tests/test_custom_material.py``); el titanio y el hierro
-  quedan entre los dos, pero no hay tabla con la que contrastarlos.
+- Rayos X: la composición admite cualquier elemento hasta el uranio, con su borde K. Los bordes L de los más pesados
+  (a menos de 22 keV) salen suavizados en un 2.5 % de su energía.
 - Permitividad y conductividad propias son constantes con la frecuencia (sin dispersión).
 """
 
@@ -31,9 +28,6 @@ from .acoustic import ACOUSTIC
 from .mri import FAT_FRACTION, MRI, SUSCEPTIBILITY_PPM, MRIProps
 from .thermal import THERMAL
 from .tissues import TISSUES, TissueInfo, check_known
-
-#: Mayor número atómico admitido: por encima, el borde K entra en el rango de energías de las tablas.
-MAX_Z = 30
 
 
 def register_material(
@@ -112,10 +106,8 @@ def register_material(
 
 def _check_composition(composition: dict[str, float]) -> None:
     for element, percent in composition.items():
-        if element not in xray.ATOMIC:
-            known = ", ".join(xray.ATOMIC)
-            raise ValueError(f"elemento '{element}' no disponible (hay: {known}); los de Z > {MAX_Z} tienen el borde K "
-                             "en el rango de las tablas y el modelo de atenuación no sirve para ellos")
+        if element not in xray.ATOMIC_NUMBER:
+            raise ValueError(f"no hay ningún elemento '{element}' (se escriben con su símbolo, de H a U)")
         if percent <= 0:
             raise ValueError(f"el porcentaje de {element} tiene que ser positivo")
     total = sum(composition.values())

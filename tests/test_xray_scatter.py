@@ -49,8 +49,8 @@ def test_limites_fisicos_del_factor_de_forma_y_de_la_funcion_s():
 
 def test_compton_libre_es_klein_nishina():
     # Hidrógeno a 100 keV y 1 MeV: Klein-Nishina por electrón (0.4927 b y 0.2112 b) casi sin ligadura
-    _, inc = xpr._element_cross_sections(np.array([100.0, 1000.0]), 1)
-    np.testing.assert_allclose(inc * 1e24, [0.4923, 0.2112], rtol=3e-3)
+    per_gram = xd.mass_attenuation({"H": 100.0}, np.array([100.0, 1000.0]))["compton"]
+    np.testing.assert_allclose(per_gram * 1.008 / 6.02214e23 * 1e24, [0.4923, 0.2112], rtol=3e-3)
 
 
 def test_fotoelectrico_domina_a_baja_energia_y_se_apaga_a_alta():

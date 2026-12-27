@@ -13,7 +13,6 @@ from ..core.grid import Grid2D
 from ..materials import register_material
 from ..materials.acoustic import ACOUSTIC
 from ..materials.thermal import THERMAL
-from ..materials.custom import MAX_Z
 from ..materials.tissues import TISSUES
 from ..phantoms import (BODY_TYPES, CROSS_PRESETS, FRACTURE_KINDS, PRESETS, Fracture, Phantom, RingFracture,
                         cross_section_limb, longitudinal_limb, with_body_type, with_healing)
@@ -126,7 +125,7 @@ def _composition(text: str) -> dict[str, float]:
           auto="la de la base"),
     Param("conductividad", "cantidad", "conductividad eléctrica, constante con la frecuencia", "S/m", low=0.0,
           auto="la de la base"),
-    Param("composicion", "texto", f"elementos y tanto por ciento de masa, para los rayos X (hasta Z = {MAX_Z})",
+    Param("composicion", "texto", "elementos y tanto por ciento de masa, para los rayos X (del H al U)",
           auto="la de la base"),
     Param("absorcion_luz", "cantidad", "coeficiente de absorción óptica", "cm^-1", low=0.0, auto="el de la base",
           advanced=True),
