@@ -116,11 +116,18 @@ def test_antenna_stays_clear_of_the_body_by_itself(session):
     ("antena { }, antena { }", "repetido"),
     ("antena { distancia: 2 mm }", "se mete en el cuerpo.*distancia: "),
     ("antena { vueltas: 3 }", "eso es de una espira"),
-    ("antena { tipo: espira, longitud: 20 mm, vueltas: 8, paso: 4 mm }", "no caben tantas vueltas"),
 ])
 def test_what_does_not_make_sense(session, inside, message):
     with pytest.raises(SceneError, match=message):
         session.run(HEAD + f"microondas_3d m {{ cuerpo: cabeza, {inside} }}")
+
+
+@needs_numba
+def test_una_bobina_con_vueltas_de_mas_no_cabe(session):
+    """Las vueltas sólo se pueden contar en la malla, así que el aviso llega al montar el cálculo."""
+    with pytest.raises(SceneError, match="no caben tantas vueltas"):
+        session.run("cuerpo_3d c { region: torax }\nmicroondas_3d m { cuerpo: c, resolucion: 10 mm, "
+                    "antena { tipo: espira, longitud: 20 mm, vueltas: 8, paso: 4 mm } }")
 
 
 @needs_numba
