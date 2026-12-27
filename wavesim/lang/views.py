@@ -268,6 +268,7 @@ class MovieView(View):
     extent_mm: tuple[float, float, float, float]
     background: np.ndarray  # tejidos en gris, 0..1
     label: str = "presión"
+    axes: tuple[str, str] = ("x", "profundidad z")
 
     kind = "pelicula"
 
@@ -285,7 +286,7 @@ class MovieView(View):
         return {"kind": self.kind, "title": self.title, "shape": list(c.shape), "data": _b64(np.round(c * 127), "i1"),
                 "times": [float(t) for t in times], "extent": list(self.extent_mm), "lut": lut("campo"),
                 "background": {"shape": list(bg.shape), "data": _b64(np.round(bg * 255), "u1")}, "label": self.label,
-                "rangeDb": MOVIE_DB, "note": f"Escala logarítmica de {MOVIE_DB:.0f} dB: el color indica el signo."}
+                "axes": list(self.axes), "rangeDb": MOVIE_DB, "note": f"Escala logarítmica de {MOVIE_DB:.0f} dB: el color indica el signo."}
 
     def _frame(self, ax, k: int):
         c, times = self._compressed()
@@ -293,7 +294,7 @@ class MovieView(View):
                   interpolation="nearest")
         im = ax.imshow(c[k], cmap=colormap("campo"), vmin=-1, vmax=1, extent=_mpl_extent(self.extent_mm),
                        alpha=np.abs(c[k]) ** 0.5, interpolation="bilinear")
-        _mm_axes(ax, f"{self.title}, t = {format_quantity(make(times[k], parse_unit('s')[1]))}")
+        _mm_axes(ax, f"{self.title}, t = {format_quantity(make(times[k], parse_unit('s')[1]))}", self.axes)
         return im, c, times
 
     def draw(self, ax) -> None:
@@ -369,8 +370,10 @@ class VolumeView(View):
     kind = "volumen"
     #: Hueco entre los cortes y a los lados, y lo que se reserva para la leyenda (fracciones del ancho).
     GAP, ASIDE = 0.055, 0.16
-    #: Por debajo de esta parte del rango no se pinta el mapa sobre los tejidos: taparía la anatomía sin decir nada.
-    FLOOR = 0.03
+    #: Partes del rango entre las que el mapa pasa de no verse sobre los tejidos (taparía la anatomía sin decir nada) a
+    #: verse del todo.
+    FLOOR, FULL = 0.03, 0.15
+    COVER = 0.65  # lo que tapa el mapa a los tejidos
 
     @classmethod
     def of(cls, v: Volume) -> "VolumeView":
@@ -387,7 +390,7 @@ class VolumeView(View):
         middle = tuple(float(0.5 * (a[0] + a[-1])) for a in (g.x, g.y, g.z))
         vmin, vmax = vmin or 0.0, 1.0 if vmax is None else vmax
         return cls(v.name or v.label, g, v.tissues, data, label, v.cmap, vmin, vmax if vmax > vmin else vmin + 1.0,
-                   v.masks, v.at or middle, v.patient)
+                   v.masks, v.at or middle, v.patient, v.beams)
 
     def _legend(self) -> tuple[np.ndarray, list[dict]]:
         present, inverse = np.unique(self.tissues, return_inverse=True)
@@ -414,7 +417,8 @@ class VolumeView(View):
             span = self.vmax - self.vmin
             scaled = np.clip((self.data[thin] - self.vmin) / span, 0.0, 1.0)
             out["values"] = {"data": _b64(np.round(scaled * 65535.0), "<u2"), "vmin": self.vmin, "vmax": self.vmax,
-                             "label": self.label, "lut": lut(self.cmap), "floor": self.FLOOR}
+                             "label": self.label, "lut": lut(self.cmap), "floor": self.FLOOR,
+                             "full": self.FULL}
         for name, mask in self.masks.items():
             label, color = MASK_COLORS.get(name, (name, "#257de0"))
             bits = np.packbits(mask[thin], bitorder="little")  # ocho veces menos: casi todo son ceros
@@ -465,13 +469,12 @@ class VolumeView(View):
                 sub.imshow(self.plane(index, name), cmap=colors, vmin=-0.5, vmax=len(legend) - 0.5, extent=extent,
                            origin="lower", interpolation="nearest")
             if self.data is not None:
-                values = self.plane(self.data, name)
+                values, cover = self.plane(self.data, name), 1.0
                 if self.tissues is not None:
-                    floor = self.vmin + self.FLOOR * (self.vmax - self.vmin)
-                    values = np.ma.masked_less(values, floor)
+                    part = (values - self.vmin) / (self.vmax - self.vmin)
+                    cover = self.COVER * np.clip((part - self.FLOOR) / (self.FULL - self.FLOOR), 0.0, 1.0)
                 painted = sub.imshow(values, cmap=colormap(self.cmap), vmin=self.vmin, vmax=self.vmax, extent=extent,
-                                     origin="lower", interpolation="nearest",
-                                     alpha=0.65 if self.tissues is not None else 1.0)
+                                     origin="lower", interpolation="nearest", alpha=cover)
             for key, mask in self.masks.items():
                 cut = self.plane(mask, name)
                 if cut.any() and not cut.all():

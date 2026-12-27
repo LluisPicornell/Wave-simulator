@@ -38,8 +38,8 @@ class Volume {
     this.legend = data.tissues?.legend;
     this.masks = data.masks.map((m) => ({ ...m, mask: unpack(m.bits, count) }));
     if (!data.values) return;
-    const { vmin, vmax, floor, label } = data.values;
-    Object.assign(this, { values: decode(data.values.data, "<u2"), table: decode(data.values.lut, "u1"), vmin, vmax, floor, label });
+    const { vmin, vmax, floor, full, label } = data.values;
+    Object.assign(this, { values: decode(data.values.data, "<u2"), table: decode(data.values.lut, "u1"), vmin, vmax, floor, full, label });
   }
 
   cell(axis, mm) { return clamp(Math.floor((mm - this.origin[axis]) / this.dx), 0, this.size[axis] - 1); }
@@ -67,7 +67,7 @@ class Volume {
       let color = colors ? colors[this.tissues[k]] : [0, 0, 0];
       const v = this.values ? this.values[k] / 65535 : -1;
       if (this.values && (!colors || v > this.floor)) {
-        const c = 3 * Math.round(255 * v), part = colors ? COVER : 1;
+        const c = 3 * Math.round(255 * v), part = colors ? COVER * Math.min((v - this.floor) / (this.full - this.floor), 1) : 1;
         color = color.map((x, a) => x + part * (this.table[c + a] - x));
       }
       [out[p], out[p + 1], out[p + 2]] = color;
@@ -198,8 +198,10 @@ class Slice {
       g.fillRect(...box);
     }
     g.globalAlpha = 1;
-    lettering(g, `${name}  ${AXES[fixed]} = ${Math.round(v.mm(fixed, at[fixed]))} mm`, 7, 15);
     const sides = AXES.map((a) => data.sides?.[a] ?? [`−${a}`, `+${a}`]), middle = this.height / 2 - 8;
+    const where = `${AXES[fixed]} = ${Math.round(v.mm(fixed, at[fixed]))} mm`, title = `${name}  ${where}`;
+    const free = this.width - 24 - g.measureText(sides[up][down ? 0 : 1]).width;  // en un panel estrecho sobra el nombre
+    lettering(g, g.measureText(title).width < free ? title : where, 7, 15);
     lettering(g, sides[across][0], 7, middle);
     lettering(g, sides[across][1], this.width - 7, middle, "right");
     lettering(g, sides[up][down ? 0 : 1], this.width - 7, 15, "right");
