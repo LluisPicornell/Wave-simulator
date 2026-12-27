@@ -30,7 +30,7 @@ en §10.0); el modelo completo de electrodo de EIT y el calentamiento siguen sin
 | Ondas S, conversión de modo y ondas guiadas (U3-U5) | **Verificadas** frente a analítico, con excepciones | R(θ) ≤ 0.7 % hasta 22°, crítico P ±0.15°; Lamb S0/A0 ≤ 2 %. Fuera de tolerancia: \|R\| 4-5 % en bordes de zona y 9-17 % cerca de los críticos. [elastico](validacion/elastico.md) |
 | Cortical anisótropa (US) | **Cerrada, opcional** (`anisotropic_bone`, desactivada); c13 no verificado | qP/qSV vs Christoffel ≤ 0.1 %. [anisotropia](validacion/anisotropia.md) |
 | Inestabilidad de la CPML con ondas guiadas (US) | **Corregida** con M-PML automática | Sin crecimiento en 40 000 pasos; reflexión −28 dB (amplitud) en hueso, −53 dB en agua. [estabilidad](validacion/estabilidad.md) |
-| Sólo 2D (US) | **Parcialmente cerrada**: solver 3D de dominio pequeño | Velocidades ≤ 0.4 %; 2D extruido = 3D a ~1e-6; ~40 Mceldas·paso/s por hilo; M-PML opcional; sin speckle ni porosidad. Ultrasonido focalizado en 3D a través de la anatomía, en agua a ≤ 0.4 % de la integral de Rayleigh, tras una placa de hueso a ≤ 0.3 % de la solución exacta y contrastado con los once programas del banco transcraneal. [elastico3d](validacion/elastico3d.md), [ultrasonido_focalizado](validacion/ultrasonido_focalizado.md) |
+| Sólo 2D (US) | **Parcialmente cerrada**: solver 3D de dominio pequeño | Velocidades ≤ 0.4 %; 2D extruido = 3D a ~1e-6; ~40 Mceldas·paso/s por hilo; M-PML opcional; sin porosidad. Ecografía en volumen con sonda matricial, contrastada con k-Wave (correlación 0.9956 en los canales) y con el moteado calibrado. Ultrasonido focalizado en 3D a través de la anatomía, en agua a ≤ 0.4 % de la integral de Rayleigh, tras una placa de hueso a ≤ 0.3 % de la solución exacta y contrastado con los once programas del banco transcraneal. [elastico3d](validacion/elastico3d.md), [ultrasonido_focalizado](validacion/ultrasonido_focalizado.md), [ecografia3d](validacion/ecografia3d.md) |
 | Sonda realista, STA, formadores de haz (US) | **Cerrada** en la cadena, con imagen armónica; sin sondas reales | Lateral ≤ 13 % de la teoría; **axial +6 a +13 % (cumple el 10 % sólo con onda plana)**; SNR de speckle 1.85 vs 1.91. [imagen_ultrasonido](validacion/imagen_ultrasonido.md) |
 | Maxwell de banda estrecha (EM) | **Cerrada**: Debye multipolo (ADE), banda ancha, Numba | Debye ≤ 0.7 %; β ≤ 0.23 %, α ≤ 1.6 %; losa ≤ 0.31 dB; Mie 1.7-3.3 %. En 3D, a una frecuencia, con onda plana o dipolo sobre el cuerpo entero: gprMax ≤ 0.02 %, esfera de Mie +4.5-17 % según la malla. [maxwell](validacion/maxwell.md), [microondas3d](validacion/microondas3d.md) |
 | Monte Carlo óptico (óptica) | **Cerrada** (índice único por tejido) | van de Hulst ≤ 1.6 σ; Fresnel 1e-7; balístico ≤ 1.2 σ; la difusión da ×1.27 menos fluencia cerca de la piel. [optica](validacion/optica.md). En 3D, sobre el cuerpo entero, frente a MCX en un antebrazo: absorción por tejido a ≤ 0.0005 de la luz. [optica3d](validacion/optica3d.md) |
@@ -81,7 +81,7 @@ todas las modalidades. Las ondas se calculan casi siempre en 2D:
 | Modalidad | Qué resuelve realmente | Límites principales |
 |---|---|---|
 | Ultrasonido | FDTD elástico velocidad-tensión, 4.º orden en espacio, leapfrog; CPML con M-PML automática si una capa sólida la cruza; atenuación GSLS con un peso por mecanismo (2 mecanismos por defecto, error < 2 % frente a la ley α₀·f^y en la banda del pulso); corrección de la interfaz fluido-sólido; speckle por fluctuación de densidad, rugosidad de interfaces; cortical transversalmente isótropa opcional; sonda con respuesta de elemento, onda plana, focalizada y STA, DAS/CF/DMAS/SLSC | 2D, CPU, float32, no linealidad opcional sin choques, tejidos blandos como fluido (`mu = 0`), sonda ideal; FWHM axial de un dispersor puntual +6-13 % sobre la teoría; reflexión de la M-PML −28 dB en el hueso |
-| Ultrasonido 3D | `ElasticSolver3D` (9 campos, CPML, GSLS, cortical anisótropa opcional, corrección de interfaz) y tibia tubular | Dominios de pocos cm a ≲ 1 MHz (~40 Mceldas·paso/s por hilo); CPML clásica por defecto (cortical anisótropa sin atenuación inestable en la capa) o M-PML con `pml_ratio`; sin speckle ni porosidad |
+| Ultrasonido 3D | `ElasticSolver3D` (9 campos, CPML, GSLS, cortical anisótropa opcional, corrección de interfaz) y tibia tubular | Dominios de pocos cm a ≲ 1 MHz (~40 Mceldas·paso/s por hilo); CPML clásica por defecto (cortical anisótropa sin atenuación inestable en la capa) o M-PML con `pml_ratio`; sin porosidad. Ecografía en volumen (`matrix.py`) con ondas planas o divergentes a 1-2 MHz |
 | Maxwell | FDTD de Yee 2D modo TM, CPML; banda estrecha o **banda ancha** con Debye multipolo (ADE), promedio sub-celda, Numba; SAR. En 3D, una frecuencia, onda plana o dipolo, cuerpo entero y SAR en 10 g | 2D sólo TM; en 3D, dipolos rectos y superficies en escalera; Debye sólo vale dentro de la banda ajustada |
 | Óptica | Difusión estacionaria (FD + gradiente conjugado), atenuación balística y **Monte Carlo de fotones** (MCML/MCX en 2D extruido, Fresnel, resolución temporal, Numba) | n único por tejido y g = 0.9 para todos (no verificado); superficie curva en escalera; sin fluorescencia |
 | Rayos X/TAC | Beer-Lambert NIST/ICRU-44, espectro de tubo con líneas K, ánodo y filtros, haz paralelo, en abanico (FBP con *short scan*, OS-SART con TV) y cónico (FDK), scatter Monte Carlo y su corrección, detector (MTF, NPS) | Sin modelo de detector en 3D; el scatter del corte, sin electrones ni fluorescencia |
@@ -145,9 +145,12 @@ Brechas de la primera redacción, con su estado actual:
   [anisotropia](validacion/anisotropia.md)). **Sigue por detrás de SimSonic,
   Sim4Life y COMSOL**: ~40 Mceldas·paso/s por hilo (dominios de pocos cm a
   ≲ 1 MHz), CPML clásica (una cortical anisótropa sin atenuación que entra en la
-  capa es inestable), sin speckle, porosidad ni rugosidad, y sólo a 0.5 MHz en
-  el caso de aplicación. Un B-mode 3D a 3 MHz necesitaría GPU. Los ejes de la
-  cortical siguen alineados con la malla (sin inclinación).
+  capa es inestable), sin porosidad ni rugosidad. La imagen en volumen
+  ([ecografia3d](validacion/ecografia3d.md)) resuelve la onda completa con hueso, a
+  1-2 MHz; a 3 MHz o más necesitaría GPU, y para ver moteado en tejido blando a esas
+  frecuencias Field II o SIMUS (dispersores puntuales, sin ecos múltiples ni hueso)
+  tardan mucho menos. Los ejes de la cortical siguen alineados con la malla (sin
+  inclinación).
 - **Rapidez y escala: abierta.** Sim4Life, k-Wave (CUDA), j-Wave, Stride y
   Fullwave corren en GPU; en wavesim sólo lo hace el ultrasonido 3D (OpenCL), sin
   medir en una tarjeta. En CPU, medido en esta revisión: una

@@ -350,6 +350,9 @@ class Beamlines:
 
 
 PLANES = {"transversal": ("x", "y", "z", False), "sagital": ("y", "z", "x", True), "coronal": ("z", "y", "x", True)}
+#: Los de una sonda matricial, con la profundidad (z) hacia abajo y el último visto desde ella.
+PROBE_PLANES = {"plano A": ("y", "x", "z", False), "plano B": ("x", "y", "z", False), "plano C": ("z", "x", "y", False)}
+_PROBE_SIDES = {"x": ["−x", "+x"], "y": ["−y", "+y"], "z": ["sonda", "fondo"]}
 
 
 @dataclass
@@ -368,6 +371,7 @@ class VolumeView(View):
     at: tuple[float, float, float]
     patient: bool = False
     beams: tuple[Beamlines, ...] = ()
+    probe: bool = False
 
     kind = "volumen"
     #: Hueco entre los cortes y a los lados, y lo que se reserva para la leyenda (fracciones del ancho).
@@ -392,7 +396,7 @@ class VolumeView(View):
         middle = tuple(float(0.5 * (a[0] + a[-1])) for a in (g.x, g.y, g.z))
         vmin, vmax = vmin or 0.0, 1.0 if vmax is None else vmax
         return cls(v.name or v.label, g, v.tissues, data, label, v.cmap, vmin, vmax if vmax > vmin else vmin + 1.0,
-                   v.masks, v.at or middle, v.patient, v.beams)
+                   v.masks, v.at or middle, v.patient, v.beams, v.probe)
 
     def _legend(self) -> tuple[np.ndarray, list[dict]]:
         present, inverse = np.unique(self.tissues, return_inverse=True)
@@ -414,7 +418,8 @@ class VolumeView(View):
         thin = np.s_[::step, ::step, ::step]
         out = {"kind": self.kind, "title": self.title, "shape": [-(-n // step) for n in g.shape],
                "dx": 1e3 * step * g.dx, "origin": [1e3 * (v - 0.5 * g.dx) for v in (g.x0, g.y0, g.z0)],
-               "at": [1e3 * v for v in self.at], "sides": _SIDES if self.patient else None, "note": "",
+               "at": [1e3 * v for v in self.at], "probe": self.probe, "note": "",
+               "sides": _SIDES if self.patient else _PROBE_SIDES if self.probe else None,
                "beams": [{"label": b.label, "color": b.COLOR, "lines": b.lines} for b in self.beams],
                "tissues": None, "values": None, "masks": []}
         if self.tissues is not None:
@@ -432,17 +437,23 @@ class VolumeView(View):
             out["masks"].append({"label": label, "color": color, "bits": _b64(bits, "u1")})
         return out
 
+    @property
+    def planes(self) -> dict[str, tuple[str, str, str, bool]]:
+        return PROBE_PLANES if self.probe else PLANES
+
     def plane(self, a: np.ndarray, name: str) -> np.ndarray:
         """Corte de ``a`` por ``at``, con filas en el eje vertical del dibujo."""
-        k, j, i = self.grid.index_of(*self.at)
-        return {"transversal": a[:, :, i], "sagital": a[:, j].T, "coronal": a[k].T}[name]
+        fixed, across, up, _ = self.planes[name]
+        axis = "zyx".index(fixed)
+        cut = np.take(a, self.grid.index_of(*self.at)[axis], axis=axis)
+        return cut if "zyx".index(up) < "zyx".index(across) else cut.T
 
     def _layout(self) -> tuple[dict[str, float], float, float]:
         """Longitud de cada eje (m) y, con los tres cortes en fila, lo que ocupan a lo ancho y a lo alto."""
         g = self.grid
         length = {"x": g.nx * g.dx, "y": g.ny * g.dx, "z": g.nz * g.dx}
-        return (length, sum(length[h] for _, h, _, _ in PLANES.values()),
-                max(length[v] for _, _, v, _ in PLANES.values()))
+        return (length, sum(length[h] for _, h, _, _ in self.planes.values()),
+                max(length[v] for _, _, v, _ in self.planes.values()))
 
     @property
     def size(self) -> tuple[float, float]:  # type: ignore[override]
@@ -466,7 +477,7 @@ class VolumeView(View):
         if self.tissues is not None:
             index, legend = self._legend()
             colors = ListedColormap([t["color"] for t in legend])
-        for name, (fixed, across, up, grows) in PLANES.items():
+        for name, (fixed, across, up, grows) in self.planes.items():
             w, h = length[across] * scale / width, length[up] * scale / height
             sub = ax.inset_axes([left, 0.5 - 0.5 * h, w, h])
             left += w + gap

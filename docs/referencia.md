@@ -7,8 +7,8 @@ Todas las instrucciones, con sus parámetros, unidades y valores por defecto. Pa
 - [Sentencias](#sentencias)
 - [Anatomía](#anatomía): [`material`](#material), [`fractura`](#fractura), [`cuerpo`](#cuerpo), [`segmento_3d`](#segmento_3d), [`fractura_3d`](#fractura_3d), [`cuerpo_3d`](#cuerpo_3d), [`seccion`](#seccion)
 - [Formas](#formas): [`circulo`](#circulo), [`elipse`](#elipse), [`rectangulo`](#rectangulo), [`poligono`](#poligono), [`linea`](#linea), [`capa`](#capa), [`anillo`](#anillo), [`esfera`](#esfera), [`cilindro`](#cilindro)
-- [Equipo](#equipo): [`sonda`](#sonda), [`emisor`](#emisor), [`receptor`](#receptor), [`tubo`](#tubo), [`electrodos`](#electrodos), [`lampara`](#lampara), [`fotodetector`](#fotodetector), [`electrodo`](#electrodo), [`cinturon`](#cinturon), [`dipolo`](#dipolo), [`antena`](#antena), [`haz`](#haz), [`fuente`](#fuente), [`transductor`](#transductor)
-- [Simulaciones](#simulaciones): [`ecografia`](#ecografia), [`onda`](#onda), [`microondas`](#microondas), [`impedancia`](#impedancia), [`luz`](#luz), [`radiografia`](#radiografia), [`tac`](#tac), [`radiografia_3d`](#radiografia_3d), [`tac_3d`](#tac_3d), [`resonancia`](#resonancia), [`calentamiento`](#calentamiento), [`penetracion`](#penetracion), [`luz_3d`](#luz_3d), [`impedancia_3d`](#impedancia_3d), [`microondas_3d`](#microondas_3d), [`dosis`](#dosis), [`onda_3d`](#onda_3d), [`resonancia_3d`](#resonancia_3d)
+- [Equipo](#equipo): [`sonda`](#sonda), [`emisor`](#emisor), [`receptor`](#receptor), [`tubo`](#tubo), [`electrodos`](#electrodos), [`lampara`](#lampara), [`fotodetector`](#fotodetector), [`sonda_matricial`](#sonda_matricial), [`electrodo`](#electrodo), [`cinturon`](#cinturon), [`dipolo`](#dipolo), [`antena`](#antena), [`haz`](#haz), [`fuente`](#fuente), [`transductor`](#transductor)
+- [Simulaciones](#simulaciones): [`ecografia`](#ecografia), [`onda`](#onda), [`microondas`](#microondas), [`impedancia`](#impedancia), [`luz`](#luz), [`radiografia`](#radiografia), [`tac`](#tac), [`radiografia_3d`](#radiografia_3d), [`tac_3d`](#tac_3d), [`resonancia`](#resonancia), [`calentamiento`](#calentamiento), [`penetracion`](#penetracion), [`luz_3d`](#luz_3d), [`ecografia_3d`](#ecografia_3d), [`impedancia_3d`](#impedancia_3d), [`microondas_3d`](#microondas_3d), [`dosis`](#dosis), [`onda_3d`](#onda_3d), [`resonancia_3d`](#resonancia_3d)
 - [Resultados](#resultados): [`grafica`](#grafica), [`tabla`](#tabla), [`comparacion`](#comparacion)
 - [Funciones](#funciones)
 - [Materiales](#materiales)
@@ -535,6 +535,27 @@ fotodetector { separacion: 30 mm }
 
 Va dentro de «luz_3d».
 
+### `sonda_matricial`
+
+Sonda de ecografía con los elementos en cuadrícula, para ver en volumen.
+
+```onda
+sonda_matricial { apunta: [1080, -60, 110] mm, frecuencia: 1.5 MHz, elementos: [32, 32] }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `apunta` | [x, y, z] en mm | el centro del cuerpo, de la fractura o de la primera lesión | Punto del cuerpo al que mira su centro. |
+| `angulo` | grados | 0 | Por qué lado se apoya: 0 es por delante, 90 por la izquierda del paciente, 180 por detrás (mínimo -360, máximo 360). |
+| `direccion` | lista de: número | la del ángulo | Hacia dónde mira, como vector [x, y, z]; sustituye a «angulo». [-1, 0, 0] es desde lo alto de la cabeza. |
+| `giro` | grados | 0 grados | La gira sobre sí misma; con 0, su primer lado va a lo largo del cuerpo (mínimo -360, máximo 360). |
+| `frecuencia` | MHz | 1.5 MHz | Frecuencia central; el tiempo de cálculo crece con su cuarta potencia (mínimo 0.05, máximo 10). |
+| `elementos` | lista de: entero | [32, 32] | Cuántos tiene en cada lado: uno o dos números (mínimo 2, máximo 256). |
+| `paso` | mm | media longitud de onda | Distancia entre elementos (mínimo 0.01, máximo 10). |
+| `ancho_banda` | % | 60 % | Ancho de banda a -6 dB respecto a la frecuencia central (mínimo 5, máximo 150). |
+
+Va dentro de «ecografia_3d».
+
 ### `electrodo`
 
 Un electrodo redondo sobre la piel.
@@ -1049,6 +1070,47 @@ Dentro lleva: `lampara`, de dónde sale la luz; `fotodetector`, dónde se mide (
 | `.absorcion` | Potencia que se queda en los tejidos (W/m³); es lo que usa «calentamiento» |
 
 El aire y el agua se atraviesan sin perder luz, y la que llega al borde de lo simulado se da por salida. El índice de refracción es el mismo, 1.4, en todos los tejidos.
+
+### `ecografia_3d`
+
+Ecografía en volumen con una sonda matricial.
+
+```onda
+ecografia_3d eco {
+  cuerpo: tramo
+  sonda_matricial { frecuencia: 1 MHz, elementos: [24, 24] }
+}
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `cuerpo` | cuerpo_3d o segmento_3d | obligatorio | Lo que se examina. |
+| `emision` | plana · divergente | plana | «plana» ilumina lo que queda justo debajo de la sonda, y «divergente», una pirámide que se abre con la profundidad. |
+| `angulos` | lista de: grados | [0] grados | Inclinaciones de las ondas planas que se suman; cada una se emite dos veces, inclinada hacia cada lado de la sonda (mínimo -45, máximo 45). |
+| `campo` | grados | 40 grados | Ángulo entero de la pirámide, con «emision: divergente» (mínimo 5, máximo 100). |
+| `profundidad` | mm | 10 mm más allá del punto al que apunta, sin pasar de 40 | Hasta dónde se ve, desde la sonda (mínimo 3, máximo 300). |
+| `formador` | das · cf · dmas | das | Cómo se combinan los canales: das (retardar y sumar), cf (coherencia) o dmas (retardar, multiplicar y sumar). |
+| `rango` | dB | 60 dB | Rango dinámico de la imagen (mínimo 10, máximo 120). |
+| `ganancia` | dB/cm | 0.5 dB/cm por MHz | Compensación de la atenuación con la profundidad (mínimo 0, máximo 20). |
+| `ruido` | dB | sin ruido | Ruido electrónico de cada canal respecto a la presión emitida (mínimo -200, máximo 0). |
+| `semilla` | entero | 0 | Otra semilla cambia el grano de la imagen (mínimo 0, máximo 2.14748e+09). |
+| `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
+| `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
+| `calculo` | procesador · grafica | procesador | En el procesador o en la tarjeta gráfica, que pide «pip install wavesim[gpu]». |
+
+Dentro lleva: `sonda_matricial`, la sonda.
+
+| Propiedad | Qué da |
+|---|---|
+| `.volumen` | La imagen entera (dB), para recorrerla |
+| `.imagen` | Corte por el centro, a lo largo del primer lado |
+| `.transversal` | Corte por el centro, a lo largo del segundo lado |
+| `.amplitud` | Amplitud del eco sin comprimir |
+| `.tejidos` | Qué hay de verdad bajo la sonda, en los mismos ejes que la imagen |
+| `.pelicula` | El pulso propagándose (primera emisión) |
+| `.senales` | Lo que oye la fila central de elementos |
+
+Los ejes de la imagen son los de la sonda: x e y a lo largo de sus lados y z en profundidad, con el cero en el centro de su cara. Cada emisión ilumina todo el volumen, y entre emisión y emisión el tiempo se suma: tres ángulos son cinco simulaciones. La propagación es lineal.
 
 ### `impedancia_3d`
 

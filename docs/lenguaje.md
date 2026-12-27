@@ -225,6 +225,7 @@ Hay dos bibliotecas: `usar "implantes"` (titanio, acero, cemento óseo, PEEK, po
 | Componente | Qué calcula |
 |---|---|
 | `ecografia` | Imagen en modo B, con la propagación elástica completa (ondas longitudinales y transversales) |
+| `ecografia_3d` | Ecografía en volumen con una sonda matricial apoyada en el cuerpo |
 | `onda` | Propagación con los emisores y receptores que se quieran |
 | `microondas` | Onda electromagnética (Maxwell) y potencia absorbida |
 | `microondas_3d` | Lo mismo en el cuerpo en tres dimensiones, con una onda que llega de lejos o una antena cercana |
@@ -347,6 +348,20 @@ luz_3d frente {
   fotodetector { separacion: 20 mm }
 }
 mostrar frente.fluencia, frente.detectores
+```
+
+`ecografia_3d` apoya una `sonda_matricial` en la piel que hay encima del punto al que `apunta` y da la imagen entera. Los
+ejes son los de la sonda: x e y a lo largo de sus lados y z en profundidad. El plano A y el B son los de una ecografía
+normal, y el C es paralelo a la sonda. `eco.tejidos` enseña qué hay de verdad en esos mismos ejes. El tiempo crece con la
+cuarta potencia de la frecuencia ([validación](validacion/ecografia3d.md)).
+
+```onda
+segmento_3d tramo { hueso: tibia, hueco: 3 mm, arco: 200 grados }
+ecografia_3d eco {
+  cuerpo: tramo, profundidad: 15 mm, rango: 40 dB
+  sonda_matricial { apunta: [0, 0, -11] mm, frecuencia: 1.2 MHz, elementos: [28, 24] }
+}
+mostrar eco.volumen, eco.tejidos
 ```
 
 `microondas_3d` calcula cuánta potencia absorbe el cuerpo de una onda de radio o de microondas. Sin más, la onda llega de

@@ -177,13 +177,13 @@ class Simulation(SceneObject):
     def titled(self, what: str) -> str:
         return f"{self.label}: {what}" if self.name else what[0].upper() + what[1:]
 
-    def elastic_dx(self, f0: float) -> float:
+    def elastic_dx(self, f0: float, tissues: list[str] | None = None) -> float:
         """Celda para ondas mecánicas: 8 puntos por longitud de onda en tejido blando y 6 en la onda más lenta.
 
         El aire no cuenta: casi todo el sonido rebota en él y afinar la malla hasta su velocidad no aporta nada.
         """
-        slowest = min(c for k in self.body.tissue_keys() if k != "air" for c in (ACOUSTIC[k].c_p, ACOUSTIC[k].c_s)
-                      if c > 0)
+        slowest = min(c for k in tissues or self.body.tissue_keys() if k != "air"
+                      for c in (ACOUSTIC[k].c_p, ACOUSTIC[k].c_s) if c > 0)
         return min(C_SOFT / f0 / 8, slowest / f0 / 6)
 
     def dx_or(self, auto: float) -> float:

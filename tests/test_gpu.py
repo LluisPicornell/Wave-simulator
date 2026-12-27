@@ -16,6 +16,7 @@ from wavesim.particles.tables import build_tables
 from wavesim.phantoms import TISSUE_INDEX
 from wavesim.phantoms.limb3d import Phantom3D
 from wavesim.ultrasound.elastic3d import ElasticSolver3D, Receiver3D, Source3D
+from wavesim.ultrasound.matrix import Emission, MatrixArray, image_grid, simulate_volume
 
 needs_gpu = pytest.mark.skipif(not gpu.available(), reason="no hay GPU con OpenCL (ver la cabecera)")
 
@@ -106,6 +107,17 @@ def test_the_continuous_wave_is_measured_the_same_on_the_card():
 
 
 @needs_gpu
+def test_volume_scan_gives_the_same_on_the_card():
+    array, dx = MatrixArray((6, 6), 1e-3, f0=0.5e6), 0.35e-3
+    grid = Grid3D(48, 48, 60, dx, -23.5 * dx, -23.5 * dx, -14 * dx)
+    labels = np.full(grid.shape, TISSUE_INDEX["muscle"], np.int16)
+    labels[40:46] = TISSUE_INDEX["cortical_bone"]
+    cpu, card = (simulate_volume(Phantom3D(grid, labels), array, (Emission((6.0, 0.0)),), image_grid(array, 9e-3),
+                                 npml=12, backend=b) for b in ("auto", "gpu"))
+    np.testing.assert_allclose(card.rf[0], cpu.rf[0], atol=1e-5 * np.abs(cpu.rf[0]).max())
+    np.testing.assert_allclose(card.envelope, cpu.envelope, atol=1e-5 * cpu.envelope.max())
+
+
 def test_what_the_card_does_not_do_is_said():
     phantom = _tube(40, 40, 40)
     with pytest.raises(ValueError, match="float32"):

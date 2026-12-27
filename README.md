@@ -27,7 +27,7 @@ need about 10¹⁰ points per millimetre).
 |---|---|---|
 | **Ultrasound** (0.5-15 MHz) | Full elastodynamics: P and S waves, mode conversion in bone, reflection and refraction by impedance, speckle from microstructure, surface roughness. 4th-order FDTD, with numerical-dispersion correction in `simulate_scan` and `acquire_fmc`. GSLS viscoelastic attenuation with one weight per mechanism (2 mechanisms by default: error < 2 % against the α₀·f^y law within the pulse band). Fluid-solid interface correction at oblique incidence. CPML boundaries, with automatic M-PML when a solid layer (the cortex) crosses them. Optional transversely isotropic cortex (`anisotropic_bone=True`, off by default). Optional nonlinear propagation in soft tissue (Westervelt, B/A per tissue; `nonlinear=True`). | `wavesim.ultrasound` |
 | **Ultrasound imaging** | Probe with element response and apodisation; plane-wave, focused and synthetic-aperture (STA) transmission; pulse-inversion harmonic imaging (`harmonic=True`); DAS, coherence factor, DMAS and SLSC beamformers; two-layer speed correction; optional per-channel electronic noise (`noise_db`); PSF, speckle, CNR and gCNR metrics; full matrix capture (FMC) and reconstruction with any subset of transmitters and receivers. | `wavesim.ultrasound` (`transducer`, `scan`, `beamforming`, `quality`, `fmc`) |
-| **3D ultrasound** | Same scheme (velocity-stress, 4th order, CPML or M-PML via `pml_ratio`, GSLS, optional anisotropic cortex, interface correction) on a 3D grid, with a tubular tibia phantom. For domains of a few cm at ≲ 1 MHz. Continuous-wave focused ultrasound with `simulate_focused`: bowl or disc transducer, with one or many elements, and phase correction through bone. | `wavesim.ultrasound.elastic3d`, `focused`, `wavesim.phantoms.limb3d` |
+| **3D ultrasound** | Same scheme (velocity-stress, 4th order, CPML or M-PML via `pml_ratio`, GSLS, optional anisotropic cortex, interface correction) on a 3D grid, with a tubular tibia phantom. For domains of a few cm at ≲ 1 MHz. Continuous-wave focused ultrasound with `simulate_focused`: bowl or disc transducer, with one or many elements, and phase correction through bone. **Volume scans** with a matrix probe (`simulate_volume`): plane or diverging waves, DAS, CF and DMAS, speckle at a calibrated backscatter level. | `wavesim.ultrasound.elastic3d`, `focused`, `matrix`, `wavesim.phantoms.limb3d` |
 | **Radio and microwaves** (10 MHz-300 GHz) | TM-mode Maxwell FDTD with Gabriel 1996 Cole-Cole tissue models: narrowband (properties at f₀) or **broadband** with a multipole Debye fit (ADE) in a single pulse; optional sub-cell averaging; Numba kernels. Gives the field, penetration and SAR. **In 3D** (`MaxwellSolver3D`), a plane wave or a dipole near the whole body, with SAR averaged over 10 g and the ICNIRP limits. | `wavesim.em.fdtd_tm`, `fdtd_dispersive`, `maxwell3d` |
 | **Low frequency** (< 10 MHz) | Quasi-static regime div(σ* ∇φ) = 0 with Gabriel's complex admittivity, ideal electrodes or the **complete electrode model (CEM)**, one-step difference reconstruction or **Gauss-Newton** (Tikhonov, Laplacian, NOSER, TV), **GREIT** trained on each body, multigrid preconditioner (EIT). **In 3D** (`QuasiStaticSolver3D`), on the whole body: tomography with one or more electrode rings, the field of electrical stimulation in each tissue, ECG and EEG of a dipole, muscle with fibres. | `wavesim.em.quasistatic`, `quasistatic3d`, `eit`, `multigrid` |
 | **Terahertz, IR, visible, UV** | Light transport: diffusion, ballistic attenuation and **photon Monte Carlo** (MCML/MCX style, Fresnel, optional time resolution, Numba). **In 3D** (`simulate_light`), on the whole body: laser, LED or fibre, and skin detectors with the path and time of flight of the light. | `wavesim.em.optics`, `montecarlo`, `montecarlo3d` |
@@ -125,7 +125,7 @@ mostrar pierna, eco, rm
 
 ```bash
 wavesim ejecutar scene.onda      # run it from the terminal
-wavesim ejemplos                 # nineteen ready-made scenes
+wavesim ejemplos                 # twenty-four ready-made scenes
 wavesim ayuda ecografia          # every parameter of an instruction
 ```
 
@@ -322,6 +322,10 @@ In 3D, `impedancia_3d` places the electrodes on the whole body. With two rings a
 the chest, a ball of blood 3 cm in radius inside the lung lands about 2 mm from its
 place (without noise). See `docs/validacion/impedancia3d.md`.
 
+`ecografia_3d` rests a matrix probe on the skin and gives an image that can be cut in any
+direction, also parallel to the skin. A 3 mm break in the tibia shows as a gap in the echo
+of the bone. See `docs/validacion/ecografia3d.md`.
+
 `microondas_3d` gives the power that the body absorbs from a distant transmitter or from
 a dipole near the skin. A phone-like antenna of 0.25 W at 900 MHz, 2 cm from the ear, leaves
 1.0 W/kg averaged over 10 g, half of the public limit. See `docs/validacion/microondas3d.md`.
@@ -355,7 +359,7 @@ docs/           guides, language reference, comparison and validation results
 
 ## Validation
 
-`pytest` (1407 tests) compares each solver
+`pytest` (1438 tests) compares each solver
 with analytic solutions and checks the phantoms and datasets. The scripts in
 `benchmarks/` repeat the comparisons at higher resolution and write their
 tables to [`docs/validacion/`](docs/validacion/) (one document per topic, with
@@ -387,6 +391,9 @@ risks). Summary of what was measured:
   bone, larger in 3D.
 - **3D** ([elastico3d](docs/validacion/elastico3d.md)): velocities ≤ 0.4 %,
   equivalence with extruded 2D to ~1e-6 and oblique reflection within 0.8 %.
+- **Volume scans** ([ecografia3d](docs/validacion/ecografia3d.md)): a point lands within 0.05 mm and is
+  1-9 % wider than an ideal one; the speckle's backscatter coefficient is 1.01 ± 0.04 times the
+  Born one.
 - **Focused ultrasound** ([ultrasonido_focalizado](docs/validacion/ultrasonido_focalizado.md)):
   focus in water within 0.4 % of the Rayleigh integral and, behind a bone
   plate, within 0.3 % of the exact solution.
@@ -451,6 +458,7 @@ environment; they are not project dependencies; details in
 |---|---|---|
 | Ultrasound | k-Wave, Devito | waveform 0.6-1.7 % (delay removed); 2nd harmonic ≤ 1.5 %; R and T ≤ 0.28 %; attenuation ±1.1 %; water-bone \|R\| at 45° within 0.1-0.7 % of the analytic value |
 | 3D transcranial ultrasound | k-Wave, OptimUS (and 9 others) | [international benchmark](docs/validacion/cruzada_transcraneal.md): 1-3 % with flat layers, 7 % with curved layers, 17 % with a piece of real skull, where the others differ by 5-20 % among themselves |
+| Volume scan | k-Wave | 144 channels: correlation 0.9956; image within 2.9 % |
 | Maxwell | gprMax | slab 0.013 dB; leg: field 0.04-0.6 %, SAR 0.13-1.2 %; dipole and flat phantom in 3D ≤ 0.02 % |
 | Light | MCML, MCX | totals ≤ 0.15 %; profiles ≤ 2.5 %. In 3D, a forearm against MCX: ≤ 0.1 % |
 | X-rays | ASTRA, SpekPy, Geant4, XCIST | projector ≤ 0.4 %; HVL 0.4 % on average; scatter within 0.7-3.0 % of Geant4 (XCIST uses a generic kernel and does not agree) |
@@ -482,16 +490,18 @@ those tools, without needing to install them.
 - **2D**: scattering and diffraction by a 3D object are not identical to those
   of a slice (a point source is an infinite line: amplitude decays as d^-1.9
   instead of d^-3 in axial transmission). The 3D solver handles this, but only
-  for small domains (~40 Mcell·step/s per thread, ~130 with 4), without speckle, porosity
-  or roughness. It uses the classic CPML by default, which is unstable beyond ~2000 steps
+  for small domains (~40 Mcell·step/s per thread, ~130 with 4), without porosity or
+  roughness. It uses the classic CPML by default, which is unstable beyond ~2000 steps
   if a bone enters the layer (use `pml_ratio=0.1`, which reflects more, or
-  `bone_length`; `simulate_focused` already does). The
+  `bone_length`; `simulate_focused` always does, and `simulate_volume` in long scans). The
   "radiograph" of a 2D slice is a 1D profile; the useful 2D X-ray image is CT.
   For a real radiograph use the cone beam (`radiografia_3d` in the language,
   `conebeam.radiograph` in Python).
 - **Ultrasound**: soft tissue as a fluid; nonlinearity is optional, 2D only and
   in soft tissue only, and does not resolve shocks; ideal probe except for the
-  element response. The axial FWHM of a point
+  element response. Volume scans use plane or diverging waves only, at 1-2 MHz because the time
+  grows with the fourth power of the frequency, and their speckle follows f⁴, faster than real tissue. In 2D, the
+  axial FWHM of a point
   scatterer is 6-13 % larger than theory and no beamforming variant clearly
   improves the visibility of the 0.15 mm crack (without electronic noise or an
   observer). The interface correction and the M-PML have costs: the M-PML

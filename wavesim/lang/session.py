@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 # Registran sus instrucciones al importarse, como los módulos de abajo
-from . import analysis, impedance3d, light3d, microwaves3d, radiation, resonance3d, sonication  # noqa: F401
+from . import analysis, echo3d, impedance3d, light3d, microwaves3d, radiation, resonance3d, sonication  # noqa: F401
 from . import nodes as n
 from .bodies import Body, Segment
 from .context import Context, Emit, PlannedRun, ResultCache

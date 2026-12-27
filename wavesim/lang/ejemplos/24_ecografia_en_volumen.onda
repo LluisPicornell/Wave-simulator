@@ -1,0 +1,23 @@
+# Una fractura en volumen
+# Una sonda matricial tiene los elementos en cuadrícula: con un solo disparo ilumina todo lo que hay debajo y la imagen
+# se puede cortar después por donde se quiera, también en paralelo a la piel.
+
+segmento_3d tramo { hueso: tibia, hueco: 3 mm, arco: 200 grados }
+
+# Los ejes de la imagen son los de la sonda: x e y a lo largo de sus lados y z en profundidad. El plano A y el B son
+# los de una ecografía normal; el C, a la profundidad del hueso, enseña la rotura de lado a lado
+ecografia_3d eco {
+  cuerpo: tramo
+  profundidad: 15 mm
+  rango: 40 dB
+  sonda_matricial { apunta: [0, 0, -11] mm, frecuencia: 1.2 MHz, elementos: [28, 24] }
+}
+mostrar eco.volumen, eco.tejidos
+
+# El hueso devuelve casi todo lo que le llega; por la rotura, el pulso pasa
+mostrar eco.pelicula
+
+# Para probar: «emision: divergente» ve más ancho; «angulos: [-10, 0, 10] grados» suma cinco disparos y afina la imagen
+# (y tarda cinco veces más); y con otro cuerpo, la sonda se apoya en la piel que haya encima del punto al que apunta:
+#   cuerpo_3d cuello { region: cuello }
+#   sonda_matricial { apunta: [1460, 14, 140] mm, elementos: [32, 40] }
