@@ -40,7 +40,7 @@ en §10.0); el modelo completo de electrodo de EIT y el calentamiento siguen sin
 | GPU y escala | **Parcialmente cerrada** | OpenCL opcional (`wavesim[gpu]`) para el ultrasonido 3D, el haz cónico y la dosis: igual que la CPU a ≤ 2e-6, < 1e-5 y ≤ 1e-4. Sólo probado con OpenCL en el procesador; sin medir en una tarjeta. [gpu](validacion/gpu.md) |
 | 3D de cuerpo entero, fantomas segmentados | **Cerrada con una persona** | Cuerpo de un hombre con 2 mm de celda, segmentado de BodyParts3D (CC BY 4.0): 1.72 m y 70.7 kg. Sin mujer, niño ni otras complexiones; parte de los tejidos, deducidos. [cuerpo_entero](validacion/cuerpo_entero.md) |
 | No linealidad acústica (US) | **Cerrada en 2D y 3D** para pulsos y tejidos blandos (Westervelt), con imagen armónica; sin choques | 2.º armónico: Fubini ≤ 0.9 % (σ ≤ 0.6), con atenuación ≤ 0.7 % a 6 cm, k-Wave ≤ 1.5 % en un haz enfocado a través de capas (en 3D, desde el foco; hasta un 7 % junto al emisor). [no_lineal](validacion/no_lineal.md) |
-| Calentamiento por ultrasonido y microondas | **Cerrada en 2D y 3D**, sin contrastar con otro programa | Calor del ultrasonido a ≤ 1 % del flujo de energía, también en hueso con ondas S; Pennes a ≤ 0.3 % de soluciones exactas. [termico](validacion/termico.md) |
+| Calentamiento por ultrasonido y microondas | **Cerrada en 2D y 3D** | Calor del ultrasonido a ≤ 1 % del flujo de energía, también en hueso con ondas S; Pennes a ≤ 0.3 % de soluciones exactas y a 0.03 % de FiPy, con riego que responde a la temperatura, coagulación y ebullición. [termico](validacion/termico.md), [cruzada_termico](validacion/cruzada_termico.md) |
 | Terapia (cavitación, coagulación, planificación) | **Abierta** | Sin modelo de burbujas ni de cambios del tejido. |
 | Física completa de partículas (GATE, MC-GPU) | **Parcialmente cerrada** | Fotones, electrones, positrones y protones en 3D: energía total a ≤ 0.5 % de Geant4 (≤ 1 % con protones), alcance a ≤ 0.3 mm. Sin neutrones, fotones nucleares ni iones pesados. [particulas](validacion/particulas.md) |
 | Comparación cruzada directa | **Hecha en 7 modalidades** (k-Wave, Devito, gprMax, MCML, MCX, ASTRA, SpekPy, XCIST, pyEIT, Geant4, MRzeroCore, Sycomore y el banco transcraneal); abierta en calentamiento, CEM de EIT, FBP de abanico y Field II/SimSonic | §10.0 y `validacion/cruzada_*.md`. |
@@ -196,9 +196,12 @@ Brechas de la primera redacción, con su estado actual:
 - **No linealidad: cerrada en 2D y 3D para pulsos.** Término de Westervelt en los
   tejidos blandos, contrastado con k-Wave ([no_lineal](validacion/no_lineal.md)); sin
   choques, sin hueso no lineal y sin onda continua no lineal, que k-Wave sí tiene.
-- **Calentamiento: cerrada en 2D y 3D** ([termico](validacion/termico.md)). k-Wave
-  lo hace también, con el calor calculado como en una onda plana salvo que se
-  programe otra cosa; aquí sale de la disipación del modelo, ondas S incluidas.
+- **Calentamiento: cerrada en 2D y 3D** ([termico](validacion/termico.md),
+  [cruzada_termico](validacion/cruzada_termico.md)). k-Wave lo hace también, con el
+  calor calculado como en una onda plana salvo que se programe otra cosa; aquí sale
+  de la disipación del modelo, ondas S incluidas, y el tejido responde al calor
+  (riego que sube, coagulación de Arrhenius y meseta de ebullición), que el módulo
+  térmico de k-Wave no trae.
 - **Cavitación, planificación de terapias y transductores reales: abierta.**
 - **Hueso trabecular desde µCT** (SimSonic): abierta; wavesim lo trata como
   medio efectivo (con red trabecular dibujada en el modo realista).
@@ -525,10 +528,11 @@ de referencia están guardados en `benchmarks/data/cross_*/` y los tests
 | Rayos X, scatter | Geant4 11.5, `G4EmStandardPhysics_option4` | Fotones dispersados que llegan al detector: haz cónico a −1.6…−2.6 %; el Monte Carlo del corte, a −2.5 % (haz ancho) y −3.5 % (haz fino) | [rayos_x](validacion/rayos_x.md) §6 |
 | Resonancia | MRzeroCore 1.6.1 y Sycomore 2.0.0 | Señal compleja de seis secuencias (espín-eco, inversión, eco de gradiente, radial y espiral), sin ajustar nada, a ≤ 1.1e-6; pulso con forma a 0.3 % con T2 = 50 ms | [cruzada_rm](validacion/cruzada_rm.md) |
 | Radiación, dosis | Geant4 11.5 | Energía total a −0.5…+0.4 % (fotones y electrones) y −0.1…−1.0 % (protones); alcance de los protones a ≤ 0.3 mm | [particulas](validacion/particulas.md) |
+| Calentamiento | FiPy 4.0.3 (volúmenes finitos implícitos) | Perfiles de Pennes a 0.03 % del aumento en los tres casos: riego fijo, riego que sube con la temperatura y coagulación con vasos que se paran. La ebullición no se compara: FiPy no lleva el calor latente | [cruzada_termico](validacion/cruzada_termico.md) |
 | EIT | pyEIT 1.2.4 (FEM) | dV con inclusión a 0.5 % (dx = 0.25 mm); tensiones absolutas de wavesim a 1.3 % de la analítica puntual (electrodo de tamaño finito); posición reconstruida 0-0.9 mm en ambos. pyEIT no tiene CEM | [cruzada_eit](validacion/cruzada_eit.md) |
 
 Lectura: donde hay una referencia independiente del mismo tipo (k-Wave, gprMax,
-MCML/MCX, ASTRA, pyEIT, Geant4, MRzeroCore), wavesim coincide con ella al nivel del error de malla
+MCML/MCX, ASTRA, pyEIT, Geant4, MRzeroCore, FiPy), wavesim coincide con ella al nivel del error de malla
 o estadístico. La comparación dejó a la vista tres puntos débiles, los tres
 corregidos: la dispersión numérica del ultrasonido con la CFL por defecto, el
 espectro de rayos X fuera de 70-120 kVp y los ángulos de la dispersión coherente de

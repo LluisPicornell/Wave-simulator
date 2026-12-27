@@ -32,7 +32,7 @@ malla exigiría unos 10¹⁰ puntos por milímetro).
 | **Rayos X y gamma** (10 keV-10 MeV) | Beer-Lambert con NIST/ICRU-44, espectro de tubo con líneas K, efecto ánodo y filtros de Al/Cu; haz paralelo o en abanico (FBP con vuelta completa o *short scan*, OS-SART con TV) y haz cónico sobre segmentos 3D o el cuerpo entero (radiografía 2D y FDK); radiación dispersa por Monte Carlo (Compton con S(x,Z), Rayleigh) y su corrección en el TAC (`scatter_correction`), en el corte y en el haz cónico, con rejilla antidifusora; detector con MTF y ruido; endurecimiento del haz, ruido de Poisson. | `wavesim.em.xray`, `fanbeam`, `conebeam`, `xray_scatter`, `cone_scatter`, `xray_detector` |
 | **Radioterapia y medicina nuclear** | Monte Carlo 3D de fotones, electrones, positrones y protones con el transporte acoplado, en el cuerpo entero: haces de acelerador, protones con meseta, 22 radionúclidos en un órgano o en semillas; dosis por órgano e histogramas. | `wavesim.particles` |
 | **Resonancia magnética** | Dos motores: ecuaciones de señal analíticas (por defecto, instantáneo) o **Bloch espacial** (`engine="bloch"`) con isocromatos: desplazamiento químico de la grasa, campo B0 por susceptibilidad, T2*, bobina de superficie y ruido en k-space; lectura cartesiana, radial o espiral, con corrección del campo; respiración y otros movimientos, sangre que corre y su velocidad por contraste de fase. Secuencias T1, T2, DP-FS, STIR, GRE y UTE. **En 3D** (`mri_volume`), sobre el cuerpo entero: varios cortes con pulso selectivo, con o sin interferencia entre vecinos, o un volumen con doble codificación de fase, en cualquier orientación, con el campo dipolar de la susceptibilidad en las tres dimensiones. | `wavesim.mri` |
-| **Calentamiento** | Calor que dejan el ultrasonido (lo que disipa el propio modelo viscoelástico, con ondas P y S) y las microondas (SAR), ecuación de Pennes con riego por tejido, en 2D y en 3D, y dosis térmica CEM43. | `wavesim.thermal` |
+| **Calentamiento** | Calor que dejan el ultrasonido (lo que disipa el propio modelo viscoelástico, con ondas P y S) y las microondas (SAR), ecuación de Pennes con riego por tejido, en 2D y en 3D, dosis térmica CEM43, riego que responde a la temperatura, coagulación de Arrhenius y ebullición. | `wavesim.thermal` |
 
 ### Tejidos
 
@@ -383,7 +383,7 @@ riesgos). Resumen de lo medido:
   aún es débil.
 - **Calentamiento** ([termico](docs/validacion/termico.md)): calor del ultrasonido
   a ≤ 1 % del flujo neto de energía (también en hueso, con ondas S); ecuación de
-  Pennes a ≤ 0.3 % de tres soluciones exactas y, en 3D, a ≤ 1 %.
+  Pennes a ≤ 0.3 % de tres soluciones exactas, a ≤ 1 % en 3D y a 0.03 % de FiPy.
 - **Anisotropía** ([anisotropia](docs/validacion/anisotropia.md)): velocidades
   qP y qSV frente a Christoffel a ≤ 0.1 %.
 - **Estabilidad** ([estabilidad](docs/validacion/estabilidad.md)): la cortical
@@ -506,9 +506,12 @@ esas herramientas, sin necesidad de instalarlas.
   −28 dB (amplitud) en 2D y entre −17 y −20 en 3D, y eso cuenta para las ondas guiadas a lo largo de
   él ([estabilidad](docs/validacion/estabilidad.md)). La anisotropía de la cortical sólo está alineada con la
   malla.
-- **Calentamiento**: con una onda 2D el calor no sale del plano; riego constante y absorción
-  igual a la atenuación; tiende a pecar por exceso. Sin ebullición ni cavitación
-  y sin contrastar con medidas ni con otro programa.
+- **Calentamiento**: con una onda 2D el calor no sale del plano y el aumento tiende a pecar
+  por exceso; la absorción se toma igual a la atenuación. El riego sube con la temperatura y
+  se para donde el tejido coagula, pero cuánto sube es aproximado; la coagulación usa los
+  parámetros del hígado para todos los tejidos. Por encima de la meseta de ebullición el vapor
+  no se mueve, el tejido no se carboniza y no hay cavitación. Sin contrastar con medidas en
+  personas (sí con FiPy).
 - **Ultrasonido focalizado**: lineal y en onda continua; el transductor no refleja
   y cada hueso tiene una velocidad fija. Detrás de un hueso curvo, con 6 celdas por longitud de onda,
   la presión sale entre un 3 y un 9 % alta. No es para tratar a nadie.

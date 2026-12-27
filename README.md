@@ -34,7 +34,7 @@ need about 10¹⁰ points per millimetre).
 | **X-rays and gamma** (10 keV-10 MeV) | Beer-Lambert with NIST/ICRU-44 data, tube spectrum with K lines, heel effect and Al/Cu filters; parallel or fan beam (FBP with full rotation or short scan, OS-SART with TV) and cone beam on 3D segments or the whole body (2D radiograph and FDK); Monte Carlo scatter (Compton with S(x,Z), Rayleigh) and its correction in CT (`scatter_correction`), both in the 2D slice and in the cone beam, with an anti-scatter grid; detector with MTF and noise; beam hardening, Poisson noise. | `wavesim.em.xray`, `fanbeam`, `conebeam`, `xray_scatter`, `cone_scatter`, `xray_detector` |
 | **Radiotherapy and nuclear medicine** | 3D Monte Carlo of photons, electrons, positrons and protons with coupled transport, in the whole body: linac beams, spread-out proton peaks, 22 radionuclides in an organ or in seeds; organ doses and histograms. | `wavesim.particles` |
 | **Magnetic resonance** | Two engines: analytic signal equations (default, instantaneous) or **spatial Bloch** (`engine="bloch"`) with isochromats: fat chemical shift, susceptibility B0 field, T2*, surface coil and k-space noise; Cartesian, radial or spiral readout, with off-resonance correction; breathing and other motion, flowing blood and its velocity by phase contrast. T1, T2, PD-FS, STIR, GRE and UTE sequences. **In 3D** (`mri_volume`), on the whole body: multi-slice with a selective pulse, with or without cross-talk between neighbours, or a volume with two phase encodings, in any orientation, with the three-dimensional dipole field of susceptibility. | `wavesim.mri` |
-| **Heating** | Heat deposited by ultrasound (what the viscoelastic model itself dissipates, P and S waves) and microwaves (SAR), Pennes equation with per-tissue perfusion, in 2D and 3D, and CEM43 thermal dose. | `wavesim.thermal` |
+| **Heating** | Heat deposited by ultrasound (what the viscoelastic model itself dissipates, P and S waves) and microwaves (SAR), Pennes equation with per-tissue perfusion, in 2D and 3D, CEM43 thermal dose, perfusion that responds to temperature, Arrhenius coagulation and boiling. | `wavesim.thermal` |
 
 ### Tissues
 
@@ -386,7 +386,8 @@ risks). Summary of what was measured:
   emitter, where it is still weak.
 - **Heating** ([termico](docs/validacion/termico.md)): ultrasound heat within 1 %
   of the net energy flux (in bone too, with S waves); Pennes equation within
-  0.3 % of three exact solutions and, in 3D, within 1 %.
+  0.3 % of three exact solutions, within 1 % in 3D and within 0.03 % of FiPy
+  ([cruzada_termico](docs/validacion/cruzada_termico.md)).
 - **Stability** ([estabilidad](docs/validacion/estabilidad.md)): a cortex
   crossing the CPML no longer grows over 40 000 steps (automatic M-PML, in the bone
   only); the price is a −28 dB (amplitude) reflection inside the bone, larger in 3D.
@@ -506,9 +507,12 @@ those tools, without needing to install them.
   −17 and −20 in 3D, which matters for waves guided along it
   ([estabilidad](docs/validacion/estabilidad.md)). Cortical anisotropy is only
   grid-aligned.
-- **Heating**: with a 2D wave, heat does not leave the plane; constant perfusion and
-  absorption equal to attenuation; it tends to overestimate. No boiling or
-  cavitation, and not checked against measurements or another program.
+- **Heating**: with a 2D wave, heat does not leave the plane and the rise tends to come
+  out high; absorption is taken equal to attenuation. Perfusion rises with temperature and
+  stops where tissue coagulates, but how much it rises is approximate, and coagulation uses
+  the liver's Arrhenius parameters for every tissue. Past the boiling plateau the vapour
+  does not move, tissue does not char and there is no cavitation. Not checked against
+  measurements in people (it is against FiPy).
 - **Focused ultrasound**: linear and continuous-wave; the transducer does not reflect
   and each kind of bone has a fixed speed. Behind curved bone, at 6 cells per wavelength,
   the pressure comes out 3-9 % high. Not for treating anyone.
