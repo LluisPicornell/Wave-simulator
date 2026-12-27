@@ -1,8 +1,7 @@
 # Estabilidad a tiempos largos del solver elástico
 
 Dos inestabilidades que encontró la validación (`elastico.md` §6) y su arreglo.
-Tests: `tests/test_estabilidad.py` (7 tests, ~20 s, NumPy y Numba; fallan con
-el código anterior).
+Tests: `tests/test_estabilidad.py` (NumPy y Numba; fallan con el código anterior).
 
 ## Diagnóstico
 
@@ -38,7 +37,7 @@ entre hematoma/grasa y médula. Con `n_mechanisms=0` (malla 154×88, 2 MHz) la
 energía crecía ×5.6 cada 1000 pasos; el 70 % estaba en la CPML izquierda,
 dentro de la cortical. No hizo falta tocar el GSLS ni las celdas porosas.
 
-## Arreglo: M-PML
+## Arreglo: M-PML en el hueso
 
 `CPMLDerivative(ratio=p)` (`core/pml.py`, kernels Numba): dentro de la capa
 normal a una dirección se amortiguan también las derivadas paralelas con
@@ -48,9 +47,11 @@ defecto (`pml_ratio=None`) `PML_RATIO = 0.5` sólo si en alguna franja CPML hay
 una capa sólida con fluido a ambos lados (`_layer_crosses_pml`: placas,
 cortical de los fantomas de extremidad); si no, la CPML de antes, idéntica bit
 a bit (tejido blando, sólido homogéneo, semiespacio: estables y sin coste).
-Maxwell no cambia. El solver 3D conserva la CPML clásica por defecto y admite la
-M-PML con `pml_ratio` ([elastico3d](elastico3d.md)); los tests que comparan 2D y 3D
-fijan el mismo valor en los dos.
+Maxwell no cambia. El solver 3D hace lo mismo con p = 0.1 ([elastico3d](elastico3d.md));
+los tests que comparan 2D y 3D fijan el mismo valor en los dos.
+
+Sólo se amortigua así en las celdas sólidas y en las que las tocan. En el tejido
+blando de alrededor sigue la CPML, que refleja mucho menos y sin sólido es estable.
 
 Elección de p (autovalores, placa en agua, máx Re λ en 1/s):
 
@@ -66,10 +67,13 @@ FDTD, 40 000 pasos: p = 0.2 aún crece despacio (×2.6 en la segunda mitad,
 placas de 1.5 y 3 mm en agua y 3 mm en aire); p ≥ 0.3 (agua) y p = 0.5 (agua y
 aire, 1.5, 3 y 9 mm) no crecen. Tibia osteoporótica con p = 0.5, 30 000 pasos
 sin atenuación: la energía cae de 5e-2 a 9e-9 (antes 1.6e13 a los 20 000).
+Con la M-PML sólo en el hueso se repitieron las placas de 1.5, 3 y 9 mm en agua y en
+aire y la tibia: la energía final es la misma a menos de un 20 % en las placas, y
+en la tibia, una cuarta parte.
 
 ## Coste
 
-La M-PML no es perfectamente adaptada. Reflexión de una fuente puntual (dominio
+La M-PML no es perfectamente adaptada. Puesta en todas partes, reflexión de una fuente puntual (dominio
 pequeño frente a uno 3× mayor, banda de 10 celdas junto a la capa, 10 ppw):
 
 | medio | CPML (p = 0) | p = 0.2 | p = 0.5 |
@@ -77,20 +81,15 @@ pequeño frente a uno 3× mayor, banda de 10 celdas junto a la capa, 10 ppw):
 | agua, amplitud | −80.5 dB | −61 dB | −53 dB |
 | cortical (fuerza), amplitud | −80.5 dB | −36 dB | −28 dB |
 
-En agua (tejido blando) el eco de la capa sigue por debajo del speckle; en el
-hueso es mayor (4 % en amplitud, sobre todo onda S rasante). Los montajes
+Como sólo se pone en el hueso, el coste es el de la segunda fila (un 4 % en
+amplitud, sobre todo onda S rasante). Lo que importa para la imagen es lo que llega
+a la sonda: con una cortical de 3 mm que cruza la capa entre músculo y médula, a
+1 MHz, el error junto a la piel frente a un dominio mayor es de −55 dB, cuando
+con la M-PML en todas partes era de −17 y con la CPML, de −69
+(`test_la_capa_no_refleja_mas_por_tener_hueso_cerca`). Los montajes
 cuasi-1D cuyo dominio lateral es todo CPML (franjas de pocas columnas) deben
 usar `pml_ratio=0`: la M-PML amortiguaría la propia onda plana.
 
-## Pendiente
-
-- Un p dependiente del material (sólo cerca de sólidos) evitaría el coste en
-  el tejido blando; no se probó.
-- B-mode de tibia básica con fractura (3 MHz, 0°, 16 × 14 mm, dx 60 µm; la
-  M-PML se activa porque la cortical cruza la CPML): diferencia L2 de la
-  envolvente 1.3 %; píxeles por encima de −30 dB: p95 de |Δ| 0.69 dB, máx
-  2.5 dB (bordes laterales). El test de absorción de la CPML (agua) no cambia.
-- El solver 3D (`elastic3d.py`) tiene la M-PML como opción (`pml_ratio`), pero
-  no la activa solo: refleja más que la CPML y la inestabilidad sólo se nota a
-  partir de unos 2000 pasos ([elastico3d](elastico3d.md)). `simulate_focused`
-  la pide siempre.
+En la práctica, un B-mode de tibia con fractura (3 MHz, 0°, 16 × 14 mm, dx 60 µm) con
+la M-PML en todas partes ya sólo cambiaba un 1.3 % (L2 de la envolvente) respecto a
+la CPML.

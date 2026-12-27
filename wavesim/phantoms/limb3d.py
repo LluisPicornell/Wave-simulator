@@ -285,7 +285,7 @@ def leg_segment(
     lo largo de x: un tubo que la atraviesa crece lentamente en simulaciones
     muy largas sin atenuación (``docs/validacion/elastico3d.md``, del orden de
     ×3 en 3·10⁴ pasos), a costa de reflejar las ondas guiadas en los extremos.
-    La otra solución, sin cortar el hueso, es ``ElasticSolver3D(pml_ratio=0.1)``.
+    No hace falta con la capa que usa ``ElasticSolver3D`` por defecto si hay hueso en ella.
 
     Máscaras: "fracture" (celdas de cortical que ocupa el hueco), "hematoma"
     (todo el hueco) y "cortical" (el tubo sano, para localizarlo).

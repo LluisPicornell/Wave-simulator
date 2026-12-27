@@ -29,8 +29,6 @@ from .elastic3d import ElasticSolver3D, Source3D
 
 _WATER = ACOUSTIC["water"]
 _RAMP = 3.0  # periodos que tarda en llegar a la amplitud final
-#: M-PML: con la capa clásica, el cráneo que la atraviesa amplifica la onda ×6 cada 30 µs y a los 300 µs ya se nota
-_PML_RATIO = 0.1
 
 
 @dataclass(frozen=True)
@@ -181,7 +179,7 @@ def simulate_focused(
     se mide en los ``periods`` periodos siguientes. ``plane`` y ``frames``: corte e instantes que se guardan para una
     película.
     """
-    options = {"npml": npml, "period": 1.0 / frequency, "backend": backend, "pml_ratio": _PML_RATIO}
+    options = {"npml": npml, "period": 1.0 / frequency, "backend": backend}
     solver = ElasticSolver3D(phantom, frequency, **options)
     wait = settling_time(phantom.grid, transducer) if duration is None else duration
     first = int(np.ceil((wait + _RAMP / frequency) / solver.dt))

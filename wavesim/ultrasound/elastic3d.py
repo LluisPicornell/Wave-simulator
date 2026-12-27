@@ -56,7 +56,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..core.progress import Progress, report
-from ..core.pml import cpml_coefficients, cpml_profiles, recursion_coefficients
+from ..core.pml import cpml_coefficients, cpml_profiles, recursion_coefficients, touching
 from ..materials.acoustic import ACOUSTIC, CORTICAL_STIFFNESS
 from ..materials.tissues import tissue_keys
 from ..phantoms.limb3d import CutCells, Phantom3D
@@ -382,26 +382,39 @@ class CPML3D:
 
 
 #: Parte M-PML de la tupla de los kernels cuando no se usa (los tipos deben coincidir con ``MPML3D.pack``)
-_EMPTY_MPML = (False, np.zeros(0, np.int64), np.zeros(0, np.int64), np.zeros((0, 0, 0), np.float32),
-               np.zeros((0, 0, 0), np.float32), np.zeros((0, 0), np.int64), np.zeros((0, 0), np.float32),
-               np.zeros((0, 0), np.float32), 0, 0)
+_EMPTY_MPML = (False, np.zeros(0, np.int64), np.zeros(0, np.int64), np.zeros((0, 0, 0, 0), np.float32),
+               np.zeros((0, 0, 0, 0), np.float32), np.zeros((0, 0), np.int64), np.zeros((0, 0), np.float32),
+               np.zeros((0, 0), np.float32), 0, 0, np.zeros((0, 0, 0), np.uint8), np.zeros((0, 0), np.uint8))
+
+#: Cociente de la M-PML que se pone sola (``pml_ratio=None``) cuando un hueso entra en la capa.
+PML_RATIO_3D = 0.1
+
+
+def _bone_in_layer(solid: np.ndarray, npml: tuple[int, int, int]) -> bool:
+    """¿Hay hueso y tejido blando a la vez en alguna de las capas absorbentes?"""
+    for axis, n in enumerate(npml):
+        along = np.moveaxis(solid, axis, 0)
+        if any(side.any() and not side.all() for side in (along[:n], along[along.shape[0] - n:]) if n):
+            return True
+    return False
 
 
 class MPML3D:
-    """M-PML de una derivada en 3D: se amortigua también en las capas normales a los otros dos ejes.
+    """M-PML de una derivada en 3D: en el hueso se amortigua también en las capas normales a los otros dos ejes.
 
     Dentro de cada capa, el amortiguamiento es ``d_propio + ratio (d_otro1 + d_otro2)`` y el ``alpha`` es
     el de la capa propia o, fuera de ella, el de las otras: con capas en sólo dos ejes es la M-PML de
     ``core.pml.CPMLDerivative``. ``staggered``: si el nodo está desplazado media celda, por eje (z, y, x).
+    ``bone``: 1 en las celdas donde se usa ``ratio`` y 0 donde se queda la CPML, que refleja mucho menos.
 
-    Los coeficientes sólo dependen de la profundidad en cada capa: se guardan para las combinaciones
-    distintas de (z, y) y todo x. ``psi`` ocupa las filas que caen en una capa de z o de y enteras y, en
+    Los coeficientes sólo dependen de la profundidad en cada capa y de ``bone``: se guardan para los dos casos, las
+    combinaciones distintas de (z, y) y todo x. ``psi`` ocupa las filas que caen en una capa de z o de y enteras y, en
     las demás, los extremos de x.
     """
 
     def __init__(self, shape, axis: int, staggered: tuple[bool, bool, bool], npml: tuple[int, int, int], ratio: float,
-                 dx: float, dt: float, c_max: float, f_ref: float, dtype=np.float32):
-        self.axis, self.ratio = axis, float(ratio)
+                 bone: np.ndarray, dx: float, dt: float, c_max: float, f_ref: float, dtype=np.float32):
+        self.axis, self.bone = axis, bone
         prof = [cpml_profiles(np.arange(n) + (0.5 if st else 0.0), n, m, dx, c_max, f_ref)
                 for n, st, m in zip(shape, staggered, npml)]
         # Profundidades distintas a lo largo de z y de y, y a cuál corresponde cada plano o fila
@@ -411,7 +424,8 @@ class MPML3D:
         d = [dz[first_z, None, None], dy[None, first_y, None], dx_[None, None, :]]
         al = [az[first_z, None, None], ay[None, first_y, None], ax[None, None, :]]
         others = [a for a in range(3) if a != axis]
-        total = d[axis] + self.ratio * (d[others[0]] + d[others[1]])
+        self.depth = prof[axis][0] > 0  # planos que están en la capa de su propio eje
+        total = np.stack([d[axis] + p * (d[others[0]] + d[others[1]]) for p in (0.0, ratio)])
         alpha = np.where(d[axis] > 0, al[axis], np.maximum(al[others[0]], al[others[1]]))
         a, b = recursion_coefficients(total, np.broadcast_to(alpha, total.shape), dt)
         self.a, self.b = a.astype(dtype), b.astype(dtype)
@@ -428,7 +442,7 @@ class MPML3D:
         """Corrige ``deriv`` (array completo) in situ dentro de las capas."""
         if self.psi is None:
             self.psi = np.zeros(self.shape, self.dtype)
-        cells = np.ix_(self.kz, self.ky)
+        cells = (self.bone, self.kz[:, None, None], self.ky[None, :, None], np.arange(self.shape[2]))
         self.psi *= self.b[cells]
         self.psi += self.a[cells] * deriv
         deriv += self.psi
@@ -442,8 +456,11 @@ class MPML3D:
         self.psi_ends = np.zeros((int((~self.full).sum()), n_ends), self.dtype)
         e1, e3 = np.zeros(0, self.dtype), np.zeros((0, 0, 0), self.dtype)
         rows = np.where(self.full, slot, -1 - slot)  # negativo: sólo los extremos de x
+        # Lo que hay que recorrer de cada fila: nada (0), los extremos de x (1), toda sin hueso (2) o toda con él (3)
+        own = np.ones(1, bool) if self.axis == 2 else 2 * self.depth.reshape((-1, 1) if self.axis == 0 else (1, -1))
+        span = np.where(self.bone.any(axis=2), np.where(self.full, 3, 1), own).astype(np.uint8)
         return (0, self.shape[self.axis], e1, e1, e1, e1, e3, e3, True, self.kz, self.ky, self.a, self.b, rows,
-                self.psi_rows, self.psi_ends, self.nl, self.nr_start)
+                self.psi_rows, self.psi_ends, self.nl, self.nr_start, self.bone, span)
 
 
 # ----------------------------------------------------------------------------
@@ -462,9 +479,10 @@ class ElasticSolver3D:
       - ``interface_correction``: corrección de la cizalla junto a interfaces
         fluido-sólido (``_slip_terms``). Desactivarla sólo sirve para comparar
         con un solver que no la tenga.
-      - ``pml_ratio``: cociente de la M-PML (``MPML3D``). Por defecto 0, la CPML clásica, que absorbe mejor
-        pero amplifica poco a poco las ondas de un hueso que la atraviesa: el cráneo, desde los ~2000 pasos y
-        aun con atenuación. 0.1 basta para quitarlo (``docs/validacion/elastico3d.md``).
+      - ``pml_ratio``: cociente de la M-PML (``MPML3D``) en el hueso que entra en la capa absorbente. 0 es la CPML
+        clásica, que absorbe mejor pero amplifica poco a poco las ondas de ese hueso: el cráneo, desde los ~2000
+        pasos y aun con atenuación. Por defecto, ``PML_RATIO_3D`` si hay hueso en la capa y 0 si no
+        (``docs/validacion/elastico3d.md``).
       - ``track_peak`` de ``run`` está desactivado por defecto: el mapa de
         presión máxima ocupa un array 3D más.
       - ``period``: periodo de una onda continua. El paso se acorta lo justo para que en él quepa un múltiplo de
@@ -490,7 +508,7 @@ class ElasticSolver3D:
         interface_correction: bool = True,
         dispersion_correction: bool = False,
         reference_speed: float | None = None,
-        pml_ratio: float = 0.0,
+        pml_ratio: float | None = None,
         period: float | None = None,
         nonlinear: bool = False,
     ):
@@ -623,7 +641,10 @@ class ElasticSolver3D:
         self.sxy, self.sxz, self.syz = z(), z(), z()
         self.mem = {s: np.zeros((L, *shape), dtype) for s in ("sxx", "syy", "szz", "sxy", "sxz", "syz")}
 
+        if pml_ratio is None:
+            pml_ratio = PML_RATIO_3D if _bone_in_layer(solid, self.npml) else 0.0
         self.pml_ratio = float(pml_ratio)
+        bone = touching(solid).astype(np.uint8) if self.pml_ratio > 0 else None
         cp_kw = dict(dx=dx, dt=dt, c_max=cp_u_max, f_ref=f0, dtype=dtype)
         self.pml = {}
         # Cada derivada vive en los nodos de la componente que actualiza, desplazados media celda en estos ejes
@@ -634,7 +655,7 @@ class ElasticSolver3D:
         for name, axis, fwd, half in derivs:
             if self.pml_ratio > 0:
                 self.pml[name] = MPML3D(shape, axis, tuple(a in half for a in range(3)), self.npml, self.pml_ratio,
-                                        **cp_kw)
+                                        bone, **cp_kw)
             else:
                 self.pml[name] = CPML3D(shape, axis, fwd, self.npml[axis], **cp_kw)
 

@@ -46,7 +46,7 @@ NPML = 20  # celdas de la capa absorbente
 BORDER = NPML + 3  # lo que se añade alrededor del cuerpo: la capa y un par de celdas para emitir
 MOVIE_FRAMES = 80
 #: Operaciones por segundo de cada método con un núcleo (se corrigen con lo que tarde la primera ejecución).
-RATES = {"elastico": 9e7, "elastico_3d": 2.7e7, "maxwell": 1.5e8, "cuasiestatico": 2.2e7, "difusion": 2.5e7,
+RATES = {"elastico": 9e7, "elastico_3d": 1.9e7, "maxwell": 1.5e8, "cuasiestatico": 2.2e7, "difusion": 2.5e7,
          "montecarlo": 6e4, "proyeccion": 6e7, "resonancia": 4e6, "termico": 6e7}
 PYTHON_SLOWDOWN = 300.0  # lo que tarda de más sin Numba el transporte de partículas
 

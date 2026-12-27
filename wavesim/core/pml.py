@@ -73,6 +73,17 @@ def cpml_coefficients(
     return recursion_coefficients(*cpml_profiles(positions, n, npml, dx, c_max, f_ref, reflection, order), dt)
 
 
+def touching(cells: np.ndarray) -> np.ndarray:
+    """Las celdas de una máscara y sus vecinas, en 2D o 3D: los nodos de las derivadas caen entre dos celdas."""
+    out = cells.copy()
+    for axis in range(cells.ndim):
+        before = out.copy()
+        a, b = (np.moveaxis(v, axis, 0) for v in (out, before))
+        a[1:] |= b[:-1]
+        a[:-1] |= b[1:]
+    return out
+
+
 def _bands(active: np.ndarray, n: int) -> tuple[int, int]:
     """Fin de la franja izquierda y comienzo de la derecha de un eje de ``n`` celdas (máscara de celdas activas)."""
     idx = np.nonzero(active)[0]
@@ -92,7 +103,8 @@ class CPMLDerivative:
     de la capa normal a la otra dirección esta derivada también se amortigua,
     con ``ratio`` veces el perfil ``d`` de esa capa (y su ``alpha``). En las
     esquinas el amortiguamiento es la suma ``d_propio + ratio · d_otro``.
-    ``staggered_other`` indica si el nodo de la derivada está desplazado media
+    Puede ser un mapa con un valor por celda, para usarla sólo donde hace falta:
+    refleja más que la CPML. ``staggered_other`` indica si el nodo de la derivada está desplazado media
     celda a lo largo de la otra dirección. Con ``ratio = 0`` es la CPML de
     siempre.
     """
@@ -109,11 +121,11 @@ class CPMLDerivative:
         f_ref: float,
         dtype=np.float32,
         reflection: float = 1e-5,
-        ratio: float = 0.0,
+        ratio: float | np.ndarray = 0.0,
         staggered_other: bool = False,
     ):
         self.axis = axis
-        self.ratio = float(ratio)
+        self.multiaxial = npml > 0 and bool(np.any(ratio))
         n, other = shape[axis], shape[1 - axis]
         pos = np.arange(n, dtype=float) + (0.5 if staggered else 0.0)
         a, b = cpml_coefficients(pos, n, npml, dx, dt, c_max, f_ref, reflection)
@@ -124,39 +136,28 @@ class CPMLDerivative:
             v = v.astype(dtype)
             return v[None, :] if axis == 1 else v[:, None]
 
-        def oriented(own: np.ndarray, cross: np.ndarray) -> np.ndarray:
-            """Array 2D (filas = z) a partir de un perfil a lo largo del eje propio y otro a lo largo del otro."""
-            return own[None, :] + cross[:, None] if axis == 1 else own[:, None] + cross[None, :]
-
-        if self.ratio > 0 and npml > 0:
+        if self.multiaxial:
             pos_o = np.arange(other, dtype=float) + (0.5 if staggered_other else 0.0)
             d_own, al_own = cpml_profiles(pos, n, npml, dx, c_max, f_ref, reflection)
             d_oth, al_oth = cpml_profiles(pos_o, other, npml, dx, c_max, f_ref, reflection)
+            cross = ratio * (d_oth[:, None] if axis == 1 else d_oth[None, :])
             # Franjas propias: d_propio + ratio·d_otro (las esquinas cambian) con el alpha propio
-            zero = np.zeros(other)
-            d2 = oriented(d_own, self.ratio * d_oth)
-            al2 = oriented(al_own, zero)
-            a2, b2 = recursion_coefficients(d2, al2, dt)
+            own, al2 = (np.broadcast_to(v[None, :] if axis == 1 else v[:, None], shape) for v in (d_own, al_own))
+            a2, b2 = recursion_coefficients(own + cross, al2, dt)
             sl = (slice(None), slice(0, nl)) if axis == 1 else (slice(0, nl), slice(None))
             sr = (slice(None), slice(nr, n)) if axis == 1 else (slice(nr, n), slice(None))
             self.a_l, self.b_l = a2[sl].astype(dtype), b2[sl].astype(dtype)
             self.a_r, self.b_r = a2[sr].astype(dtype), b2[sr].astype(dtype)
             # Franjas de la otra dirección (fuera de las propias): sólo ratio·d_otro, con el alpha de esa capa
-            ac, bc = recursion_coefficients(self.ratio * d_oth, al_oth, dt)
-            self.ml, self.mr_start = _bands(ac != 0.0, other)
-            ml, mr = self.ml, self.mr_start
-
-            def shaped_o(v: np.ndarray) -> np.ndarray:
-                v = v.astype(dtype)
-                return v[:, None] if axis == 1 else v[None, :]
-
-            self.a_cl, self.b_cl = shaped_o(ac[:ml]), shaped_o(bc[:ml])
-            self.a_cr, self.b_cr = shaped_o(ac[mr:]), shaped_o(bc[mr:])
-            inner = max(nr - nl, 0)
-            if axis == 1:
-                self.psi_cl, self.psi_cr = np.zeros((ml, inner), dtype), np.zeros((other - mr, inner), dtype)
-            else:
-                self.psi_cl, self.psi_cr = np.zeros((inner, ml), dtype), np.zeros((inner, other - mr), dtype)
+            al_cross = np.broadcast_to(al_oth[:, None] if axis == 1 else al_oth[None, :], shape)
+            ac, bc = recursion_coefficients(np.broadcast_to(cross, shape), al_cross, dt)
+            self.ml, self.mr_start = _bands(d_oth > 0, other)
+            inside = slice(nl, max(nr, nl))
+            sl, sr = ((side, inside) if axis == 1 else (inside, side)
+                      for side in (slice(0, self.ml), slice(self.mr_start, other)))
+            self.a_cl, self.b_cl = ac[sl].astype(dtype), bc[sl].astype(dtype)
+            self.a_cr, self.b_cr = ac[sr].astype(dtype), bc[sr].astype(dtype)
+            self.psi_cl, self.psi_cr = np.zeros_like(self.a_cl), np.zeros_like(self.a_cr)
         else:
             self.a_l, self.b_l = shaped(a[:nl]), shaped(b[:nl])
             self.a_r, self.b_r = shaped(a[nr:]), shaped(b[nr:])

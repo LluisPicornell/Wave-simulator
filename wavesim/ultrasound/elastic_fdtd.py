@@ -54,7 +54,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ..core.pml import CPMLDerivative
+from ..core.pml import CPMLDerivative, touching
 from ..core.progress import Progress, report
 from ..phantoms.phantom import Phantom
 from . import attenuation as att
@@ -68,9 +68,10 @@ C1, C2 = 9.0 / 8.0, -1.0 / 24.0
 #: inestable: sus modos de Lamb retrógrados (S1 entre el ZGV y el corte) se amplifican dentro de la capa
 #: (Bécache, Fauqueux & Joly, J Comput Phys 188:399, 2003). El análisis de autovalores de la capa con
 #: coeficientes congelados y las simulaciones de 40 000 pasos piden p ≥ 0.3-0.5
-#: (``docs/validacion/estabilidad.md``). Precio: la capa refleja más (−53 dB en agua, −28 dB en hueso).
-#: Por defecto (``pml_ratio=None``) sólo se activa si hace falta (``_layer_crosses_pml``): así los
-#: montajes sin capas sólidas en la CPML (tejido blando, sólidos homogéneos, semiespacios) no cambian.
+#: (``docs/validacion/estabilidad.md``). Precio: la capa refleja más, así que sólo se pone en las celdas sólidas y
+#: las que las tocan; en el tejido blando sigue la CPML. Por defecto (``pml_ratio=None``) sólo se activa si hace
+#: falta (``_layer_crosses_pml``): los montajes sin capas sólidas en la CPML (tejido blando, sólidos homogéneos,
+#: semiespacios) no cambian.
 PML_RATIO = 0.5
 
 
@@ -341,7 +342,8 @@ class ElasticSolver:
         if pml_ratio is None:
             pml_ratio = PML_RATIO if _layer_crosses_pml(mu_u > 0, npml) else 0.0
         self.pml_ratio = float(pml_ratio)
-        cp_kw = dict(npml=npml, dx=dx, dt=dt, c_max=cp_u_max, f_ref=f0, dtype=dtype, ratio=pml_ratio)
+        cp_kw = dict(npml=npml, dx=dx, dt=dt, c_max=cp_u_max, f_ref=f0, dtype=dtype,
+                     ratio=self.pml_ratio * touching(mu_u > 0) if self.pml_ratio else 0.0)
         # (eje, nodo desplazado a lo largo del eje, nodo desplazado a lo largo del otro eje)
         self.pml = {
             name: CPMLDerivative(shape, ax, st, staggered_other=st_o, **cp_kw)

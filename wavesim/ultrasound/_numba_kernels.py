@@ -43,21 +43,21 @@ def pack_pml(cp) -> tuple:
     """Empaqueta una ``CPMLDerivative`` en una tupla que Numba sabe recibir.
 
     Los coeficientes de las franjas propias se pasan como arrays 2D de la
-    forma de su ``psi`` (con M-PML dependen de las dos coordenadas en las
-    esquinas) y los de las franjas de la otra dirección, aplanados a 1D. Los
-    ``psi`` se pasan tal cual para que el kernel los actualice in situ.
+    forma de su ``psi``: con M-PML dependen de las dos coordenadas en las
+    esquinas y del material. Los ``psi`` se pasan tal cual para que el kernel
+    los actualice in situ.
     """
 
     def full(c, psi):
         return np.ascontiguousarray(np.broadcast_to(c, psi.shape))
 
-    if cp.ratio > 0:
-        cross = (cp.ml, cp.mr_start, cp.a_cl.ravel(), cp.b_cl.ravel(), cp.a_cr.ravel(), cp.b_cr.ravel(),
+    if cp.multiaxial:
+        cross = (cp.ml, cp.mr_start, *(np.ascontiguousarray(v) for v in (cp.a_cl, cp.b_cl, cp.a_cr, cp.b_cr)),
                  cp.psi_cl, cp.psi_cr)
     else:
-        e1, e2 = np.zeros(0, np.float32), np.zeros((0, 0), np.float32)
+        empty = np.zeros((0, 0), np.float32)
         other = cp.psi_l.shape[0] if cp.axis == 1 else cp.psi_l.shape[1]
-        cross = (0, other, e1, e1, e1, e1, e2, e2)
+        cross = (0, other, *[empty] * 6)
     return (
         cp.nl,
         cp.nr_start,
@@ -95,18 +95,17 @@ def _row_dx(f, out, i, forward, c1, c2, p):
         out[j] += psi
     # M-PML: filas de las capas de arriba y abajo, entre las franjas propias (ninguna si ratio = 0)
     if i < p[8]:
-        _cross_row(out, i, p[10][i], p[11][i], p[14], max(p[0], lo), min(p[1], hi), p[0])
+        _cross_row(out, i, p[10], p[11], p[14], max(p[0], lo), min(p[1], hi), p[0])
     elif i >= p[9]:
-        r = i - p[9]
-        _cross_row(out, r, p[12][r], p[13][r], p[15], max(p[0], lo), min(p[1], hi), p[0])
+        _cross_row(out, i - p[9], p[12], p[13], p[15], max(p[0], lo), min(p[1], hi), p[0])
 
 
 @njit(cache=True, inline="always")
 def _cross_row(out, r, a, b, psi_c, j0, j1, offset):
-    """Recursión CPML con coeficientes ``(a, b)`` en ``out[j0:j1]``, memoria en la fila ``r`` de ``psi_c``."""
+    """Recursión CPML en ``out[j0:j1]`` con los coeficientes y la memoria de la fila ``r``."""
     for j in range(j0, j1):
         k = j - offset
-        psi = b * psi_c[r, k] + a * out[j]
+        psi = b[r, k] * psi_c[r, k] + a[r, k] * out[j]
         psi_c[r, k] = psi
         out[j] += psi
 
@@ -141,12 +140,12 @@ def _row_dz(f, out, i, forward, c1, c2, p):
         # M-PML: columnas de las capas laterales (vacío si ratio = 0)
         r = i - p[0]
         for j in range(p[8]):
-            psi = p[11][j] * p[14][r, j] + p[10][j] * out[j]
+            psi = p[11][r, j] * p[14][r, j] + p[10][r, j] * out[j]
             p[14][r, j] = psi
             out[j] += psi
         for j in range(p[9], nx):
             k = j - p[9]
-            psi = p[13][k] * p[15][r, k] + p[12][k] * out[j]
+            psi = p[13][r, k] * p[15][r, k] + p[12][r, k] * out[j]
             p[15][r, k] = psi
             out[j] += psi
 
