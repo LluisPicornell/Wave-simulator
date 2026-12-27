@@ -21,13 +21,15 @@ Los gradientes radiales suben al instante, como los cartesianos de ``spatial.py`
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
 from ..materials.mri import GAMMA_BAR
-from .spatial import GAMMA, ADC, Free, Isochromats, Spoil, _apply, _State, _tolerance, preparation, steady_state_mz
+from .dynamics import Flow, Motion
 from .sequences import Sequence
+from .spatial import (GAMMA, ADC, Free, Isochromats, SliceSelection, Spoil, _apply, _tolerance, carry_blood,
+                      preparation, starting_state)
 
 #: Gradiente máximo (T/m) y velocidad de subida (T/m/s) de un equipo clínico corriente.
 G_MAX = 40e-3
@@ -115,7 +117,7 @@ def spiral_trajectory(fov: float, voxel: float, shots: int = 16, g_max: float = 
 
 
 def plan(kind: str, seq: Sequence, b0: float, fov: float, voxel: float, bandwidth: float | None = None,
-         shots: int | None = None) -> tuple[Trajectory, float]:
+         shots: int | None = None, selection: SliceSelection | None = None) -> tuple[Trajectory, float]:
     """Trayectoria ``"radial"`` o ``"spiral"`` con lo que falte por decidir, y su ancho de banda por píxel (Hz).
 
     El de la radial es 130 Hz, o con ecos ultracortos el que da ``G_MAX``: el hueso pierde la señal en medio
@@ -125,22 +127,31 @@ def plan(kind: str, seq: Sequence, b0: float, fov: float, voxel: float, bandwidt
         return spiral_trajectory(fov, voxel, 16 if shots is None else shots), float("nan")
     if bandwidth is None:
         bandwidth = GAMMA_BAR * G_MAX * voxel if seq.te < 1 else 130.0
-    center_out = preparation(seq, b0)[1] < 0.5 / bandwidth
+    center_out = preparation(seq, b0, selection)[1] < 0.5 / bandwidth
     return radial_trajectory(fov, voxel, bandwidth, shots, center_out), bandwidth
 
 
-def _waves(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    """``exp(i a_m b_n)``. Con seno y coseno aparte, que NumPy vectoriza, tarda mucho menos que la exponencial."""
-    phase = np.outer(a, b)
+def _turn(phase: np.ndarray) -> np.ndarray:
+    """``exp(i fase)``. Con seno y coseno aparte, que NumPy vectoriza, tarda mucho menos que la exponencial."""
     out = np.empty(phase.shape, np.result_type(phase, 1j))
     np.cos(phase, out=out.real)
     np.sin(phase, out=out.imag)
     return out
 
 
-def acquire(iso: Isochromats, seq: Sequence, b0: float, traj: Trajectory) -> np.ndarray:
-    """Señal ``(disparos, muestras)`` en el estado estacionario exacto de la secuencia."""
-    pre, gap, before = preparation(seq, b0)
+def _waves(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """``exp(i a_m b_n)``."""
+    return _turn(np.outer(a, b))
+
+
+def acquire(iso: Isochromats, seq: Sequence, b0: float, traj: Trajectory, selection: SliceSelection | None = None, *,
+            motion: Motion | None = None, lag: float = 0.0, flow: Flow | None = None, blood_phase: float = 0.0,
+            after=None) -> np.ndarray:
+    """Señal ``(disparos, muestras)`` en el estado estacionario exacto de la secuencia.
+
+    ``motion``, ``lag``, ``flow``, ``blood_phase`` y ``after``: como en ``spatial.acquire``, con un disparo por TR.
+    """
+    pre, gap, before = preparation(seq, b0, selection)
     n = traj.kx.shape[1]
     delay = gap - traj.echo * traj.dwell
     rest = seq.tr * 1e-3 - (before + seq.te * 1e-3 + (n - traj.echo) * traj.dwell)
@@ -150,31 +161,62 @@ def acquire(iso: Isochromats, seq: Sequence, b0: float, traj: Trajectory) -> np.
         raise ValueError(f"{seq.name}: la lectura ({n * traj.dwell * 1e3:.1f} ms) no cabe con TR = {seq.tr:g} ms; usa "
                          "más disparos o más ancho de banda")
     events = [*pre, Free(delay)]
-    st = _State.longitudinal(steady_state_mz(iso, [*events, ADC(n, traj.dwell), Spoil(), Free(rest)]))
+    close = [Spoil(), Free(rest)] if after is None else after(seq.tr * 1e-3 - rest)
+    st = starting_state(iso, [*events, ADC(n, traj.dwell), *close], seq, flow)
     tol, cache = _tolerance(iso), {}
     for ev in events:
         _apply(st, iso, ev, tol, cache)
+    carry_blood(st, iso, seq, flow, blood_phase)
     xs, ix = np.unique(iso.x, return_inverse=True)
     zs, iz = np.unique(iso.z, return_inverse=True)
     cell, size = iz.ravel() * xs.size + ix.ravel(), xs.size * zs.size
     weight = st.f * iso.coil
     turn = np.exp(-(1j * iso.dw + 1.0 / iso.t2) * traj.dwell)
     out = np.empty(traj.kx.shape, complex)
+    place = zs[:, None]
+    if motion is not None:
+        moved = motion.displacement((np.arange(traj.shots) + lag) * seq.tr * 1e-3)
+        place = place + np.outer(motion.share(zs), moved)
     for m in range(n):
         spread = np.exp(-np.abs(st.tf + m * traj.dwell)[:, None] * iso.r2p)
         now = (weight * spread).sum(0)
         plane = np.bincount(cell, now.real, size) + 1j * np.bincount(cell, now.imag, size)
         columns = plane.reshape(zs.size, xs.size) @ _waves(-xs, traj.kx[:, m])
-        out[:, m] = (_waves(-zs, traj.kz[:, m]) * columns).sum(0)
+        out[:, m] = (_turn(-place * traj.kz[:, m]) * columns).sum(0)
         weight *= turn
     return out
 
 
-def reconstruct(signal: np.ndarray, traj: Trajectory, x: np.ndarray, z: np.ndarray) -> np.ndarray:
+def at_pixels(field: np.ndarray, x: np.ndarray, z: np.ndarray, px: np.ndarray, pz: np.ndarray) -> np.ndarray:
+    """``field[z, x]`` en los píxeles ``pz``, ``px``, con interpolación lineal."""
+    rows = np.stack([np.interp(px, x, row) for row in field])
+    return np.stack([np.interp(pz, z, column) for column in rows.T], axis=1)
+
+
+def reconstruct(signal: np.ndarray, traj: Trajectory, x: np.ndarray, z: np.ndarray,
+                field_hz: np.ndarray | None = None) -> np.ndarray:
     """Imagen compleja en los píxeles ``x``, ``z`` (m), con la misma escala que ``spatial.reconstruct``.
+
+    ``field_hz[z, x]``: desvío del campo en cada píxel. Mientras dura la lectura, un punto desviado acumula una fase
+    que emborrona su imagen; con él se le quita (fase conjugada, Noll et al., IEEE TMI 10:629, 1991). El tiempo se
+    parte en tramos en los que esa fase gira menos de un cuarto de vuelta, y entre ellos se interpola.
 
     En precisión simple, que va el doble de rápido: el error de fase es de 1e-5 rad.
     """
+    if field_hz is not None:
+        t = (np.arange(signal.shape[1]) - traj.echo) * traj.dwell
+        middle = 0.5 * (float(field_hz.min()) + float(field_hz.max()))
+        widest = float(np.abs(field_hz - middle).max())
+        knots = np.linspace(t[0], t[-1], int(np.ceil(8 * widest * (t[-1] - t[0]))) + 2)
+        signal = signal * np.exp(2j * np.pi * middle * t)
+        out = 0.0
+        for n, knot in enumerate(knots):
+            share = np.interp(t, knots, np.eye(knots.size)[n])
+            use = share > 0
+            part = replace(traj, kx=traj.kx[:, use], kz=traj.kz[:, use], area=traj.area[:, use])
+            image = reconstruct((signal * share)[:, use], part, x, z)
+            out = out + image * np.exp(2j * np.pi * (field_hz - middle) * knot)
+        return out
     scale = (x[1] - x[0]) * (z[1] - z[0]) / (4 * np.pi**2)
     s = ((signal * traj.area).ravel() * scale).astype(np.complex64)
     out = np.zeros((z.size, x.size), np.complex64)

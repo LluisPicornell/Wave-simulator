@@ -59,14 +59,17 @@ tiempos de ``Sequence`` siguen en ms.
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 import numpy as np
 
 from ..materials import porous
 from ..materials.mri import FAT_FRACTION, FAT_PEAKS, GAMMA_BAR, MRI
 from ..phantoms.phantom import TISSUE_INDEX, Phantom
+from .dynamics import Flow, Motion, inflow_magnetization, velocity_from_phase
 from .imaging import MRIImage
 from .sequences import Sequence, resolve, tissue_signal
 
@@ -113,9 +116,9 @@ class RF:
     ``duration > 0`` es un pulso de duración finita con forma ``shape``
     (muestras complejas equiespaciadas de B1, en unidades arbitrarias; por
     defecto rectangular), escalado para girar ``flip`` en resonancia; ``gx``,
-    ``gz``, ``gy`` (T/m) son gradientes durante el pulso. Cada
-    tramo se aplica como rotación exacta alrededor de su campo efectivo
-    (incluido el desvío de frecuencia de cada isocromato); la relajación y el
+    ``gz``, ``gy`` (T/m) son gradientes durante el pulso, y ``center``, el ``y``
+    (m) que excita sin desvío. Cada tramo se aplica como rotación exacta
+    alrededor de su campo efectivo (incluido el desvío de frecuencia de cada isocromato); la relajación y el
     desfase lorentziano microscópico se aplican medio antes y medio después
     del pulso, con un error proporcional a ``duración/T2``: un 0.3 % en un
     pulso de 90° de 3 ms con T2 = 50 ms, y un 1.2 % con T2 = 10 ms.
@@ -128,6 +131,7 @@ class RF:
     gx: float = 0.0
     gz: float = 0.0
     gy: float = 0.0
+    center: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -205,7 +209,8 @@ class Isochromats:
     - ``sel_dw``: frecuencia que ve un pulso espectralmente selectivo (rad/s;
       por defecto ``dw``);
     - ``coil``: sensibilidad compleja de recepción (B1-); ``b1``: escala de
-      la amplitud de transmisión (B1+).
+      la amplitud de transmisión (B1+);
+    - ``blood``: los que se mueven con la sangre (``dynamics.Flow``).
     """
 
     x: np.ndarray
@@ -219,6 +224,7 @@ class Isochromats:
     coil: np.ndarray | complex = 1.0
     b1: np.ndarray | float = 1.0
     y: np.ndarray | float = 0.0
+    blood: np.ndarray | bool = False
 
     def __post_init__(self):
         self.x = np.ascontiguousarray(np.asarray(self.x, dtype=float).ravel())
@@ -233,6 +239,7 @@ class Isochromats:
         self.r2p, self.dw, self.b1, self.y = vec(self.r2p), vec(self.dw), vec(self.b1), vec(self.y)
         self.sel_dw = self.dw.copy() if self.sel_dw is None else vec(self.sel_dw)
         self.coil = vec(self.coil, complex)
+        self.blood = vec(self.blood, bool)
 
     @property
     def n(self) -> int:
@@ -339,17 +346,32 @@ def _hard_coefficients(iso: Isochromats, flip: float, phase: float):
     return _coefficients(_rotation(ux, uy, 0.0, angle))
 
 
+_TABLE_STEP = 0.01  # rad entre dos puntos de la tabla
+_PAGE = 1024  # puntos de cada página
+
+
 def _shaped_coefficients(iso: Isochromats, ev: RF):
     """Rotación de un pulso con forma: depende sólo de la frecuencia (y de B1), así que con muchos isocromatos y B1
-    uniforme se tabula cada 0.01 rad de fase y se interpola (error de 1e-5)."""
-    wz = iso.dw + GAMMA * (ev.gx * iso.x + ev.gz * iso.z + ev.gy * iso.y)
+    uniforme se interpola en una tabla con un punto cada 0.01 rad de fase (error de 1e-5)."""
+    wz = iso.dw + GAMMA * (ev.gx * iso.x + ev.gz * iso.z + ev.gy * (iso.y - ev.center))
     if iso.uniform_b1 and iso.n:
-        low, high = float(wz.min()), float(wz.max())
-        n = int((high - low) * ev.duration / 0.01) + 2
-        if n < iso.n:
-            at = np.linspace(low, high, n)
-            return [np.interp(wz, at, c) for c in _pulse_rotation(ev, at, 1.0)]
+        step = _TABLE_STEP / ev.duration
+        low, high = float(wz.min()) / step, float(wz.max()) / step
+        if high - low + 2 < iso.n:
+            first, last = math.floor(low / _PAGE), math.floor((high + 1) / _PAGE)
+            shape = None if ev.shape is None else np.asarray(ev.shape, complex).tobytes()
+            pages = [_rotation_page(ev.flip, ev.phase, ev.duration, shape, k) for k in range(first, last + 1)]
+            at = np.arange(first * _PAGE, (last + 1) * _PAGE) * step
+            return [np.interp(wz, at, np.concatenate(c)) for c in zip(*pages)]
     return _pulse_rotation(ev, wz, iso.b1)
+
+
+@lru_cache(maxsize=256)
+def _rotation_page(flip: float, phase: float, duration: float, shape: bytes | None, page: int):
+    """Un trozo de la tabla de ``_shaped_coefficients``: los cortes de un mismo cálculo se reparten unas pocas páginas,
+    y hacer una cuesta más que usarla."""
+    at = np.arange(page * _PAGE, (page + 1) * _PAGE) * _TABLE_STEP / duration
+    return _pulse_rotation(RF(flip, phase, duration, None if shape is None else np.frombuffer(shape, complex)), at, 1.0)
 
 
 def _pulse_rotation(ev: RF, wz: np.ndarray, b1: np.ndarray | float):
@@ -495,12 +517,10 @@ def simulate(iso: Isochromats, events, state: _State | None = None, backend: str
     return signals, st
 
 
-def steady_state_mz(iso: Isochromats, tr_events) -> np.ndarray:
-    """Mz exacto al inicio de cada TR en el estado estacionario.
+def _recovery(iso: Isochromats, tr_events) -> tuple[np.ndarray, np.ndarray]:
+    """``A`` y ``B`` de lo que hace un TR con la magnetización de cada isocromato, ``Mz_fin = A Mz_ini + B``.
 
-    El TR debe terminar en un estado puramente longitudinal (un ``Spoil``
-    seguido, si acaso, de precesión libre): entonces ``Mz_fin = A Mz_ini + B``
-    para cada isocromato y el punto fijo es ``B / (1 - A)``.
+    El TR debe terminar en un estado puramente longitudinal: un ``Spoil`` seguido, si acaso, de precesión libre.
     """
     tol = _tolerance(iso)
     cache: dict = {}
@@ -512,11 +532,34 @@ def steady_state_mz(iso: Isochromats, tr_events) -> np.ndarray:
         if st.f.shape[0] or np.any(_key(st.tz) != 0):
             raise ValueError("el TR no acaba en un estado longitudinal: añade Spoil antes del final")
         ends.append(st.mz())
-    b = ends[0]
-    a = ends[1] - b
+    return ends[1] - ends[0], ends[0]
+
+
+def steady_state_mz(iso: Isochromats, tr_events) -> np.ndarray:
+    """Mz exacto al inicio de cada TR en el estado estacionario: el punto fijo ``B / (1 - A)`` de :func:`_recovery`."""
+    a, b = _recovery(iso, tr_events)
     den = 1.0 - a
     ok = np.abs(den) > 1e-14
     return np.where(ok, b / np.where(ok, den, 1.0), iso.m0)
+
+
+def starting_state(iso: Isochromats, tr_events, seq: Sequence, flow: Flow | None = None) -> _State:
+    """Estado al empezar un TR cualquiera: el estacionario, y en la sangre que se mueve, la media de lo que cruza."""
+    mz = steady_state_mz(iso, tr_events)
+    if flow is not None and flow.speed and iso.blood.any():
+        # la que llega sólo ha visto los pulsos que actúan en todo el cuerpo: los de inversión
+        fresh = steady_state_mz(iso, [RF(np.pi), Spoil(), Free(seq.tr * 1e-3)]) if seq.kind == "IR" else iso.m0
+        reach = flow.thickness * flow.staying(seq.te * 1e-3, seq.kind != "GRE")
+        turnover = abs(flow.speed) * seq.tr * 1e-3 / reach if reach > 0 else 1.0
+        moving = inflow_magnetization(*_recovery(iso, tr_events), fresh, turnover)
+        mz = np.where(iso.blood, moving, mz)
+    return _State.longitudinal(mz)
+
+
+def carry_blood(st: _State, iso: Isochromats, seq: Sequence, flow: Flow | None, phase: float) -> None:
+    """Quita la señal de la sangre que ya ha salido del corte y le pone la fase de su velocidad."""
+    if flow is not None and iso.blood.any():
+        st.f = st.f * np.where(iso.blood, flow.staying(seq.te * 1e-3, seq.kind != "GRE") * np.exp(1j * phase), 1.0)
 
 
 # --------------------------------------------------------------------------
@@ -665,7 +708,8 @@ def cartesian_sequence(sequence: Sequence | str, b0: float, shape: tuple[int, in
 
 
 def acquire(iso: Isochromats, cseq: CartesianSequence, mode: str = "steady", backend: str = "auto",
-            n_dummy: int | None = None) -> np.ndarray:
+            n_dummy: int | None = None, *, motion: Motion | None = None, lag: float = 0.0, flow: Flow | None = None,
+            blood_phase: float = 0.0, after=None) -> np.ndarray:
     """k-space ``(n_pe, n_read)`` de la secuencia.
 
     - ``mode="steady"``: estado estacionario exacto y una sola lectura por
@@ -673,18 +717,35 @@ def acquire(iso: Isochromats, cseq: CartesianSequence, mode: str = "steady", bac
     - ``mode="events"``: TR a TR, línea a línea. ``n_dummy=None`` parte del
       estado estacionario exacto (debe coincidir con ``"steady"``); un entero
       parte del equilibrio y simula esos TR de preparación (transitorio).
+
+    Sólo en ``"steady"``: ``motion`` mueve el cuerpo de una línea a otra (``lag``: cuándo empieza la primera, en TR);
+    ``flow``, la sangre, con ``blood_phase`` (rad) por su velocidad; y ``after(t)`` da los eventos entre el final de la
+    lectura, en el instante ``t`` del TR, y el del TR (los pulsos de otros cortes).
     """
     be = _resolve_backend(backend)
     if mode == "steady":
-        st = _State.longitudinal(steady_state_mz(iso, cseq.events(None)))
+        done = cseq.tr - cseq.post[-1].duration
+        events = cseq.events(None) if after is None else [*cseq.pre, cseq.pe_event(None), cseq.adc, *after(done)]
+        st = starting_state(iso, events, cseq.sequence, flow)
         tol = _tolerance(iso)
         cache: dict = {}
         for ev in (*cseq.pre, cseq.pe_event(None)):
             _apply(st, iso, ev, tol, cache)
+        carry_blood(st, iso, cseq.sequence, flow, blood_phase)
         coord = iso.z if cseq.readout == "x" else iso.x
         levels, rows = np.unique(coord, return_inverse=True)
         per_row = _readout(st, iso, cseq.adc, rows.ravel(), levels.size, be)
-        return np.exp(-1j * np.outer(cseq.k_pe, levels)) @ per_row
+        if motion is None:
+            return np.exp(-1j * np.outer(cseq.k_pe, levels)) @ per_row
+        moved = motion.displacement((np.arange(cseq.shape[0]) + lag) * cseq.tr)
+        if cseq.readout == "x":
+            place = levels + np.outer(moved, motion.share(levels))
+            return np.exp(-1j * cseq.k_pe[:, None] * place) @ per_row
+        if motion.kind == "breathing":
+            raise ValueError("la respiración mueve el cuerpo en z, que debe ser la dirección de fase (readout='x')")
+        return np.exp(-1j * np.outer(cseq.k_pe, levels)) @ per_row * np.exp(-1j * np.outer(moved, cseq.k_read))
+    if motion is not None or flow is not None or after is not None:
+        raise ValueError("el movimiento, el flujo y los cortes vecinos sólo se calculan con mode='steady'")
     if mode == "events":
         if n_dummy is None:
             st = _State.longitudinal(steady_state_mz(iso, cseq.events(None)))
@@ -766,7 +827,7 @@ def phantom_isochromats(phantom: Phantom, b0: float, texture: float = 0.02, cell
     amps = np.array([a for _, a in fat_peaks], dtype=float)
     amps = amps / amps.sum()
     ppms = np.array([p for p, _ in fat_peaks], dtype=float)
-    cols = {k: [] for k in ("x", "z", "m0", "t1", "t2", "r2p", "dw", "sel", "coil")}
+    cols = {k: [] for k in ("x", "z", "m0", "t1", "t2", "r2p", "dw", "sel", "coil", "blood")}
     for k, wk in tissue_weights(phantom).items():
         pd, t1, t2, _ = MRI[k].at_field(b0)
         cells = wk != 0
@@ -791,11 +852,12 @@ def phantom_isochromats(phantom: Phantom, b0: float, texture: float = 0.02, cell
             cols["dw"].append(2 * np.pi * (db + (cs if chemical_shift else 0.0)) * np.ones(n))
             cols["sel"].append(2 * np.pi * (db + cs) * np.ones(n))
             cols["coil"].append(coil[cells] if coil is not None else np.ones(n, complex))
+            cols["blood"].append(np.full(n, k == "blood"))
     if not cols["x"]:
         raise ValueError("el fantoma no tiene ningún tejido con señal de RM")
     cat = {k: np.concatenate(v) for k, v in cols.items()}
     return Isochromats(cat["x"], cat["z"], cat["m0"], cat["t1"], cat["t2"], cat["r2p"], cat["dw"], cat["sel"],
-                       cat["coil"])
+                       cat["coil"], blood=cat["blood"])
 
 
 # --------------------------------------------------------------------------
@@ -910,6 +972,7 @@ class BlochImage(MRIImage):
     ``Δf / bandwidth`` (negativo = hacia coordenadas menores). En la lectura
     radial es el radio del emborronamiento; en la espiral no se da (NaN), ni
     ``bandwidth``. ``kspace`` es ``(fase, lectura)`` o ``(disparos, muestras)``.
+    ``velocity``: la de la sangre (m/s), si se pidió ``venc``.
     """
 
     complex_image: np.ndarray | None = None
@@ -922,6 +985,7 @@ class BlochImage(MRIImage):
     fat_shift_px: float = 0.0
     physics: BlochPhysics | None = None
     trajectory: object = None  # ``noncartesian.Trajectory`` en las lecturas radial y espiral
+    velocity: np.ndarray | None = None
 
 
 def _even(v: float, lo: int, hi: int) -> int:
@@ -934,7 +998,8 @@ def bloch_scan(phantom: Phantom, sequence: Sequence | str = "T2", b0: float = 1.
                matrix: tuple[int, int] | None = None, fov: tuple[float, float] | None = None,
                bandwidth: float | None = None, readout: str = "x", physics: BlochPhysics | None = None,
                mode: str = "steady", backend: str = "auto", trajectory: str | None = None,
-               shots: int | None = None) -> BlochImage:
+               shots: int | None = None, correct_field: bool = False, motion: Motion | None = None,
+               flow: Flow | None = None, venc: float | None = None) -> BlochImage:
     """Imagen de RM 2D del corte con el simulador de Bloch espacial.
 
     Los cuatro primeros argumentos y ``snr``, ``texture`` y ``rng`` son los
@@ -949,7 +1014,10 @@ def bloch_scan(phantom: Phantom, sequence: Sequence | str = "T2", b0: float = 1.
     (``mri.noncartesian``); por defecto cartesiana, y radial con TE < 1 ms.
     ``shots``: diámetros o espirales de estas dos (por defecto, los que llenan
     el espacio k y 16). ``physics``: artefactos incluidos (``BlochPhysics``; por defecto
-    todos). Los ejes siguen el convenio de ``mri_scan``: con el FOV por
+    todos). ``correct_field``: deshace en la radial y la espiral el
+    emborronamiento del campo, con el mapa exacto de ΔB0. ``motion`` y
+    ``flow``: ver ``mri.dynamics``; con ``venc`` (m/s) se leen dos imágenes
+    y se obtiene la velocidad. Los ejes siguen el convenio de ``mri_scan``: con el FOV por
     defecto los píxeles caen en ``x0 + i·W/nx``.
     """
     t0 = time.perf_counter()
@@ -988,6 +1056,10 @@ def bloch_scan(phantom: Phantom, sequence: Sequence | str = "T2", b0: float = 1.
                                   bandwidth, shots)
     elif shots is not None:
         raise ValueError("«shots» es de las lecturas radial y espiral: en la cartesiana lo fija «matrix»")
+    elif correct_field:
+        raise ValueError("«correct_field» es para las lecturas radial y espiral")
+    if venc is not None and (flow is None or venc <= 0):
+        raise ValueError("«venc» necesita un «flow» y ser positiva")
     if bandwidth is None:
         bandwidth = 130.0
     if path is not None:
@@ -998,11 +1070,20 @@ def bloch_scan(phantom: Phantom, sequence: Sequence | str = "T2", b0: float = 1.
     else:
         cseq = cartesian_sequence(seq, b0, (nx, nz), (fov_x, fov_z), bandwidth, "z")
         origin = (x_first, z_first)
-    k = acquire(iso, cseq, mode, backend) if path is None else nc.acquire(iso, seq, b0, path)
+
+    def measure(phase: float) -> np.ndarray:
+        moving = dict(motion=motion, flow=flow, blood_phase=phase)
+        return (acquire(iso, cseq, mode, backend, **moving) if path is None
+                else nc.acquire(iso, seq, b0, path, **moving))
+
+    half_turn = 0.0 if venc is None else 0.5 * np.pi * flow.speed / venc
+    k = measure(half_turn)
+    opposite = None if venc is None else measure(-half_turn)
     t2 = time.perf_counter()
+    seen = nc.at_pixels(field_hz, g.x, g.z, x, z) if correct_field else None
 
     def build(data):
-        return reconstruct(data, cseq, origin) if path is None else nc.reconstruct(data, path, x, z)
+        return reconstruct(data, cseq, origin) if path is None else nc.reconstruct(data, path, x, z, seen)
 
     img = build(k)
     ideal = np.abs(img)
@@ -1014,10 +1095,13 @@ def bloch_scan(phantom: Phantom, sequence: Sequence | str = "T2", b0: float = 1.
         sigma = ref / snr * np.sqrt(k.size) if path is None else ref / snr / nc.image_noise(path, x, z)
         k = k + rng.normal(0, sigma, k.shape) + 1j * rng.normal(0, sigma, k.shape)
         img = build(k)
+        if venc is not None:
+            opposite = opposite + rng.normal(0, sigma, k.shape) + 1j * rng.normal(0, sigma, k.shape)
     extent = ((x[0] - dx_img / 2) * 1e3, (x[-1] + dx_img / 2) * 1e3, (z[-1] + dz_img / 2) * 1e3,
               (z[0] - dz_img / 2) * 1e3)
     timings = {"campo": t_field - t0, "isocromatos": t1 - t_field, "simulacion": t2 - t1,
                "total": time.perf_counter() - t0}
     shift = FAT_PPM * 1e-6 * GAMMA_BAR * b0 / bandwidth
     return BlochImage(np.abs(img), ideal, seq, b0, dx_img, extent, snr, x, z, img, k, float(bandwidth), readout,
-                      iso.n, timings, field_hz, shift, physics, path)
+                      iso.n, timings, field_hz, shift, physics, path,
+                      None if venc is None else velocity_from_phase(img, build(opposite), venc))

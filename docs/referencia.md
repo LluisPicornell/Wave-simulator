@@ -67,6 +67,7 @@ material titanio {
 | `composicion` | texto | la de la base | Elementos y tanto por ciento de masa, para los rayos X (del H al U). |
 | `absorcion_luz` | cm^-1 | el de la base | Coeficiente de absorción óptica (mínimo 0). |
 | `dispersion_luz` | cm^-1 | el de la base | Coeficiente de dispersión óptica reducido (mínimo 0). |
+| `indice_refraccion` | número | el de la base | Índice de refracción para la luz (mínimo 1, máximo 4). |
 | `densidad_protones` | número | la de la base | Densidad de protones relativa al agua, para la resonancia (mínimo 0, máximo 2). |
 | `t1` | ms | el de la base | Tiempo de relajación longitudinal (mínimo 0.001). |
 | `t2` | ms | el de la base | Tiempo de relajación transversal (mínimo 0.0001). |
@@ -975,13 +976,21 @@ resonancia edema { cuerpo: pierna, secuencia: STIR, campo: 3 T }
 | `motor` | ecuacion · bloch | ecuacion | «ecuacion» usa la señal de cada tejido; «bloch» simula los espines, con los artefactos de susceptibilidad y desplazamiento químico. |
 | `trayectoria` | cartesiana · radial · espiral | cartesiana, y radial en UTE | Cómo se recorre la lectura con «bloch»: la cartesiana desplaza la grasa; la radial y la espiral la emborronan, y con pocos disparos dejan rayas. |
 | `disparos` | entero | los que llenan la imagen, o 16 espirales | Radios o espirales de esas dos lecturas (mínimo 1, máximo 5000). |
+| `corregir_campo` | verdadero o falso | falso | Deshace en esas dos lecturas lo que emborrona el desvío del campo, con su mapa. |
 | `ancho_banda` | Hz | 130 Hz, y en UTE el máximo del equipo | Velocidad de lectura por píxel: más alta, menos desplazamiento de la grasa (mínimo 1, máximo 100000). |
+| `flujo` | m/s | quieta | Velocidad de la sangre a través del corte: brilla en GRE y se apaga en un espín-eco (mínimo 0, máximo 10). |
+| `velocidad_maxima` | m/s | no se mide | Mide la velocidad de la sangre por contraste de fase, hasta este valor; por encima da la vuelta (mínimo 0.001, máximo 100). |
+| `movimiento` | respiracion · vaiven · salto | quieto | Del cuerpo durante la toma: «respiracion» mueve lo de arriba y deja quieto lo apoyado; «vaiven» y «salto» lo mueven todo. |
+| `amplitud_movimiento` | mm | 5 mm | Cuánto se mueve (mínimo 0, máximo 200). |
+| `periodo_movimiento` | s | 4 s | Lo que tarda en repetirse, o cuándo ocurre el salto (mínimo 0.001, máximo 100000). |
+| `grosor` | mm | 5 mm | Grosor del corte que cruza la sangre (mínimo 0.1, máximo 100). |
 | `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
 
 | Propiedad | Qué da |
 |---|---|
 | `.imagen` | La imagen de resonancia |
+| `.velocidad` | La de la sangre, con «velocidad_maxima» |
 
 ### `calentamiento`
 
@@ -1296,6 +1305,15 @@ resonancia_3d craneo { cuerpo: cabeza, secuencia: T2, orientacion: sagital }
 | `motor` | ecuacion · bloch | ecuacion | «ecuacion» usa la señal de cada tejido; «bloch» simula los espines, con el perfil del corte, la grasa desplazada y el campo que deforman los tejidos y el aire. |
 | `ancho_banda` | Hz | 130 Hz, o lo que quepa en el eco | Velocidad de lectura por píxel: más alta, menos desplazamiento de la grasa (mínimo 1, máximo 100000). |
 | `susceptibilidad` | verdadero o falso | sí, con «bloch» | Si los tejidos y el aire deforman el campo. |
+| `interferencia` | verdadero o falso | falso | Si los pulsos de cada corte alcanzan a sus vecinos: sin hueco entre ellos, se pierde señal. |
+| `trayectoria` | cartesiana · radial · espiral | cartesiana, y radial en UTE | Cómo se recorre la lectura con «bloch»: la cartesiana desplaza la grasa; la radial y la espiral la emborronan, y con pocos disparos dejan rayas. |
+| `disparos` | entero | los que llenan la imagen, o 16 espirales | Radios o espirales de esas dos lecturas (mínimo 1, máximo 5000). |
+| `corregir_campo` | verdadero o falso | falso | Deshace en esas dos lecturas lo que emborrona el desvío del campo, con su mapa. |
+| `flujo` | m/s | quieta | Velocidad de la sangre a través del corte: brilla en GRE y se apaga en un espín-eco (mínimo 0, máximo 10). |
+| `velocidad_maxima` | m/s | no se mide | Mide la velocidad de la sangre por contraste de fase, hasta este valor; por encima da la vuelta (mínimo 0.001, máximo 100). |
+| `movimiento` | respiracion · vaiven · salto | quieto | Del cuerpo durante la toma: «respiracion» mueve lo de arriba y deja quieto lo apoyado; «vaiven» y «salto» lo mueven todo. |
+| `amplitud_movimiento` | mm | 5 mm | Cuánto se mueve (mínimo 0, máximo 200). |
+| `periodo_movimiento` | s | 4 s | Lo que tarda en repetirse, o cuándo ocurre el salto (mínimo 0.001, máximo 100000). |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
 
 | Propiedad | Qué da |
@@ -1303,8 +1321,9 @@ resonancia_3d craneo { cuerpo: cabeza, secuencia: T2, orientacion: sagital }
 | `.volumen` | El volumen entero, para recorrerlo |
 | `.imagen` | El corte más cercano a «corte» |
 | `.campo` | Cuánto se desvía el campo en cada punto (con «bloch») |
+| `.velocidad` | La de la sangre en ese corte, con «velocidad_maxima» |
 
-Cada corte se calcula como si se adquiriera solo: los pulsos de uno no saturan a sus vecinos.
+Cada corte se calcula como si se adquiriera solo, salvo con «interferencia». El eco ultracorto (UTE) no deja tiempo para elegir un corte: con «bloch» necesita «modo: volumen».
 
 
 ## Resultados

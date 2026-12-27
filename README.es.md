@@ -31,7 +31,7 @@ malla exigiría unos 10¹⁰ puntos por milímetro).
 | **Terahercios, IR, visible, UV** | Transporte de luz: difusión, atenuación balística y **Monte Carlo de fotones** (estilo MCML/MCX, Fresnel, resolución temporal opcional, Numba). **En 3D** (`simulate_light`), sobre el cuerpo entero: láser, LED o fibra, y detectores en la piel con el camino y el tiempo de vuelo de la luz. | `wavesim.em.optics`, `montecarlo`, `montecarlo3d` |
 | **Rayos X y gamma** (10 keV-10 MeV) | Beer-Lambert con NIST/ICRU-44, espectro de tubo con líneas K, efecto ánodo y filtros de Al/Cu; haz paralelo o en abanico (FBP con vuelta completa o *short scan*, OS-SART con TV) y haz cónico sobre segmentos 3D o el cuerpo entero (radiografía 2D y FDK); radiación dispersa por Monte Carlo (Compton con S(x,Z), Rayleigh) y su corrección en el TAC (`scatter_correction`), en el corte y en el haz cónico, con rejilla antidifusora; detector con MTF y ruido; endurecimiento del haz, ruido de Poisson. | `wavesim.em.xray`, `fanbeam`, `conebeam`, `xray_scatter`, `cone_scatter`, `xray_detector` |
 | **Radioterapia y medicina nuclear** | Monte Carlo 3D de fotones, electrones, positrones y protones con el transporte acoplado, en el cuerpo entero: haces de acelerador, protones con meseta, 22 radionúclidos en un órgano o en semillas; dosis por órgano e histogramas. | `wavesim.particles` |
-| **Resonancia magnética** | Dos motores: ecuaciones de señal analíticas (por defecto, instantáneo) o **Bloch espacial** (`engine="bloch"`) con isocromatos: desplazamiento químico de la grasa, campo B0 por susceptibilidad, T2*, bobina de superficie y ruido en k-space; lectura cartesiana, radial o espiral. Secuencias T1, T2, DP-FS, STIR, GRE y UTE. **En 3D** (`mri_volume`), sobre el cuerpo entero: varios cortes con pulso selectivo o un volumen con doble codificación de fase, en cualquier orientación, con el campo dipolar de la susceptibilidad en las tres dimensiones. | `wavesim.mri` |
+| **Resonancia magnética** | Dos motores: ecuaciones de señal analíticas (por defecto, instantáneo) o **Bloch espacial** (`engine="bloch"`) con isocromatos: desplazamiento químico de la grasa, campo B0 por susceptibilidad, T2*, bobina de superficie y ruido en k-space; lectura cartesiana, radial o espiral, con corrección del campo; respiración y otros movimientos, sangre que corre y su velocidad por contraste de fase. Secuencias T1, T2, DP-FS, STIR, GRE y UTE. **En 3D** (`mri_volume`), sobre el cuerpo entero: varios cortes con pulso selectivo, con o sin interferencia entre vecinos, o un volumen con doble codificación de fase, en cualquier orientación, con el campo dipolar de la susceptibilidad en las tres dimensiones. | `wavesim.mri` |
 | **Calentamiento** | Calor que dejan el ultrasonido (lo que disipa el propio modelo viscoelástico, con ondas P y S) y las microondas (SAR), ecuación de Pennes con riego por tejido, en 2D y en 3D, y dosis térmica CEM43. | `wavesim.thermal` |
 
 ### Tejidos
@@ -315,7 +315,7 @@ validación; Gauss-Newton con Laplaciano baja a 2-4 mm, con una sola realizació
 de ruido). Sirve para detectar y localizar de forma aproximada, no para ver la
 grieta. El modelo completo de electrodo (`contact_impedance`) incluye la
 impedancia de contacto, pero con la piel del fantoma el contacto apenas cambia
-la imagen; su valor típico no está verificado. Ver `docs/validacion/eit.md`.
+la imagen. Ver `docs/validacion/eit.md`.
 
 En 3D, `impedancia_3d` pone los electrodos sobre el cuerpo entero. Con dos anillos en
 el tórax, una bola de sangre de 3 cm de radio en el pulmón sale a unos 2 mm de su sitio
@@ -416,7 +416,8 @@ riesgos). Resumen de lo medido:
   radio), y el cuerpo entero resuena a 70 MHz.
 - **Óptica** ([optica](docs/validacion/optica.md)): Monte Carlo frente a van de
   Hulst (R y T a ≤ 1.6 σ), Fresnel exacto (1e-7) y atenuación balística (≤ 1.2 σ);
-  frente a la difusión, ±1.3 % en μ_eff y 27 % más fluencia en la piel iluminada.
+  frente a la difusión, ±1.5 % en μ_eff, 1-3 % en la fluencia desde el primer
+  milímetro y 34 % más en la piel iluminada.
   En 3D ([optica3d](docs/validacion/optica3d.md)), lo que absorbe cada tejido de un
   antebrazo coincide con MCX a ≤ 0.0005 de la luz.
 - **Rayos X** ([rayos_x](docs/validacion/rayos_x.md)): abanico igual al haz
@@ -471,16 +472,13 @@ esas herramientas, sin necesidad de instalarlas.
 
 ## Precisión de los datos y limitaciones
 
-- **Fuentes**: las tablas se transcribieron de la literatura (no había
-  acceso a las bases de datos online desde el entorno de desarrollo). Las
-  dieléctricas y de rayos X están contrastadas con valores de referencia
-  (ver tests). Las **ópticas** (sobre todo infrarrojo medio y UV) son de
-  orden de magnitud. Las de **RM** del edema, el hematoma y la piel son
-  representativas. Cada módulo de `materials/` indica su fuente y su
-  incertidumbre. Varias cifras de los documentos de validación vienen de
-  memoria y están marcadas como no verificadas (g óptico,
-  c13 y densidad de la cortical, χ de los tejidos, impedancia de contacto de los
-  electrodos).
+- **Fuentes**: las tablas son de la literatura, y en
+  [propiedades](docs/validacion/propiedades.md) se comparan una a una con medidas publicadas
+  en abierto. La **absorción y la dispersión de la luz** (sobre todo en el infrarrojo
+  medio y el UV) son de orden de magnitud. Las de **RM** del edema, el hematoma y la piel son
+  representativas. Quedan sin contrastar la acústica de siete tejidos (pulmón, bazo,
+  páncreas, diente, orina, bilis y nervio) y algún valor térmico. Entre personas
+  varían un 5 % en velocidad del sonido y hasta un 50 % en atenuación.
 - **Cuerpo entero**: la anatomía es la de [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/)
   (© The Database Center for Life Science, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), en celdas
   de 2 mm: un hombre adulto, sin variantes. Los músculos, el tiroides y el pulmón
@@ -510,7 +508,7 @@ esas herramientas, sin necesidad de instalarlas.
   tienen costes: la M-PML refleja −28 dB (amplitud) en el hueso. La inestabilidad
   de la tibia osteoporótica realista (su cortical cruzaba la CPML) está corregida
   por la M-PML ([estabilidad](docs/validacion/estabilidad.md)). La anisotropía de la cortical sólo está alineada con la
-  malla y el valor de c13 no está verificado.
+  malla.
 - **Calentamiento**: con una onda 2D el calor no sale del plano; riego constante y absorción
   igual a la atenuación; tiende a pecar por exceso. Sin ebullición ni cavitación
   y sin contrastar con medidas ni con otro programa.
@@ -524,16 +522,17 @@ esas herramientas, sin necesidad de instalarlas.
   los cuerpos de 10-20 celdas de radio absorben un 5-17 % de más. En 2D, la fuente de onda plana de
   banda ancha debe estar en una zona homogénea, y el error de campo fuera del
   cilindro de hueso se queda en ~0.8 % sin origen identificado.
-- **Óptica**: Monte Carlo con índice de refracción único por tejido (1.4) y g
-  igual para todos (0.9): sin valores de g verificados por tejido; superficie
-  curva en escalera en 2D y con la normal aproximada en 3D; la transmisión de la pierna a 800 nm es 10⁻⁸ en las
+- **Óptica**: la absorción y la dispersión de cada tejido son valores representativos, y entre
+  estudios un factor de dos no es raro; la g de algunos es una suposición
+  ([propiedades](docs/validacion/propiedades.md)); superficie curva en escalera en 2D y con la
+  normal aproximada en 3D; la transmisión de la pierna a 800 nm es 10⁻⁸ en las
   columnas gruesas, al límite de lo medible.
 - **Rayos X**: la radiación dispersa del corte supone un objeto infinito en y, sin
   fluorescencia ni Doppler, y la del haz cónico acaba en el borde de la malla; su
   corrección en el TAC usa el mismo Monte Carlo que la genera, así que es más
   favorable que con datos reales; el espectro está ajustado a SpekPy, no a medidas.
-- **RM**: sin flujo ni movimiento; en 3D, sin interferencia entre cortes vecinos ni UTE; spoiling ideal, lecturas
-  radial y espiral sin corregir el desvío de frecuencia, χ de los tejidos blandos ≈ agua, error de 2.6-5.5 %
+- **RM**: la sangre lleva la misma velocidad en todo el vaso y el movimiento durante un mismo TR no cuenta; sin
+  difusión; spoiling ideal; χ de los órganos ≈ agua, salvo encéfalo, hígado, grasa y hueso; error de 2.6-5.5 %
   en el campo B0 con B0 oblicuo a la malla. Comparada con MRzeroCore,
   no con KomaMRI ni JEMRIS.
 
@@ -557,6 +556,6 @@ esas herramientas, sin necesidad de instalarlas.
 - Completar la comparación cruzada: SimSonic o k-Wave elástico para el hueso.
 - Medir la GPU en una tarjeta de verdad y llevar a ella los B-mode a frecuencias altas.
 - Un p de la M-PML dependiente del material.
-- Flujo y movimiento en RM; FEM en EIT; más antenas y bobinas de resonancia en Maxwell.
+- FEM en EIT; más antenas y bobinas de resonancia en Maxwell.
 - Otras anatomías, callo endóstico y remodelación; entrenamiento de la red
   neuronal (PyTorch) sobre los datasets generados.

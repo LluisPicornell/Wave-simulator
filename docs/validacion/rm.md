@@ -500,24 +500,87 @@ el ángulo es menor que el pedido. Con TR corto, en eco de espín esa zona se sa
 En GRE da más señal que el centro, porque los 20° de la secuencia pasan del óptimo del
 músculo (14°), y el corte sale más ancho.
 
-La cabeza a 2 mm (1.2 millones de celdas) tarda con dos hilos unos 15 s en 48
-cortes y 5 s en volumen. Las pruebas están en `tests/test_mri_volume.py`.
+La cabeza a 2 mm (1.2 millones de celdas) tarda con dos hilos unos 11 s en 48
+cortes y 2 s en volumen. Las pruebas están en `tests/test_mri_volume.py`.
 
-Falta la interferencia entre cortes vecinos: cada uno se calcula como si se
-adquiriera solo. La lectura es siempre por filas, así que UTE en 3D sólo se tiene
-con las ecuaciones de señal.
+La lectura puede ser radial o espiral, como en 2D. El eco ultracorto (UTE) no deja
+tiempo para un pulso que elija el corte: se adquiere en volumen, con una lectura
+radial en cada partición. Para un cuerpo igual en toda su longitud, las dos dan la
+imagen 2D con una diferencia menor del 0.5 % (`tests/test_mri_volume.py`).
 
-## 5. Limitaciones y diferencias con KomaMRI y JEMRIS
+### Cortes vecinos
 
-- **Sin flujo, movimiento ni difusión.** En 2D, además, no hay perfil de corte y el
-  campo B0 supone el objeto infinito en la dirección perpendicular (§2.6, punto 6
-  de la lectura); para eso está el apartado anterior.
+Con `crosstalk=True` (`interferencia` en el lenguaje) cada corte recibe además los
+pulsos de los demás. En un TR se excitan por turnos, primero los impares y después
+los pares, y los que no caben van en otra tanda. Como ningún pulso tiene los bordes
+verticales, los de un corte alcanzan el borde de los de al lado y lo dejan sin
+recuperar. El pulso de 180° pasa de 2.5 a 1.5 veces el ancho del corte, como en los
+equipos: por sí solo quita un 8-16 % de señal. Señal que se pierde además por los
+vecinos, en músculo a 1.5 T y con cortes de 5 mm:
+
+| Hueco entre cortes | 0 mm | 0.5 mm | 1 mm | 2.5 mm |
+|---|---|---|---|---|
+| T1 | 13 % | 9 % | 5 % | 0.5 % |
+| DP | 6 % | 4 % | 2 % | 0.2 % |
+| STIR | 6 % | 4 % | 2 % | 0.1 % |
+| T2 | 5 % | 3 % | 1 % | 0.1 % |
+
+Es la razón de dejar un hueco del 10-20 % del grosor. En GRE, con 30 ms de TR, caben
+tan pocos cortes en cada tanda que nunca van juntos dos vecinos.
+
+La comprobación (`test_neighbours_follow_the_events_one_by_one`) repite el TR 40
+veces, pulso a pulso, y llega al mismo estado estacionario que la fórmula. Los pulsos
+de inversión y de saturación de la grasa de los vecinos no se incluyen.
+
+## 5. Lo que se mueve
+
+`mri/dynamics.py`, y `movimiento` y `flujo` en el lenguaje, en 2D y en 3D. Pruebas en
+`tests/test_mri_dynamics.py`.
+
+**Movimiento.** Cada línea se lee con el cuerpo donde estaba en su TR. Con la
+respiración, la superficie de arriba sube y baja y la apoyada no se mueve. Con un
+periodo de 4 TR las copias salen a un cuarto del campo de visión, que es donde deben;
+con un salto a mitad de la toma, las líneas de antes y de después coinciden con las
+del cuerpo quieto en cada posición (1e-9). No se incluye lo que se mueve durante un
+mismo TR, ni lo que cruza el corte: por eso no hay movimiento en los coronales ni en
+los volúmenes.
+
+**Flujo.** La sangre que atraviesa el corte se renueva entre un TR y el siguiente. La
+magnetización media de lo que cruza sale de una suma cerrada, igual a seguir uno a
+uno a 3000 espines que avanzan (2e-3). Señal de un vaso entre la del músculo, a 1.5 T
+con un corte de 5 mm:
+
+| Velocidad | 0 | 1 cm/s | 3 cm/s | 10 cm/s | 30 cm/s |
+|---|---|---|---|---|---|
+| GRE (TR 30, TE 5 ms) | 1.0 | 2.6 | 3.4 | 3.8 | 3.9 |
+| T1 (TR 500, TE 15 ms) | 1.3 | 4.4 | 4.2 | 3.8 | 2.4 |
+| T2 (TR 4000, TE 100 ms) | 12.6 | 12.2 | 9.5 | 0.0 | 0.0 |
+
+Son los dos efectos conocidos: brilla en eco de gradiente, y en un espín-eco se apaga
+cuando la sangre sale del corte antes del pulso de 180°. La velocidad es la misma en
+todo el vaso, sin perfil parabólico ni turbulencia, y no se incluye el desfase por
+fluir a lo largo de un gradiente, que los equipos compensan.
+
+**Velocidad.** Con `venc` se leen dos imágenes con el gradiente bipolar opuesto y su
+diferencia de fase da la velocidad: 0.20 m/s medidos a 0.20 ± 0.01 con una relación
+señal a ruido de 60, y la vuelta esperada cuando pasa de `venc`.
+
+**Corrección del campo.** En las lecturas radial y espiral, un punto con el campo
+desviado se emborrona. `correct_field` le quita la fase que acumula, con el mapa
+exacto de ΔB0. Error de la imagen con un campo que varía 400 Hz de lado a lado: del
+18 % al 1.7 % en radial (lectura de 7.7 ms) y del 14 % al 2.6 % en espiral (3.1 ms).
+Un equipo mide ese mapa con ruido; aquí es el verdadero.
+
+## 6. Limitaciones y diferencias con KomaMRI y JEMRIS
+
+- **Sin difusión.** En 2D, además, no hay perfil de corte y el campo B0 supone el
+  objeto infinito en la dirección perpendicular (§2.6, punto 6 de la lectura); para
+  eso está el apartado 4. Los límites del flujo y del movimiento, en el 5.
 - **Spoiling ideal** (la hipótesis de las ecuaciones analíticas): no se simulan
   los gradientes de destrucción ni la fase de RF variable, ni por tanto los
   ecos estimulados residuales que dejan en un equipo real.
-- **Lecturas**: cartesiana, radial y espiral, sin corregir el emborronamiento
-  por desvío de frecuencia ni reconstruir con pocos datos (SENSE, compressed
-  sensing). El gradiente radial sube al instante. No se leen secuencias Pulseq.
+- **Lecturas**: cartesiana, radial y espiral, sin reconstruir con pocos datos
+  (SENSE, compressed sensing). El gradiente radial sube al instante. No se leen secuencias Pulseq.
 - **Pulsos con forma**: relajación y T2' microscópico con separación simétrica
   (no exactos dentro del pulso); el resto del motor es exacto.
 - **Grasa**: agua y grasa de un tejido comparten T1 y T2; la saturación
@@ -530,8 +593,12 @@ con las ecuaciones de señal.
   entorno. Sí con MRzeroCore, a una parte por millón en la señal de seis
   secuencias, y con Sycomore en un pulso con forma ([cruzada_rm](cruzada_rm.md)).
 
-## 6. Referencias y estado de verificación
+## 7. Referencias y estado de verificación
 
+- Lujan et al., Med Phys 26:715 (1999): la curva de la respiración, 1 − cos⁴ (cita
+  confirmada en Europe PMC).
+- Noll et al., IEEE Trans Med Imaging 10:629 (1991): corrección del campo por fase
+  conjugada con tramos de tiempo (cita confirmada en Europe PMC).
 - Schenck, Med Phys 23:815 (1996): χ del agua (-9.05 ppm) y del aire; la cifra
   del agua y el +0.358 ppm del aire se confirmaron en resúmenes del ISMRM que
   los citan, no en el artículo (no accesible).
@@ -543,8 +610,8 @@ con las ecuaciones de señal.
 - Spees et al., MRM 45:533 (2001): fórmula de la χ de la sangre (confirmada en
   artículos que la citan).
 - Hamilton et al., NMR Biomed 24:784 (2011) y el ISMRM Fat-Water Toolbox:
-  tabla de seis picos (verificada en el código del toolbox; la atribución a la
-  tabla exacta del artículo, no verificada).
+  tabla de seis picos (comprobada en el código del toolbox, que cita ese
+  artículo).
 - Salomir et al., Concepts Magn Reson B 19B:26 (2003); Marques y Bowtell,
   Concepts Magn Reson B 25B:65 (2005): núcleo dipolar de Fourier (citas
   confirmadas por búsqueda).

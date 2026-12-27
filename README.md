@@ -33,7 +33,7 @@ need about 10¹⁰ points per millimetre).
 | **Terahertz, IR, visible, UV** | Light transport: diffusion, ballistic attenuation and **photon Monte Carlo** (MCML/MCX style, Fresnel, optional time resolution, Numba). **In 3D** (`simulate_light`), on the whole body: laser, LED or fibre, and skin detectors with the path and time of flight of the light. | `wavesim.em.optics`, `montecarlo`, `montecarlo3d` |
 | **X-rays and gamma** (10 keV-10 MeV) | Beer-Lambert with NIST/ICRU-44 data, tube spectrum with K lines, heel effect and Al/Cu filters; parallel or fan beam (FBP with full rotation or short scan, OS-SART with TV) and cone beam on 3D segments or the whole body (2D radiograph and FDK); Monte Carlo scatter (Compton with S(x,Z), Rayleigh) and its correction in CT (`scatter_correction`), both in the 2D slice and in the cone beam, with an anti-scatter grid; detector with MTF and noise; beam hardening, Poisson noise. | `wavesim.em.xray`, `fanbeam`, `conebeam`, `xray_scatter`, `cone_scatter`, `xray_detector` |
 | **Radiotherapy and nuclear medicine** | 3D Monte Carlo of photons, electrons, positrons and protons with coupled transport, in the whole body: linac beams, spread-out proton peaks, 22 radionuclides in an organ or in seeds; organ doses and histograms. | `wavesim.particles` |
-| **Magnetic resonance** | Two engines: analytic signal equations (default, instantaneous) or **spatial Bloch** (`engine="bloch"`) with isochromats: fat chemical shift, susceptibility B0 field, T2*, surface coil and k-space noise; Cartesian, radial or spiral readout. T1, T2, PD-FS, STIR, GRE and UTE sequences. **In 3D** (`mri_volume`), on the whole body: multi-slice with a selective pulse or a volume with two phase encodings, in any orientation, with the three-dimensional dipole field of susceptibility. | `wavesim.mri` |
+| **Magnetic resonance** | Two engines: analytic signal equations (default, instantaneous) or **spatial Bloch** (`engine="bloch"`) with isochromats: fat chemical shift, susceptibility B0 field, T2*, surface coil and k-space noise; Cartesian, radial or spiral readout, with off-resonance correction; breathing and other motion, flowing blood and its velocity by phase contrast. T1, T2, PD-FS, STIR, GRE and UTE sequences. **In 3D** (`mri_volume`), on the whole body: multi-slice with a selective pulse, with or without cross-talk between neighbours, or a volume with two phase encodings, in any orientation, with the three-dimensional dipole field of susceptibility. | `wavesim.mri` |
 | **Heating** | Heat deposited by ultrasound (what the viscoelastic model itself dissipates, P and S waves) and microwaves (SAR), Pennes equation with per-tissue perfusion, in 2D and 3D, and CEM43 thermal dose. | `wavesim.thermal` |
 
 ### Tissues
@@ -315,8 +315,8 @@ one-step reconstruction locates it with an error of ~6 mm (7.2 mm in the
 validation; Gauss-Newton with a Laplacian prior brings it down to 2-4 mm, with
 a single noise realisation). It can detect and roughly locate, not see the
 crack. The complete electrode model (`contact_impedance`) includes the contact
-impedance, but with the phantom's skin the contact barely changes the image;
-its typical value is unverified. See `docs/validacion/eit.md`.
+impedance, but with the phantom's skin the contact barely changes the image.
+See `docs/validacion/eit.md`.
 
 In 3D, `impedancia_3d` places the electrodes on the whole body. With two rings around
 the chest, a ball of blood 3 cm in radius inside the lung lands about 2 mm from its
@@ -416,8 +416,8 @@ risks). Summary of what was measured:
   (40 to 10 cells of radius), and the whole body resonates at 70 MHz.
 - **Optics** ([optica](docs/validacion/optica.md)): Monte Carlo against van de
   Hulst (R and T within ≤ 1.6 σ), exact Fresnel (1e-7) and ballistic
-  attenuation (≤ 1.2 σ); against diffusion, ±1.3 % in μ_eff and 27 % more
-  fluence in the illuminated skin.
+  attenuation (≤ 1.2 σ); against diffusion, ±1.5 % in μ_eff, 1-3 % in fluence
+  from the first millimetre on, and 34 % more in the illuminated skin.
   In 3D ([optica3d](docs/validacion/optica3d.md)), what each tissue of a forearm
   absorbs matches MCX within ≤ 0.0005 of the light.
 - **X-rays** ([rayos_x](docs/validacion/rayos_x.md)): fan beam equal to
@@ -472,15 +472,13 @@ those tools, without needing to install them.
 
 ## Data accuracy and limitations
 
-- **Sources**: the tables were transcribed from the literature (the online
-  databases were not reachable from the development environment). The
-  dielectric and X-ray data are checked against reference values (see the
-  tests). The **optical** data (especially mid-infrared and UV) are order of
-  magnitude. The **MRI** data for oedema, haematoma and skin are
-  representative. Each module in `materials/` states its source and
-  uncertainty. Several figures in the validation documents come from memory
-  and are marked as unverified (optical g, cortical c13 and
-  density, tissue χ, electrode contact impedance).
+- **Sources**: the tables come from the literature, and
+  [propiedades](docs/validacion/propiedades.md) compares them one by one with open-access
+  measurements. The **absorption and scattering of light** (especially in the
+  mid-infrared and UV) are order of magnitude. The **MRI** data for oedema, haematoma and
+  skin are representative. Still unchecked: the acoustics of seven tissues (lung, spleen,
+  pancreas, tooth, urine, bile and nerve) and a few thermal values. Between people, sound
+  speed varies by 5 % and attenuation by up to 50 %.
 - **Whole body**: the anatomy is [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/)
   (© The Database Center for Life Science, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) in 2 mm
   cells: one adult man, no variants. Muscles, thyroid and lung were incomplete and
@@ -510,7 +508,7 @@ those tools, without needing to install them.
   reflects −28 dB (amplitude) in bone. The instability of the realistic
   osteoporotic tibia (its cortex crossed the CPML) is fixed by the M-PML
   ([estabilidad](docs/validacion/estabilidad.md)). Cortical anisotropy is only
-  grid-aligned and the c13 value is unverified.
+  grid-aligned.
 - **Heating**: with a 2D wave, heat does not leave the plane; constant perfusion and
   absorption equal to attenuation; it tends to overestimate. No boiling or
   cavitation, and not checked against measurements or another program.
@@ -524,16 +522,17 @@ those tools, without needing to install them.
   bodies 10-20 cells in radius absorb 5-17 % too much. In 2D the broadband plane-wave
   source must sit in a homogeneous region, and the field error outside the bone
   cylinder stays at ~0.8 % with no identified cause.
-- **Optics**: Monte Carlo with a single refractive index per tissue (1.4) and
-  the same g for all (0.9): no verified per-tissue g values; curved surfaces are
-  staircased in 2D and have approximate normals in 3D; the leg's transmission at 800 nm is 10⁻⁸ in the thickest columns,
+- **Optics**: the absorption and scattering of each tissue are representative values, and a factor of
+  two between studies is not unusual; the g of some is an assumption
+  ([propiedades](docs/validacion/propiedades.md)); curved surfaces are staircased in 2D and have
+  approximate normals in 3D; the leg's transmission at 800 nm is 10⁻⁸ in the thickest columns,
   at the limit of what can be measured.
 - **X-rays**: the scatter of the 2D slice assumes an object infinite in y, without
   fluorescence or Doppler, and that of the cone beam stops at the edge of the grid; its CT
   correction uses the same Monte Carlo that generates it, which is more favourable than
   real data; the spectrum is fitted to SpekPy, not to measurements.
-- **MRI**: no flow or motion; in 3D, no cross-talk between neighbouring slices and no UTE; ideal spoiling, no
-  off-resonance correction for radial and spiral readouts, soft-tissue χ ≈ water, 2.6-5.5 % error in the B0 field
+- **MRI**: blood has the same speed across the whole vessel, and motion within a single TR is not included; no
+  diffusion; ideal spoiling; organ χ ≈ water, except brain, liver, fat and bone; 2.6-5.5 % error in the B0 field
   when B0 is oblique to the grid. Compared with MRzeroCore,
   not with KomaMRI or JEMRIS.
 - **EIT**: finite differences, no FEM. In 3D the hand-to-foot resistance comes out 20-25 % above what is
@@ -556,7 +555,7 @@ those tools, without needing to install them.
 - Complete the cross-validation: SimSonic or elastic k-Wave for bone.
 - Time the GPU backend on a real card and extend it to high-frequency B-mode images.
 - A material-dependent p for the M-PML.
-- Flow and motion in MRI; FEM in EIT; more antennas
+- FEM in EIT; more antennas
   and MRI coils in Maxwell.
 - Other anatomies, endosteal callus and remodelling; training the neural network
   (PyTorch) on the generated datasets.

@@ -22,7 +22,7 @@ from ..em.spectrum import column_layers, through_transmission_db
 from ..em.xray_scatter import ScatterOptions
 from ..materials.acoustic import ACOUSTIC
 from ..materials.tissues import TISSUES, tissue_keys
-from ..mri import SEQUENCES, mri_scan, noncartesian
+from ..mri import SEQUENCES, Flow, Motion, mri_scan, noncartesian
 from ..mri import resolve as resolve_sequence
 from ..particles._transport import HAS_NUMBA
 from ..phantoms import Phantom
@@ -1258,6 +1258,67 @@ def _build_cone_tomography(args: Args, ctx, name):
 # Resonancia
 # --------------------------------------------------------------------------
 TRAJECTORIES = {"cartesiana": "cartesian", "radial": "radial", "espiral": "spiral"}
+MOTIONS = {"respiracion": "breathing", "vaiven": "rigid", "salto": "jump"}
+
+_TRAJECTORY = [
+    Param("trayectoria", "opcion", "cómo se recorre la lectura con «bloch»: la cartesiana desplaza la grasa; la radial "
+          "y la espiral la emborronan, y con pocos disparos dejan rayas", options=tuple(TRAJECTORIES),
+          auto="cartesiana, y radial en UTE", advanced=True),
+    Param("disparos", "entero", "radios o espirales de esas dos lecturas", low=1, high=5000,
+          auto="los que llenan la imagen, o 16 espirales", advanced=True),
+    Param("corregir_campo", "logico", "deshace en esas dos lecturas lo que emborrona el desvío del campo, con su mapa",
+          default=False, advanced=True),
+]
+_DYNAMICS = [
+    Param("flujo", "cantidad", "velocidad de la sangre a través del corte: brilla en GRE y se apaga en un espín-eco",
+          "m/s", low=0.0, high=10.0, auto="quieta", advanced=True),
+    Param("velocidad_maxima", "cantidad", "mide la velocidad de la sangre por contraste de fase, hasta este valor; por "
+          "encima da la vuelta", "m/s", low=1e-3, high=100.0, auto="no se mide", advanced=True),
+    Param("movimiento", "opcion", "del cuerpo durante la toma: «respiracion» mueve lo de arriba y deja quieto lo "
+          "apoyado; «vaiven» y «salto» lo mueven todo", options=tuple(MOTIONS), auto="quieto", advanced=True),
+    Param("amplitud_movimiento", "cantidad", "cuánto se mueve", "mm", default=5.0, low=0.0, high=200.0, advanced=True),
+    Param("periodo_movimiento", "cantidad", "lo que tarda en repetirse, o cuándo ocurre el salto", "s", default=4.0,
+          low=1e-3, high=1e5, advanced=True),
+]
+
+
+def spin_options(args: Args) -> dict:
+    """Las opciones de ``_TRAJECTORY`` y ``_DYNAMICS``, comprobadas, para el simulador de espines."""
+    bloch = args["motor"] == "bloch"
+    for k in ("trayectoria", "disparos", "corregir_campo", "ancho_banda", "flujo", "velocidad_maxima", "movimiento"):
+        if args[k] and not bloch:
+            raise _param_error(f"«{k}» necesita simular los espines", k, "Añade «motor: bloch».")
+    # El eco ultracorto no deja tiempo para el desfasador de la lectura cartesiana
+    ultrashort = args["secuencia"] == "UTE"
+    path = TRAJECTORIES[args["trayectoria"] or ("radial" if ultrashort else "cartesiana")]
+    if not bloch:
+        return {}
+    if ultrashort and path == "cartesian":
+        raise _param_error("la secuencia UTE no cabe en una lectura cartesiana", "trayectoria",
+                           "Usa «radial» o «espiral».")
+    if args["disparos"] is not None and path == "cartesian":
+        raise _param_error("en la lectura cartesiana hay un disparo por fila de píxeles", "disparos",
+                           "Usa «trayectoria: radial» o «espiral», o cambia «voxel».")
+    if args["ancho_banda"] is not None and path == "spiral":
+        raise _param_error("la velocidad de la espiral la marcan los gradientes del equipo", "ancho_banda",
+                           "Para leer más deprisa sube «disparos».")
+    if args["corregir_campo"] and path == "cartesian":
+        raise _param_error("la lectura cartesiana desplaza en vez de emborronar: no hay nada que deshacer",
+                           "corregir_campo", "Usa «trayectoria: radial» o «espiral».")
+    if args["velocidad_maxima"] and not args["flujo"]:
+        raise _param_error("no hay velocidad que medir con la sangre quieta", "velocidad_maxima", "Añade «flujo».")
+    motion = flow = None
+    if args["movimiento"]:
+        motion = Motion(args["amplitud_movimiento"] * MM, args["periodo_movimiento"], MOTIONS[args["movimiento"]])
+    if args["flujo"]:
+        flow = Flow(args["flujo"], args["grosor"] * MM if args["grosor"] else 5e-3)
+    return {"trajectory": path, "shots": args["disparos"], "bandwidth": args["ancho_banda"],
+            "correct_field": args["corregir_campo"], "motion": motion, "flow": flow, "venc": args["velocidad_maxima"]}
+
+
+def velocity_shown(velocity: np.ndarray, image: np.ndarray, top: float) -> np.ndarray:
+    """La velocidad donde hay señal: en el aire la fase es ruido."""
+    return np.where(image > 0.15 * top, velocity, 0.0)
 
 
 class Resonance(Simulation):
@@ -1266,56 +1327,51 @@ class Resonance(Simulation):
         a = self.args
         self.voxel = max(a["voxel"] * MM, self.dx)
         self.bloch = a["motor"] == "bloch"
-        for k in ("trayectoria", "disparos", "ancho_banda"):
-            if a[k] is not None and not self.bloch:
-                raise _param_error(f"«{k}» necesita simular los espines", k, "Añade «motor: bloch».")
-        # El eco ultracorto no deja tiempo para el desfasador de la lectura cartesiana
-        ultrashort = a["secuencia"] == "UTE"
-        self.path = TRAJECTORIES[a["trayectoria"] or ("radial" if ultrashort else "cartesiana")]
-        if ultrashort and self.path == "cartesian" and self.bloch:
-            raise _param_error("la secuencia UTE no cabe en una lectura cartesiana", "trayectoria",
-                               "Usa «radial» o «espiral».")
-        if a["disparos"] is not None and self.path == "cartesian":
-            raise _param_error("en la lectura cartesiana hay un disparo por fila de píxeles", "disparos",
-                               "Usa «trayectoria: radial» o «espiral», o cambia «voxel».")
-        if a["ancho_banda"] is not None and self.path == "spiral":
-            raise _param_error("la velocidad de la espiral la marcan los gradientes del equipo", "ancho_banda",
-                               "Para leer más deprisa sube «disparos».")
+        self.spins = spin_options(a)
 
     def estimate(self) -> Estimate:
         cells, a = self.body.cells(self.dx), self.args
         detail = f"{a['secuencia']}, {a['campo']:.3g} T, vóxel de {self.voxel * 1e3:.2g} mm"
-        if self.bloch and self.path != "cartesian":
+        reads = 2 if a["velocidad_maxima"] else 1
+        if self.bloch and self.spins["trajectory"] != "cartesian":
             size = float(np.hypot(*self.body.size))
-            traj, _ = noncartesian.plan(self.path, resolve_sequence(a["secuencia"], a["campo"]), a["campo"], size,
-                                        self.voxel, a["ancho_banda"], a["disparos"])
+            seq = resolve_sequence(a["secuencia"], a["campo"])
+            traj, _ = noncartesian.plan(self.spins["trajectory"], seq, a["campo"], size, self.voxel, a["ancho_banda"],
+                                        a["disparos"])
             samples = traj.kx.shape[1]
             pixels = self.body.size[0] * self.body.size[1] / self.voxel**2
             # Medido: productos de matrices al leer y al reconstruir, y poner al día los espines en cada muestra
-            work = traj.kx.size * (cells / 2.6e9 + pixels / 4e9) + samples * cells * 4e-8
-            return Estimate(work * RATES["resonancia"], _rate("resonancia"), cells * 400 / 1e6,
+            tries = 4 if a["corregir_campo"] else 1  # la imagen se reconstruye una vez por tramo de la lectura
+            work = traj.kx.size * (cells / 2.6e9 + tries * pixels / 4e9) + samples * cells * 4e-8
+            return Estimate(reads * work * RATES["resonancia"], _rate("resonancia"), cells * 400 / 1e6,
                             f"{detail}, {traj.shots} disparos de {samples * traj.dwell * 1e3:.2g} ms")
         lines = self.body.size[1] / self.voxel
-        return Estimate(cells * (lines * 0.6 if self.bloch else 0.5), _rate("resonancia"),
+        return Estimate(reads * cells * (lines * 0.6 if self.bloch else 0.5), _rate("resonancia"),
                         cells * (400 if self.bloch else 60) / 1e6, detail)
 
     def compute(self, progress) -> dict:
         ph = self.body.phantom(self.dx, self.warn, "air")
         a = self.args
-        options = {"engine": "bloch", "trajectory": self.path, "shots": a["disparos"],
-                   "bandwidth": a["ancho_banda"]} if self.bloch else {}
+        options = {"engine": "bloch", **self.spins} if self.bloch else {}
         try:
             im = mri_scan(ph, a["secuencia"], a["campo"], self.voxel, a["senal_ruido"],
                           rng=np.random.default_rng(a["semilla_ruido"]), **options)
         except ValueError as e:  # tiempos que no caben en la secuencia
             raise SceneError(str(e)) from None
-        return {"image": im.magnitude, "x": im.x, "z": im.z, "outlines": outlines(ph)}
+        return {"image": im.magnitude, "x": im.x, "z": im.z, "outlines": outlines(ph),
+                "top": float(np.percentile(im.magnitude, 99.7)), "velocity": getattr(im, "velocity", None)}
 
     def prop_imagen(self) -> Image:
         d = self.data
-        top = float(np.percentile(d["image"], 99.7))
         return Image(d["image"], d["x"], d["z"], "señal", name=self.titled(f"resonancia {self.args['secuencia']}"),
-                     vmin=0.0, vmax=top, outlines=d["outlines"])
+                     vmin=0.0, vmax=d["top"], outlines=d["outlines"])
+
+    def prop_velocidad(self) -> Image:
+        d, venc = self.data, self.args["velocidad_maxima"]
+        if venc is None:
+            raise SceneError("la velocidad sólo se mide con «velocidad_maxima»")
+        return Image(velocity_shown(d["velocity"], d["image"], d["top"]), d["x"], d["z"], "velocidad [m/s]",
+                     name=self.titled("velocidad"), cmap="campo", vmin=-venc, vmax=venc, outlines=d["outlines"])
 
 
 @component("resonancia", "Simulaciones", "Imagen de resonancia magnética.", [
@@ -1327,16 +1383,14 @@ class Resonance(Simulation):
           high=1e6),
     Param("motor", "opcion", "«ecuacion» usa la señal de cada tejido; «bloch» simula los espines, con los artefactos "
           "de susceptibilidad y desplazamiento químico", default="ecuacion", options=("ecuacion", "bloch")),
-    Param("trayectoria", "opcion", "cómo se recorre la lectura con «bloch»: la cartesiana desplaza la grasa; la radial "
-          "y la espiral la emborronan, y con pocos disparos dejan rayas", options=tuple(TRAJECTORIES),
-          auto="cartesiana, y radial en UTE", advanced=True),
-    Param("disparos", "entero", "radios o espirales de esas dos lecturas", low=1, high=5000,
-          auto="los que llenan la imagen, o 16 espirales", advanced=True),
+    *_TRAJECTORY,
     Param("ancho_banda", "cantidad", "velocidad de lectura por píxel: más alta, menos desplazamiento de la grasa",
           "Hz", low=1.0, high=1e5, auto="130 Hz, y en UTE el máximo del equipo", advanced=True),
+    *_DYNAMICS, Param("grosor", "cantidad", "grosor del corte que cruza la sangre", "mm", default=5.0, low=0.1,
+                      high=100.0, advanced=True),
     _RESOLUTION, _NOISE_SEED,
 ], example="resonancia edema { cuerpo: pierna, secuencia: STIR, campo: 3 T }", properties={
-    "imagen": "la imagen de resonancia"})
+    "imagen": "la imagen de resonancia", "velocidad": "la de la sangre, con «velocidad_maxima»"})
 def _build_resonance(args: Args, ctx, name):
     return Resonance("resonancia", args, ctx, name)
 

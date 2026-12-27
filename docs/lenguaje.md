@@ -335,6 +335,18 @@ resonancia_3d eco { cuerpo: cabeza, secuencia: GRE, campo: 3 T, voxel: 2 mm, mot
 mostrar cerebro.imagen, eco.campo
 ```
 
+En `resonancia` y en `resonancia_3d`, con `motor: bloch`, el cuerpo puede respirar o moverse (`movimiento`) y la sangre
+correr (`flujo`). Con `velocidad_maxima` se mide su velocidad. `interferencia` añade en los cortes 3D los pulsos de sus
+vecinos.
+
+```onda
+cuerpo_3d vientre { region: abdomen }
+seccion corte { cuerpo: vientre }
+resonancia respirando { cuerpo: corte, secuencia: GRE, motor: bloch, voxel: 2 mm, movimiento: respiracion }
+resonancia sangre { cuerpo: corte, secuencia: GRE, motor: bloch, voxel: 2 mm, flujo: 40 cm/s, velocidad_maxima: 1 m/s }
+mostrar respirando, sangre.velocidad
+```
+
 `luz_3d` sigue fotones por el cuerpo desde una `lampara`: un láser, un LED o la punta de una fibra. Cada `fotodetector`
 dice cuánta luz recoge, por qué tejidos ha pasado y cuánto ha tardado, y `calentamiento` puede partir de ella
 ([validación](validacion/optica3d.md)).

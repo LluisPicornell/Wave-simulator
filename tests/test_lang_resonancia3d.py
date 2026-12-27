@@ -70,13 +70,41 @@ resonancia_3d ecuacion { cuerpo: miembro, modo: volumen, voxel: 3 mm, senal_ruid
 
 
 @pytest.mark.parametrize("options, message", [
-    ("ancho_banda: 200 Hz", "simular los espines"), ("secuencia: UTE, motor: bloch", "lectura radial"),
+    ("ancho_banda: 200 Hz", "simular los espines"), ("secuencia: UTE, motor: bloch", "elegir un corte"),
+    ("interferencia: verdadero", "simular los espines"),
+    ("modo: volumen, motor: bloch, interferencia: verdadero", "no tiene vecinos"),
+    ("modo: volumen, motor: bloch, movimiento: vaiven", "sólo se calcula en cortes"),
+    ("orientacion: coronal, motor: bloch, movimiento: respiracion", "cruza el corte"),
+    ("motor: bloch, corregir_campo: verdadero", "nada que deshacer"),
+    ("motor: bloch, velocidad_maxima: 1 m/s", "Añade «flujo»|sangre quieta"),
     ("modo: volumen, separacion: 2 mm", "no deja huecos"), ("corte: 5 mm", "fuera del cuerpo"),
     ("motor: bloch, ancho_banda: 20 Hz", "ancho de banda|eco|TE"),
 ])
 def test_mistakes_are_explained(session, options, message):
     with pytest.raises(SceneError, match=message):
         session.run(LIMB + f"resonancia_3d r {{ cuerpo: miembro, {options} }}")
+
+
+def test_ultrashort_echo_neighbours_and_flow(session):
+    session.run(LIMB + """
+resonancia_3d hueso { cuerpo: miembro, modo: volumen, secuencia: UTE, voxel: 3 mm, motor: bloch, senal_ruido: 0 }
+resonancia_3d formula { cuerpo: miembro, modo: volumen, secuencia: UTE, voxel: 3 mm, senal_ruido: 0 }
+resonancia_3d sola { cuerpo: miembro, voxel: 3 mm, motor: bloch, senal_ruido: 0 }
+resonancia_3d juntas = sola con { interferencia: verdadero }
+resonancia_3d vasos = sola con { secuencia: GRE, flujo: 20 cm/s, velocidad_maxima: 0.5 m/s, movimiento: respiracion }
+""")
+    alone, packed = (session.names[name].get("imagen") for name in ("sola", "juntas"))
+    body = session.names["miembro"].volume
+    muscle = body.slice_x(float(session.names["sola"].data["x"][session.names["sola"].data["slice"]])).mask("muscle")
+    muscle = muscle[:alone.data.shape[0], :alone.data.shape[1]]
+    assert 0.6 < packed.data[muscle].mean() / alone.data[muscle].mean() < 0.95
+    # el eco ultracorto, contra la ecuación de señal de cada tejido
+    spins, equation = (session.names[name].data["image"] for name in ("hueso", "formula"))
+    assert spins.shape == equation.shape and np.corrcoef(spins.ravel(), equation.ravel())[0, 1] > 0.98
+    velocity = session.names["vasos"].get("velocidad")
+    assert isinstance(velocity, Image) and velocity.vmax == 0.5 and np.abs(velocity.data).max() > 0.1
+    with pytest.raises(SceneError, match="velocidad_maxima"):
+        session.names["sola"].get("velocidad")
 
 
 def test_the_estimate_is_shown_before_running(session):
