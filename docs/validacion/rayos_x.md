@@ -327,6 +327,20 @@ Por anillos alrededor del eje, entre −1.2 y −2.9 %. Parte de la diferencia e
 Geant4 ve el agua un 0.3 % menos opaca que las tablas del NIST, y en 20 cm eso es un 1 % más de fotones. El código 2D
 de la sección 3 es otro programa, con los mismos datos atómicos.
 
+**(a bis) Cuerpos cortos: el largo a lo largo del eje.** El código 2D extruye el corte, y si lo hace sin fin recoge
+dispersa que en un cuerpo de verdad se habría escapado por los extremos. Con `object_length` (en el lenguaje, `largo`)
+el objeto se corta a su medida. Bloques de 16 cm de agua, haz de 18 cm, 60 keV, 2·10⁶ fotones, frente al cono en 3D,
+que ve el bloque entero (`benchmarks/cross_dispersa.py --estrecho`):
+
+| ancho del bloque | dispersados: 3D | 2D sin largo | 2D con el largo |
+|---|---|---|---|
+| 40 cm | 0.03106 | 0.03085 (−0.7 %) | 0.03083 (−0.7 %) |
+| 16 cm | 0.02509 | 0.02731 (+8.9 %) | 0.02492 (−0.7 %) |
+| 8 cm | 0.00847 | 0.01517 (+79.0 %) | 0.00853 (+0.6 %) |
+
+Los fotones directos no cambian (0.3 % entre los tres casos): el haz primario va por el plano. En los bloques de 30 y
+72 cm de Geant4 la diferencia es menor que el ruido, así que las tablas de arriba son las mismas con o sin largo.
+
 **(b) Cuánta hay.** Cociente dispersa / directa en el centro del detector, con el cuerpo entero, 90 kV y el detector a
 medio metro del centro del cuerpo:
 
@@ -356,8 +370,9 @@ ruido del Monte Carlo. Como en 2D, es un caso favorable: corrige el mismo cálcu
 
 ## Pendientes y limitaciones
 
-- El Monte Carlo trata el objeto como infinito en $y$ y no incluye fluorescencia, transporte de electrones,
-  ensanchamiento Doppler ni interferencia molecular en Rayleigh.
+- El Monte Carlo del corte extruye el objeto a lo largo del eje: sin `largo` lo supone infinito, y entonces la
+  dispersa sale alta en un cuerpo corto (+9 % con 16 cm, +79 % con 8). No incluye fluorescencia, transporte de
+  electrones, ensanchamiento Doppler ni interferencia molecular en Rayleigh.
 - El scatter de un TAC completo se calcula en pocas vistas y se interpola y suaviza (`ScatterOptions`): válido
   para componentes de baja frecuencia, no resuelve estructura fina del scatter.
 - La corrección de scatter usa el mismo Monte Carlo que lo genera, así que no mide el error que tendría un escáner

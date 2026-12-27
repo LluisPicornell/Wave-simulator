@@ -936,6 +936,9 @@ _PHOTONS = Param("fotones", "cantidad", "fotones por elemento de detector; menos
                  default=1e5, low=1.0, high=1e12)
 _SCATTER = Param("dispersa", "logico", "añade la radiación dispersa, calculada por Monte Carlo", default=False,
                  advanced=True)
+_BODY_LENGTH = Param("largo", "cantidad", "lo que mide el cuerpo a lo largo del eje del aparato, de pies a cabeza; "
+                     "sin él se toma muy largo y la radiación dispersa sale alta", "mm", low=10.0, high=3000.0,
+                     auto="muy largo", advanced=True)
 _CORRECT_SCATTER = Param("corregir_dispersa", "logico", "estima la radiación dispersa y la resta", default=False,
                          advanced=True)
 
@@ -946,7 +949,15 @@ def _check_correction(args: Args) -> None:
                            "Añade «dispersa: verdadero».")
 
 
-class Radiograph(Simulation):
+class _XraySlice(Simulation):
+    """Lo común a la radiografía y al TAC del corte."""
+
+    def _length(self) -> float | None:
+        """Lo que mide el cuerpo a lo largo del eje del aparato (m), o ``None`` si no se ha dicho."""
+        return self.args["largo"] * MM if self.args["largo"] else None
+
+
+class Radiograph(_XraySlice):
     main = "perfil"
 
     def prepare(self) -> None:
@@ -962,7 +973,8 @@ class Radiograph(Simulation):
         ph = self.body.phantom(self.dx, self.warn, "air")
         p = xray.radiograph(ph, self.args["angulo"], self.spectrum, photons=self.args["fotones"],
                             rng=np.random.default_rng(self.args["semilla_ruido"]),
-                            scatter=ScatterOptions(n_views=1) if self.args["dispersa"] else None)
+                            scatter=ScatterOptions(n_views=1, object_length=self._length())
+                            if self.args["dispersa"] else None)
         return {"u": p.det, "intensity": p.intensity[0], "line": p.line_integrals[0]}
 
     def prop_perfil(self) -> Curve:
@@ -976,7 +988,7 @@ class Radiograph(Simulation):
 
 @component("radiografia", "Simulaciones", "Radiografía del corte: un perfil de la radiación que lo atraviesa.", [
     _BODY, _TUBE, Param("angulo", "cantidad", "dirección del haz (0 = desde arriba)", "grados", default=0.0),
-    _PHOTONS, _SCATTER, _RESOLUTION, _NOISE_SEED,
+    _PHOTONS, _SCATTER, _BODY_LENGTH, _RESOLUTION, _NOISE_SEED,
 ], example="radiografia placa { cuerpo: pierna, tubo: tubo { tension: 55 kV } }", properties={
     "perfil": "radiación que llega a cada punto del detector", "atenuacion": "lo mismo en escala logarítmica"},
     notes="El cuerpo es un corte de dos dimensiones, así que la placa es una línea y no una imagen.")
@@ -984,7 +996,7 @@ def _build_radiograph(args: Args, ctx, name):
     return Radiograph("radiografia", args, ctx, name)
 
 
-class Tomography(Simulation):
+class Tomography(_XraySlice):
     def prepare(self) -> None:
         self.dx = self.dx_or(0.25e-3 if self.body.cross else 0.15e-3)
         self.spectrum = _spectrum(self.args["tubo"], 120.0, 6.0)
@@ -1011,7 +1023,8 @@ class Tomography(Simulation):
         ct = xray.ct_scan(ph, a["proyecciones"], self.spectrum, a["fotones"],
                           rng=np.random.default_rng(a["semilla_ruido"]), geometry=geometry,
                           method="sart" if self.iterative else "fbp",
-                          scatter=ScatterOptions(slice_thickness=0.01) if a["dispersa"] else None,
+                          scatter=ScatterOptions(slice_thickness=0.01, object_length=self._length())
+                          if a["dispersa"] else None,
                           scatter_correction=2 if a["corregir_dispersa"] else 0, **extra)
         return {"hu": ct.hu, "x": ph.grid.x, "z": ph.grid.z, "outlines": outlines(ph)}
 
@@ -1033,7 +1046,7 @@ class Tomography(Simulation):
           advanced=True),
     Param("ventana", "cantidad", "[centro, ancho] de la escala de grises, en HU", default=(400.0, 2000.0),
           many=True),
-    _SCATTER,
+    _SCATTER, _BODY_LENGTH,
     _CORRECT_SCATTER, _RESOLUTION, _NOISE_SEED,
 ], example="tac corte { cuerpo: pierna_transversal, proyecciones: 720, ventana: [400, 2000] }", properties={
     "imagen": "la imagen en unidades Hounsfield"})

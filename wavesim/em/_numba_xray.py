@@ -6,7 +6,8 @@ y cada colisión es real con probabilidad ``mu(voxel)/mu_max``; así no hace fal
 Los dos backends usan generadores distintos: coinciden en sentido estadístico, no fotón a fotón.
 
 Coordenadas 3D ``(x, y, z)``: ``(x, z)`` es el plano de la sección (malla 2D) e ``y`` la dirección
-extruida, infinita. Vector ``gf`` de geometría (float): ver ``xray_scatter._geometry_vector``.
+extruida, de longitud ``2·half_y`` (infinita si no se da ninguna). Vector ``gf`` de geometría (float):
+ver ``xray_scatter._geometry_vector``.
 """
 
 from __future__ import annotations
@@ -47,8 +48,8 @@ def _rotate(ux, uy, uz, cost, phi):
 
 
 @njit(cache=True)
-def _exit_distance(x, z, ux, uz, bx0, bx1, bz0, bz1):
-    """Parámetro 3D ``t`` al que la trayectoria sale de la caja (infinito si no sale en el plano)."""
+def _exit_distance(x, y, z, ux, uy, uz, bx0, bx1, bz0, bz1, half_y):
+    """Parámetro 3D ``t`` al que la trayectoria sale de la caja (infinito si no sale)."""
     t = 1e300
     if ux > 1e-14:
         t = min(t, (bx1 - x) / ux)
@@ -58,6 +59,10 @@ def _exit_distance(x, z, ux, uz, bx0, bx1, bz0, bz1):
         t = min(t, (bz1 - z) / uz)
     elif uz < -1e-14:
         t = min(t, (bz0 - z) / uz)
+    if uy > 1e-14:
+        t = min(t, (half_y - y) / uy)
+    elif uy < -1e-14:
+        t = min(t, (-half_y - y) / uy)
     return t
 
 
@@ -76,7 +81,7 @@ def run_photons(seed, nphot, mat, scale, grid_f, e0, mu_pe, mu_coh, mu_inc, mu_m
     cx, cz = grid_f[3], grid_f[4]
     dxr, dzr, nxr, nzr = gf[0], gf[1], gf[2], gf[3]  # eje del rayo central y del detector
     sid, sdd, spacing, half_t, half_h, cos_acc = gf[4], gf[5], gf[6], gf[7], gf[8], gf[9]
-    rad = gf[10]
+    rad, half_y = gf[10], gf[11]
     e_min = e0
     nspec = spec_e.shape[0]
     nre = ray_cdf.shape[1]
@@ -118,7 +123,7 @@ def run_photons(seed, nphot, mat, scale, grid_f, e0, mu_pe, mu_coh, mu_inc, mu_m
         had_compton = False
         alive = True
         # ---- hasta la caja
-        inside = x >= bx0 and x <= bx1 and z >= bz0 and z <= bz1
+        inside = x >= bx0 and x <= bx1 and z >= bz0 and z <= bz1 and abs(y) <= half_y
         if not inside:
             tmin, tmax = 0.0, 1e300
             ok = True
@@ -134,6 +139,12 @@ def run_photons(seed, nphot, mat, scale, grid_f, e0, mu_pe, mu_coh, mu_inc, mu_m
                 tmax = min(tmax, max(ta, tb))
             elif z < bz0 or z > bz1:
                 ok = False
+            if abs(uy) > 1e-14:
+                ta, tb = (-half_y - y) / uy, (half_y - y) / uy
+                tmin = max(tmin, min(ta, tb))
+                tmax = min(tmax, max(ta, tb))
+            elif abs(y) > half_y:
+                ok = False
             if ok and tmax > tmin:
                 x += (tmin + 1e-9 * dx) * ux
                 y += (tmin + 1e-9 * dx) * uy
@@ -144,7 +155,7 @@ def run_photons(seed, nphot, mat, scale, grid_f, e0, mu_pe, mu_coh, mu_inc, mu_m
             f = en - e0  # índice fraccionario en la rejilla de 1 keV
             mmax = _interp_uniform(mu_max, f)
             s = -np.log(1.0 - np.random.random()) / mmax
-            t_exit = _exit_distance(x, z, ux, uz, bx0, bx1, bz0, bz1)
+            t_exit = _exit_distance(x, y, z, ux, uy, uz, bx0, bx1, bz0, bz1, half_y)
             if s >= t_exit:
                 x += t_exit * ux
                 y += t_exit * uy
