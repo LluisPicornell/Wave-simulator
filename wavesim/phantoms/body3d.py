@@ -25,7 +25,7 @@ import numpy as np
 
 from ..core.grid import Grid2D
 from ..core.grid3d import Grid3D
-from ..core.morphology import flood
+from ..core.morphology import distance_inside, flood, grow
 from ..materials import xray
 from .limb3d import Phantom3D
 from .organs import ORGAN_INDEX, ORGANS
@@ -76,6 +76,13 @@ LONG_BONES: dict[str, tuple[tuple[float, float, float], ...]] = {
     "clavicula": ((1.400, 0.022, 0.112), (1.413, 0.082, 0.141), (1.426, 0.128, 0.179)),
 }
 _BONE = ("cortical_bone", "spongiosa", "marrow")
+
+#: Lo que llevan dentro los órganos que forman capas: al suavizar cuentan como una sola pieza.
+_CORES = {"cortical_bone": ("spongiosa", "marrow"), "heart": ("heart_blood",), "stomach": ("stomach_content",),
+          "small_intestine": ("small_intestine_content",), "colon": ("colon_content",), "bladder": ("urine",)}
+#: Anchura del suavizado de los contornos al afinar, en celdas del atlas: el de la piel y el de los órganos.
+_SIGMA_BODY, _SIGMA_ORGANS = 2.0, 1.0
+_LAYER, _VESSEL = 64, 128  # marcas de lo que es demasiado fino para suavizarlo; los números de órgano son menores
 
 
 @dataclass(frozen=True)
@@ -169,31 +176,145 @@ def _axis_weights(old: np.ndarray, new: np.ndarray, dx: float) -> tuple[np.ndarr
     return i, t - i
 
 
-def resample_labels(labels: np.ndarray, grid: Grid3D, new: Grid3D) -> np.ndarray:
-    """Etiquetas de ``grid`` en los centros de ``new``.
+def _smooth(field: np.ndarray, sigma: float) -> np.ndarray:
+    """Filtro gaussiano ``G`` aplicado como ``2 G - G G``: borra los escalones sin encoger lo que es curvo.
 
-    Al afinar, cada celda toma la etiqueta con más peso trilineal entre las ocho que la rodean. Redondea las esquinas de
-    los vóxeles sin inventar etiquetas intermedias. Al engrosar, la de la celda más cercana.
+    Una gaussiana sola mete hacia dentro el contorno de un dedo; restar la segunda pasada anula ese corrimiento.
+    """
+    half = int(3 * sigma)
+    kernel = np.exp(-0.5 * (np.arange(-half, half + 1) / sigma) ** 2).astype(np.float32)
+    kernel /= kernel.sum()
+
+    def blur(f: np.ndarray) -> np.ndarray:
+        for axis in range(3):
+            f = np.moveaxis(f, axis, 0)
+            wide = np.pad(f, ((half, half), (0, 0), (0, 0)))
+            out = kernel[half] * f
+            for m in range(1, half + 1):
+                out += kernel[half + m] * (wide[half - m:len(wide) - half - m] + wide[half + m:len(wide) - half + m])
+            f = np.moveaxis(out, 0, axis)
+        return f
+
+    once = blur(field)
+    return 2 * once - blur(once)
+
+
+def _contour(mask: np.ndarray, sigma: float) -> tuple[tuple[tuple[slice, ...], np.ndarray], np.ndarray]:
+    """Campo suave que vale 0.5 en el contorno de ``mask``, con la caja fuera de la cual es cero, y lo que no abarca.
+
+    Lo que no abarca son las partes de menos de tres celdas de grueso, que el filtro borraría.
+    """
+    reach = 2 * int(3 * sigma)
+    box = tuple(slice(max(int(used[0]) - reach, 0), int(used[-1]) + reach + 1) for used in (
+        np.nonzero(mask.any(axis=tuple(a for a in range(3) if a != axis)))[0] for axis in range(3)))
+    m = mask[box]
+    thick = grow(distance_inside(m, 1) > 1, 2) & m
+    thin = np.zeros(mask.shape, dtype=bool)
+    thin[box] = m & ~thick
+    return (box, _smooth(thick.astype(np.float32), sigma)), thin
+
+
+def _vote(rows: np.ndarray, weights: tuple[float, float], y, x, among: tuple[int, int] = (0, 256)) -> np.ndarray:
+    """La etiqueta con más peso trilineal de las ocho celdas que rodean a cada punto; 0 si ninguna es de ``among``."""
+    (ky, wy), (kx, wx) = y, x
+    lab, weight = [], []
+    for row, wz in zip(rows, weights):
+        for b in (0, 1):
+            for c in (0, 1):
+                corner = row[np.ix_(ky + b, kx + c)]
+                counts = (corner >= among[0]) & (corner < among[1])
+                lab.append(corner)
+                weight.append(counts * wz * np.multiply.outer(wy if b else 1 - wy, wx if c else 1 - wx))
+    out, best = np.zeros_like(lab[0]), np.zeros(lab[0].shape)
+    for candidate in lab:
+        vote = sum(np.where(other == candidate, w, 0.0) for other, w in zip(lab, weight))
+        better = vote > best + 1e-9
+        out[better] = candidate[better]
+        best = np.maximum(best, vote)
+    return out
+
+
+def _refine(labels: np.ndarray, axes: list[tuple[np.ndarray, np.ndarray]]) -> np.ndarray:
+    """Etiquetas con los contornos suavizados en los puntos de ``axes`` (índice y peso de ``_axis_weights``)."""
+    outside, skin = ORGAN_INDEX["outside"], ORGAN_INDEX["skin"]
+    shell_of = np.arange(_LAYER, dtype=labels.dtype)
+    for shell, cores in _CORES.items():
+        shell_of[[ORGAN_INDEX[c] for c in cores]] = ORGAN_INDEX[shell]
+    shells = shell_of[labels]
+    solids, fine, around = {}, np.zeros(labels.shape, dtype=bool), np.zeros(labels.shape, np.float32)
+    for s in np.unique(shells):
+        if s not in (outside, skin):
+            solids[s], thin = _contour(shells == s, _SIGMA_ORGANS)
+            fine |= thin
+            box, field = solids[s]
+            np.maximum(around[box], field, out=around[box])
+    # Lo fino va marcado en la etiqueta: o se dibuja encima (un vaso, rodeado por una sola pieza, o un hueso) o es lo
+    # que queda entre los contornos de sus vecinos (la grasa que hay entre la piel y el cráneo). En el centro de un vaso
+    # de dos celdas el campo del músculo vale 0.34; en el de una lámina de una celda, el de cada vecino, 0.26.
+    over = fine & ((around >= 0.3) | (shells == ORGAN_INDEX["cortical_bone"]))
+    marked = labels + np.uint8(_VESSEL) * over + np.uint8(_LAYER) * (fine & ~over)
+    body, under = (_contour(~np.isin(labels, out), _SIGMA_BODY)[0] for out in ((outside,), (outside, skin)))
+
+    (kz, wz), (ky, wy), (kx, wx) = axes
+    fy, fx = wy[:, None].astype(np.float32), wx.astype(np.float32)
+
+    def at(field: tuple[tuple[slice, ...], np.ndarray], k: int) -> tuple[tuple[slice, slice], np.ndarray] | None:
+        """Valor del campo en la rebanada ``k`` de la malla nueva, y las filas y columnas a las que llega."""
+        (bz, by, bx), f = field
+        n, rows = kz[k] - bz.start, np.nonzero((ky >= by.start) & (ky < by.start + f.shape[1] - 1))[0]
+        cols = np.nonzero((kx >= bx.start) & (kx < bx.start + f.shape[2] - 1))[0]
+        if not 0 <= n < len(f) - 1 or not rows.size or not cols.size:
+            return None
+        w = np.float32(wz[k])
+        plane = (1 - w) * f[n] + w * f[n + 1]
+        r, c = ky[rows] - by.start, kx[cols] - bx.start
+        plane = (1 - fy[rows]) * plane[r] + fy[rows] * plane[r + 1]
+        plane = (1 - fx[cols]) * plane[:, c] + fx[cols] * plane[:, c + 1]
+        return (slice(rows[0], rows[-1] + 1), slice(cols[0], cols[-1] + 1)), plane
+
+    def paint(k: int) -> np.ndarray:
+        cells = marked[kz[k]:kz[k] + 2], (1 - wz[k], wz[k]), (ky, wy), (kx, wx)
+        voted, layer = _vote(*cells), _vote(*cells, (_LAYER, _VESSEL)) % _LAYER
+        vessel, voted = voted >= _VESSEL, voted % _LAYER
+        best, solid = np.zeros(voted.shape, np.float32), shell_of[voted]
+        for s, field in solids.items():
+            found = at(field, k)
+            if found is not None:
+                score, view = best[found[0]], solid[found[0]]
+                better = found[1] > score
+                score[better], view[better] = found[1][better], s
+        # el reparto por dentro (cortical y esponjoso, pared y contenido) es el de las celdas
+        out = np.where(vessel | (solid == shell_of[voted]), voted, solid)
+        between = (best < 0.5) & (layer > 0) & ~vessel
+        out[between] = layer[between]
+        # la piel va la última: es lo que queda entre el contorno del cuerpo y el de lo que hay debajo
+        for field, value in ((under, skin), (body, outside)):
+            found = at(field, k)
+            covered = np.zeros(voted.shape, dtype=bool)
+            if found is not None:
+                covered[found[0]] = found[1] >= 0.5
+            out[~covered] = value
+        return out
+
+    return np.stack([paint(k) for k in range(kz.size)])
+
+
+def resample_labels(labels: np.ndarray, grid: Grid3D, new: Grid3D) -> np.ndarray:
+    """Órganos de ``grid`` en los centros de ``new``.
+
+    Al engrosar, cada celda toma el de la más cercana. Al afinar se suavizan los contornos: con celdas de 2 mm una
+    superficie inclinada es una escalera, y la ecografía vería un espejo en cada peldaño. Lo que forma capas (la piel,
+    la cortical, la pared de una víscera) se dibuja con el contorno de fuera y el de dentro, cada uno por su lado, y así
+    conserva su grosor.
     """
     axes = [_axis_weights(a, b, grid.dx) for a, b in ((grid.z, new.z), (grid.y, new.y), (grid.x, new.x))]
     if new.dx > 0.75 * grid.dx:
         return labels[np.ix_(*(np.rint(i + w).astype(int) for i, w in axes))]
-    out = np.empty(new.shape, labels.dtype)
-    (kz, wz), (ky, wy), (kx, wx) = axes
-    corners = [(a, b, c) for a in (0, 1) for b in (0, 1) for c in (0, 1)]
-    for k in range(new.nz):  # por rebanadas, para no multiplicar por ocho la memoria
-        lab, weight = [], []
-        for a, b, c in corners:
-            row = labels[min(kz[k] + a, grid.nz - 1)]
-            lab.append(row[np.ix_(np.minimum(ky + b, grid.ny - 1), np.minimum(kx + c, grid.nx - 1))])
-            weight.append((wz[k] if a else 1 - wz[k]) * np.multiply.outer(wy if b else 1 - wy, wx if c else 1 - wx))
-        best = np.zeros(lab[0].shape)
-        for candidate in lab:
-            vote = sum(np.where(other == candidate, w, 0.0) for other, w in zip(lab, weight))
-            better = vote > best + 1e-9
-            out[k][better] = candidate[better]
-            best = np.maximum(best, vote)
-    return out
+    # sólo hace falta lo que rodea a la malla nueva; más allá del borde, la última celda repetida
+    margin = 2 * int(3 * _SIGMA_BODY) + 1
+    near = [slice(max(int(i[0]) - margin, 0), int(i[-1]) + margin + 2) for i, _ in axes]
+    part = np.pad(labels[tuple(near)], margin, mode="edge")
+    return _refine(part, [(i - s.start + margin, w) for (i, w), s in zip(axes, near)])
 
 
 def organ_tissues(background: str = "air") -> np.ndarray:

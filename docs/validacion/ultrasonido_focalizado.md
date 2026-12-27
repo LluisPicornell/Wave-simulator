@@ -50,14 +50,14 @@ la izquierda del centro (x = 1655, y = 30, z = 165 mm). No hay solución exacta;
 asentado.
 
 - **Espera.** La automática es lo que tarda la onda en llegar a la esquina más lejana de la malla, y un tercio más.
-  Esperando casi el triple, la presión cambia un 0.8 % del máximo como mucho dentro del foco, y un 1.3 % en cualquier
-  otro tejido blando cercano.
+  Aquí son 80 µs. Con 300 µs la presión en los tejidos blandos cambia un 1.2 % del máximo como mucho, y un 0.3 % en
+  media cuadrática.
 - **Capa absorbente.** Con la CPML clásica, el cráneo que la atraviesa amplifica la onda ×6 cada 30 µs: a los 220 µs no
-  se ve y a los 300 µs el foco ha cambiado un 12 %. `simulate_focused` usa la M-PML ([estabilidad](estabilidad.md)), con
-  la que el campo decae al apagar la fuente.
-- **Cuánto cambia el hueso.** El foco baja de 898 kPa en agua a 236 kPa detrás del cráneo, y el máximo se queda 18 mm
-  corto, entre el hueso y el punto elegido. Con el transductor dividido en 128 elementos y `corregir: verdadero`, que
-  ajusta la fase de cada uno con una simulación al revés desde el foco, son 274 kPa y 4.7 mm.
+  se ve y a los 300 µs el foco ha cambiado un 12 % (medido con los contornos sin suavizar). `simulate_focused` usa la
+  M-PML ([estabilidad](estabilidad.md)), con la que el campo decae al apagar la fuente.
+- **Cuánto cambia el hueso.** El foco baja de 898 kPa en agua a 236 kPa detrás del cráneo, y el máximo se aparta 20 mm del
+  punto elegido. Con el transductor dividido en 128 elementos y `corregir: verdadero`, que ajusta la fase de cada uno
+  con una simulación al revés desde el foco, son 282 kPa y 0.7 mm.
 
 ## Límites
 

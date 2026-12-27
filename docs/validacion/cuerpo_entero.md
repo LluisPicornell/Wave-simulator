@@ -36,6 +36,11 @@ Los nombres de las regiones están en `body3d.REGIONS` y los de los órganos, en
    bronquial; la médula sigue el centro de los agujeros vertebrales; el músculo que falta es lo que queda entre
    músculos y huesos a más de 12 mm de la piel, y el resto es grasa.
 
+5. **Celdas de menos de 2 mm.** Repetir cada celda del atlas dejaría escalones, y en una ecografía cada escalón es un
+   eco que no existe. Los contornos se suavizan antes de afinar (`body3d.resample_labels`): en una pendiente de 1 en 6,
+   la superficie de la piel pasa de apartarse 0.53 mm del plano a 0.16 mm. A 1 mm los órganos grandes cambian de volumen
+   un 1 % como mucho, la cortical entre un 0 y un 9 % según la región y los vasos pierden entre un 7 y un 20 %.
+
 ## Contraste con el hombre de referencia
 
 Masas del atlas con las densidades de `materials.xray`, frente al hombre de referencia de la ICRP (publicación 89: 1.76 m
