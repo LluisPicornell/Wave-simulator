@@ -24,6 +24,7 @@ include = ["wavesim*"]
 "wavesim.lang" = ["biblioteca/*.onda", "ejemplos/*.onda"]
 "wavesim.app" = ["static/*"]
 "wavesim.phantoms" = ["datos/*"]
+"wavesim.particles" = ["datos/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

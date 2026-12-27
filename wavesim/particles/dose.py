@@ -1,0 +1,190 @@
+"""Dosis absorbida en un fantoma 3D por Monte Carlo de fotones, electrones, positrones y protones.
+
+    phantom = body_phantom("torax", dx=3e-3)
+    beam = Beam(linac_spectrum(6), target=(1.30, 0.08, 0.0), field=(0.05, 0.05))
+    dose = simulate_dose(phantom, beam, histories=5e6)
+    dose.organ_doses()["heart"]         # Gy por fotón del haz, y su error
+
+La dosis sale por partícula emitida o por desintegración: se multiplica por las que haya (``scaled``).
+"""
+
+from __future__ import annotations
+
+import time
+import warnings
+from dataclasses import dataclass, field, replace
+
+import numpy as np
+
+from ..core.parallel import map_threads
+from ..core.progress import Progress, report
+from ..phantoms.limb3d import Phantom3D
+from . import _transport as tr
+from .atoms import ENERGY, MEC2, compound
+from .nuclides import radionuclide
+from .sources import Source
+from .stopping import collision_stopping
+from .tables import Precision, build_tables
+
+MEV_TO_J = 1.602176634e-13
+_ELECTRON_CUTS = (0.02, 0.05, 0.1, 0.2)
+
+
+def precision_for(dx: float) -> Precision:
+    """Cortes que convienen a una celda de ``dx`` metros.
+
+    El electrón que se deja de seguir recorrería como mucho un tercio de la celda.
+    """
+    water = compound("water")
+    inverse = 1.0 / collision_stopping(water, ENERGY)
+    reach = np.cumsum(0.5 * (inverse[1:] + inverse[:-1]) * np.diff(ENERGY))  # cm de agua
+    short = [cut for cut in _ELECTRON_CUTS if np.interp(cut, ENERGY[1:], reach) <= 100.0 * dx / 3.0]
+    return Precision(electron_cut=short[-1] if short else _ELECTRON_CUTS[0])
+
+
+@dataclass(frozen=True)
+class DoseResult:
+    """``dose``: Gy por partícula o desintegración (lo dice ``per``). ``error``: desviación típica relativa por celda.
+
+    ``regions``: dosis media de cada órgano, o de cada tejido si el fantoma no distingue órganos, como
+    ``{clave: (Gy, error relativo)}``. ``deposited``: fracción de la energía emitida que se queda en el fantoma.
+    """
+
+    phantom: Phantom3D = field(repr=False)
+    dose: np.ndarray = field(repr=False)
+    error: np.ndarray = field(repr=False)
+    regions: dict[str, tuple[float, float]]
+    per: str
+    histories: int
+    deposited: float
+    seconds: float
+
+    def scaled(self, number: float) -> "DoseResult":
+        """Dosis en Gy de ``number`` partículas o desintegraciones."""
+        regions = {k: (number * d, e) for k, (d, e) in self.regions.items()}
+        return replace(self, dose=number * self.dose, regions=regions, per="total")
+
+    def prescribed(self, gray: float, position: tuple[float, float, float], radius: float = 0.0) -> "DoseResult":
+        """Dosis en Gy si en ``position`` (m) se dan ``gray``. La referencia es la media en una esfera de ``radius``."""
+        g = self.phantom.grid
+        distance2 = ((g.x - position[0]) ** 2 + (g.y[:, None] - position[1]) ** 2
+                     + (g.z[:, None, None] - position[2]) ** 2)
+        inside = distance2 <= max(radius, 0.51 * g.dx) ** 2
+        reference = float(self.dose[inside].mean()) if inside.any() else 0.0
+        if reference <= 0:
+            raise ValueError(f"el punto {position} está fuera del fantoma o no recibe dosis")
+        return self.scaled(gray / reference)
+
+    def uncertainty(self) -> float:
+        """Error relativo medio de las celdas con más de la mitad de la dosis máxima."""
+        high = self.dose > 0.5 * self.dose.max()
+        return float(self.error[high].mean())
+
+    def volume_histogram(self, key: str, bins: int = 200) -> tuple[np.ndarray, np.ndarray]:
+        """``(dosis, fracción del volumen que recibe al menos esa dosis)`` del órgano o tejido ``key``."""
+        from .sources import region_mask
+
+        values = np.sort(self.dose[region_mask(self.phantom, (key,))])
+        dose = np.linspace(0.0, values[-1], bins)
+        return dose, 1.0 - np.searchsorted(values, dose) / values.size
+
+
+def _regions(phantom: Phantom3D) -> tuple[np.ndarray, list[str]]:
+    """``(número de región de cada celda, nombres)``."""
+    if hasattr(phantom, "organs"):
+        from ..phantoms.organs import ORGANS
+
+        return phantom.organs, [o.key for o in ORGANS]
+    from ..materials import tissue_keys
+
+    return phantom.labels, list(tissue_keys())
+
+
+def _cells(phantom: Phantom3D) -> tuple[np.ndarray, list[str]]:
+    """``(índice de material de cada celda, materiales)``."""
+    present = np.unique(phantom.labels)
+    lookup = np.zeros(int(present.max()) + 1, np.uint8)
+    lookup[present] = np.arange(present.size)
+    return lookup[phantom.labels], phantom.present_tissues()
+
+
+def simulate_dose(phantom: Phantom3D, source: Source, histories: float = 1e6, *, precision: Precision | None = None,
+                  seed: int = 0, batches: int = 16, progress: Progress = False) -> DoseResult:
+    """Sigue ``histories`` partículas de ``source`` por el fantoma.
+
+    El error sale de comparar ``batches`` lotes independientes y baja con la raíz de ``histories``. ``precision``: los
+    cortes y la longitud de los pasos; por defecto, los de ``precision_for``. El resultado es el mismo con cualquier
+    número de hilos. Los neutrones no se siguen: importan poco dentro del haz de protones y son casi toda la dosis lejos
+    de él.
+    """
+    if batches < 2:
+        raise ValueError("hacen falta al menos 2 lotes para estimar el error")
+    if not tr.HAS_NUMBA:
+        warnings.warn("sin Numba el transporte de partículas va cientos de veces más despacio: `pip install "
+                      "wavesim[fast]`", RuntimeWarning, stacklevel=2)
+    start = time.perf_counter()
+    grid = phantom.grid
+    precision = precision or precision_for(grid.dx)
+    cells, keys = _cells(phantom)
+    tables = build_tables(keys, precision=precision)
+    h = np.full(3, 100.0 * grid.dx)
+    size = h * np.array([grid.nx, grid.ny, grid.nz])
+    cuts = np.array([precision.photon_cut, precision.electron_cut])
+    each = max(int(np.ceil(histories / batches)), 1)
+    labels, names = _regions(phantom)
+    labels = labels.ravel()
+
+    def run(batch: int) -> tuple[np.ndarray, float]:
+        particles = np.ascontiguousarray(source.sample(each, np.random.default_rng([seed, batch]), phantom))
+        energy = np.zeros(cells.shape)
+        with np.errstate(over="ignore"):  # sin Numba, el generador de azar desborda a propósito
+            tr.run_batch(particles, seed, batch * each, tables, cells, size, h, energy, cuts)
+        given = particles[:, 1] + 2.0 * MEC2 * (particles[:, 0] == tr.POSITRON)  # al pararse, el positrón se aniquila
+        return energy / each, float((given * particles[:, 8]).sum()) / each
+
+    first, second = np.zeros(cells.shape), np.zeros(cells.shape)
+    by_region, emitted = [], 0.0
+    together = _threads()
+    for begin in range(0, batches, together):
+        report(progress, begin, batches)
+        items = range(begin, min(begin + together, batches))
+        for energy, given in (map_threads(run, items) if tr.HAS_NUMBA else map(run, items)):
+            first += energy
+            second += energy ** 2
+            by_region.append(np.bincount(labels, weights=energy.ravel(), minlength=len(names)))
+            emitted += given / batches
+    report(progress, batches, batches)
+    mean = first / batches
+    variance = np.maximum(second / batches - mean ** 2, 0.0) / (batches - 1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        error = np.where(mean > 0, np.sqrt(variance) / mean, 0.0)
+    volume = h.prod()
+    mass = 1e-3 * volume * tables.density  # kg por celda de cada material
+    mass_of_region = np.bincount(labels, weights=mass[cells].ravel(), minlength=len(names))
+    per_region = np.array(by_region)
+    regions = {}
+    for i in np.flatnonzero(np.bincount(labels, minlength=len(names))):
+        values = per_region[:, i]
+        average = values.mean()
+        spread = values.std(ddof=1) / np.sqrt(batches) / average if average > 0 else 0.0
+        regions[names[i]] = (float(average * MEV_TO_J / mass_of_region[i]), float(spread))
+    return DoseResult(phantom, mean * MEV_TO_J / mass[cells], error, regions, source.per, each * batches,
+                      float(mean.sum() / emitted), time.perf_counter() - start)
+
+
+def _threads() -> int:
+    if not tr.HAS_NUMBA:
+        return 1
+    from numba import get_num_threads
+
+    return get_num_threads()
+
+
+def decays(nuclide: str, activity: float, uptake: float = 1.0, biological_half_life: float | None = None) -> float:
+    """Desintegraciones en un órgano que capta ``uptake`` de ``activity`` (Bq) y la elimina con ese periodo (s)."""
+    rate = radionuclide(nuclide).decay_constant
+    if biological_half_life is not None:
+        rate += np.log(2.0) / biological_half_life
+    return activity * uptake / rate
+
+
