@@ -131,6 +131,8 @@ def _composition(text: str) -> dict[str, float]:
           advanced=True),
     Param("dispersion_luz", "cantidad", "coeficiente de dispersión óptica reducido", "cm^-1", low=0.0,
           auto="el de la base", advanced=True),
+    Param("indice_refraccion", "cantidad", "índice de refracción para la luz", low=1.0, high=4.0,
+          auto="el de la base", advanced=True),
     Param("densidad_protones", "cantidad", "densidad de protones relativa al agua, para la resonancia", low=0.0,
           high=2.0, auto="la de la base", advanced=True),
     Param("t1", "cantidad", "tiempo de relajación longitudinal", "ms", low=0.001, auto="el de la base", advanced=True),
@@ -163,7 +165,8 @@ def _build_material(args: Args, ctx, name: str | None) -> Material:
         "no_linealidad": "b_over_a", "ecogenicidad": "echogenicity",
         "conductividad_termica": "thermal_conductivity", "calor_especifico": "heat_capacity", "riego": "perfusion",
         "permitividad": "permittivity", "conductividad": "conductivity",
-        "densidad_protones": "proton_density", "t1": "t1", "t2": "t2", "susceptibilidad": "susceptibility_ppm",
+        "indice_refraccion": "refraction", "densidad_protones": "proton_density", "t1": "t1", "t2": "t2",
+        "susceptibilidad": "susceptibility_ppm",
     }
     options = {translate[k]: v for k, v in given.items() if k in translate}
     for ours, theirs in (("absorcion_luz", "mu_a"), ("dispersion_luz", "mu_s_reduced")):

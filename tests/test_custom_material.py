@@ -47,11 +47,12 @@ def test_properties_not_given_come_from_the_base():
 
 
 def test_own_properties_reach_every_table():
-    k = register_material("gel", "water", permittivity=50.0, conductivity=0.7, mu_a=12.0, mu_s_reduced=900.0, t1=800.0,
-                          t2=70.0)
+    k = register_material("gel", "water", permittivity=50.0, conductivity=0.7, mu_a=12.0, mu_s_reduced=900.0,
+                          refraction=1.37, t1=800.0, t2=70.0)
     eps, sigma = dielectric.permittivity_and_conductivity(k, 2.45e9)
     assert eps == pytest.approx(50.0) and sigma == pytest.approx(0.7)
     assert optical.mu_a(k, 800.0) == pytest.approx(12.0) and optical.mu_s_reduced(k, 800.0) == pytest.approx(900.0)
+    assert optical.refractive_index(k) == 1.37 and optical.refractive_index("water") == 1.33
     assert mri.MRI[k].at_field(1.5)[1:3] == (800.0, 70.0)
 
 

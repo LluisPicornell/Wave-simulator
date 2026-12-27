@@ -51,6 +51,7 @@ def register_material(
     composition: dict[str, float] | None = None,
     mu_a: float | None = None,
     mu_s_reduced: float | None = None,
+    refraction: float | None = None,
     proton_density: float | None = None,
     t1: float | None = None,
     t2: float | None = None,
@@ -62,8 +63,8 @@ def register_material(
     dB/(cm·MHz^y), ``echogenicity`` como en ``ultrasound.medium.SCATTER_STRENGTH``, ``b_over_a`` es el parámetro
     de no linealidad B/A (sólo cuenta en los fluidos: ``c_s = 0``), ``thermal_conductivity`` en W/(m·K),
     ``heat_capacity`` en J/(kg·K), ``perfusion`` en ml de sangre por minuto y kg, ``conductivity`` (la eléctrica) en
-    S/m, ``composition`` en porcentaje de masa por elemento, coeficientes ópticos en 1/m, T1 y T2 en ms y
-    susceptibilidad en ppm (SI). Lo que no se da se copia de ``base``.
+    S/m, ``composition`` en porcentaje de masa por elemento, coeficientes ópticos en 1/m, ``refraction`` es el índice
+    de refracción, T1 y T2 en ms y susceptibilidad en ppm (SI). Lo que no se da se copia de ``base``.
     """
     given = {k: v for k, v in locals().items() if k not in ("name", "base") and v is not None}
     check_known(base)
@@ -71,7 +72,7 @@ def register_material(
         raise ValueError("la permitividad y la conductividad van juntas: da las dos o ninguna")
     if (mu_a is None) != (mu_s_reduced is None):
         raise ValueError("los coeficientes ópticos de absorción y de dispersión van juntos: da los dos o ninguno")
-    for key in ("density", "c_p", "permittivity", "t1", "t2", "heat_capacity", "thermal_conductivity"):
+    for key in ("density", "c_p", "permittivity", "t1", "t2", "heat_capacity", "thermal_conductivity", "refraction"):
         if key in given and given[key] <= 0:
             raise ValueError(f"{key} tiene que ser positivo")
     if composition is not None:
@@ -94,6 +95,8 @@ def register_material(
         dielectric.MIXTURES[key] = ((base, 1.0),)
     _register_xray(key, base, density, composition)
     optics = {} if mu_a is None else {"absorption": mu_a / 100.0, "scat_a": mu_s_reduced / 100.0, "scat_b": 0.0}
+    if refraction is not None:
+        optics["refraction"] = float(refraction)
     optical.OPTICAL[key] = replace(optical.OPTICAL[base], **optics)
     _register_mri(key, base, proton_density, t1, t2, susceptibility_ppm)
     TISSUES[key] = TissueInfo(key, name, color or TISSUES[base].color)

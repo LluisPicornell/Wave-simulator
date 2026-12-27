@@ -32,21 +32,22 @@ celdas de radio.
 
 `benchmarks/cross_optica3d.py`. El volumen son 90 mm del antebrazo del cuerpo entero, con sus huesos, vasos, músculo,
 grasa y piel, en celdas de 1 mm. A 800 nm entra un haz de 6 mm de diámetro. MCX (`pmcxcl` 0.8.1 en procesador, 8
-millones de fotones) refleja en las caras de las celdas, así que en esta comparación wavesim también.
+millones de fotones) refleja en las caras de las celdas, así que en esta comparación wavesim también. Los dos primeros
+casos llevan g = 0.9 en todo; el tercero, el índice y la g de cada tejido, que es lo que se usa por defecto.
 
-| Fracción de la luz | wavesim (n = 1) | MCX (n = 1) | wavesim (n = 1.4 y aire) | MCX (n = 1.4 y aire) |
-|---|---|---|---|---|
-| Absorbida en total | 0.4053 | 0.4054 | 0.5409 | 0.5407 |
-| en la piel | 0.2697 | 0.2697 | 0.3640 | 0.3639 |
-| en la grasa | 0.0052 | 0.0052 | 0.0069 | 0.0069 |
-| en el músculo | 0.1239 | 0.1239 | 0.1612 | 0.1611 |
-| en la sangre | 0.0065 | 0.0065 | 0.0089 | 0.0089 |
+| Fracción de la luz: wavesim / MCX | n = 1 | n = 1.4 y aire | cada tejido con lo suyo |
+|---|---|---|---|
+| Absorbida en total | 0.4053 / 0.4054 | 0.5409 / 0.5407 | 0.5401 / 0.5399 |
+| en la piel | 0.2697 / 0.2697 | 0.3640 / 0.3639 | 0.3657 / 0.3655 |
+| en la grasa | 0.0052 / 0.0052 | 0.0069 / 0.0069 | 0.0073 / 0.0073 |
+| en el músculo | 0.1239 / 0.1239 | 0.1612 / 0.1611 | 0.1585 / 0.1585 |
+| en la sangre | 0.0065 / 0.0065 | 0.0089 / 0.0089 | 0.0085 / 0.0085 |
 
-| Fluencia: diferencia media cuadrática con MCX | n = 1 | n = 1.4 y aire |
-|---|---|---|
-| en cada plano de profundidad | 0.3 % | 0.2 % |
-| a lo largo del antebrazo, a 10 mm del plano de entrada | 1.5 % | 1.0 % |
-| a lo ancho, a la misma profundidad | 1.9 % | 1.4 % |
+| Fluencia: diferencia media cuadrática con MCX | n = 1 | n = 1.4 y aire | cada tejido con lo suyo |
+|---|---|---|---|
+| en cada plano de profundidad | 0.3 % | 0.2 % | 0.3 % |
+| a lo largo del antebrazo, a 10 mm del plano de entrada | 1.5 % | 1.0 % | 1.4 % |
+| a lo ancho, a la misma profundidad | 1.9 % | 1.4 % | 1.1 % |
 
 Los perfiles se comparan donde pasan del 1 % de su máximo. Lo que queda es el ruido de los dos programas.
 
@@ -61,8 +62,8 @@ resultado es el mismo con cualquier número de hilos: cada fotón lleva su propi
 
 ## Límites
 
-- **Un índice y una g para todo.** Los tejidos comparten n = 1.4 y g = 0.9, así que no hay reflexión entre ellos, y el
-  agua y el aire que rodean al cuerpo sólo se distinguen por el índice.
+- **La normal suavizada es la de cada frontera, vista de lejos.** Donde dos fronteras están a menos de tres celdas, como
+  la piel y la grasa, se mezclan. Entre tejidos el índice cambia poco (de 1.36 a 1.45) y apenas se nota.
 - **Propiedades ópticas.** Son valores de la literatura entre 450 y 1100 nm, con la dispersión que hay entre estudios:
   un factor de dos no es raro. El simulador reproduce la física, no la piel de una persona concreta.
 - **El líquido cefalorraquídeo del atlas es una capa gruesa y casi transparente.** En la frente, la luz que llega a un

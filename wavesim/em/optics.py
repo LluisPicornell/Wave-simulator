@@ -11,6 +11,9 @@ con diferencias finitas y gradiente conjugado precondicionado. En la frontera
 con el exterior (agua o aire de fondo) se impone el contorno de flujo nulo
 *extrapolado* (Robin): ``Phi = 0`` a una distancia ``z_b = 2 A D`` fuera de la
 superficie, donde ``A`` sale del salto de índice de refracción tejido/exterior.
+Entre dos tejidos de distinto índice son continuos el flujo y ``Phi / n²``, que es lo que se igualaría en equilibrio
+(la radiancia dividida por ``n²`` no cambia al refractarse), y la fluencia salta. Se resuelve para ``Phi / n²``, con
+``D`` y ``mu_a`` multiplicados por ``n²``, y la matriz sigue siendo simétrica.
 Imponer ``Phi = 0`` en la celda vecina, como se hacía antes, hacía depender la
 transmisión del tamaño de celda ``dx``; con ``z_b`` físico el resultado converge.
 La transmisión se da como flujo saliente (exitancia) por la cara inferior.
@@ -23,7 +26,9 @@ través del brazo aunque una linterna lo ilumine.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 
@@ -77,15 +82,38 @@ def optical_maps(phantom: Phantom, wavelength_nm: float) -> tuple[np.ndarray, np
     return mua, mus
 
 
-def boundary_parameter(n_outer: float, n_tissue: float = N_TISSUE) -> float:
+def index_map(phantom: Phantom, n_tissue: float | None = None) -> np.ndarray:
+    """Índice de refracción por celda: el de cada tejido o, con ``n_tissue``, el mismo para todos."""
+    return phantom.property_map(lambda k: optical.refractive_index(k) if n_tissue is None else n_tissue, physics=None)
+
+
+@lru_cache(maxsize=256)
+def _internal_reflection(ratio: float) -> float:
+    """Fracción de la luz difusa que devuelve la superficie, con ``ratio = n_tejido / n_exterior``."""
+    # Por encima del ángulo crítico se refleja todo. El resto se integra en t, con cos = c + (1 - c) t², que quita la
+    # raíz que Fresnel tiene en ese ángulo
+    critical = math.sqrt(max(1.0 - 1.0 / ratio**2, 0.0))
+    t = (np.arange(400) + 0.5) / 400
+    cos_i = critical + (1.0 - critical) * t**2
+    cos_t = np.sqrt(np.maximum(1.0 - ratio**2 * (1.0 - cos_i**2), 0.0))
+    rs = (ratio * cos_i - cos_t) / (ratio * cos_i + cos_t)
+    rp = (cos_i - ratio * cos_t) / (cos_i + ratio * cos_t)
+    fresnel = 0.5 * (rs**2 + rp**2) * 2.0 * (1.0 - critical) * t / t.size
+    fluence = critical**2 + 2.0 * np.sum(cos_i * fresnel)
+    current = critical**3 + 3.0 * np.sum(cos_i**2 * fresnel)
+    return float((fluence + current) / (2.0 - fluence + current))
+
+
+def boundary_parameter(n_outer: float, n_tissue=N_TISSUE):
     """Parámetro ``A = (1 + R_eff) / (1 - R_eff)`` del contorno extrapolado.
 
     ``R_eff`` es la reflectividad interna efectiva de la interfaz tejido/exterior,
-    con el ajuste polinómico de Groenhuis et al. (1983) en ``n = n_tejido / n_exterior``.
-    ``A = 1`` si no hay salto de índice.
+    la integral de los coeficientes de Fresnel sobre la luz difusa (Haskell et al., J. Opt. Soc. Am. A 11,
+    1994, 2727): 0.493 para 1.4 frente a aire.
+    ``A = 1`` si no hay salto de índice. ``n_tissue`` puede ser un array.
     """
-    n = n_tissue / n_outer
-    r_eff = -1.440 / n**2 + 0.710 / n + 0.668 + 0.0636 * n
+    ratio, where = np.unique(np.asarray(n_tissue, float) / n_outer, return_inverse=True)
+    r_eff = np.array([_internal_reflection(float(r)) for r in ratio])[where].reshape(np.shape(n_tissue))
     return (1.0 + r_eff) / (1.0 - r_eff)
 
 
@@ -96,30 +124,28 @@ def _outer_index(phantom: Phantom) -> float:
     return N_OUTER[key] if counts[key] > 0 else N_OUTER["air"]
 
 
-def _face_diffusion(D: np.ndarray, tissue: np.ndarray, axis: int, dx: float, A: float) -> np.ndarray:
-    a = D[:, :-1] if axis == 1 else D[:-1, :]
-    b = D[:, 1:] if axis == 1 else D[1:, :]
-    ta = tissue[:, :-1] if axis == 1 else tissue[:-1, :]
-    tb = tissue[:, 1:] if axis == 1 else tissue[1:, :]
+def _face_diffusion(D: np.ndarray, w: np.ndarray, exit_: np.ndarray, tissue: np.ndarray, axis: int) -> np.ndarray:
+    """Conductancia de cada cara para ``Phi / w``; ``exit_``, la de una cara que da al exterior."""
+    before = (slice(None), slice(None, -1)) if axis == 1 else (slice(None, -1),)
+    after = (slice(None), slice(1, None)) if axis == 1 else (slice(1, None),)
+    a, b = (D * w)[before], (D * w)[after]
+    ta, tb = tissue[before], tissue[after]
     with np.errstate(divide="ignore", invalid="ignore"):
         hm = 2 * a * b / (a + b)
     face = np.where(ta & tb, hm, 0.0)
-    # Vecino fuera: Phi = 0 a z_b = 2 A D de la cara. Entre el centro de la celda y ese
-    # punto hay dx/2 + z_b, de modo que la conductancia es D dx / (dx/2 + z_b).
-    face = np.where(ta & ~tb, a * dx / (dx / 2 + 2 * A * a), face)
-    face = np.where(~ta & tb, b * dx / (dx / 2 + 2 * A * b), face)
-    return face
+    face = np.where(ta & ~tb, (exit_ * w)[before], face)
+    return np.where(~ta & tb, (exit_ * w)[after], face)
 
 
 def solve_diffusion(phantom: Phantom, wavelength_nm: float, source: str | tuple[float, float] = "top",
-                    tol: float = 1e-13, max_iter: int = 50_000, n_tissue: float = N_TISSUE,
+                    tol: float = 1e-13, max_iter: int = 50_000, n_tissue: float | None = None,
                     preconditioner: str = "auto") -> DiffusionResult:
     """Fluencia de luz en el fantoma para iluminación desde arriba (``"top"``) o una fibra en ``(x, z)``.
 
     El exterior (agua o aire) se toma del fondo del fantoma para calcular el
     contorno extrapolado. Lanza ``ValueError`` si la fibra no está dentro del tejido.
-    ``n_tissue`` es el índice del tejido en ese contorno (1.4 por defecto; con ``n_tissue`` igual al del fondo
-    no hay reflexión interna y ``A = 1``, el caso de las comparaciones con códigos de transporte de índice ajustado).
+    Cada tejido lleva su índice de refracción; con ``n_tissue`` llevan todos el mismo (y si es igual al del fondo no
+    hay reflexión interna y ``A = 1``, el caso de las comparaciones con códigos de transporte de índice ajustado).
     ``preconditioner``: ``"multigrid"`` (``em.multigrid``, necesita Numba), ``"jacobi"`` o ``"auto"``.
     """
     method = resolve_preconditioner(preconditioner)
@@ -128,10 +154,14 @@ def solve_diffusion(phantom: Phantom, wavelength_nm: float, source: str | tuple[
     mua, mus = optical_maps(phantom, wavelength_nm)
     tissue = ~np.isin(phantom.labels, [TISSUE_INDEX[k] for k in NON_TISSUE])
     D = np.where(tissue, 1.0 / (3.0 * (mua + mus + 1e-12)), 0.0)
-    A = boundary_parameter(_outer_index(phantom), n_tissue)
-    fx = _face_diffusion(D, tissue, 1, g.dx, A) / dx2
-    fz = _face_diffusion(D, tissue, 0, g.dx, A) / dx2
-    diag = mua.copy()
+    n = np.where(tissue, index_map(phantom, n_tissue), 0.0)
+    w = np.where(tissue, (n / max(n.max(), 1e-9)) ** 2, 1.0)  # se resuelve para Phi / w
+    A = np.where(tissue, boundary_parameter(_outer_index(phantom), np.where(tissue, n, 1.0)), 1.0)
+    # Cara que da al exterior: Phi = 0 a z_b = 2 A D de ella. Entre el centro de la celda y ese punto hay dx/2 + z_b
+    exit_ = D * g.dx / (g.dx / 2 + 2 * A * D)
+    fx = _face_diffusion(D, w, exit_, tissue, 1) / dx2
+    fz = _face_diffusion(D, w, exit_, tissue, 0) / dx2
+    diag = mua * w
     diag[:, :-1] += fx
     diag[:, 1:] += fx
     diag[:-1, :] += fz
@@ -139,7 +169,7 @@ def solve_diffusion(phantom: Phantom, wavelength_nm: float, source: str | tuple[
     diag = np.where(tissue, diag, 1.0)
 
     def apply(phi):
-        out = mua * phi
+        out = mua * w * phi
         flx = fx * (phi[:, 1:] - phi[:, :-1])
         out[:, :-1] -= flx
         out[:, 1:] += flx
@@ -150,21 +180,31 @@ def solve_diffusion(phantom: Phantom, wavelength_nm: float, source: str | tuple[
 
     b = np.zeros(g.shape)
     if source == "top":
-        # Haz ancho colimado: fuente isótropa a un recorrido libre medio de transporte bajo la piel
+        # Haz ancho colimado: lo que no se refleja al entrar es una fuente isótropa a un recorrido libre medio de
+        # transporte bajo la piel
+        outer = _outer_index(phantom)
         has = tissue.any(axis=0)
         first = np.argmax(tissue, axis=0)
         for i in np.nonzero(has)[0]:
             j0 = first[i]
-            depth_cells = int(round(1.0 / max(mus[j0, i] + mua[j0, i], 1e-9) / g.dx))
-            j = min(j0 + depth_cells, g.nz - 1)
-            while j > j0 and not tissue[j, i]:
-                j -= 1
-            b[j, i] = 1.0 / g.dx
+            # repartida entre los dos centros de celda que tiene a los lados, para que la profundidad sea la exacta
+            depth = max(1.0 / max(mus[j0, i] + mua[j0, i], 1e-9) / g.dx - 0.5, 0.0)
+            part = depth % 1.0
+            for step, share in ((int(depth), 1.0 - part), (int(depth) + 1, part)):
+                j = min(j0 + step, g.nz - 1)
+                while j > j0 and not tissue[j, i]:
+                    j -= 1
+                b[j, i] += share * (1.0 - ((n[j0, i] - outer) / (n[j0, i] + outer)) ** 2) / g.dx
     else:
         j, i = g.index_of(*source)
         if not tissue[j, i]:
             raise ValueError(f"la fuente puntual {tuple(source)} cae fuera del tejido (en agua o aire)")
-        b[j, i] = 1.0 / dx2
+        # repartida entre los centros de celda que la rodean, para que no salte de una celda a la siguiente
+        u, v = (source[0] - g.x0) / g.dx, (source[1] - g.z0) / g.dx
+        for jj, ii in ((int(np.floor(v)) + a, int(np.floor(u)) + c) for a in (0, 1) for c in (0, 1)):
+            share = max(1.0 - abs(v - jj), 0.0) * max(1.0 - abs(u - ii), 0.0)
+            inside = 0 <= jj < g.nz and 0 <= ii < g.nx and tissue[jj, ii]
+            b[(jj, ii) if inside else (j, i)] += share / dx2
 
     if method == "multigrid":
         # Sólo las caras entre dos celdas de tejido acoplan incógnitas; las del contorno ya están en la diagonal
@@ -201,21 +241,19 @@ def solve_diffusion(phantom: Phantom, wavelength_nm: float, source: str | tuple[
     # El error del gradiente conjugado es ~tol relativo al máximo: lo que quede por
     # debajo (incluidos valores negativos) es ruido numérico.
     floor = 10.0 * tol * float(phi.max())
-    phi = np.maximum(phi, 0.0)
+    phi = np.maximum(phi, 0.0) * w
     last = g.nz - 1 - np.argmax(tissue[::-1, :], axis=0)
     has = tissue.any(axis=0)
     cols = np.arange(g.nx)
     # Exitancia = D Phi_c / (dx/2 + z_b): lo mismo que Phi_frontera / (2A) con Phi_frontera
     # extrapolado linealmente desde el centro de la última celda de tejido.
-    d_last = D[last, cols]
-    gain = d_last / (g.dx / 2 + 2 * A * d_last)
+    gain = exit_[last, cols] / g.dx
     prof = np.where(has, phi[last, cols] * gain, np.nan)
     exit_floor = floor * (float(np.max(gain[has])) if has.any() else 1.0)
     # Misma fórmula en la cara de entrada (primera celda de tejido de cada columna): es la reflectancia difusa
     # resuelta en x, lo que se compara con los códigos de transporte.
     first = np.argmax(tissue, axis=0)
-    d_first = D[first, cols]
-    refl = np.where(has, phi[first, cols] * d_first / (g.dx / 2 + 2 * A * d_first), np.nan)
+    refl = np.where(has, phi[first, cols] * exit_[first, cols] / g.dx, np.nan)
     return DiffusionResult(wavelength_nm, phi, mua, mus, prof, it, float(res), floor, exit_floor, refl)
 
 

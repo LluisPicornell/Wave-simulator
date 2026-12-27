@@ -56,16 +56,17 @@ class VoxelMedium:
     n_outer: float = 1.0  # lo que rodea la malla
 
 
-def medium_3d(phantom: Phantom3D, wavelength_nm: float, n_tissue: float = optics.N_TISSUE) -> VoxelMedium:
-    """Propiedades ópticas de ``materials.optical`` a una longitud de onda. Fuera de la malla hay lo que más abunde."""
-    mua, mus, g = (np.zeros(len(TISSUE_INDEX)) for _ in range(3))
-    n = np.full(len(TISSUE_INDEX), float(n_tissue))
+def medium_3d(phantom: Phantom3D, wavelength_nm: float, n_tissue: float | None = None) -> VoxelMedium:
+    """Propiedades ópticas de ``materials.optical`` a una longitud de onda. Fuera de la malla hay lo que más abunde.
+    Con ``n_tissue``, todos los tejidos llevan ese índice de refracción en lugar del suyo."""
+    mua, mus, g, n = (np.zeros(len(TISSUE_INDEX)) for _ in range(4))
     for key in phantom.present_tissues():
         t = TISSUE_INDEX[key]
         if key in optics.NON_TISSUE:
             n[t] = optics.N_OUTER[key]
             continue
         g[t] = optical.OPTICAL[key].anisotropy
+        n[t] = optical.refractive_index(key) if n_tissue is None else n_tissue
         mua[t] = float(optical.mu_a(key, wavelength_nm))
         mus[t] = float(optical.mu_s_reduced(key, wavelength_nm)) / (1.0 - g[t])
     outer = max(optics.NON_TISSUE, key=lambda k: np.count_nonzero(phantom.mask(k)))

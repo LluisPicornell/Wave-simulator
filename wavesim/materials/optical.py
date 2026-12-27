@@ -9,6 +9,15 @@ tissues: a review", Phys. Med. Biol. 58, R37, 2013):
 
 B, S, W, F, M = fracciones de sangre, saturación de O2, agua, grasa y melanina.
 
+El índice de refracción es la media por volumen de agua (1.33), lípido (1.46) y el resto, proteína (1.53)::
+
+    n = 1.33·W + 1.46·F + 1.53·(1 - W - F)
+
+y con las composiciones de la tabla da lo medido con 0.02 de diferencia o menos: músculo 1.377 (1.37), grasa 1.445
+(1.44), hígado 1.388 (1.374 a 800 nm), sustancia gris 1.363 y piel 1.400 (entre 1.43 de la epidermis y 1.376 de la
+dermis). Los que tienen mineral, aire o hemoglobina llevan el suyo en ``refraction``. Fuentes, valor a valor, en
+``docs/validacion/propiedades.md``.
+
 AVISO SOBRE LA PRECISIÓN. Estas tablas son las menos precisas del paquete:
   - Hemoglobina 400-1000 nm: coeficientes de extinción de S. Prahl (OMLC),
     transcritos para un subconjunto de longitudes de onda. En el UV (< 400 nm)
@@ -107,39 +116,46 @@ class OpticalComposition:
     scat_b: float = 1.0
     baseline: bool = True
     anisotropy: float = 0.9  # g
+    refraction: float | None = None  # índice medido, en lugar del que sale de la composición
     absorption: float | None = None  # mu_a fijo [cm⁻¹], en lugar de la composición (``materials.custom``)
 
 
 OPTICAL: dict[str, OpticalComposition] = {
     "water": OpticalComposition(water=1.0, baseline=False),
-    "air": OpticalComposition(baseline=False),
+    "air": OpticalComposition(baseline=False, refraction=1.0),
     # piel clara: melanina promediada sobre 1.5 mm de piel (epidermis ~0.1 mm)
     "skin": OpticalComposition(blood=0.02, so2=0.7, water=0.65, melanin=0.003, scat_a=46.0, scat_b=1.421),
     "fat": OpticalComposition(blood=0.01, so2=0.8, water=0.15, fat=0.8, scat_a=18.4, scat_b=0.672),
-    "muscle": OpticalComposition(blood=0.05, so2=0.7, water=0.75, fat=0.05, scat_a=13.0, scat_b=0.9),
-    "blood": OpticalComposition(blood=1.0, so2=0.75, water=0.55, scat_a=22.0, scat_b=0.66, baseline=False),
-    "cortical_bone": OpticalComposition(blood=0.01, so2=0.7, water=0.12, scat_a=22.9, scat_b=0.716),
-    "trabecular_bone": OpticalComposition(blood=0.05, so2=0.7, water=0.25, fat=0.5, scat_a=25.0, scat_b=0.7),
+    "muscle": OpticalComposition(blood=0.05, so2=0.7, water=0.75, fat=0.05, scat_a=13.0, scat_b=0.9, anisotropy=0.93),
+    "blood": OpticalComposition(blood=1.0, so2=0.75, water=0.55, scat_a=22.0, scat_b=0.66, baseline=False,
+                                anisotropy=0.98, refraction=1.36),
+    "cortical_bone": OpticalComposition(blood=0.01, so2=0.7, water=0.12, scat_a=22.9, scat_b=0.716, anisotropy=0.92,
+                                        refraction=1.56),
+    # el índice, un cuarto de hueso y lo demás médula
+    "trabecular_bone": OpticalComposition(blood=0.05, so2=0.7, water=0.25, fat=0.5, scat_a=25.0, scat_b=0.7,
+                                          anisotropy=0.92, refraction=1.47),
     "marrow": OpticalComposition(blood=0.03, so2=0.7, water=0.15, fat=0.8, scat_a=18.4, scat_b=0.672),
-    "hematoma": OpticalComposition(blood=1.0, so2=0.3, water=0.55, scat_a=22.0, scat_b=0.66, baseline=False),
+    "hematoma": OpticalComposition(blood=1.0, so2=0.3, water=0.55, scat_a=22.0, scat_b=0.66, baseline=False,
+                                   anisotropy=0.98, refraction=1.36),
     "edema": OpticalComposition(blood=0.05, so2=0.7, water=0.45, fat=0.5, scat_a=16.0, scat_b=0.7),
     "fascia": OpticalComposition(blood=0.01, so2=0.7, water=0.65, fat=0.02, scat_a=46.0, scat_b=1.421),
     "periosteum": OpticalComposition(blood=0.03, so2=0.7, water=0.65, fat=0.02, scat_a=46.0, scat_b=1.421),
     # callo blando: colágeno e hidratación de cartílago con los capilares que lo invaden (estimación)
     "soft_callus": OpticalComposition(blood=0.03, so2=0.7, water=0.72, fat=0.02, scat_a=30.0, scat_b=1.0),
-    "lung": OpticalComposition(blood=0.15, so2=0.85, water=0.35, scat_a=25.0, scat_b=0.5),
+    "lung": OpticalComposition(blood=0.15, so2=0.85, water=0.35, scat_a=25.0, scat_b=0.5, refraction=1.36),
     "liver": OpticalComposition(blood=0.15, so2=0.6, water=0.7, fat=0.03, scat_a=9.2, scat_b=1.05),
     "kidney": OpticalComposition(blood=0.12, so2=0.75, water=0.77, scat_a=12.0, scat_b=1.0),
     "spleen": OpticalComposition(blood=0.25, so2=0.7, water=0.77, scat_a=12.0, scat_b=1.0),
     "pancreas": OpticalComposition(blood=0.06, so2=0.7, water=0.7, fat=0.06, scat_a=15.0, scat_b=1.0),
-    "heart": OpticalComposition(blood=0.06, so2=0.7, water=0.77, fat=0.03, scat_a=13.0, scat_b=0.9),
+    "heart": OpticalComposition(blood=0.06, so2=0.7, water=0.77, fat=0.03, scat_a=13.0, scat_b=0.9, anisotropy=0.93),
     "gut_wall": OpticalComposition(blood=0.03, so2=0.7, water=0.75, fat=0.03, scat_a=16.0, scat_b=0.9),
     "gut_content": OpticalComposition(water=0.8, fat=0.03, scat_a=15.0, scat_b=0.9),
     "gray_matter": OpticalComposition(blood=0.04, so2=0.65, water=0.82, fat=0.05, scat_a=24.2, scat_b=1.611),
-    "white_matter": OpticalComposition(blood=0.02, so2=0.65, water=0.70, fat=0.15, scat_a=60.0, scat_b=1.0),
+    "white_matter": OpticalComposition(blood=0.02, so2=0.65, water=0.70, fat=0.15, scat_a=60.0, scat_b=1.0,
+                                       anisotropy=0.85),
     "csf": OpticalComposition(water=0.99, scat_a=0.1, baseline=False),
     "cartilage": OpticalComposition(water=0.75, scat_a=30.0, scat_b=1.0),
-    "tooth": OpticalComposition(water=0.10, scat_a=60.0, scat_b=0.7),
+    "tooth": OpticalComposition(water=0.10, scat_a=60.0, scat_b=0.7, refraction=1.54),
     "vitreous": OpticalComposition(water=0.99, scat_a=0.05, baseline=False),
     "lens": OpticalComposition(water=0.65, scat_a=0.5, scat_b=2.0, baseline=False),
     "urine": OpticalComposition(water=0.96, scat_a=0.1),
@@ -169,6 +185,15 @@ def mu_s_reduced(key: str, lam_nm):
     """Coeficiente de scattering reducido ``mu_s' = mu_s (1-g)`` en 1/m."""
     c = OPTICAL[key]
     return c.scat_a * (np.asarray(lam_nm, dtype=float) / 500.0) ** (-c.scat_b) * 100.0
+
+
+def refractive_index(key: str) -> float:
+    """Índice de refracción entre el rojo y el infrarrojo cercano. No depende de la longitud de onda: entre 600 y
+    1100 nm el del tejido cambia menos de 0.01."""
+    c = OPTICAL[key]
+    if c.refraction is not None:
+        return c.refraction
+    return 1.33 * c.water + 1.46 * c.fat + 1.53 * (1.0 - c.water - c.fat)
 
 
 def mu_effective(key: str, lam_nm):

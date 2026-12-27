@@ -23,13 +23,12 @@ se mueven en 3D, la malla sólo discretiza (x, z).
   esperanza que MCML con menos varianza; la fluencia sale del estimador de longitud de traza, válido con
   `mu_a = 0`. Por eso el paso libre se muestrea con `mu_s` (con `mu_t` la atenuación balística sería errónea;
   fue un error real durante el desarrollo, detectado por el test de atenuación).
-- **Agua y aire = exterior** transparente: cruzarlos es salir (con Fresnel). Índice del tejido 1.4
-  (`optics.N_TISSUE`), del exterior el de fondo. No hay tabla verificada de `n` por tejido; se puede pasar
-  `n_by_tissue`.
-- **g y mu_s**: `OpticalComposition.anisotropy` ya existía (g = 0.9 para todos los tejidos). No se ha
-  cambiado (alteraría `mu_total`/`ballistic_transmission`); `mu_s = mu_s'/(1-g)` reproduce la tabla actual de
-  `mu_s'` por construcción. Valores de g por tejido de la literatura (típicamente 0.7-0.95) NO se han añadido:
-  no he podido verificarlos tejido a tejido.
+- **Agua y aire = exterior** transparente: cruzarlos es salir (con Fresnel).
+- **Índice**: el de cada tejido (`materials.optical.refractive_index`), con reflexión y refracción en cada cambio, y en
+  el exterior, el de fondo. `n_by_tissue` lo cambia.
+- **g y mu_s**: la `g` de cada tejido (`OpticalComposition.anisotropy`) y `mu_s = mu_s'/(1-g)`, que reproduce la tabla
+  de `mu_s'` por construcción. De dónde sale cada valor, y cuáles son una suposición, está en
+  [propiedades](propiedades.md).
 - **Normalización**: por fotón incidente. Haz ancho `"top"`: fluencia adimensional (W/m² por W/m² incidentes,
   igual que `solve_diffusion`); fuente fina (`"pencil"`, `"isotropic"`): m⁻¹ (por W/m de línea en y).
   Exitancias por columna: su media sobre el haz es la reflectancia/transmitancia total. La reflexión
@@ -89,25 +88,29 @@ Pendiente de log(fluencia) promediada en 40 columnas centrales, relativa a `mu_e
 
 | tejido | mu_a/mu_s' | ventana [mm] | MC / mu_eff - 1 | difusión / mu_eff - 1 |
 |---|---|---|---|---|
-| grasa | 0.022 | 8-18 | -0.4 % | -0.1 % |
-| grasa | 0.022 | 10-25 | -1.2 % | -0.1 % |
-| grasa | 0.022 | 15-30 | +1.3 % | -0.1 % |
-| músculo | 0.056 | 8-18 | -0.9 % | -0.1 % |
-| músculo | 0.056 | 10-25 | -0.7 % | -0.1 % |
-| músculo | 0.056 | 15-30 | -0.7 % | -0.1 % |
+| grasa | 0.022 | 8-18 | -0.2 % | -0.1 % |
+| grasa | 0.022 | 10-25 | -0.4 % | -0.1 % |
+| grasa | 0.022 | 15-30 | +0.3 % | -0.1 % |
+| músculo | 0.056 | 8-18 | -1.5 % | -0.1 % |
+| músculo | 0.056 | 10-25 | -0.9 % | -0.1 % |
+| músculo | 0.056 | 15-30 | -0.4 % | -0.1 % |
 
-Todas dentro de la tolerancia del 5 %. **Cerca de la cara iluminada** (grasa, haz ancho) la difusión no
-reproduce el MC: fluencia MC / difusión = 1.27 a 0.25 mm de la superficie, 0.91 a 0.75 mm y 0.92-0.94 a
-1-10 mm (la difusión sobrestima ~7 % en el interior; hipótesis no comprobada: el modelo de fuente de la difusión,
-un punto isótropo a un recorrido libre de transporte bajo la superficie, frente al haz colimado real). La fluencia en la propia piel, que es lo que importa para la
-dosimetría, está un 27 % por encima de la difusión. Reflectancia difusa MC 0.478 ± 0.001, absorbida 0.468
-(la difusión no entrega la reflectancia).
+**Cerca de la cara iluminada** (grasa, haz ancho), fluencia del Monte Carlo entre la de la difusión:
+
+| profundidad [mm] | 0.25 | 0.75 | 1.25 | 3.25 | 5.25 | 10.25 |
+|---|---|---|---|---|---|---|
+| MC / difusión | 1.344 | 0.969 | 0.990 | 0.991 | 1.002 | 1.016 |
+
+Coinciden a un 1-3 % desde el primer milímetro. Más cerca la difusión se queda corta, porque la luz todavía va en línea
+recta: la fluencia en la propia piel, que es lo que importa para la dosimetría, está un 34 % por encima. Una versión
+anterior de la difusión daba un 7 % de más en el interior. Eran tres cosas: el foco equivalente se redondeaba a la celda
+más cercana, no se descontaba la reflexión especular de entrada, y la reflexión interna salía de un ajuste empírico en
+vez de la integral exacta (Haskell et al. 1994). Reflectancia difusa MC 0.4597 ± 0.0005, absorbida 0.4815.
 
 **Cerca de una fuente puntual** (fibra isótropa a 10 mm de profundidad en grasa, 5·10⁵ fotones): MC / difusión
-= 1.013 (0.5 mm), 0.974 (1 mm), 0.980 (2 mm), 0.986 (3 mm), 0.994 (5 mm), 0.978 (8 mm), 1.009 (12 mm),
-con errores estándar del MC de 0.2-1.3 %. Con esta malla (0.5 mm, algo mayor que el recorrido libre de transporte, 0.8 mm) la
-difusión y el MC coinciden en 1-3 % cerca de la fuente; no se ha probado con medios de dispersión más débil
-ni con malla más fina, donde cabe esperar más discrepancia.
+= 1.014 (0.5 mm), 0.976 (1 mm), 0.988 (2 mm), 0.995 (3 mm), 0.994 (5 mm), 0.994 (8 mm), 1.013 (12 mm),
+con errores estándar del MC de 0.2-1.9 %. La celda mide 0.5 mm y el recorrido libre de transporte, 0.8 mm; no se ha
+probado con medios que dispersen menos ni con malla más fina, donde cabe esperar más discrepancia.
 
 ## (e) La pierna (`cross_section_limb("pierna")`) a 800 nm, dx = 1 mm, 2·10⁶ fotones en 5 corridas
 
@@ -116,19 +119,17 @@ Transmisión por la cara inferior, media de la exitancia sobre las columnas con 
 
 | columnas (espesor de tejido) | MC (± e.e. entre corridas) | difusión | MC / difusión |
 |---|---|---|---|
-| todas (91) | 2.48e-3 ± 2.8e-5 | 7.15e-4 | 3.47 |
-| 0-5 mm (2) | 1.13e-1 ± 1.2e-3 | 3.25e-2 | 3.48 |
-| 5-20 mm (2) | 4.2e-5 ± 6.3e-6 | 4.35e-5 | 0.97 |
-| 20-40 mm (6) | 2.6e-6 ± 3.8e-7 | 3.65e-6 | 0.70 |
-| > 40 mm (81) | 2.3e-8 ± 1.2e-8 | 2.15e-8 | 1.06 |
+| todas (91) | 2.51e-3 ± 1.3e-5 | 6.98e-4 | 3.59 |
+| 0-5 mm (2) | 1.14e-1 ± 5.9e-4 | 3.17e-2 | 3.60 |
+| 5-20 mm (2) | 5.6e-5 ± 1.1e-5 | 4.2e-5 | 1.34 |
+| 20-40 mm (6) | 2.5e-6 ± 6.1e-7 | 3.6e-6 | 0.70 |
+| > 40 mm (81) | 1.1e-8 ± 4.1e-9 | 2.2e-8 | 0.51 |
 
-Lectura honesta: la transmisión media difiere en un factor 3.5, **pero ese factor lo domina casi por completo
-una columna del borde de 2 mm de espesor** (la "escalera" de la sección circular), donde la difusión no es
-aplicable (espesor < 2 recorridos libres de transporte) y donde el MC aporta ~1.1e-1 de las 91 columnas. En las
-columnas de 5-20 mm y > 40 mm MC y difusión coinciden dentro de la incertidumbre estadística (0.97 y 1.06,
-esta última con ~50 % de error por 5·10⁻⁸ de transmisión); en las de 20-40 mm el MC está 30 % por debajo
-(~2 σ de corridas). En la parte gruesa la transmisión (~10⁻⁸) está al límite de lo medible con 2·10⁶ fotones. La luz
-que sale por los lados (20 %) y la reflectada (33 %) dominan el balance; la absorbida es el 44 %.
+La transmisión media difiere en un factor 3.6, **pero ese factor lo domina casi por completo una columna del borde de
+2 mm de espesor** (la "escalera" de la sección circular), donde la difusión no es aplicable: el espesor es menor que dos
+recorridos libres de transporte. En las demás la diferencia va de 1.3 a 2.6 errores estándar. En la parte gruesa pasan
+unas diez partes en mil millones, y con 2·10⁶ fotones llegan muy pocos: esa fila sólo da el orden de magnitud. La luz que
+sale por los lados (20 %) y la reflejada (33 %) dominan el balance; la absorbida es el 44 %.
 Limitaciones: la superficie curva en escalera hace que la normal de Fresnel sea siempre un eje, y con
 dx = 1 mm la grasa/piel (1-5 mm) se resuelven con pocas celdas; no se ha estudiado la convergencia en dx del MC.
 
