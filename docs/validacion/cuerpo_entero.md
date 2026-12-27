@@ -90,9 +90,11 @@ Se han añadido 19 tejidos a todas las tablas de `wavesim.materials`. De dónde 
 
 | Magnitud | Fuente | ¿Contrastado? |
 |---|---|---|
-| Dieléctrica | Gabriel 1996 (Cole-Cole) | 12 tejidos, a 64 y 128 MHz, con la tabla de PMC7806143: iguales con cuatro cifras. Cristalino, vítreo, bilis y médula espinal, de memoria |
+| Dieléctrica | Gabriel 1996 (Cole-Cole) | 12 tejidos, a 64 y 128 MHz, con la tabla de PMC7806143: iguales con cuatro cifras. Vítreo, bilis y médula espinal, a 297 MHz, con la de PMC10624254 |
 | Rayos X | ICRU-44, de la base de materiales de GATE | Leídos, salvo diente, cristalino, orina, bilis y tiroides |
-| Térmica | IT'IS, de PMC8097345 y PMC4040531 | Leídos, salvo diente, cristalino, orina, bilis y tiroides |
-| Resonancia | Stanisz 2005 y de Bazelaire 2004 | No: de memoria |
-| Acústica | Duck 1990 e IT'IS | La densidad, sí. Velocidad y atenuación, de memoria |
-| Óptica | Jacques 2013 | No: de memoria o estimadas |
+| Térmica | IT'IS, de PMC8097345 y PMC4040531 | Leídos, salvo diente, orina, bilis y, en el tiroides, todo menos el riego |
+| Resonancia | Stanisz 2005 y de Bazelaire 2004 | Leídos en artículos que los recogen |
+| Acústica | Duck 1990 e IT'IS | La densidad, sí. Velocidad, atenuación y B/A, en seis órganos, con medidas de 2025 |
+| Óptica | Jacques 2013 | El índice y la anisotropía, sí. La absorción y la dispersión son estimaciones por composición |
+
+Los valores, uno a uno, en [propiedades](propiedades.md).

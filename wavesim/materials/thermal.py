@@ -10,8 +10,10 @@ Fuentes:
   (PMC12237260), tabla 3.
 - Órganos del cuerpo entero: la misma base de IT'IS, tal como la recogen la tabla de PMC8097345 (corazón, riñón, hígado,
   pulmón, páncreas, bazo y estómago, que se usa para toda la pared digestiva) y la de Carluccio et al. (sustancia gris y
-  blanca, líquido cefalorraquídeo, cartílago, nervio y humor vítreo). Diente, cristalino, orina, bilis y glándula
-  (tiroides) están transcritos de memoria. El contenido digestivo es agua con sólidos y sin riego (estimación).
+  blanca, líquido cefalorraquídeo, cartílago, nervio y humor vítreo). El riego del tiroides (glándula) sale de la
+  tabla 5 de PMC10624254 y el cristalino, de la tabla 5 de PMC10334839. El diente, la orina, la bilis y la conductividad
+  y el calor específico del tiroides son también de IT'IS, pero no se han encontrado en ninguna tabla abierta con la que
+  contrastarlos. El contenido digestivo es agua con sólidos y sin riego (estimación).
 - Estimaciones: la médula amarilla usa los valores de la grasa, de la que está hecha en su mayor parte; la médula con
   edema, los de la médula roja (0.28 W/m/K, 2666 J/kg/K, 135 ml/min/kg; doi 10.3390/cancers15061672, PMC10046348),
   que tiene más agua y más riego; y el hematoma, los de la sangre sin riego, porque está parada.
@@ -61,7 +63,7 @@ THERMAL: dict[str, ThermalProps] = {
     "cartilage": ThermalProps(0.49, 3568.0, 35.0),
     "tooth": ThermalProps(0.59, 1255.0, 0.0),
     "vitreous": ThermalProps(0.59, 4047.0, 0.0),
-    "lens": ThermalProps(0.43, 3133.0, 0.0),
+    "lens": ThermalProps(0.40, 3000.0, 0.0),
     "urine": ThermalProps(0.56, 4178.0, 0.0),
     "bile": ThermalProps(0.58, 4037.0, 0.0),
     "gland": ThermalProps(0.52, 3609.0, 5624.0),

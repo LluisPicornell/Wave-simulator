@@ -92,8 +92,9 @@ COLE_COLE: dict[str, ColeCole] = {
     ),
     # Órganos del cuerpo entero, tabla 1 de Gabriel et al. (1996c). Sustancia gris y blanca, líquido cefalorraquídeo,
     # corazón, riñón, hígado, pulmón, bazo, estómago, tiroides y cartílago (y el callo blando, que es el mismo) dan con
-    # cuatro cifras los valores a 64 y 128 MHz de la tabla de PMC7806143 (``tests/test_materials.py``). Cristalino,
-    # humor vítreo, bilis y médula espinal: transcritos de memoria.
+    # cuatro cifras los valores a 64 y 128 MHz de la tabla de PMC7806143 (``tests/test_materials.py``). Humor
+    # vítreo, bilis y médula espinal coinciden con la tabla 5 de PMC10624254 a 297 MHz. El cristalino es su corteza; esa
+    # tabla lleva otro valor (38.4 frente a 49.0), que parece el del núcleo.
     "lung": ColeCole(  # inflado
         2.5,
         ((18.0, 7.958 * PS, 0.10), (500.0, 63.662 * NS, 0.10), (2.5e5, 159.155 * US, 0.20), (4e7, 7.958 * MS, 0.00)),

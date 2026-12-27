@@ -20,8 +20,6 @@ y permite otros formadores de haz:
   versión sobre señal analítica (ver :func:`combine_channels`).
 - ``slsc``: coherencia espacial de lag corto de Lediju et al. (IEEE TUFFC 58, 1377,
   2011): imagen de coherencia, no de amplitud.
-
-Las referencias se citan de memoria y no se han verificado en línea.
 """
 
 from __future__ import annotations

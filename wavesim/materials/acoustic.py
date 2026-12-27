@@ -7,9 +7,11 @@ Valores representativos a ~37 °C dentro de los rangos publicados en:
     soft tissues", ARLO 1, 37 (2000).
   - Velocidad de cizalla del hueso cortical: Bossy et al. (2004), Grimal et al.
 
-Los órganos del cuerpo entero (de ``lung`` en adelante) llevan la densidad de IT'IS (en su mayoría comprobada en la
-tabla de PMC8097345); la velocidad, la atenuación y B/A están transcritas de memoria de Duck e IT'IS sin poder
-contrastarlas (itis.swiss no era accesible). El contenido digestivo, la glándula y el humor vítreo son estimaciones. El
+Los órganos del cuerpo entero (de ``lung`` en adelante) llevan la densidad de IT'IS, en su mayoría comprobada en la
+tabla de PMC8097345. La velocidad y la atenuación están contrastadas con las medidas ex vivo de Fernandes et al.
+(Bioengineering 12:946, 2025) en hígado, riñón, corazón, cartílago y encéfalo, de donde salen también sus B/A y la
+atenuación del riñón; la tabla entera está en ``docs/validacion/propiedades.md``. Las de pulmón, bazo, páncreas, diente,
+orina, bilis y nervio son de Duck e IT'IS sin contrastar, y las del contenido digestivo y la glándula, estimaciones. El
 pulmón inflado es un fluido lento que refleja casi todo: el modelo no resuelve los alveolos.
 
 La variabilidad entre personas es grande (±5 % en velocidad, ±50 % en
@@ -30,8 +32,8 @@ Duck 1990), que es como la cruza el haz de una ecografía. La atenuación
 ecogénicas en la imagen es el salto de impedancia con la grasa
 (R ≈ 0.17) y su textura fibrosa (``SCATTER_STRENGTH``).
 
-El callo blando toma los valores del cartílago hialino (IT'IS, de memoria): tampoco hay medidas directas del callo
-fibrocartilaginoso humano.
+El callo blando toma los valores del cartílago hialino: tampoco hay medidas directas del callo fibrocartilaginoso
+humano.
 
 Los tejidos blandos tienen módulos de cizalla de kPa (ondas S de pocos m/s que
 se atenúan en micras a frecuencias de MHz), así que se tratan como fluidos
@@ -117,21 +119,21 @@ ACOUSTIC: dict[str, AcousticProps] = {
     "soft_callus": AcousticProps(1100.0, 1640.0, 0.0, 5.0, 0.0, 1.0, 8.1),
     # órganos (ver arriba)
     "lung": AcousticProps(394.0, 949.0, 0.0, 41.0, 0.0, 0.6),
-    "liver": AcousticProps(1079.0, 1586.0, 0.0, 0.5, 0.0, 1.05, 6.8),
-    "kidney": AcousticProps(1066.0, 1554.0, 0.0, 1.0, 0.0, 1.0, 7.4),
+    "liver": AcousticProps(1079.0, 1586.0, 0.0, 0.5, 0.0, 1.05, 7.5),
+    "kidney": AcousticProps(1066.0, 1554.0, 0.0, 0.51, 0.0, 1.0, 7.0),
     "spleen": AcousticProps(1089.0, 1567.0, 0.0, 0.4, 0.0, 1.3, 7.8),
     "pancreas": AcousticProps(1087.0, 1591.0, 0.0, 0.9, 0.0, 1.0, 6.8),
-    "heart": AcousticProps(1081.0, 1561.0, 0.0, 0.52, 0.0, 1.0, 7.1),
+    "heart": AcousticProps(1081.0, 1561.0, 0.0, 0.52, 0.0, 1.0, 7.2),
     "gut_wall": AcousticProps(1045.0, 1550.0, 0.0, 0.8, 0.0, 1.0, 7.0),
     "gut_content": AcousticProps(1040.0, 1520.0, 0.0, 0.5, 0.0, 1.0, 6.0),
-    "gray_matter": AcousticProps(1045.0, 1540.0, 0.0, 0.6, 0.0, 1.3, 6.7),
-    "white_matter": AcousticProps(1041.0, 1552.0, 0.0, 0.85, 0.0, 1.2, 6.9),
+    "gray_matter": AcousticProps(1045.0, 1540.0, 0.0, 0.6, 0.0, 1.3, 7.2),
+    "white_matter": AcousticProps(1041.0, 1552.0, 0.0, 0.85, 0.0, 1.2, 7.5),
     "csf": AcousticProps(1007.0, 1505.0, 0.0, 0.0022, 0.0, 2.0, 5.0),
     "cartilage": AcousticProps(1100.0, 1640.0, 0.0, 5.0, 0.0, 1.0, 8.1),
     # promedio de dentina (~3800 m/s) y esmalte (~5800 m/s)
     "tooth": AcousticProps(2180.0, 4200.0, 2200.0, 10.0, 19.1, 1.0),
-    "vitreous": AcousticProps(1005.0, 1526.0, 0.0, 0.05, 0.0, 1.0, 5.2),
-    "lens": AcousticProps(1076.0, 1643.0, 0.0, 0.8, 0.0, 1.0, 7.0),
+    "vitreous": AcousticProps(1005.0, 1532.0, 0.0, 0.01, 0.0, 1.0, 5.2),
+    "lens": AcousticProps(1076.0, 1637.0, 0.0, 1.38, 0.0, 1.0, 7.0),
     "urine": AcousticProps(1024.0, 1552.0, 0.0, 0.0022, 0.0, 2.0, 5.5),
     "bile": AcousticProps(1010.0, 1589.0, 0.0, 0.03, 0.0, 1.5, 6.1),
     "gland": AcousticProps(1050.0, 1570.0, 0.0, 0.6, 0.0, 1.1, 7.0),
@@ -177,13 +179,14 @@ class TransverseIsotropy:
 #: c23 = 12.5 GPa (verificado en el resumen; el texto completo no era
 #: accesible). La tibia es casi transversalmente isótropa y se reduce a
 #: 5 constantes: ``c_t`` = media de c11 y c22, ``g_a`` = media de c44 y c55 y
-#: ``c_ta`` = c23 (**no verificado**: c13, el acoplamiento radial-axial que
-#: usa el corte longitudinal, no aparecía en el resumen; se supone igual a
-#: c23). C12 = c_t - 2·c66 = 11.7 GPa sale de la isotropía transversa. Como
+#: ``c_ta`` = c23 (c13, el acoplamiento radial-axial que usa el corte
+#: longitudinal, no aparecía en el resumen; se supone igual a c23, con lo que
+#: c13/c11 = 0.63, dentro del intervalo 0.2-0.7 de Bochud et al. 2017,
+#: PMC5335564). C12 = c_t - 2·c66 = 11.7 GPa sale de la isotropía transversa. Como
 #: comprobación, este tensor da los módulos de Young del resumen: 21.0 GPa
 #: a lo largo del eje (publicado: 20.9) y 11.8 GPa perpendicular (11.8).
-#: La densidad de las muestras no se pudo verificar: se usa la de la tabla
-#: (1908 kg/m³), con la que salen ondas P de 4024 m/s axial y 3221 m/s radial
+#: La densidad es la de la tabla (1908 kg/m³; Bochud et al. dan 1830-2010),
+#: con la que salen ondas P de 4024 m/s axial y 3221 m/s radial
 #: y ondas S de 1690 m/s (planos con el eje) y 1457 m/s (plano transversal),
 #: frente a 3500 y 1800 m/s de la cortical isótropa.
 CORTICAL_STIFFNESS = TransverseIsotropy(c_t=19.8e9, c_a=30.9e9, c_ta=12.5e9, g_a=5.445e9, g_t=4.05e9)

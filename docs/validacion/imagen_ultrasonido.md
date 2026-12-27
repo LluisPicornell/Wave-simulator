@@ -12,7 +12,7 @@ Código: `wavesim/ultrasound/{transducer,beamforming,scan,quality}.py`. Tests r�
 - Ruido electrónico por canal (`simulate_scan(noise_db=...)`), en dB respecto al pulso emitido que registra la sonda.
 - Corrección de la dispersión numérica del FDTD, activada por defecto (`dispersion_correction`).
 - Métricas (`quality.py`): FWHM, teoría de apertura y de pulso, SNR de speckle, grano, CNR, contraste, gCNR.
-- Referencias (Mallart-Fink 1994, Matrone 2015, Lediju 2011, Rodriguez-Molares 2020) citadas de memoria, **no verificadas en línea**.
+- Referencias: Mallart y Fink (JASA 96:3721, 1994), Matrone et al. (IEEE TMI 34:940, 2015), Lediju et al. (IEEE TUFFC 58:1377, 2011; [PMC3172134](https://pmc.ncbi.nlm.nih.gov/articles/PMC3172134/)) y Rodriguez-Molares et al. (IEEE TUFFC 67:745, 2020; [PMC8354776](https://pmc.ncbi.nlm.nih.gov/articles/PMC8354776/)).
 
 ## Método
 

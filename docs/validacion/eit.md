@@ -133,9 +133,9 @@ Lectura honesta:
 
 - **Contacto.** Con z_c = 0.003 y 0.03 ohm·m² (0.03–0.3 kΩ·cm²) la imagen no cambia entre sí, y apenas respecto del
   electrodo ideal: explicación probable (no medida aparte): la capa de piel del fantoma (σ ≈ 3·10⁻⁴ S/m a 50 kHz, espesor de
-  ~mm) ya pone en serie una resistencia por área del orden de ohm·m², muy superior a z_c. El orden de magnitud de z_c para Ag/AgCl con gel (decenas a cientos de
-  ohm·cm²) **no pude verificarlo**: la búsqueda web no devolvió un valor en ohm·cm² y la fuente (PMC6302411, EIT cerebral a 50 kHz) no
-  era accesible desde el entorno. Los valores usados son una hipótesis para comparar, no un dato citado. Lo que sí se midió:
+  ~mm) ya pone en serie una resistencia por área del orden de ohm·m², muy superior a z_c. Lo medido en personas con
+  electrodos de 1 cm² es 0.05 ohm·m² a 10 kHz y 0.01 a partir de 100 kHz
+  ([PMC5249181](https://pmc.ncbi.nlm.nih.gov/articles/PMC5249181/)), en el mismo intervalo. Además,
   un modelo de reconstrucción ideal con datos CEM falla en el máximo del paso lineal y del NOSER (27 mm, un artefacto de borde), mientras
   que el Laplaciano resiste (4.3 mm).
 - **Localización del hematoma.** El paso lineal da 7.2 mm de error del píxel máximo (el ejemplo `10_impedancia_eit.py`

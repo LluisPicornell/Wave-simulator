@@ -286,12 +286,8 @@ dx por dos: segundo orden. Tiempo: 5.6 s y 9.6 s (dos simulaciones 1D).
 
 Fuente de los valores tabulados: Abramowitz y Stegun, *Handbook of
 Mathematical Functions* (NBS AMS 55, 1964), tablas 9.1 y 9.2 (J_n, Y_n) y
-9.8 (I_0, I_1). **[NV]**: la tabla no se pudo abrir desde esta sesión (las
-webs con copias de las tablas no eran accesibles); los valores se escribieron
-de memoria y el buscador sólo confirmó `Y_0(1) = 0.088257` y
-`J_0(1) ≈ 0.7652`. Que 14 valores independientes coincidan a 5e-11 con una
-implementación que no los usa, junto con el wronskiano a 1e-14, hace muy
-improbable un error en ellos.
+9.8 (I_0, I_1). Los 14 coinciden también con SciPy 1.15.3 en los diez
+decimales.
 
 ### 3.5 Cilindro dieléctrico en onda plana (Mie 2D, TM)
 

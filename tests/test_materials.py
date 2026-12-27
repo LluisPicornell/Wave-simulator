@@ -1,8 +1,17 @@
+import importlib.util
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 from wavesim.materials import ACOUSTIC, TISSUES, dielectric, mri, optical, xray
 from wavesim.ultrasound.medium import SCATTER_STRENGTH
+
+_spec = importlib.util.spec_from_file_location(
+    "propiedades", Path(__file__).parents[1] / "benchmarks" / "propiedades.py")
+propiedades = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(propiedades)
+PUBLISHED = propiedades.PUBLISHED
 
 
 @pytest.mark.parametrize("table", [ACOUSTIC, mri.MRI, optical.OPTICAL, SCATTER_STRENGTH])
@@ -138,3 +147,11 @@ def test_organ_dielectrics_against_published_values(tissue, eps_64, sigma_64, ep
     for f, eps, sigma in ((64e6, eps_64, sigma_64), (128e6, eps_128, sigma_128)):
         got = dielectric.permittivity_and_conductivity(tissue, f)
         assert got == pytest.approx((eps, sigma), rel=2e-3)
+
+
+@pytest.mark.parametrize("name", PUBLISHED)
+def test_properties_against_published_values(name):
+    """``docs/validacion/propiedades.md``: cada valor de la tabla, dentro de lo que difieren entre sí las medidas."""
+    read, tolerance, relative, rows = PUBLISHED[name]
+    for tissue, value, source in rows:
+        assert read(tissue) == pytest.approx(value, abs=tolerance * (abs(value) if relative else 1.0)), (tissue, source)

@@ -38,17 +38,24 @@ las da el resumen de Hoffmeister et al. (Med Biol Eng Comput 38:333, 2000):
 | c44, c55 | 5.72, 5.17 | G_A = 5.445 (media) | verificado |
 | c66 | 4.05 | G_T = 4.05 | verificado |
 | c23 | 12.5 | C_TA = 12.5 | verificado |
-| c13 | — | se supone = c23 | **no verificado** (no está en el resumen) |
+| c13 | — | se supone = c23 | c13/c11 = 0.63, dentro del 0.2-0.7 de Bochud et al. (2017) |
 | c12 | — | C_T − 2·G_T = 11.7 | derivado (isotropía transversa) |
-| densidad | — | 1908 kg/m³ (tabla) | **no verificada** |
+| densidad | — | 1908 kg/m³ (tabla) | dentro de los 1830-2010 de Bochud et al. |
 
 Comprobación: este tensor da módulos de Young de 21.0 GPa a lo largo del eje y
-11.8 GPa perpendicular; el resumen da 20.9 y 11.8 GPa. No se usaron otros
-conjuntos porque no se pudieron verificar sus cifras desde esta sesión (las
-webs de las revistas, PubMed y HAL no eran accesibles): Ashman et al. (J
-Biomech 17:349, 1984), Bossy, Talmant & Laugier (JASA 115:2314, 2004) y Lang
-(1970) quedan sin comprobar; las de Dong & Guo (J Biomech 37:1281, 2004) son
-cuasi-estáticas (menores que las ultrasónicas).
+11.8 GPa perpendicular; el resumen da 20.9 y 11.8 GPa.
+
+Otras medidas publicadas, para ver cuánto cambian de un estudio a otro (GPa):
+
+| Fuente | c11 | c33 | c13 | c55 | densidad |
+|---|---|---|---|---|---|
+| wavesim (Rho 1996) | 19.8 | 30.9 | 12.5 | 5.4 | 1908 |
+| Bochud et al. 2017, tabla 1 ([PMC5335564](https://pmc.ncbi.nlm.nih.gov/articles/PMC5335564/)), intervalos | 13.1-21.5 | 24.8-32.4 | 0.2-0.7 · c11 | 4.7-6.4 | 1830-2010 |
+| [PMC2702870](https://pmc.ncbi.nlm.nih.gov/articles/PMC2702870/), fémur | 16.8-19.7 | 27.3 | — | 5.6-6.2 | 1900 |
+| Schneider et al. 2019, sólo la matriz, sin poros ([PMC6394459](https://pmc.ncbi.nlm.nih.gov/articles/PMC6394459/)) | 26.8 | 35.1 | 15.3 | 7.3 | 1910 |
+
+Las de Dong & Guo (J Biomech 37:1281, 2004) son cuasi-estáticas (menores que
+las ultrasónicas).
 
 Velocidades resultantes (ρ = 1908 kg/m³): P axial 4024 m/s, P radial 3221
 m/s, S en planos con el eje 1689 m/s, S en el plano transversal 1457 m/s
@@ -144,7 +151,7 @@ de la máquina compartida, y el resultado es idéntico bit a bit.
 
 - Sólo ejes alineados con la malla (sin C15/C35): la inclinación del hueso
   y la de los fragmentos no giran el tensor.
-- c13 y la densidad de las muestras no están verificados (ver la tabla).
+- c13 no se midió en esas muestras: se toma igual a c23 (ver la tabla).
 - El Q es el mismo en todas las direcciones; la atenuación de la cortical
   también es anisótropa en la realidad (no se modela).
 - La regla de mezcla con la porosidad es aproximada (ver arriba).
