@@ -8,10 +8,11 @@ inside a limb (specifically, **bone fractures**) and how easily. It can also
 generate labelled synthetic images to train a neural network that detects
 fractures.
 
-Almost everything is 2D (a slice of the limb), written in Python + NumPy, and
-runs on the CPU (Numba optional). In 3D there is also an elastic solver for small
-domains and cone-beam X-rays (radiograph and CT of a segment). It can be used
-from a graphical application, a small scene language, a console or Python.
+It works on 2D slices of a limb and on a **whole body in 3D** with its organs:
+focused ultrasound, radiography and CT, radiotherapy and nuclear medicine dose,
+and heating. It is written in Python + NumPy, with optional Numba and graphics
+card (OpenCL) backends. It can be used from a graphical application, a small
+scene language, a console or Python.
 
 The code comments, the interface and the detailed documents under `docs/` are in
 Spanish; this README summarises them in English.
@@ -26,13 +27,14 @@ need about 10¹⁰ points per millimetre).
 |---|---|---|
 | **Ultrasound** (0.5-15 MHz) | Full elastodynamics: P and S waves, mode conversion in bone, reflection and refraction by impedance, speckle from microstructure, surface roughness. 4th-order FDTD, with numerical-dispersion correction in `simulate_scan` and `acquire_fmc`. GSLS viscoelastic attenuation with one weight per mechanism (2 mechanisms by default: error < 2 % against the α₀·f^y law within the pulse band). Fluid-solid interface correction at oblique incidence. CPML boundaries, with automatic M-PML when a solid layer (the cortex) crosses them. Optional transversely isotropic cortex (`anisotropic_bone=True`, off by default). Optional nonlinear propagation in soft tissue (Westervelt, B/A per tissue; `nonlinear=True`). | `wavesim.ultrasound` |
 | **Ultrasound imaging** | Probe with element response and apodisation; plane-wave, focused and synthetic-aperture (STA) transmission; pulse-inversion harmonic imaging (`harmonic=True`); DAS, coherence factor, DMAS and SLSC beamformers; two-layer speed correction; optional per-channel electronic noise (`noise_db`); PSF, speckle, CNR and gCNR metrics; full matrix capture (FMC) and reconstruction with any subset of transmitters and receivers. | `wavesim.ultrasound` (`transducer`, `scan`, `beamforming`, `quality`, `fmc`) |
-| **3D ultrasound** | Same scheme (velocity-stress, 4th order, CPML or M-PML via `pml_ratio`, GSLS, optional anisotropic cortex, interface correction) on a 3D grid, with a tubular tibia phantom. For domains of a few cm at ≲ 1 MHz. | `wavesim.ultrasound.elastic3d`, `wavesim.phantoms.limb3d` |
+| **3D ultrasound** | Same scheme (velocity-stress, 4th order, CPML or M-PML via `pml_ratio`, GSLS, optional anisotropic cortex, interface correction) on a 3D grid, with a tubular tibia phantom. For domains of a few cm at ≲ 1 MHz. Continuous-wave focused ultrasound with `simulate_focused`: bowl or disc transducer, with one or many elements, and phase correction through bone. | `wavesim.ultrasound.elastic3d`, `focused`, `wavesim.phantoms.limb3d` |
 | **Radio and microwaves** (10 MHz-300 GHz) | TM-mode Maxwell FDTD with Gabriel 1996 Cole-Cole tissue models: narrowband (properties at f₀) or **broadband** with a multipole Debye fit (ADE) in a single pulse; optional sub-cell averaging; Numba kernels. Gives the field, penetration and SAR. | `wavesim.em.fdtd_tm`, `fdtd_dispersive` |
 | **Low frequency** (< 10 MHz) | Quasi-static regime div(σ* ∇φ) = 0 with Gabriel's complex admittivity, ideal electrodes or the **complete electrode model (CEM)**, one-step difference reconstruction or **Gauss-Newton** (Tikhonov, Laplacian, NOSER, TV), **GREIT** trained on each body, multigrid preconditioner (EIT). | `wavesim.em.quasistatic`, `eit`, `multigrid` |
 | **Terahertz, IR, visible, UV** | Light transport: diffusion, ballistic attenuation and **photon Monte Carlo** (MCML/MCX style, Fresnel, optional time resolution, Numba). | `wavesim.em.optics`, `montecarlo` |
-| **X-rays and gamma** (10 keV-10 MeV) | Beer-Lambert with NIST/ICRU-44 data, tube spectrum with K lines, heel effect and Al/Cu filters; parallel or fan beam (FBP with full rotation or short scan, OS-SART with TV) and cone beam on 3D segments (2D radiograph and FDK); Monte Carlo scatter (Compton with S(x,Z), Rayleigh) and its correction in CT (`scatter_correction`); detector with MTF and noise; beam hardening, Poisson noise. | `wavesim.em.xray`, `fanbeam`, `conebeam`, `xray_scatter`, `xray_detector` |
+| **X-rays and gamma** (10 keV-10 MeV) | Beer-Lambert with NIST/ICRU-44 data, tube spectrum with K lines, heel effect and Al/Cu filters; parallel or fan beam (FBP with full rotation or short scan, OS-SART with TV) and cone beam on 3D segments or the whole body (2D radiograph and FDK); Monte Carlo scatter (Compton with S(x,Z), Rayleigh) and its correction in CT (`scatter_correction`), both in the 2D slice and in the cone beam, with an anti-scatter grid; detector with MTF and noise; beam hardening, Poisson noise. | `wavesim.em.xray`, `fanbeam`, `conebeam`, `xray_scatter`, `cone_scatter`, `xray_detector` |
+| **Radiotherapy and nuclear medicine** | 3D Monte Carlo of photons, electrons, positrons and protons with coupled transport, in the whole body: linac beams, spread-out proton peaks, 22 radionuclides in an organ or in seeds; organ doses and histograms. | `wavesim.particles` |
 | **Magnetic resonance** | Two engines: analytic signal equations (default, instantaneous) or **spatial Bloch** (`engine="bloch"`) with isochromats: fat chemical shift, susceptibility B0 field, T2*, surface coil and k-space noise; Cartesian, radial or spiral readout. T1, T2, PD-FS, STIR, GRE and UTE sequences. | `wavesim.mri` |
-| **Heating** | Heat deposited by ultrasound (what the viscoelastic model itself dissipates, P and S waves) and microwaves (SAR), Pennes equation with per-tissue perfusion and CEM43 thermal dose. | `wavesim.thermal` |
+| **Heating** | Heat deposited by ultrasound (what the viscoelastic model itself dissipates, P and S waves) and microwaves (SAR), Pennes equation with per-tissue perfusion, in 2D and 3D, and CEM43 thermal dose. | `wavesim.thermal` |
 
 ### Tissues
 
@@ -72,6 +74,7 @@ be compared on the same "patient".
 ```bash
 pip install -e ".[dev]"         # numpy, matplotlib (+ pytest for the tests)
 pip install -e ".[dev,fast]"    # plus Numba: ultrasound ~5x faster per thread, CT ~40x
+pip install -e ".[dev,fast,gpu]"  # plus pyopencl, to use the graphics card
 ```
 
 **Optional fast backend (Numba).** The elastic, Maxwell and Bloch solvers, the
@@ -84,6 +87,11 @@ seconds, then cached) and the number of threads is set with
 `NUMBA_NUM_THREADS`. On Linux, wavesim makes waiting threads go to sleep soon
 (`GOMP_SPINCOUNT=1000`, unless you have set it): with other programs running,
 OpenMP's busy waiting can slow each step down by up to 100 times.
+
+**Optional graphics card (OpenCL).** 3D ultrasound, the cone beam and the dose
+accept `backend="gpu"` (`calculo: grafica` in the language). Results match the
+CPU, but this has only been tested with an OpenCL that runs on the processor,
+not on a real card ([details](docs/validacion/gpu.md)).
 
 ## Quick start
 
@@ -117,7 +125,7 @@ mostrar pierna, eco, rm
 
 ```bash
 wavesim ejecutar scene.onda      # run it from the terminal
-wavesim ejemplos                 # fifteen ready-made scenes
+wavesim ejemplos                 # nineteen ready-made scenes
 wavesim ayuda ecografia          # every parameter of an instruction
 ```
 
@@ -316,12 +324,13 @@ its typical value is unverified. See `docs/validacion/eit.md`.
 wavesim/
   core/         2D/3D grids, CPML/M-PML absorbing boundaries, signals
   materials/    properties per tissue and per physics (with their sources)
-  phantoms/     limb generators, roughness, fractures, 3D tibia
+  phantoms/     limb generators, roughness, fractures, 3D tibia, whole body
   ultrasound/   2D/3D elastic solvers, GSLS attenuation, probe, STA, FMC,
-                beamformers, image quality metrics
+                beamformers, image quality metrics, focused ultrasound
   em/           Maxwell FDTD (narrow- and broadband), EIT (CEM, Gauss-Newton,
                 multigrid), optics (diffusion and Monte Carlo), X-rays
                 (spectrum, fan beam, SART, scatter, detector), spectrum map
+  particles/    3D radiation Monte Carlo: beams, radionuclides and dose
   mri/          analytic sequences, spatial Bloch, susceptibility
   thermal.py    tissue heating and thermal dose
   viz/          figures and animations
@@ -363,13 +372,18 @@ risks). Summary of what was measured:
   within 5 % of k-Wave with 15 cells per wavelength and 1.5 % with 30.
 - **Heating** ([termico](docs/validacion/termico.md)): ultrasound heat within 1 %
   of the net energy flux (in bone too, with S waves); Pennes equation within
-  0.3 % of three exact solutions.
+  0.3 % of three exact solutions and, in 3D, within 1 %.
 - **Stability** ([estabilidad](docs/validacion/estabilidad.md)): a cortex
   crossing the CPML no longer grows over 40 000 steps (M-PML, automatic in 2D and
   optional in 3D via `pml_ratio`); the price is a −28 dB (amplitude) reflection in
   bone, larger in 3D.
 - **3D** ([elastico3d](docs/validacion/elastico3d.md)): velocities ≤ 0.4 %,
   equivalence with extruded 2D to ~1e-6 and oblique reflection within 0.8 %.
+- **Focused ultrasound** ([ultrasonido_focalizado](docs/validacion/ultrasonido_focalizado.md)):
+  focus in water within 0.9 % of the Rayleigh integral and, behind a bone
+  plate, within 0.5 % of the exact solution.
+- **Radiation** ([particulas](docs/validacion/particulas.md)): total energy within 0.5 % of Geant4 for
+  photons and electrons and within 1 % for protons; proton range within 0.3 mm.
 - **Whole body** ([cuerpo_entero](docs/validacion/cuerpo_entero.md)): 1.72 m and 70.7 kg against the 1.76 m and
   73 kg of the ICRP reference man; organ masses in a table, with the ones that do not match.
 - **Ultrasound imaging** ([imagen_ultrasonido](docs/validacion/imagen_ultrasonido.md)):
@@ -422,7 +436,7 @@ environment; they are not project dependencies; details in
 | Ultrasound | k-Wave, Devito | waveform 0.6-1.7 % (delay removed); 2nd harmonic ≤ 1.5 %; R and T ≤ 0.28 %; attenuation ±1.1 %; water-bone \|R\| at 45° within 0.1-0.7 % of the analytic value |
 | Maxwell | gprMax | slab 0.013 dB; leg: field 0.04-0.6 %, SAR 0.13-1.2 % |
 | Light | MCML, MCX | totals ≤ 0.15 %; profiles ≤ 2.5 % |
-| X-rays | ASTRA, SpekPy, XCIST | projector ≤ 0.4 %; HVL 0.4 % on average; scatter does not agree with XCIST |
+| X-rays | ASTRA, SpekPy, Geant4, XCIST | projector ≤ 0.4 %; HVL 0.4 % on average; scatter within 0.7-3.0 % of Geant4 (XCIST uses a generic kernel and does not agree) |
 | EIT | pyEIT | voltage change 0.5 %; position 0-0.9 mm |
 
 The `tests/test_cross_*.py` tests compare wavesim with stored results from
@@ -439,6 +453,10 @@ those tools, without needing to install them.
   uncertainty. Several figures in the validation documents come from memory
   and are marked as unverified (Cu and W tables, optical g, cortical c13 and
   density, tissue χ, electrode contact impedance).
+- **Whole body**: the anatomy is [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/)
+  (© The Database Center for Life Science, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) in 2 mm
+  cells: one adult man, no variants. Muscles, thyroid and lung were incomplete and
+  had to be inferred.
 - **Attenuation**: with 2 mechanisms (default) the error is < 2 % in the pulse
   band (±0.5-1.8 f₀); for very broadband pulses use `n_mechanisms=3`. With
   1 mechanism, the previous default, it reaches ~14 %. With `y = 2` and very
@@ -447,9 +465,9 @@ those tools, without needing to install them.
   of a slice (a point source is an infinite line: amplitude decays as d^-1.9
   instead of d^-3 in axial transmission). The 3D solver handles this, but only
   for small domains (~40 Mcell·step/s per thread, ~130 with 4), without speckle, porosity
-  or roughness. It uses the classic CPML by default, where an anisotropic cortex
-  entering the layer without attenuation is unstable (use `pml_ratio=0.1`, which
-  reflects more, or `bone_length`). The
+  or roughness. It uses the classic CPML by default, which is unstable beyond ~2000 steps
+  if a bone enters the layer (use `pml_ratio=0.1`, which reflects more, or
+  `bone_length`; `simulate_focused` already does). The
   "radiograph" of a 2D slice is a 1D profile; the useful 2D X-ray image is CT.
   For a real radiograph use the cone beam (`radiografia_3d` in the language,
   `conebeam.radiograph` in Python).
@@ -463,9 +481,14 @@ those tools, without needing to install them.
   osteoporotic tibia (its cortex crossed the CPML) is fixed by the M-PML
   ([estabilidad](docs/validacion/estabilidad.md)). Cortical anisotropy is only
   grid-aligned and the c13 value is unverified.
-- **Heating**: 2D (heat does not leave the plane), constant perfusion and
+- **Heating**: with a 2D wave, heat does not leave the plane; constant perfusion and
   absorption equal to attenuation; it tends to overestimate. No boiling or
   cavitation, and not checked against measurements or another program.
+- **Focused ultrasound**: linear and continuous-wave; the transducer does not reflect
+  and each kind of bone has a fixed speed. Not for treating anyone.
+- **Radiation**: with protons, neutrons and nuclear gammas are not followed; no heavy
+  ions, collimators or couch. It is physical dose, without biological
+  effectiveness, and must not be used to plan a person's treatment.
 - **Maxwell**: 2D TM, no antennas or real sources; the broadband plane-wave
   source must sit in a homogeneous region; the field error outside the bone
   cylinder stays at ~0.8 % with no identified cause.
@@ -473,10 +496,10 @@ those tools, without needing to install them.
   the same g for all (0.9): no verified per-tissue g values; staircased curved
   surface; the leg's transmission at 800 nm is 10⁻⁸ in the thickest columns,
   at the limit of what can be measured.
-- **X-rays**: the scatter is Monte Carlo with an object infinite in y, without
-  fluorescence or Doppler; its CT correction uses the same Monte Carlo that
-  generates it, which is more favourable than real data; no scatter in cone beam; the
-  spectrum is fitted to SpekPy, not to measurements.
+- **X-rays**: the scatter of the 2D slice assumes an object infinite in y, without
+  fluorescence or Doppler, and that of the cone beam stops at the edge of the grid; its CT
+  correction uses the same Monte Carlo that generates it, which is more favourable than
+  real data; the spectrum is fitted to SpekPy, not to measurements.
 - **MRI**: 2D (no slice profile, flow or motion), ideal spoiling, no
   off-resonance correction for radial and spiral readouts, soft-tissue χ ≈ water, 2.6-5.5 % error in the B0 field
   when B0 is oblique to the grid. Not compared with KomaMRI or JEMRIS.
@@ -485,22 +508,21 @@ those tools, without needing to install them.
   (70 dB) and one inclusion size.
 - **Performance**: a 3 MHz, 24×22 mm ultrasound image with 3 angles takes
   ~8 s with Numba and 4 threads (2 mechanisms); ~2 min with NumPy. At
-  7-10 MHz the grid grows a lot (several minutes or more). No GPU.
+  7-10 MHz the grid grows a lot (several minutes or more). 2D runs do not use the GPU.
 - **Partial cross-validation**: done with k-Wave, Devito, gprMax, MCML, MCX,
   ASTRA, SpekPy, XCIST and pyEIT (see above); missing for MRI (KomaMRI,
-  JEMRIS), the 3D solver and against SimSonic or Field II. The scatter does not
-  agree with XCIST (which is not a physical reference). `ElasticSolver` used
+  JEMRIS), the 3D solver and against SimSonic or Field II. The X-ray scatter does
+  not agree with XCIST, which is not a physical reference; it does with Geant4, to 0.7-3.0 %. `ElasticSolver` used
   directly does not correct the numerical dispersion by default
   (`dispersion_correction=False`): its waveform differs by 6-8 % from k-Wave at the CFL
   of 0.9. No peer-reviewed validation.
 
 ## Possible next steps
 
-- Complete the cross-validation: KomaMRI or JEMRIS for MRI, GATE or MC-GPU for
-  scatter, SimSonic or elastic k-Wave for bone.
-- GPU (CuPy, JAX or Numba-CUDA) for 3D and for high-frequency B-mode images.
+- Complete the cross-validation: KomaMRI or JEMRIS for MRI, SimSonic or elastic
+  k-Wave for bone.
+- Time the GPU backend on a real card and extend it to high-frequency B-mode images.
 - A material-dependent p for the M-PML.
-- Scattered radiation in the X-ray cone beam.
 - Flow and motion in MRI; FEM in EIT; antennas
   and 3D in Maxwell.
 - Other anatomies, endosteal callus and remodelling; training the neural network

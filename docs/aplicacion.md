@@ -22,6 +22,7 @@ Hay cuatro formas de usar `wavesim`, y las cuatro trabajan con lo mismo: una [es
 
 ```bash
 pip install -e ".[fast]"     # «fast» añade Numba: las simulaciones van bastante más rápido
+                             # con una tarjeta gráfica, ".[fast,gpu]" añade OpenCL
 wavesim app mis_escenas      # la carpeta de trabajo; sin ella, la actual
 ```
 
