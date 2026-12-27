@@ -653,6 +653,8 @@ haz { energia: 6 MeV, angulo: 90 grados, campo: [60, 40] mm }
 | `meseta` | mm | una sola energía | Sólo con protones: varias energías para que la dosis sea pareja en los últimos milímetros del alcance (mínimo 1, máximo 400). |
 | `dispersion` | % | 0 % | Desviación típica de la energía (mínimo 0, máximo 20). |
 | `mancha` | mm | 0 mm | Desviación típica del punto del que sale cada partícula (mínimo 0, máximo 50). |
+| `fuga` | % | 0 % | Radiación que se cuela por el colimador, en parte de la que hay dentro del campo; la norma deja hasta 0.2 % en un acelerador clínico (mínimo 0, máximo 10). |
+| `campo_maximo` | mm | 400 mm | El campo mayor que abre el cabezal, por donde se reparte la fuga (mínimo 10, máximo 2000). |
 | `peso` | número | 1 | Parte de las partículas que lleva, respecto a los otros haces (mínimo 0, máximo 1e+06). |
 
 Va dentro de «dosis». Con protones: «haz { particula: protones, energia: 150 MeV, meseta: 40 mm }». Los fotones del acelerador salen del frenado en wolframio, filtrados como en uno real.
@@ -866,6 +868,7 @@ radiografia placa { cuerpo: pierna, tubo: tubo { tension: 55 kV } }
 | `angulo` | grados | 0 grados | Dirección del haz (0 = desde arriba). |
 | `fotones` | número | 100000 | Fotones por elemento de detector; menos es menos dosis y más ruido (mínimo 1, máximo 1e+12). |
 | `dispersa` | verdadero o falso | falso | Añade la radiación dispersa, calculada por Monte Carlo. |
+| `largo` | mm | muy largo | Lo que mide el cuerpo a lo largo del eje del aparato, de pies a cabeza; sin él se toma muy largo y la radiación dispersa sale alta (mínimo 10, máximo 3000). |
 | `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
 
@@ -895,6 +898,7 @@ tac corte { cuerpo: pierna_transversal, proyecciones: 720, ventana: [400, 2000] 
 | `iteraciones` | entero | 10 | Pasadas de la reconstrucción iterativa (mínimo 1, máximo 500). |
 | `ventana` | lista de: número | [400, 2000] | [centro, ancho] de la escala de grises, en HU. |
 | `dispersa` | verdadero o falso | falso | Añade la radiación dispersa, calculada por Monte Carlo. |
+| `largo` | mm | muy largo | Lo que mide el cuerpo a lo largo del eje del aparato, de pies a cabeza; sin él se toma muy largo y la radiación dispersa sale alta (mínimo 10, máximo 3000). |
 | `corregir_dispersa` | verdadero o falso | falso | Estima la radiación dispersa y la resta. |
 | `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
@@ -1233,6 +1237,7 @@ dosis tratamiento {
 | `punto` | [x, y, z] en mm | el centro del primer haz | Dónde se da la dosis prescrita. |
 | `particulas_reales` | número | se usa la dosis prescrita | Partículas que salen de los haces, en lugar de la dosis prescrita (mínimo 1). |
 | `mostrar_organos` | lista de: órgano o lesión | las lesiones y los que más dosis reciben | Órganos y lesiones del histograma y de la tabla. |
+| `mesa` | verdadero o falso | falso | Pone debajo del paciente la mesa del aparato, dos láminas de fibra de carbono con espuma en medio, que quitan parte de lo que entra por detrás. |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
 | `calculo` | procesador · grafica | procesador | En el procesador o en la tarjeta gráfica, que pide «pip install wavesim[gpu]». |
 

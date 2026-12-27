@@ -521,8 +521,11 @@ those tools, without needing to install them.
   and each kind of bone has a fixed speed. Behind curved bone, at 6 cells per wavelength,
   the pressure comes out 3-9 % high. Not for treating anyone.
 - **Radiation**: with protons, neutrons and nuclear gammas are not followed; no heavy
-  ions, collimators or couch. It is physical dose, without biological
-  effectiveness, and must not be used to plan a person's treatment.
+  ions. The treatment couch can be added (`mesa: verdadero`, it takes 2.8 % away at 6 MV),
+  but it is flat and uniform, with no rails or spine support; the collimator defines the
+  field and passes the leakage it is given (`fuga: 0.2 %`, spread evenly over the head's
+  field), but there are no wedges or free-form fields. It is physical dose,
+  without biological effectiveness, and must not be used to plan a person's treatment.
 - **Maxwell**: 2D has both polarizations, but broadband is TM only, and with the field in
   the plane the error on curved surfaces is twice the other one's (9 % against 3 % with 20
   cells per wavelength). In 3D, one frequency per run, axis-aligned dipoles and loops as the
@@ -535,10 +538,11 @@ those tools, without needing to install them.
   ([propiedades](docs/validacion/propiedades.md)); curved surfaces are staircased in 2D and have
   approximate normals in 3D; the leg's transmission at 800 nm is 10⁻⁸ in the thickest columns,
   at the limit of what can be measured.
-- **X-rays**: the scatter of the 2D slice assumes an object infinite in y, without
-  fluorescence or Doppler, and that of the cone beam stops at the edge of the grid; its CT
-  correction uses the same Monte Carlo that generates it, which is more favourable than
-  real data; the spectrum is fitted to SpekPy, not to measurements.
+- **X-rays**: the scatter of the 2D slice extrudes the object along the axis, and without
+  `largo` it takes it as infinite, which overestimates the scatter of a short body (+9 % at
+  16 cm, +79 % at 8); no fluorescence or Doppler, and the cone-beam scatter stops at the edge
+  of the grid; its CT correction uses the same Monte Carlo that generates it, which is more
+  favourable than real data; the spectrum is fitted to SpekPy, not to measurements.
 - **MRI**: blood has the same speed across the whole vessel, and motion within a single TR is not included; no
   diffusion; ideal spoiling; organ χ ≈ water, except brain, liver, fat and bone; 2.6-5.5 % error in the B0 field
   when B0 is oblique to the grid. Compared with MRzeroCore,

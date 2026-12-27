@@ -518,9 +518,12 @@ esas herramientas, sin necesidad de instalarlas.
 - **Ultrasonido focalizado**: lineal y en onda continua; el transductor no refleja
   y cada hueso tiene una velocidad fija. Detrás de un hueso curvo, con 6 celdas por longitud de onda,
   la presión sale entre un 3 y un 9 % alta. No es para tratar a nadie.
-- **Radiación**: con protones no se siguen los neutrones ni los gamma nucleares;
-  no hay iones pesados, colimadores ni mesa. Es la dosis física, sin eficacia
-  biológica, y no sirve para planificar el tratamiento de una persona.
+- **Radiación**: con protones no se siguen los neutrones ni los gamma nucleares; no hay
+  iones pesados. La mesa del aparato se puede poner («mesa: verdadero», quita un 2.8 % a
+  6 MV), pero es plana y uniforme, sin raíles ni soporte de la columna; el colimador define
+  el campo y deja pasar la fuga que se le pida («fuga: 0.2 %», pareja por todo el campo del
+  cabezal), pero no hay cuñas ni campos de forma libre. Es la dosis
+  física, sin eficacia biológica, y no sirve para planificar el tratamiento de una persona.
 - **Maxwell**: en 2D están las dos polarizaciones, pero la de banda ancha sólo en TM, y con
   el campo en el plano el error con superficies curvas dobla al de la otra (9 % frente a
   3 % con 20 celdas por longitud de onda). En 3D, una frecuencia en cada cálculo, dipolos y
@@ -534,8 +537,9 @@ esas herramientas, sin necesidad de instalarlas.
   ([propiedades](docs/validacion/propiedades.md)); superficie curva en escalera en 2D y con la
   normal aproximada en 3D; la transmisión de la pierna a 800 nm es 10⁻⁸ en las
   columnas gruesas, al límite de lo medible.
-- **Rayos X**: la radiación dispersa del corte supone un objeto infinito en y, sin
-  fluorescencia ni Doppler, y la del haz cónico acaba en el borde de la malla; su
+- **Rayos X**: la radiación dispersa del corte extruye el objeto a lo largo del eje, y sin
+  «largo» lo toma infinito, con lo que sale alta en un cuerpo corto (+9 % con 16 cm, +79 %
+  con 8); sin fluorescencia ni Doppler, y la del haz cónico acaba en el borde de la malla; su
   corrección en el TAC usa el mismo Monte Carlo que la genera, así que es más
   favorable que con datos reales; el espectro está ajustado a SpekPy, no a medidas.
 - **RM**: la sangre lleva la misma velocidad en todo el vaso y el movimiento durante un mismo TR no cuenta; sin

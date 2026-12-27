@@ -275,7 +275,9 @@ escribir "Punto más caliente: {maximo(sesion.temperatura)} °C"
 
 `dosis` sigue una a una las partículas que entran en un `cuerpo_3d`. Dentro lleva uno o varios `haz` (fotones,
 electrones o protones) o una `fuente` (un radionúclido en un órgano, o en semillas). Da un volumen que se recorre por
-cortes, el histograma de cada órgano y una tabla; `plan.rinon` es la dosis media del riñón.
+cortes, el histograma de cada órgano y una tabla; `plan.rinon` es la dosis media del riñón. Con `mesa: verdadero` el
+paciente se tumba en la mesa del aparato, que le quita al haz que entra por detrás un 2.8 % a 6 MV
+([validación](validacion/particulas.md)).
 
 ```onda
 cuerpo_3d vientre {

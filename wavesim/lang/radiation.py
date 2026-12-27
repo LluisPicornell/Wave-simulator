@@ -9,6 +9,7 @@ import numpy as np
 from .. import particles as pt
 from ..particles._transport import HAS_NUMBA
 from ..particles.sources import LINAC_FILTRATION, region_mask
+from ..phantoms.couch import add_couch
 from ..phantoms.limb3d import Phantom3D
 from .bodies import MM, TISSUE_NAMES
 from .context import Estimate
@@ -58,6 +59,10 @@ _DECAY_COST = 4e-6
           advanced=True),
     Param("mancha", "cantidad", "desviación típica del punto del que sale cada partícula", "mm", default=0.0, low=0.0,
           high=50.0, advanced=True),
+    Param("fuga", "cantidad", "radiación que se cuela por el colimador, en parte de la que hay dentro del campo; la "
+          "norma deja hasta 0.2 % en un acelerador clínico", "%", default=0.0, low=0.0, high=10.0, advanced=True),
+    Param("campo_maximo", "cantidad", "el campo mayor que abre el cabezal, por donde se reparte la fuga", "mm",
+          default=400.0, low=10.0, high=2000.0, advanced=True),
     Param("peso", "cantidad", "parte de las partículas que lleva, respecto a los otros haces", default=1.0, low=0.0,
           high=1e6),
 ], example="haz { energia: 6 MeV, angulo: 90 grados, campo: [60, 40] mm }",
@@ -135,6 +140,16 @@ def _outline(beam: pt.Beam, phantom: Phantom3D) -> list[list[tuple[float, float,
 class Dose(Simulation3D):
     main = "volumen histograma organos"
 
+    @property
+    def volume(self) -> Phantom3D:
+        """El cuerpo, con la mesa debajo si se ha pedido."""
+        body = self.body.volume
+        if not self.args["mesa"]:
+            return body
+        if self._with_couch is None or self._with_couch.grid.dx != body.grid.dx:
+            self._with_couch = add_couch(body)
+        return self._with_couch
+
     def prepare(self) -> None:
         a = self.args
         self.beams, sources = a.of_type("haz"), a.of_type("fuente")
@@ -143,6 +158,7 @@ class Dose(Simulation3D):
                              hint="Por ejemplo: «haz { energia: 6 MeV }».")
         self.inner = sources[0] if sources else None
         self.backend = backend(a)
+        self._with_couch = None
         if self.inner is not None and a["prescrita"] is not None:
             raise _param_error("la dosis prescrita es para los haces; en una fuente manda su «actividad»", "prescrita")
         if a["prescrita"] is not None and a["particulas_reales"] is not None:
@@ -195,8 +211,10 @@ class Dose(Simulation3D):
         center = _skin(phantom, b["center"], b["direction"]) if b["on_skin"] else b["center"]
         distance = a["distancia"] if a["distancia"] is not None else 2300.0 if kind == "proton" else 1000.0
         field = tuple(MM * v for v in a["campo"])
+        most = a["campo_maximo"] * MM
         return pt.Beam(energy, tuple(center), tuple(b["direction"]), kind, field if len(field) == 2 else field[0],
-                       distance * MM or None, a["dispersion"] / 100.0, a["mancha"] * MM)
+                       distance * MM or None, a["dispersion"] / 100.0, a["mancha"] * MM, a["fuga"] / 100.0,
+                       (most, most) if len(field) == 2 else most)
 
     def _source(self, phantom: Phantom3D) -> pt.MultiBeam | pt.OrganSource | pt.PointSource:
         if self.inner is None:
@@ -212,7 +230,7 @@ class Dose(Simulation3D):
 
     def setup_view(self) -> VolumeView:
         """El cuerpo con el contorno de cada haz, o con las semillas."""
-        ph = self.body.volume
+        ph = self.volume
         (view,) = self.body.views()
         if self.inner is not None:
             seeds = self.inner.args["posiciones"] or ()
@@ -246,7 +264,7 @@ class Dose(Simulation3D):
                          hours["tiempo"])
 
     def compute(self, progress) -> dict:
-        a, phantom = self.args, self.body.volume
+        a, phantom = self.args, self.volume
         source = self._source(phantom)
         result = pt.simulate_dose(phantom, source, a["particulas"], seed=a["semilla_ruido"], backend=self.backend,
                                   progress=progress)
@@ -348,7 +366,7 @@ class Dose(Simulation3D):
 
     def prop_media(self):
         """Dosis media en todo el cuerpo."""
-        d, phantom = self.data, self.body.volume
+        d, phantom = self.data, self.volume
         solid = ~phantom.mask("air")
         return make(float(d["dose"][solid].mean()), self.dim)
 
@@ -356,19 +374,19 @@ class Dose(Simulation3D):
         return make(self._picture_max(), self.dim)
 
     def prop_volumen(self) -> Volume:
-        ph = self.body.volume
+        ph = self.volume
         return Volume(self.data["dose"], ph.grid, self.quantity, self.dim, self.titled("dosis"), "calor", 0.0,
                       self._picture_max(), ph.labels, shown_masks(ph), self.data["at"], isinstance(self.body, Body3D))
 
     def prop_error(self) -> Volume:
-        ph = self.body.volume
+        ph = self.volume
         error = np.where(self.data["dose"] > 0.1 * self._picture_max(), 100.0 * self.data["error"], 0.0)
         return Volume(error, ph.grid, "error estadístico [%]", name=self.titled("error por celda"), cmap="calor",
                       vmin=0.0, tissues=ph.labels, masks=shown_masks(ph), at=self.data["at"],
                       patient=isinstance(self.body, Body3D))
 
     def _cut(self, plane: str) -> Image:
-        ph = self.body.volume
+        ph = self.volume
         g, d = ph.grid, self.data
         k, j, i = g.index_of(*d["at"])
         index, x, z, axes = {
@@ -441,6 +459,8 @@ class Dose(Simulation3D):
           auto="se usa la dosis prescrita", advanced=True),
     Param("mostrar_organos", "organo", "órganos y lesiones del histograma y de la tabla", many=True,
           auto="las lesiones y los que más dosis reciben"),
+    Param("mesa", "logico", "pone debajo del paciente la mesa del aparato, dos láminas de fibra de carbono con "
+          "espuma en medio, que quitan parte de lo que entra por detrás", default=False),
     _NOISE_SEED, DEVICE,
 ], example="""dosis tratamiento {
   cuerpo: vientre
