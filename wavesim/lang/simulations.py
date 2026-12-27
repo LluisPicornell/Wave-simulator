@@ -1053,6 +1053,8 @@ BODY_3D = Param("cuerpo", "objeto", "lo que se examina", types=("cuerpo_3d", "se
 
 
 _PHOTON_SECONDS = 1.3e-6  # con un hilo, cada fotón seguido hasta el detector: medido en tórax, abdomen y cabeza
+# Los que se siguen en una placa y en cada vista de un TAC, donde se suman muchas y basta con menos
+_PLATE_PHOTONS, _SCAN_PHOTONS = 4e6, 2e6
 _GRID = Param("rejilla", "cantidad", "rejilla antidifusora ideal delante del detector: altura de sus láminas entre su "
               "separación, de 8 a 12 en un equipo real", auto="sin rejilla", low=1.0, high=30.0, advanced=True)
 
@@ -1085,8 +1087,7 @@ class ConeBeam(Simulation3D):
 
     def scatter(self) -> ConeScatter | None:
         a = self.args
-        # En un TAC se suman muchas vistas y basta con menos fotones en cada una
-        photons = 4e6 if self.views_of_detector() == 1 else 2e6
+        photons = _PLATE_PHOTONS if self.views_of_detector() == 1 else _SCAN_PHOTONS
         return ConeScatter(photons, grid_ratio=a["rejilla"], seed=a["semilla_ruido"]) if a["dispersa"] else None
 
     def prepare(self) -> None:
@@ -1133,12 +1134,17 @@ class Plate(ConeBeam):
                                 geometry=self.geometry(), backend=self.backend, scatter=self.scatter(),
                                 progress=progress, rng=np.random.default_rng(self.args["semilla_ruido"]))
         scale = p.geometry.sid / p.geometry.sdd  # a tamaño real en el eje de giro
-        return {"line": p.line_integrals[0].T, "x": p.geometry.v * scale, "u": p.geometry.u * scale}
+        volume = self.body.volume
+        x, half = p.geometry.v * scale, volume.grid.nx * volume.grid.dx / 2
+        # La proyección alarga lo que toca el borde de la malla. Donde el cuerpo está cortado, la placa acaba ahí
+        low, high = (np.inf if volume.mask("air")[..., end].all() else half for end in (0, -1))
+        seen = (x >= -low) & (x <= high)
+        return {"line": p.line_integrals[0, seen].T, "x": x[seen], "u": p.geometry.u * scale}
 
     def prop_imagen(self) -> Image:
         d, name = self.data, self.titled("radiografía")
         if self.whole:  # de pie, con la cabeza arriba
-            return Image(d["line"].T[::-1], d["u"], d["x"], "atenuación, −ln(I/I₀)", name=name,
+            return Image(d["line"].T[::-1], d["u"], -d["x"][::-1], "atenuación, −ln(I/I₀)", name=name,
                          axes=("lateral", "desde el centro, hacia los pies z"))
         return Image(d["line"], d["x"], d["u"], "atenuación, −ln(I/I₀)", name=name, axes=("x", "detector u"))
 

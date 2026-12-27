@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from wavesim.core.grid3d import Grid3D
-from wavesim.lang import SceneError, Session
+from wavesim.lang import SceneError, Session, simulations
 from wavesim.lang.values import Family, Image, Volume
 from wavesim.lang.views import save_views
 from wavesim.lang.volumes import ORGAN_NAMES
@@ -227,6 +227,15 @@ def test_radiograph_stands_upright_and_tomography_sees_the_lesion(session):
 
 
 @pytest.mark.skipif(not find_spec("numba"), reason="sin Numba tarda minutos")
+def test_plate_ends_where_the_body_is_cut(session):
+    """Por el cuello la malla corta el cuerpo y la placa acaba ahí; por encima de la cabeza sólo hay aire."""
+    session.run("cuerpo_3d craneo { region: cabeza, resolucion: 6 mm }\nradiografia_3d placa { cuerpo: craneo }")
+    image, grid = session.names["placa"].prop_imagen(), session.names["craneo"].volume.grid
+    half = grid.nx * grid.dx / 2
+    assert half - 2 * grid.dx < image.z.max() <= half  # z crece hacia los pies
+    assert image.z.min() < -half - 2 * grid.dx
+
+
 def test_scatter_fogs_the_plate_and_the_grid_clears_it(session):
     session.run("""
     cuerpo_3d vientre { region: abdomen, resolucion: 8 mm }
@@ -244,7 +253,8 @@ def test_scatter_fogs_the_plate_and_the_grid_clears_it(session):
 
 
 @pytest.mark.skipif(not find_spec("numba"), reason="sin Numba tarda minutos")
-def test_scatter_correction_in_a_tomography(session):
+def test_scatter_correction_in_a_tomography(session, monkeypatch):
+    monkeypatch.setattr(simulations, "_SCAN_PHOTONS", 5e5)  # menos precisión de la que se da, para tardar menos
     session.run("""
     cuerpo_3d vientre { region: abdomen, resolucion: 10 mm }
     tac_3d limpio { cuerpo: vientre, proyecciones: 36, fotones: 1e8 }
