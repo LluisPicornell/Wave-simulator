@@ -18,7 +18,7 @@ from .registry import Param, component, function
 from .simulations import Simulation
 from .units import (ANGLE, DECIBEL, FREQUENCY, LENGTH, NONE, compare, describe_dim, format_number, is_number, make,
                     parse_unit, split, to_unit)
-from .values import Args, Curve, Image, SceneObject, describe
+from .values import Args, Curve, Image, SceneObject, Volume, describe
 from .views import TableView, plot_of
 
 
@@ -72,6 +72,21 @@ def _wave(kind) -> bool:
     if kind not in ("ultrasonido", "electromagnetica"):
         raise SceneError("la onda es \"ultrasonido\" o \"electromagnetica\"")
     return kind == "ultrasonido"
+
+
+def _volume(v) -> Volume | None:
+    """El volumen que hay en ``v``, o en su propiedad «volumen», si es de tres dimensiones."""
+    if isinstance(v, Simulation) and hasattr(v, "prop_volumen"):
+        v = v.prop_volumen()
+    if isinstance(v, Volume) and v.data is None:
+        raise SceneError("un cuerpo no tiene valores que medir", hint="Mide el resultado de una simulación.")
+    return v if isinstance(v, Volume) else None
+
+
+def _point_3d(v) -> tuple[float, float, float]:
+    if not (isinstance(v, list) and len(v) == 3 and all(is_number(c) and split(c)[1] == LENGTH for c in v)):
+        raise SceneError("en un volumen los puntos son [x, y, z], como «[1080, -60, 120] mm»")
+    return tuple(split(c)[0] for c in v)
 
 
 def _point(v) -> tuple[float, float]:
@@ -227,7 +242,7 @@ def _reduce(name: str, on_array, args: tuple):
     v = list(args) if len(args) != 1 else args[0]
     if isinstance(v, Curve):
         return make(float(on_array(v.y)), v.y_dim)
-    if isinstance(v, Image):
+    if isinstance(v, (Image, Volume)) and v.data is not None:
         return make(float(on_array(v.data)), v.dim)
     if is_number(v):
         return v
@@ -238,22 +253,26 @@ def _reduce(name: str, on_array, args: tuple):
 for _name, _on, _what in (("maximo", np.nanmax, "Valor más alto"), ("minimo", np.nanmin, "Valor más bajo"),
                           ("media", np.nanmean, "Valor medio"), ("suma", np.nansum, "Suma"),
                           ("desviacion", np.nanstd, "Desviación típica")):
-    function(_name, "Análisis", f"{_name}(lista, curva o imagen)", f"{_what} de una lista, una curva o una imagen.",
+    function(_name, "Análisis", f"{_name}(lista, curva, imagen o volumen)", f"{_what} de lo que se le dé.",
              f"{_name}([3, 1, 2] mm)")(lambda *args, _n=_name, _f=_on: _reduce(_n, _f, args))
 
 
-@function("posicion_maximo", "Análisis", "posicion_maximo(curva o imagen)",
-          "Dónde está el máximo: x en una curva, [x, z] en una imagen.",
+@function("posicion_maximo", "Análisis", "posicion_maximo(curva, imagen o volumen)",
+          "Dónde está el máximo: x en una curva, [x, z] en una imagen, [x, y, z] en un volumen.",
           "posicion_maximo(curva([1, 2, 3] mm, [0, 5, 1]))")
 def _argmax(v):
     if isinstance(v, Curve):
         return make(float(v.x[np.nanargmax(v.y)]), v.x_dim)
+    if (vol := _volume(v)) is not None:
+        k, j, i = np.unravel_index(np.nanargmax(vol.data), vol.data.shape)
+        return [make(float(c), LENGTH) for c in (vol.grid.x[i], vol.grid.y[j], vol.grid.z[k])]
     im = _image(v)
     j, i = np.unravel_index(np.nanargmax(im.data), im.data.shape)
     return [make(float(im.x[i]), LENGTH), make(float(im.z[j]), LENGTH)]
 
 
-@function("valor", "Análisis", "valor(imagen, [x, z]) o valor(curva, x)", "Valor en un punto.",
+@function("valor", "Análisis", "valor(imagen, [x, z]), valor(volumen, [x, y, z]) o valor(curva, x)",
+          "Valor en un punto.",
           "valor(curva([1, 2, 3] mm, [0, 5, 1]), 1.5 mm)")
 def _value_at(v, where):
     if isinstance(v, Curve):
@@ -264,28 +283,40 @@ def _value_at(v, where):
             raise SceneError("la posición queda fuera de la curva")
         order = np.argsort(v.x)
         return make(float(np.interp(x, v.x[order], v.y[order])), v.y_dim)
+    if (vol := _volume(v)) is not None:
+        return make(float(vol.data[vol.nearest(*_point_3d(where))]), vol.dim)
     im = _image(v)
     return make(float(im.data[im.nearest(*_point(where))]), im.dim)
 
 
-@function("media_en", "Análisis", "media_en(imagen, [x, z], radio)", "Media de la imagen dentro de un círculo.",
+@function("media_en", "Análisis", "media_en(imagen o volumen, centro, radio)",
+          "Media dentro de un círculo, o de una esfera si es un volumen.",
           "media_en(corte.imagen, [0, -28] mm, 2 mm)")
 def _mean_in(v, center, radius):
     return _disc(v, center, radius, np.nanmean)
 
 
-@function("desviacion_en", "Análisis", "desviacion_en(imagen, [x, z], radio)",
-          "Desviación típica dentro de un círculo: el ruido, si la zona es uniforme.",
+@function("desviacion_en", "Análisis", "desviacion_en(imagen o volumen, centro, radio)",
+          "Desviación típica dentro de un círculo o una esfera: el ruido, si la zona es uniforme.",
           "desviacion_en(corte.imagen, [0, 20] mm, 5 mm)")
 def _std_in(v, center, radius):
     return _disc(v, center, radius, np.nanstd)
 
 
 def _disc(v, center, radius, on_array):
+    r = _number(radius, "el radio", "m")
+    if (vol := _volume(v)) is not None:
+        x, y, z = _point_3d(center)
+        vol.nearest(x, y, z)
+        g = vol.grid
+        inside = (g.x - x) ** 2 + (g.y[:, None] - y) ** 2 + (g.z[:, None, None] - z) ** 2 <= r * r
+        if not inside.any():
+            raise SceneError("la esfera es más pequeña que una celda")
+        return make(float(on_array(vol.data[inside])), vol.dim)
     im = _image(v)
     x, z = _point(center)
     im.nearest(x, z)
-    inside = np.hypot(im.x[None, :] - x, im.z[:, None] - z) <= _number(radius, "el radio", "m")
+    inside = np.hypot(im.x[None, :] - x, im.z[:, None] - z) <= r
     if not inside.any():
         raise SceneError("el círculo es más pequeño que un píxel")
     return make(float(on_array(im.data[inside])), im.dim)

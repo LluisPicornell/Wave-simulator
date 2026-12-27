@@ -24,14 +24,18 @@ from .interpreter import MATERIALS
 from .registry import Child, Param, component
 from .units import make, parse_unit
 from .values import Args, SceneObject, length
-from .views import BodyView, Outline, TableView
+from .views import MASK_COLORS, BodyView, Outline, TableView
 
 #: Nombre en el lenguaje de cada tejido de la tabla.
 TISSUE_NAMES = {
     "agua": "water", "aire": "air", "piel": "skin", "grasa": "fat", "musculo": "muscle", "sangre": "blood",
     "hueso_cortical": "cortical_bone", "hueso_trabecular": "trabecular_bone", "medula": "marrow",
     "hematoma": "hematoma", "edema": "edema", "fascia": "fascia", "periostio": "periosteum",
-    "callo_blando": "soft_callus",
+    "callo_blando": "soft_callus", "pulmon": "lung", "higado": "liver", "rinon": "kidney", "bazo": "spleen",
+    "pancreas": "pancreas", "corazon": "heart", "pared_digestiva": "gut_wall", "contenido_digestivo": "gut_content",
+    "sustancia_gris": "gray_matter", "sustancia_blanca": "white_matter", "liquido_cefalorraquideo": "csf",
+    "cartilago": "cartilage", "diente": "tooth", "humor_vitreo": "vitreous", "cristalino": "lens", "orina": "urine",
+    "bilis": "bile", "glandula": "gland", "nervio": "nerve",
 }
 
 
@@ -463,8 +467,6 @@ _PHANTOMS: OrderedDict[tuple, Phantom] = OrderedDict()
 _MAX_PHANTOMS = 8
 #: Celdas a partir de las cuales no se intenta generar el cuerpo.
 MAX_CELLS = 60_000_000
-MASK_COLORS = {"fracture": ("fractura", "#ec4647"), "hematoma": ("hematoma", "#f2a600"), "edema": ("edema", "#00b894"),
-               "callus": ("callo", "#6a4ce2")}
 
 
 def _nice(values_mm) -> str:
@@ -564,10 +566,8 @@ class Body(SceneObject):
         if key in _PHANTOMS:
             _PHANTOMS.move_to_end(key)
             return _PHANTOMS[key]
-        ph = self._generate(dx)
-        if outside != "water" and not self.empty:
-            ph = ph.replace_tissue("water", outside)
-        for shape in self.shapes:  # después de cambiar el exterior: una forma de agua sigue siendo de agua
+        ph = self._generate(dx, outside)
+        for shape in self.shapes:  # con el exterior ya puesto: una forma de agua sigue siendo de agua
             shape.paint(ph, warn)
         if self.bruise_without_trabeculae:
             warn("la contusión ósea es una lesión del hueso trabecular y la diáfisis no lo tiene: quedan focos de "
@@ -577,7 +577,11 @@ class Body(SceneObject):
             _PHANTOMS.popitem(last=False)
         return ph
 
-    def _generate(self, dx: float) -> Phantom:
+    def deepest_echo(self) -> float:
+        """Profundidad (m) hasta la que interesa una ecografía: bajo la pared del hueso sólo hay reverberaciones."""
+        return self.origin[1] + self.size[1] if self.empty else self.prop_endostio().value + 8 * MM
+
+    def _generate(self, dx: float, outside: str) -> Phantom:
         seed, body, realism = self.args["semilla"], None, self.args["realismo"]
         fr = None
         if self.fracture is not None:
@@ -589,9 +593,11 @@ class Body(SceneObject):
             het = np.random.default_rng(seed + 7919).standard_normal(grid.shape).astype(np.float32)
             return Phantom(grid, labels, {}, het, {"view": "libre"})
         if self.cross:
-            return cross_section_limb(self.spec, fr, dx=dx, seed=seed, body=body, realism=realism)
-        w, d = self.size
-        return longitudinal_limb(self.spec, fr, width=w, dx=dx, depth=d, seed=seed, body=body, realism=realism)
+            ph = cross_section_limb(self.spec, fr, dx=dx, seed=seed, body=body, realism=realism)
+        else:
+            w, d = self.size
+            ph = longitudinal_limb(self.spec, fr, width=w, dx=dx, depth=d, seed=seed, body=body, realism=realism)
+        return ph if outside == "water" else ph.replace_tissue("water", outside)
 
     @property
     def view_dx(self) -> float:
@@ -745,6 +751,15 @@ class Segment(SceneObject):
             ph, axes = self.cut(plane, at)
             out.append(BodyView(f"{self.label}: corte {plane}", ph, outlines(ph), axes=axes))
         return out
+
+    @property
+    def x_range(self) -> tuple[float, float]:
+        half = 0.5 * self.args["longitud"] * MM
+        return -half, half
+
+    @property
+    def center(self) -> tuple[float, float, float]:
+        return self.args["posicion"] * MM, 0.0, 0.0
 
     def prop_intacto(self) -> "Segment":
         if not self.broken:

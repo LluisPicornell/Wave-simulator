@@ -10,9 +10,9 @@ segmento_3d tibia_rota {
 }
 mostrar tibia_rota
 
-radiografia_3d de_frente { segmento: tibia_rota }
-radiografia_3d de_lado { segmento: tibia_rota, angulo: 90 grados }
+radiografia_3d de_frente { cuerpo: tibia_rota }
+radiografia_3d de_lado { cuerpo: tibia_rota, angulo: 90 grados }
 mostrar de_frente, de_lado
 
-tac_3d volumen { segmento: tibia_rota, proyecciones: 180 }
+tac_3d volumen { cuerpo: tibia_rota, proyecciones: 180 }
 mostrar volumen

@@ -5,10 +5,10 @@
 Todas las instrucciones, con sus parámetros, unidades y valores por defecto. Para aprender el lenguaje empieza por la [guía](lenguaje.md). Desde la consola, `ayuda nombre` enseña lo mismo.
 
 - [Sentencias](#sentencias)
-- [Anatomía](#anatomía): [`material`](#material), [`fractura`](#fractura), [`cuerpo`](#cuerpo), [`segmento_3d`](#segmento_3d)
-- [Formas](#formas): [`circulo`](#circulo), [`elipse`](#elipse), [`rectangulo`](#rectangulo), [`poligono`](#poligono), [`linea`](#linea), [`capa`](#capa), [`anillo`](#anillo)
-- [Equipo](#equipo): [`sonda`](#sonda), [`emisor`](#emisor), [`receptor`](#receptor), [`tubo`](#tubo), [`electrodos`](#electrodos)
-- [Simulaciones](#simulaciones): [`ecografia`](#ecografia), [`onda`](#onda), [`microondas`](#microondas), [`impedancia`](#impedancia), [`luz`](#luz), [`radiografia`](#radiografia), [`tac`](#tac), [`radiografia_3d`](#radiografia_3d), [`tac_3d`](#tac_3d), [`resonancia`](#resonancia), [`calentamiento`](#calentamiento), [`penetracion`](#penetracion)
+- [Anatomía](#anatomía): [`material`](#material), [`fractura`](#fractura), [`cuerpo`](#cuerpo), [`segmento_3d`](#segmento_3d), [`fractura_3d`](#fractura_3d), [`cuerpo_3d`](#cuerpo_3d), [`seccion`](#seccion)
+- [Formas](#formas): [`circulo`](#circulo), [`elipse`](#elipse), [`rectangulo`](#rectangulo), [`poligono`](#poligono), [`linea`](#linea), [`capa`](#capa), [`anillo`](#anillo), [`esfera`](#esfera), [`cilindro`](#cilindro)
+- [Equipo](#equipo): [`sonda`](#sonda), [`emisor`](#emisor), [`receptor`](#receptor), [`tubo`](#tubo), [`electrodos`](#electrodos), [`haz`](#haz), [`fuente`](#fuente)
+- [Simulaciones](#simulaciones): [`ecografia`](#ecografia), [`onda`](#onda), [`microondas`](#microondas), [`impedancia`](#impedancia), [`luz`](#luz), [`radiografia`](#radiografia), [`tac`](#tac), [`radiografia_3d`](#radiografia_3d), [`tac_3d`](#tac_3d), [`resonancia`](#resonancia), [`calentamiento`](#calentamiento), [`penetracion`](#penetracion), [`dosis`](#dosis)
 - [Resultados](#resultados): [`grafica`](#grafica), [`tabla`](#tabla), [`comparacion`](#comparacion)
 - [Funciones](#funciones)
 - [Materiales](#materiales)
@@ -84,7 +84,7 @@ material titanio {
 | `.calor_especifico` | Calor específico |
 | `.riego` | Sangre que pasa por minuto y kilo |
 
-Los tejidos de la tabla se escriben con su nombre: agua, aire, piel, grasa, musculo, sangre, hueso_cortical, hueso_trabecular, medula, hematoma, edema, fascia, periostio, callo_blando.
+Los tejidos de la tabla se escriben con su nombre: agua, aire, piel, grasa, musculo, sangre, hueso_cortical, hueso_trabecular, medula, hematoma, edema, fascia, periostio, callo_blando, pulmon, higado, rinon, bazo, pancreas, corazon, pared_digestiva, contenido_digestivo, sustancia_gris, sustancia_blanca, liquido_cefalorraquideo, cartilago, diente, humor_vitreo, cristalino, orina, bilis, glandula, nervio.
 
 ### `fractura`
 
@@ -190,6 +190,79 @@ segmento_3d tramo { hueso: tibia, hueco: 1 mm, arco: 150 grados, giro: 90 grados
 | `.intacto` | El mismo segmento sin la fractura |
 
 Es un tubo con capas concéntricas: sirve para ver una fractura que rompe sólo un lado del hueso, algo que un corte no puede representar. Más allá de los extremos se supone que la extremidad sigue igual.
+
+### `fractura_3d`
+
+Fractura completa de un hueso largo del «cuerpo_3d», llena de hematoma.
+
+```onda
+fractura_3d { hueso: tibia, hueco: 3 mm, inclinacion: 30 grados }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `hueso` | femur · tibia · perone · humero · radio · cubito · clavicula | tibia | El hueso. |
+| `posicion` | % | 40 % | A qué altura: 0 % es el extremo de abajo (en la clavícula, el del esternón) (mínimo 5, máximo 95). |
+| `hueco` | mm | 2 mm, o una celda si son más grandes | Separación entre los fragmentos (mínimo 0.1, máximo 50). |
+| `inclinacion` | grados | 0 grados | Ángulo con la sección del hueso: 0 es transversal; 45, oblicua (mínimo 0, máximo 75). |
+
+### `cuerpo_3d`
+
+El cuerpo entero de un hombre adulto en tres dimensiones, o una parte.
+
+```onda
+cuerpo_3d vientre {
+  region: abdomen
+  esfera tumor { centro: [1080, -60, 120] mm, radio: 15 mm, material: glandula }
+}
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `region` | cuerpo · cabeza · cuello · tronco · torax · abdomen · pelvis · hombro · brazo · codo · antebrazo · mano · muslo · rodilla · pierna · tobillo · pie | cuerpo | Qué parte del cuerpo. |
+| `lado` | izquierda · derecha | izquierda | El lado, en las regiones que están repetidas. |
+| `resolucion` | mm | 2 mm, o la que deje unos 4 millones de celdas | Tamaño de celda; por debajo de 2 mm los contornos se suavizan, pero no hay más detalle (mínimo 0.2, máximo 10). |
+
+Dentro lleva: `fractura_3d`, fractura de un hueso largo; `esfera`, lesión o implante, en el orden en que se pintan (uno o varios); `cilindro`, lesión o implante, en el orden en que se pintan (uno o varios).
+
+| Propiedad | Qué da |
+|---|---|
+| `.centro` | Centro de la región, o de la fractura |
+| `.tamano` | [x, y, z] |
+| `.organos` | Volumen y masa de cada órgano |
+| `.intacto` | El mismo cuerpo sin la fractura |
+
+Las coordenadas son [x, y, z]: x va de los pies (0) a la cabeza (1720 mm), y hacia la izquierda del paciente con el cero en el centro, y z de delante hacia atrás. Anatomía de BodyParts3D (© The Database Center for Life Science, CC BY 4.0). Para una simulación en dos dimensiones hace falta un corte: «seccion».
+
+### `seccion`
+
+Corte plano de un «cuerpo_3d», para usarlo en cualquier simulación 2D.
+
+```onda
+seccion corte_higado { cuerpo: vientre, en: 1100 mm, centro: -60 mm, ancho: 90 mm, profundidad: 90 mm }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `cuerpo` | cuerpo_3d | obligatorio | De dónde se corta. |
+| `plano` | transversal · sagital · coronal | transversal | Transversal (de través), sagital (visto de lado) o coronal (visto de frente). |
+| `en` | mm | por el centro de la región o de la fractura | Por dónde se corta: x en un corte transversal, y en uno sagital, z en uno coronal. |
+| `desde` | delante · detras · izquierda · derecha | delante; en el coronal, la derecha | Qué lado del cuerpo queda arriba, que es donde se apoya la sonda. |
+| `centro` | mm | la mitad del corte | Coordenada del cuerpo que queda en el centro de la ventana. |
+| `ancho` | mm | todo el corte | Anchura de la ventana (mínimo 5, máximo 2000). |
+| `profundidad` | mm | todo el corte | Profundidad desde la piel (mínimo 3, máximo 1000). |
+| `gel` | mm | 3 mm | Gel o aire que queda por encima de la piel (mínimo 0.5, máximo 50). |
+| `resolucion` | mm | la que necesite cada simulación | Tamaño de celda; mejor dejar que cada simulación elija el suyo (mínimo 0.005, máximo 10). |
+| `semilla` | entero | 0 | Otra semilla cambia el grano de la ecografía (mínimo 0, máximo 2.14748e+09). |
+
+Dentro lleva: `circulo`, forma que se pinta encima, en el orden en que aparece (uno o varios); `elipse`, forma que se pinta encima, en el orden en que aparece (uno o varios); `rectangulo`, forma que se pinta encima, en el orden en que aparece (uno o varios); `poligono`, forma que se pinta encima, en el orden en que aparece (uno o varios); `linea`, forma que se pinta encima, en el orden en que aparece (uno o varios); `capa`, forma que se pinta encima, en el orden en que aparece (uno o varios); `anillo`, forma que se pinta encima, en el orden en que aparece (uno o varios).
+
+| Propiedad | Qué da |
+|---|---|
+| `.tamano` | [ancho, profundidad] |
+| `.intacto` | El mismo corte sin la fractura |
+
+Las coordenadas del corte son [x, z]: x = 0 es el centro de la ventana y z la profundidad desde la piel más saliente. Sirve donde se pide un «cuerpo»: ecografía, onda, TAC, resonancia, microondas, impedancia, luz.
 
 
 ## Formas
@@ -304,6 +377,37 @@ anillo { centro: [0, 20] mm, radio: 11 mm, grosor: 4 mm, material: hueso_cortica
 | `material` | material | obligatorio | De qué está hecha. |
 | `solo_en` | lista de: material | en todas partes | Pinta sólo donde haya estos materiales. |
 
+### `esfera`
+
+Bola dentro de un «cuerpo_3d»: un tumor, un quiste, una prótesis de cabeza.
+
+```onda
+esfera tumor { centro: [1080, -60, 120] mm, radio: 15 mm, material: glandula }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `centro` | [x, y, z] en mm | obligatorio | Centro [x, y, z]. |
+| `radio` | lista de: mm | obligatorio | Radio, o los tres semiejes [x, y, z] (mínimo 0.1, máximo 500). |
+| `material` | material | obligatorio | De qué está hecha. |
+| `solo_dentro` | verdadero o falso | verdadero | Pinta sólo dentro de la piel. |
+
+### `cilindro`
+
+Cilindro dentro de un «cuerpo_3d»: un clavo, un tornillo, una aguja, un catéter.
+
+```onda
+cilindro clavo { desde: [560, 85, 160] mm, hasta: [800, 100, 158] mm, radio: 6 mm, material: hueso_cortical }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `desde` | [x, y, z] en mm | obligatorio | Centro de una cara [x, y, z]. |
+| `hasta` | [x, y, z] en mm | obligatorio | Centro de la otra. |
+| `radio` | mm | obligatorio | Radio (mínimo 0.1, máximo 500). |
+| `material` | material | obligatorio | De qué está hecha. |
+| `solo_dentro` | verdadero o falso | verdadero | Pinta sólo dentro de la piel. |
+
 
 ## Equipo
 
@@ -391,6 +495,52 @@ electrodos corona { numero: 32, ancho: 5 mm }
 | `corriente` | mA | 1 mA | Corriente inyectada por metro de extremidad (mínimo 0). |
 | `contacto` | ohm·m2 | contacto ideal | Impedancia de contacto con la piel (mínimo 0, máximo 10). |
 
+### `haz`
+
+Haz de radioterapia: fotones, electrones o protones que entran en el cuerpo.
+
+```onda
+haz { energia: 6 MeV, angulo: 90 grados, campo: [60, 40] mm }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `particula` | fotones · electrones · protones · positrones | fotones | De qué es el haz. |
+| `energia` | MeV | 6 MeV | Energía de las partículas; en un acelerador de fotones o un tubo, la máxima (mínimo 0.01, máximo 250). |
+| `espectro` | acelerador · tubo · unico | acelerador en fotones de 4, 6, 10, 15, 18 MeV; si no, único | «acelerador» y «tubo» dan fotones de todas las energías hasta la máxima; «unico», todos iguales, como los de una fuente de cobalto. |
+| `angulo` | grados | 0 grados | Giro del brazo: 0 entra por delante, 90 por la izquierda del paciente, 180 por detrás (mínimo -360, máximo 360). |
+| `direccion` | lista de: número | la del ángulo | Hacia dónde va, como vector [x, y, z]; sustituye a «angulo». |
+| `centro` | [x, y, z] en mm | el centro del cuerpo, de la fractura o de la primera lesión | Punto del cuerpo por el que pasa el eje del haz (el isocentro). |
+| `en_la_piel` | verdadero o falso | verdadero con electrones y falso con lo demás | Lleva el centro del campo a la piel por la que entra el haz, como se hace con electrones. |
+| `campo` | lista de: mm | [100, 100] mm | Lados del campo en el centro, [a lo largo del cuerpo, de través]; con un solo número, diámetro (mínimo 0, máximo 2000). |
+| `distancia` | mm | 1000 mm; 2300 mm con protones | De la fuente al centro; 0 es un haz paralelo (mínimo 0, máximo 10000). |
+| `meseta` | mm | una sola energía | Sólo con protones: varias energías para que la dosis sea pareja en los últimos milímetros del alcance (mínimo 1, máximo 400). |
+| `dispersion` | % | 0 % | Desviación típica de la energía (mínimo 0, máximo 20). |
+| `mancha` | mm | 0 mm | Desviación típica del punto del que sale cada partícula (mínimo 0, máximo 50). |
+| `peso` | número | 1 | Parte de las partículas que lleva, respecto a los otros haces (mínimo 0, máximo 1e+06). |
+
+Va dentro de «dosis». Con protones: «haz { particula: protones, energia: 150 MeV, meseta: 40 mm }». Los fotones del acelerador salen del frenado en wolframio, filtrados como en uno real.
+
+### `fuente`
+
+Radionúclido dentro del cuerpo: un radiofármaco en un órgano, o semillas.
+
+```onda
+fuente { nucleido: I131, organos: tiroides, actividad: 400 MBq, captacion: 30 %, eliminacion: 1500 h }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `nucleido` | C11 · N13 · O15 · F18 · Cu64 · Ga68 · Rb82 · Zr89 · Tc99m · I123 · In111 · Tl201 · I131 · Lu177 · Y90 · P32 · Sr89 · Sm153 · Co60 · Cs137 · Ir192 · I125 | obligatorio | Cuál. |
+| `organos` | lista de: órgano o lesión | el cuerpo entero | Órganos o lesiones que lo captan, por igual en todo su volumen. |
+| `posiciones` | lista de: [x, y, z] en mm | ninguna semilla | Dónde está cada semilla, en lugar de los órganos. |
+| `actividad` | MBq | dosis por cada MBq que se administra | Actividad al empezar (mínimo 0, máximo 1e+09). |
+| `captacion` | % | 100 % | Parte de la actividad que va a esos órganos (mínimo 0, máximo 100). |
+| `eliminacion` | h | sólo desaparece por desintegración | Tiempo en el que el cuerpo expulsa la mitad (mínimo 0.001). |
+| `tiempo` | h | hasta que se desintegra toda | Cuánto está puesta (mínimo 1e-06). |
+
+Va dentro de «dosis». Los nombres van sin guion: F18, Tc99m, Lu177. Las fuentes encapsuladas (Co60, Cs137, Ir192, I125) sólo dan sus fotones: las paredes paran los electrones.
+
 
 ## Simulaciones
 
@@ -404,7 +554,7 @@ ecografia eco { cuerpo: pierna, frecuencia: 5 MHz, angulos: [-8, 0, 8] grados }
 
 | Parámetro | Qué se escribe | Por defecto | Qué es |
 |---|---|---|---|
-| `cuerpo` | cuerpo | obligatorio | Lo que se examina. |
+| `cuerpo` | cuerpo o seccion | obligatorio | Lo que se examina. |
 | `sonda` | sonda | lineal, tan ancha como quepa | La sonda. |
 | `frecuencia` | MHz | la de la sonda o 5 MHz | Frecuencia central; manda sobre la de la sonda (mínimo 0.05, máximo 30). |
 | `emision` | plana · focalizada · sintetica | plana | Ondas planas (rápida), haz focalizado línea a línea (como un ecógrafo clásico) o apertura sintética (la más nítida y la más lenta). |
@@ -446,7 +596,7 @@ onda transmision {
 
 | Parámetro | Qué se escribe | Por defecto | Qué es |
 |---|---|---|---|
-| `cuerpo` | cuerpo | obligatorio | Lo que se examina. |
+| `cuerpo` | cuerpo o seccion | obligatorio | Lo que se examina. |
 | `duracion` | us | lo que tarda en cruzar el cuerpo | Tiempo que se simula (mínimo 0.01). |
 | `campo` | presion · velocidad_x · velocidad_z · velocidad | presion | Qué magnitud sale en la película. |
 | `moteado` | verdadero o falso | verdadero | Microestructura de los tejidos, que dispersa el sonido. |
@@ -475,7 +625,7 @@ microondas horno { cuerpo: pierna, frecuencia: 2.45 GHz }
 
 | Parámetro | Qué se escribe | Por defecto | Qué es |
 |---|---|---|---|
-| `cuerpo` | cuerpo | obligatorio | Lo que se examina. |
+| `cuerpo` | cuerpo o seccion | obligatorio | Lo que se examina. |
 | `frecuencia` | GHz | 2.45 GHz | Frecuencia (mínimo 0.05, máximo 100). |
 | `exterior` | aire · agua | aire | Lo que rodea al cuerpo: aire, o agua para acoplar mejor la onda. |
 | `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
@@ -498,10 +648,10 @@ impedancia z { cuerpo: rota, referencia: rota.intacto, frecuencia: 50 kHz }
 
 | Parámetro | Qué se escribe | Por defecto | Qué es |
 |---|---|---|---|
-| `cuerpo` | cuerpo | obligatorio | Lo que se examina. |
+| `cuerpo` | cuerpo o seccion | obligatorio | Lo que se examina. |
 | `electrodos` | electrodos | 16 de 8 mm | Los electrodos. |
 | `frecuencia` | kHz | 50 kHz | Frecuencia de la corriente (mínimo 0.01, máximo 10000). |
-| `referencia` | cuerpo | sin comparar | Cuerpo sano con el que comparar: se reconstruye dónde cambia la impedancia. |
+| `referencia` | cuerpo o seccion | sin comparar | Cuerpo sano con el que comparar: se reconstruye dónde cambia la impedancia. |
 | `inyeccion` | entero | 1 | Electrodo desde el que se enseña la corriente (mínimo 1, máximo 64). |
 | `metodo` | greit · noser | greit | Cómo se reconstruye la tomografía: «greit» se entrena con el cuerpo de referencia y da una imagen limpia y pareja; «noser» afina más, con ondas y puntos sueltos alrededor. |
 | `suavizado` | número | 0.01 | Regularización de «noser»: más alto, más borroso y más estable (mínimo 1e-08, máximo 100). |
@@ -528,7 +678,7 @@ luz infrarrojo { cuerpo: pierna, longitud_onda: 800 nm }
 
 | Parámetro | Qué se escribe | Por defecto | Qué es |
 |---|---|---|---|
-| `cuerpo` | cuerpo | obligatorio | Lo que se examina. |
+| `cuerpo` | cuerpo o seccion | obligatorio | Lo que se examina. |
 | `longitud_onda` | nm | 800 nm | Longitud de onda (mínimo 450, máximo 1100). |
 | `metodo` | difusion · montecarlo | difusion | «difusion» es rápido y vale lejos de la superficie; «montecarlo» sigue fotones uno a uno y vale en todas partes. |
 | `fotones` | entero | 200000 | Fotones del método de Monte Carlo (mínimo 100, máximo 1e+09). |
@@ -551,7 +701,7 @@ radiografia placa { cuerpo: pierna, tubo: tubo { tension: 55 kV } }
 
 | Parámetro | Qué se escribe | Por defecto | Qué es |
 |---|---|---|---|
-| `cuerpo` | cuerpo | obligatorio | Lo que se examina. |
+| `cuerpo` | cuerpo o seccion | obligatorio | Lo que se examina. |
 | `tubo` | tubo | el habitual en clínica | El tubo de rayos X. |
 | `angulo` | grados | 0 grados | Dirección del haz (0 = desde arriba). |
 | `fotones` | número | 100000 | Fotones por elemento de detector; menos es menos dosis y más ruido (mínimo 1, máximo 1e+12). |
@@ -576,7 +726,7 @@ tac corte { cuerpo: pierna_transversal, proyecciones: 720, ventana: [400, 2000] 
 
 | Parámetro | Qué se escribe | Por defecto | Qué es |
 |---|---|---|---|
-| `cuerpo` | cuerpo | obligatorio | Lo que se examina. |
+| `cuerpo` | cuerpo o seccion | obligatorio | Lo que se examina. |
 | `tubo` | tubo | el habitual en clínica | El tubo de rayos X. |
 | `proyecciones` | entero | 360 | Número de ángulos (mínimo 8, máximo 5000). |
 | `fotones` | número | 100000 | Fotones por elemento de detector; menos es menos dosis y más ruido (mínimo 1, máximo 1e+12). |
@@ -595,52 +745,55 @@ tac corte { cuerpo: pierna_transversal, proyecciones: 720, ventana: [400, 2000] 
 
 ### `radiografia_3d`
 
-Radiografía de un segmento: la imagen que da un equipo de rayos X.
+Radiografía del cuerpo o de un segmento, como la de un equipo real.
 
 ```onda
-radiografia_3d de_lado { segmento: tramo, angulo: 90 grados }
+radiografia_3d de_lado { cuerpo: tramo, angulo: 90 grados }
 ```
 
 | Parámetro | Qué se escribe | Por defecto | Qué es |
 |---|---|---|---|
-| `segmento` | segmento_3d | obligatorio | Lo que se examina. |
+| `cuerpo` | cuerpo_3d o segmento_3d | obligatorio | Lo que se examina. |
 | `tubo` | tubo | el habitual en clínica | El tubo de rayos X. |
-| `angulo` | grados | 0 grados | Dirección del haz (0 = desde arriba, 90 = de lado). |
+| `angulo` | grados | 0 grados | Dirección del haz: 0 entra por delante; 90, de lado. |
 | `fotones` | número | 100000 | Fotones por elemento de detector; menos es menos dosis y más ruido (mínimo 1, máximo 1e+12). |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
+| `calculo` | procesador · grafica | procesador | En el procesador o en la tarjeta gráfica, que pide «pip install wavesim[gpu]». |
 
 | Propiedad | Qué da |
 |---|---|
-| `.imagen` | Atenuación en el detector, con el hueso en claro; las medidas son las del plano del hueso |
+| `.imagen` | Atenuación en el detector, con el hueso en claro; las medidas son las del plano del centro del cuerpo |
 
-Sin radiación dispersa. Para la radiografía de un «cuerpo», que es un corte, está «radiografia».
+Sin radiación dispersa. En el tronco y la cabeza el tubo es de 90 kV si no se dice otra cosa. Para la radiografía de un «cuerpo», que es un corte, está «radiografia».
 
 ### `tac_3d`
 
-TAC de haz cónico de un segmento: un volumen en unidades Hounsfield.
+TAC de haz cónico del cuerpo o de un segmento: un volumen en Hounsfield.
 
 ```onda
-tac_3d volumen { segmento: tramo, proyecciones: 200 }
+tac_3d volumen { cuerpo: tramo, proyecciones: 200 }
 ```
 
 | Parámetro | Qué se escribe | Por defecto | Qué es |
 |---|---|---|---|
-| `segmento` | segmento_3d | obligatorio | Lo que se examina. |
+| `cuerpo` | cuerpo_3d o segmento_3d | obligatorio | Lo que se examina. |
 | `tubo` | tubo | el habitual en clínica | El tubo de rayos X. |
 | `proyecciones` | entero | 360 | Radiografías de la vuelta (mínimo 30, máximo 2000). |
 | `media_vuelta` | verdadero o falso | falso | Gira sólo media vuelta más la abertura del haz. |
 | `fotones` | número | 10000 | Fotones por píxel y radiografía; menos es menos dosis y más ruido (mínimo 1, máximo 1e+12). |
-| `corte` | mm | el de la fractura | Coordenada x del corte transversal. |
+| `corte` | mm | el centro, o la fractura | Coordenada x del corte transversal. |
 | `ventana` | lista de: número | [800, 3000] | [centro, ancho] de la escala de grises, en HU. |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
+| `calculo` | procesador · grafica | procesador | En el procesador o en la tarjeta gráfica, que pide «pip install wavesim[gpu]». |
 
 | Propiedad | Qué da |
 |---|---|
+| `.volumen` | El volumen entero, para recorrerlo |
 | `.transversal` | Corte de través, en «corte» |
-| `.longitudinal` | Corte a lo largo del hueso, visto de lado (y = 0) |
-| `.frontal` | Corte a lo largo del hueso, visto desde arriba (z = 0) |
+| `.longitudinal` | Corte a lo largo, visto de lado |
+| `.frontal` | Corte a lo largo, visto de frente |
 
-Sin radiación dispersa. Una fractura transversal pierde contraste al alejarse del centro del segmento: es un límite de girar en círculo.
+Sin radiación dispersa. Una fractura transversal pierde contraste al alejarse del centro: es un límite de girar en círculo.
 
 ### `resonancia`
 
@@ -652,7 +805,7 @@ resonancia edema { cuerpo: pierna, secuencia: STIR, campo: 3 T }
 
 | Parámetro | Qué se escribe | Por defecto | Qué es |
 |---|---|---|---|
-| `cuerpo` | cuerpo | obligatorio | Lo que se examina. |
+| `cuerpo` | cuerpo o seccion | obligatorio | Lo que se examina. |
 | `secuencia` | T1 · T2 · PD · PD_FS · T2_FS · STIR · GRE · UTE | T1 | Contraste: T1 y PD para la anatomía, T2, STIR y las de grasa suprimida (FS) para el edema, GRE y UTE para el hueso. |
 | `campo` | T | 1.5 T | Campo magnético (mínimo 0.05, máximo 10). |
 | `voxel` | mm | 0.4 mm | Tamaño de píxel (mínimo 0.05, máximo 10). |
@@ -708,7 +861,7 @@ penetracion p { cuerpo: pierna, onda: electromagnetica, desde: 100 MHz, hasta: 1
 
 | Parámetro | Qué se escribe | Por defecto | Qué es |
 |---|---|---|---|
-| `cuerpo` | cuerpo | obligatorio | Lo que se examina. |
+| `cuerpo` | cuerpo o seccion | obligatorio | Lo que se examina. |
 | `onda` | ultrasonido · electromagnetica | ultrasonido | Tipo de onda. |
 | `desde` | Hz | 0.1 MHz en ultrasonido, 1 MHz en las demás | Frecuencia menor (mínimo 1). |
 | `hasta` | Hz | 20 MHz en ultrasonido, 100 GHz en las demás | Frecuencia mayor (mínimo 1). |
@@ -719,6 +872,49 @@ penetracion p { cuerpo: pierna, onda: electromagnetica, desde: 100 MHz, hasta: 1
 | Propiedad | Qué da |
 |---|---|
 | `.perdida` | Pérdida en dB para cada frecuencia |
+
+### `dosis`
+
+Dosis de radiación en el cuerpo, siguiendo una a una las partículas.
+
+```onda
+dosis tratamiento {
+  cuerpo: vientre
+  prescrita: 2 Gy
+  haz { energia: 6 MeV, angulo: 0 grados, campo: 50 mm }
+  haz { energia: 6 MeV, angulo: 120 grados, campo: 50 mm }
+  haz { energia: 6 MeV, angulo: 240 grados, campo: 50 mm }
+}
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `cuerpo` | cuerpo_3d o segmento_3d | obligatorio | Lo que se examina. |
+| `particulas` | número | 1.00000e+06 | Cuántas se siguen; con cuatro veces más, la mitad de ruido (mínimo 100, máximo 1e+11). |
+| `prescrita` | Gy | dosis en % de la máxima; con una fuente, la de su actividad | Dosis que tiene que recibir el punto elegido; las demás van en proporción (mínimo 0). |
+| `punto` | [x, y, z] en mm | el centro del primer haz | Dónde se da la dosis prescrita. |
+| `particulas_reales` | número | se usa la dosis prescrita | Partículas que salen de los haces, en lugar de la dosis prescrita (mínimo 1). |
+| `mostrar_organos` | lista de: órgano o lesión | las lesiones y los que más dosis reciben | Órganos y lesiones del histograma y de la tabla. |
+| `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
+| `calculo` | procesador · grafica | procesador | En el procesador o en la tarjeta gráfica, que pide «pip install wavesim[gpu]». |
+
+Dentro lleva: `haz`, un haz; con varios, se suman (uno o varios); `fuente`, un radiofármaco o unas semillas.
+
+| Propiedad | Qué da |
+|---|---|
+| `.volumen` | La dosis sobre la anatomía |
+| `.histograma` | Qué parte de cada órgano recibe al menos cada dosis |
+| `.organos` | Tabla con la dosis de cada órgano |
+| `.profundidad` | Dosis en el eje del primer haz, desde la piel |
+| `.transversal` | Corte por el centro |
+| `.sagital` | Corte por el centro |
+| `.coronal` | Corte por el centro |
+| `.media` | Dosis media del cuerpo |
+| `.maxima` | La más alta |
+| `.error` | Error estadístico de cada celda |
+| `.higado` | Dosis media de un órgano o de una lesión, con su nombre |
+
+Monte Carlo de fotones, electrones, positrones y protones, contrastado con Geant4. Con protones no se siguen los neutrones. La dosis es la física: no cuenta la eficacia biológica de cada partícula. Es una herramienta para aprender e investigar, no para planificar un tratamiento.
 
 
 ## Resultados
@@ -790,15 +986,15 @@ Es la comparación ideal con la misma persona sana, que en la clínica no se tie
 
 | Función | Qué da | Ejemplo |
 |---|---|---|
-| `maximo(lista, curva o imagen)` | Valor más alto de una lista, una curva o una imagen. | `maximo([3, 1, 2] mm)` |
-| `minimo(lista, curva o imagen)` | Valor más bajo de una lista, una curva o una imagen. | `minimo([3, 1, 2] mm)` |
-| `media(lista, curva o imagen)` | Valor medio de una lista, una curva o una imagen. | `media([3, 1, 2] mm)` |
-| `suma(lista, curva o imagen)` | Suma de una lista, una curva o una imagen. | `suma([3, 1, 2] mm)` |
-| `desviacion(lista, curva o imagen)` | Desviación típica de una lista, una curva o una imagen. | `desviacion([3, 1, 2] mm)` |
-| `posicion_maximo(curva o imagen)` | Dónde está el máximo: x en una curva, [x, z] en una imagen. | `posicion_maximo(curva([1, 2, 3] mm, [0, 5, 1]))` |
-| `valor(imagen, [x, z]) o valor(curva, x)` | Valor en un punto. | `valor(curva([1, 2, 3] mm, [0, 5, 1]), 1.5 mm)` |
-| `media_en(imagen, [x, z], radio)` | Media de la imagen dentro de un círculo. | `media_en(corte.imagen, [0, -28] mm, 2 mm)` |
-| `desviacion_en(imagen, [x, z], radio)` | Desviación típica dentro de un círculo: el ruido, si la zona es uniforme. | `desviacion_en(corte.imagen, [0, 20] mm, 5 mm)` |
+| `maximo(lista, curva, imagen o volumen)` | Valor más alto de lo que se le dé. | `maximo([3, 1, 2] mm)` |
+| `minimo(lista, curva, imagen o volumen)` | Valor más bajo de lo que se le dé. | `minimo([3, 1, 2] mm)` |
+| `media(lista, curva, imagen o volumen)` | Valor medio de lo que se le dé. | `media([3, 1, 2] mm)` |
+| `suma(lista, curva, imagen o volumen)` | Suma de lo que se le dé. | `suma([3, 1, 2] mm)` |
+| `desviacion(lista, curva, imagen o volumen)` | Desviación típica de lo que se le dé. | `desviacion([3, 1, 2] mm)` |
+| `posicion_maximo(curva, imagen o volumen)` | Dónde está el máximo: x en una curva, [x, z] en una imagen, [x, y, z] en un volumen. | `posicion_maximo(curva([1, 2, 3] mm, [0, 5, 1]))` |
+| `valor(imagen, [x, z]), valor(volumen, [x, y, z]) o valor(curva, x)` | Valor en un punto. | `valor(curva([1, 2, 3] mm, [0, 5, 1]), 1.5 mm)` |
+| `media_en(imagen o volumen, centro, radio)` | Media dentro de un círculo, o de una esfera si es un volumen. | `media_en(corte.imagen, [0, -28] mm, 2 mm)` |
+| `desviacion_en(imagen o volumen, centro, radio)` | Desviación típica dentro de un círculo o una esfera: el ruido, si la zona es uniforme. | `desviacion_en(corte.imagen, [0, 20] mm, 5 mm)` |
 | `perfil(imagen, desde, hasta, puntos = 300)` | Curva con los valores de una imagen a lo largo de un segmento. | `perfil(corte.imagen, [-20, -28] mm, [20, -28] mm)` |
 | `recortar(curva, desde, hasta)` | Parte de una curva entre dos posiciones. | `recortar(curva([1, 2, 3] mm, [0, 5, 1]), 1.5 mm, 3 mm)` |
 | `anchura(curva, nivel = 0.5)` | Anchura del pico más alto a una fracción de su altura (0.5 = a media altura). | `anchura(curva([0, 1, 2, 3, 4] mm, [0, 1, 4, 1, 0]))` |
@@ -847,7 +1043,7 @@ Es la comparación ideal con la misma persona sana, que en la clínica no se tie
 
 ## Materiales
 
-Siempre disponibles: `agua`, `aire`, `piel`, `grasa`, `musculo`, `sangre`, `hueso_cortical`, `hueso_trabecular`, `medula`, `hematoma`, `edema`, `fascia`, `periostio`, `callo_blando`.
+Siempre disponibles: `agua`, `aire`, `piel`, `grasa`, `musculo`, `sangre`, `hueso_cortical`, `hueso_trabecular`, `medula`, `hematoma`, `edema`, `fascia`, `periostio`, `callo_blando`, `pulmon`, `higado`, `rinon`, `bazo`, `pancreas`, `corazon`, `pared_digestiva`, `contenido_digestivo`, `sustancia_gris`, `sustancia_blanca`, `liquido_cefalorraquideo`, `cartilago`, `diente`, `humor_vitreo`, `cristalino`, `orina`, `bilis`, `glandula`, `nervio`.
 
 Con `usar "implantes"`: `titanio`, `acero`, `cemento_oseo`, `peek`, `polietileno`, `silicona`, `yeso`.
 

@@ -1,0 +1,347 @@
+"""El cuerpo en tres dimensiones, sus cortes y la dosis, desde el lenguaje de escenas."""
+
+import numpy as np
+import pytest
+
+from wavesim.core.grid3d import Grid3D
+from wavesim.lang import SceneError, Session
+from wavesim.lang.values import Family, Image, Volume
+from wavesim.particles import NUCLIDES, spread_out_peak
+from wavesim.phantoms.phantom import TISSUE_INDEX
+
+ARM = "cuerpo_3d brazo { region: antebrazo, resolucion: 4 mm }\n"
+BELLY = ("cuerpo_3d vientre { region: abdomen, resolucion: 5 mm\n"
+         "  esfera tumor { centro: [1080, -60, 120] mm, radio: 20 mm, material: glandula } }\n")
+
+
+@pytest.fixture(scope="module")
+def session(tmp_path_factory):
+    s = Session(tmp_path_factory.mktemp("cuerpo3d"))
+    s.events = []
+    s.emit = lambda kind, data: s.events.append((kind, data))
+    return s
+
+
+def value(session, code: str) -> float:
+    """Valor en SI de una expresión."""
+    session.run_line(f"sea medido = {code}")
+    v = session.names["medido"]
+    return getattr(v, "value", v)
+
+
+def center_of(mask: np.ndarray, x: np.ndarray, z: np.ndarray) -> tuple[float, float]:
+    j, i = np.nonzero(mask)
+    return float(x[i].mean()), float(z[j].mean())
+
+
+# --------------------------------------------------------------------------
+# Cuerpo
+# --------------------------------------------------------------------------
+def test_body_draws_what_it_is_told(session):
+    session.run(BELLY)
+    body = session.names["vientre"]
+    ph, g = body.volume, body.volume.grid
+    lump = ph.masks["tumor"]
+    assert lump.sum() * g.dx**3 == pytest.approx(4 / 3 * np.pi * 0.02**3, rel=0.05)
+    k, j, i = (int(round(v.mean())) for v in np.nonzero(lump))
+    assert (g.x[i], g.y[j], g.z[k]) == pytest.approx((1.080, -0.060, 0.120), abs=g.dx)
+    assert np.all(ph.labels[lump] == TISSUE_INDEX["gland"])
+    assert body.region_names()[0] == "tumor" and "higado" in body.region_names()
+    assert "corazon" not in body.region_names()
+
+
+def test_cylinder_fracture_and_intact_body(session):
+    session.run("""
+    cuerpo_3d rota { region: pierna, resolucion: 3 mm
+      fractura_3d { hueso: tibia, hueco: 6 mm }
+      cilindro clavo { desde: [230, 80, 170] mm, hasta: [330, 80, 170] mm, radio: 6 mm, material: agua } }
+    """)
+    body = session.names["rota"]
+    crack = body.volume.fracture_mask
+    assert crack.any() and np.all(body.volume.labels[crack & ~body.volume.masks["clavo"]] == TISSUE_INDEX["hematoma"])
+    assert body.center[0] == pytest.approx(body.volume.grid.x[np.nonzero(crack)[2]].mean(), abs=4e-3)
+    whole = body.prop_intacto()
+    assert not whole.volume.fracture_mask.any() and "clavo" in whole.volume.masks
+    rod = body.volume.masks["clavo"].sum() * body.dx**3
+    assert rod == pytest.approx(np.pi * 0.006**2 * 0.1, rel=0.15)
+
+
+def test_drawing_of_a_body(session):
+    session.run(BELLY)
+    (view,) = session.names["vientre"].views()
+    p = view.payload()
+    assert p["kind"] == "volumen" and p["shape"] == list(session.names["vientre"].volume.grid.shape)
+    assert [m["label"] for m in p["masks"]] == ["tumor"] and p["values"] is None
+    names = {t["name"] for t in p["tissues"]["legend"]}
+    assert "hígado" in names and "sustancia gris" not in names
+
+
+@pytest.mark.parametrize("code, message", [
+    ("cuerpo_3d c { region: abdomen, lado: derecha }", "no tiene lados"),
+    ("cuerpo_3d c { region: mano, esfera e { centro: [1080, 0, 100] mm, radio: 5 mm, material: agua } }", "fuera"),
+    ("cuerpo_3d c { region: abdomen, fractura_3d { hueso: tibia } }", "queda fuera de la región"),
+    ("cuerpo_3d c { region: pierna, fractura_3d { hueso: tibia, hueco: 0.5 mm } }", "más estrecha que una celda"),
+    ("cuerpo_3d c { resolucion: 0.3 mm }", "millones de celdas"),
+    ("cuerpo_3d c { region: mano, esfera e { centro: [1, 2] mm, radio: 5 mm, material: agua } }", "tres"),
+])
+def test_impossible_bodies(session, code, message):
+    with pytest.raises(SceneError, match=message):
+        session.run(code)
+
+
+# --------------------------------------------------------------------------
+# Cortes
+# --------------------------------------------------------------------------
+@pytest.mark.parametrize("look, across, down", [
+    ("plano: transversal, en: 1080 mm", lambda x, y, z: y, lambda x, y, z: z),
+    ("plano: transversal, en: 1080 mm, desde: detras", lambda x, y, z: -y, lambda x, y, z: -z),
+    ("plano: transversal, en: 1080 mm, desde: izquierda", lambda x, y, z: z, lambda x, y, z: -y),
+    ("plano: transversal, en: 1080 mm, desde: derecha", lambda x, y, z: -z, lambda x, y, z: y),
+    ("plano: sagital, en: -60 mm", lambda x, y, z: x, lambda x, y, z: z),
+    ("plano: sagital, en: -60 mm, desde: detras", lambda x, y, z: -x, lambda x, y, z: -z),
+    ("plano: coronal, en: 120 mm", lambda x, y, z: x, lambda x, y, z: y),
+    ("plano: coronal, en: 120 mm, desde: izquierda", lambda x, y, z: -x, lambda x, y, z: -y),
+])
+def test_sections_look_from_the_right_side(session, look, across, down):
+    """Cada corte es el plano del volumen que toca, con sus ejes bien puestos."""
+    session.run(BELLY + f"seccion s {{ cuerpo: vientre, {look} }}")
+    s, body = session.names["s"], session.names["vientre"]
+    dx = 4e-3
+    ph = s.phantom(dx, outside="air")
+    # las coordenadas de la escena, llevadas al cuerpo, tienen que dar el mismo tejido que el volumen
+    solid = ph.labels != TISSUE_INDEX["air"]
+    assert center_of(ph.masks["tumor"], ph.grid.x, ph.grid.z) == pytest.approx(
+        (across(1.080, -0.060, 0.120) - s.middle, down(1.080, -0.060, 0.120) - s.top), abs=dx)
+    assert ph.grid.z[np.nonzero(solid.any(axis=1))[0][0]] == pytest.approx(0.0, abs=dx)
+    x, z = np.meshgrid(ph.grid.x, ph.grid.z)
+    horizontal, vertical = x + s.middle, z + s.top
+    point = [np.full(x.shape, s.at)] * 3
+    (h, sh), (v, sv) = s.look.across, s.look.down
+    point[h], point[v] = sh * horizontal, sv * vertical
+    g, labels = body.native, body.on_grid(body.native)[0].labels
+    i, j, k = (np.rint((p - o) / g.dx).astype(int) for p, o in zip(point, (g.x0, g.y0, g.z0)))
+    ok = (i >= 0) & (i < g.nx) & (j >= 0) & (j < g.ny) & (k >= 0) & (k < g.nz)
+    same = ph.labels[ok] == labels[k[ok], j[ok], i[ok]]
+    assert same.mean() > 0.93  # difieren los bordes, por caer en otra celda
+
+
+def test_window_of_a_section(session):
+    session.run(BELLY + "seccion s { cuerpo: vientre, en: 1080 mm, centro: -60 mm, ancho: 60 mm, profundidad: 80 mm\n"
+                        "  circulo quiste { centro: [0, 30] mm, radio: 4 mm, material: agua } }")
+    s = session.names["s"]
+    ph = s.phantom(1e-3)
+    assert ph.grid.nx * 1e-3 == pytest.approx(0.06) and ph.grid.z[-1] == pytest.approx(0.0795, abs=1e-3)
+    assert center_of(ph.masks["quiste"], ph.grid.x, ph.grid.z) == pytest.approx((0.0, 0.03), abs=1e-3)
+    assert not (ph.labels == TISSUE_INDEX["air"]).any()  # con sonda, por fuera hay gel
+    assert set(np.unique(ph.labels)) <= {TISSUE_INDEX[k] for k in s.tissue_keys()}
+
+
+@pytest.mark.parametrize("code, message", [
+    ("seccion s { cuerpo: vientre, en: 300 mm }", "fuera del cuerpo"),
+    ("seccion s { cuerpo: vientre, plano: sagital, desde: izquierda }", "no se puede mirar"),
+    ("seccion s { cuerpo: vientre, centro: 900 mm, ancho: 50 mm }", "no hay cuerpo"),
+    ("seccion s { cuerpo: vientre }\nsea h = s.hueso", "no es una capa"),
+])
+def test_impossible_sections(session, code, message):
+    with pytest.raises(SceneError, match=message):
+        session.run(BELLY + code)
+
+
+@pytest.mark.parametrize("code, shown", [
+    ("ecografia s { cuerpo: c, frecuencia: 0.6 MHz, sonda { elementos: 16 } }", "imagen"),
+    ("onda s { cuerpo: c, emisor { posicion: [0, 1] mm, frecuencia: 0.3 MHz }, receptor { posicion: [0, 30] mm } }",
+     "senales"),
+    ("tac s { cuerpo: c, proyecciones: 40 }", "imagen"), ("radiografia s { cuerpo: c }", "perfil"),
+    ("resonancia s { cuerpo: c, voxel: 2 mm }", "imagen"),
+    ("impedancia s { cuerpo: c, resolucion: 2 mm }", "tensiones"),
+    ("luz s { cuerpo: c, resolucion: 1 mm }", "fluencia"),
+])
+def test_flat_simulations_take_a_section(session, code, shown):
+    session.run(ARM + "seccion c { cuerpo: brazo, ancho: 60 mm, profundidad: 50 mm }\n" + code + f"\nsea r = s.{shown}")
+    r = session.names["r"]
+    r = next(iter(r.values())) if isinstance(r, Family) else r[0] if isinstance(r, list) else r
+    assert np.isfinite(r.data if isinstance(r, Image) else r.y).any()
+
+
+# --------------------------------------------------------------------------
+# Rayos X sobre el cuerpo
+# --------------------------------------------------------------------------
+def test_radiograph_stands_upright_and_tomography_sees_the_lesion(session):
+    session.run("""
+    cuerpo_3d pecho { region: abdomen, resolucion: 6 mm
+      esfera bola { centro: [1150, 70, 120] mm, radio: 18 mm, material: hueso_cortical } }
+    radiografia_3d placa { cuerpo: pecho, fotones: 1e9 }
+    tac_3d t { cuerpo: pecho, proyecciones: 90, fotones: 1e7 }
+    cuerpo_3d vacio { region: abdomen, resolucion: 6 mm }
+    radiografia_3d sin_bola { cuerpo: vacio, fotones: 1e9 }
+    """)
+    with_ball, without = (session.names[n].prop_imagen() for n in ("placa", "sin_bola"))
+    change = with_ball.data - without.data
+    j, i = np.unravel_index(np.argmax(change), change.shape)
+    middle = session.names["pecho"].center[0]
+    assert with_ball.x[i] == pytest.approx(0.070, abs=0.012)  # a la izquierda del paciente
+    assert with_ball.z[j] == pytest.approx(middle - 1.150, abs=0.012)  # más hacia la cabeza, más arriba
+    # el volumen: hueso donde está la bola y músculo o vísceras a su alrededor
+    assert value(session, "media_en(t.volumen, [1150, 70, 120] mm, 10 mm)") > 900
+    assert abs(value(session, "valor(t, [1080, 0, 190] mm)")) < 400
+    vol = session.names["t"].prop_volumen()
+    assert isinstance(vol, Volume) and vol.data.dtype == np.int16
+
+
+def test_big_results_are_thinned(session):
+    from wavesim.lang.simulations import _halved
+
+    assert _halved(np.empty((100, 100, 100), np.int8)) == 1
+    assert _halved(np.empty((300, 300, 300), np.int8)) == 2
+
+
+def test_card_is_asked_for_politely(session, monkeypatch):
+    from wavesim.lang import simulations
+
+    def missing():
+        raise RuntimeError("no hay ninguna tarjeta")
+
+    monkeypatch.setattr(simulations, "gpu", missing)
+    with pytest.raises(SceneError, match="no hay ninguna tarjeta"):
+        session.run(ARM + "radiografia_3d r { cuerpo: brazo, calculo: grafica }")
+
+
+# --------------------------------------------------------------------------
+# Dosis
+# --------------------------------------------------------------------------
+def test_treatment_with_prescribed_dose(session):
+    session.run(BELLY + """
+    dosis plan { cuerpo: vientre, particulas: 3e5, prescrita: 2 Gy
+      haz { energia: 6 MeV, campo: 60 mm }
+      haz { energia: 6 MeV, campo: 60 mm, angulo: 90 grados } }
+    """)
+    plan = session.names["plan"]
+    assert plan.get("tumor").value == pytest.approx(2.0, rel=0.05)
+    assert 0 < plan.get("higado").value < 0.4 * plan.get("tumor").value
+    assert value(session, "media_en(plan.volumen, [1080, -60, 120] mm, 8 mm)") == pytest.approx(2.0, rel=0.06)
+    lump = next(c for c in plan.prop_histograma() if c.name == "tumor")
+    assert lump.y[0] == 100.0 and lump.y[-1] == 0.0 and np.all(np.diff(lump.y) <= 0)
+    # la media es el área bajo el histograma
+    area = float(np.sum(0.5 * (lump.y[1:] + lump.y[:-1]) * np.diff(lump.x))) / 100.0
+    assert area == pytest.approx(plan.get("tumor").value, rel=0.02)
+    table = plan.prop_organos().views()[0]
+    assert table.data[0][0] == "tumor" and "aire" not in [r[0] for r in table.data]
+    assert set(v.kind for v in plan.views()) == {"volumen", "grafica", "tabla"}
+
+
+def test_relative_dose_and_depth_curve(session):
+    session.run(BELLY + "dosis d { cuerpo: vientre, particulas: 1e5\n"
+                        "  haz { particula: protones, energia: 120 MeV, campo: 60 mm, centro: [1080, -60, 120] mm } }")
+    d = session.names["d"]
+    assert value(session, "d.maxima") == pytest.approx(100.0, rel=0.05)
+    curve = d.prop_profundidad()
+    peak = curve.x[np.argmax(curve.y)]
+    assert 0.09 < peak < 0.13  # unos 10.7 cm en agua; aquí hay además grasa y aire
+    assert curve.y[curve.x > peak + 0.02].max() < 2.0  # detrás del pico no queda casi nada
+
+
+def test_electrons_aim_at_the_skin(session):
+    session.run(ARM + "dosis e { cuerpo: brazo, particulas: 3e4\n"
+                      "  haz { particula: electrones, energia: 9 MeV, campo: 40 mm } }")
+    d = session.names["e"]
+    beam = d._source(session.names["brazo"].volume).beams[0]
+    g = session.names["brazo"].volume.grid
+    k, j, i = g.index_of(*beam.target)
+    solid = session.names["brazo"].volume.labels != TISSUE_INDEX["air"]
+    assert solid[k, j, i] and not solid[max(k - 2, 0), j, i]
+
+
+def test_iodine_by_the_book(session):
+    """Dosis en el tiroides con la fórmula de Marinelli: actividad acumulada por energía local y entre la masa."""
+    session.run("cuerpo_3d cuello { region: cuello, resolucion: 3 mm }\n"
+                "dosis yodo { cuerpo: cuello, particulas: 4e4\n"
+                "  fuente { nucleido: I131, organos: tiroides, actividad: 400 MBq, captacion: 30 %, "
+                "eliminacion: 1500 h } }")
+    ph = session.names["cuello"].volume
+    mass = ph.organ_masses()["thyroid"]
+    half = 1 / (1 / (8.0252 * 86400) + 1 / (1500 * 3600))
+    local = 0.19 * 1.602e-13  # MeV de los electrones por desintegración, que no salen de la glándula
+    expected = 0.3 * 400e6 * half / np.log(2) * local / mass
+    got = session.names["yodo"].get("tiroides").value
+    assert expected < got < 1.15 * expected  # lo que falta lo ponen los fotones
+
+
+def test_a_source_fills_the_body_if_not_told_where(session):
+    session.run(ARM + "dosis d { cuerpo: brazo, particulas: 3e4, fuente { nucleido: Y90 } }")
+    d = session.names["d"]
+    # el itrio sólo da electrones: cada tejido grande absorbe lo que se emite en él, y la dosis sale pareja
+    assert d.get("musculo").value == pytest.approx(d.get("media").value, rel=0.15)
+
+
+def test_seeds_and_time(session):
+    seeds = ("dosis {n} {{ cuerpo: brazo, particulas: 2e4\n"
+             "  fuente {{ nucleido: Ir192, posiciones: [{p}] mm, actividad: 1 GBq, tiempo: {t} h }} }}\n")
+    session.run(ARM)
+    x, y, z = (1e3 * v for v in session.names["brazo"].center)
+    at = f"{x:.0f}, {y:.0f}, {z:.0f}"
+    session.run(ARM + seeds.format(n="una", p=at, t=1) + seeds.format(n="dos", p=at, t=2))
+    assert value(session, "dos.media / una.media") == pytest.approx(2.0, rel=2e-3)
+
+
+@pytest.mark.parametrize("inside, message", [
+    ("", "haces o una fuente"),
+    ("haz { energia: 7 MeV, espectro: acelerador }", "no hay acelerador"),
+    ("haz { particula: protones, energia: 100 MeV, espectro: tubo }", "da fotones"),
+    ("haz { meseta: 20 mm }", "es para los protones"),
+    ("haz { campo: [1, 2, 3] mm }", "uno o dos"),
+    ("haz { centro: [1080, 900, 0] mm }", "no pasa por"),
+    ("punto: [1080, 0, 100] mm, haz { }", "prescrita"),
+    ("prescrita: 2 Gy, particulas_reales: 1e9, haz { }", "o la dosis prescrita o"),
+    ("prescrita: 2 Gy, fuente { nucleido: I131, organos: higado }", "manda su «actividad»"),
+    ("fuente { nucleido: I131, organos: higado, posiciones: [1080, 0, 100] mm }", "no las dos cosas"),
+    ("fuente { nucleido: I131, organos: corazon }", "no está en esta región"),
+    ("mostrar_organos: zanahoria, haz { }", "no es ningún órgano"),
+])
+def test_impossible_treatments(session, inside, message):
+    with pytest.raises(SceneError, match=message):
+        session.run(BELLY + f"dosis d {{ cuerpo: vientre, particulas: 1e3, {inside} }}")
+
+
+def test_every_nuclide_can_be_written(session):
+    for name in NUCLIDES:
+        plain = name.replace("-", "")
+        assert session.check(BELLY + f"dosis d {{ cuerpo: vientre, fuente {{ nucleido: {plain} }} }}").ok
+
+
+def test_spread_out_peak_is_flat_in_water():
+    from wavesim.particles import Beam, simulate_dose
+    from wavesim.phantoms.limb3d import Phantom3D
+
+    dx = 2.5e-3
+    grid = Grid3D(80, 48, 48, dx)
+    water = Phantom3D(grid, np.full(grid.shape, TISSUE_INDEX["water"], np.uint8), {}, {})
+    spectrum = spread_out_peak(150.0, 0.05)
+    assert spectrum.weight.argmax() == spectrum.energy.argmax()  # la capa más honda es la que más pesa
+    middle = (0.1, float(grid.y.mean()), float(grid.z.mean()))
+    dose = simulate_dose(water, Beam(spectrum, middle, (1.0, 0.0, 0.0), "proton", (0.1, 0.1), None), 6e4).dose
+    depth = dose[16:32, 16:32].mean(axis=(0, 1))
+    flat = depth[(grid.x > 0.112) & (grid.x < 0.150)]
+    assert flat.std() / flat.mean() < 0.025
+    assert depth[grid.x < 0.02].mean() < 0.85 * flat.mean()
+
+
+# --------------------------------------------------------------------------
+# Medidas sobre volúmenes
+# --------------------------------------------------------------------------
+def test_measures_on_volumes(session):
+    grid = Grid3D(5, 4, 3, 1e-3)
+    data = np.zeros(grid.shape)
+    data[2, 1, 3] = 60.0
+    session.reset()
+    session._scope.names["caja"] = Volume(data, grid)
+    assert value(session, "maximo(caja)") == 60.0 and value(session, "media(caja)") == 1.0
+    assert value(session, "valor(caja, [3, 1, 2] mm)") == 60.0
+    assert value(session, "media_en(caja, [3, 1, 2] mm, 1.1 mm)") == pytest.approx(60 / 6)
+    session.run_line("sea p = posicion_maximo(caja)")
+    assert [v.value for v in session.names["p"]] == pytest.approx([3e-3, 1e-3, 2e-3])
+    for code, message in (("valor(caja, [3, 1] mm)", "x, y, z"), ("valor(caja, [90, 1, 2] mm)", "fuera del volumen")):
+        with pytest.raises(SceneError, match=message):
+            session.run_line(f"sea q = {code}")
+    session.run(ARM)
+    with pytest.raises(SceneError):
+        session.run_line("sea q = valor(brazo, [1, 2, 3] mm)")

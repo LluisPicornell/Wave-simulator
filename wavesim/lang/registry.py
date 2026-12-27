@@ -24,7 +24,8 @@ class Param:
     """Parámetro de un componente.
 
     ``kind``: ``cantidad`` (número en ``unit``), ``entero``, ``opcion``, ``texto``, ``logico``, ``punto`` (``[x, z]``
-    en ``unit``), ``objeto`` (un componente de los tipos ``types``), ``material`` o ``valor`` (cualquier cosa).
+    en ``unit``), ``punto_3d`` (``[x, y, z]``), ``objeto`` (un componente de los tipos ``types``), ``material``,
+    ``organo`` (una palabra: la comprueba el componente, que sabe qué hay en su cuerpo) o ``valor`` (cualquier cosa).
     ``many``: una lista de ellos. ``repeat``: se puede escribir varias veces y se acumula. ``auto`` explica qué pasa
     si no se da y no hay valor por defecto. ``advanced``: la interfaz lo esconde hasta que se pide.
     """
@@ -55,6 +56,8 @@ class Param:
         if not self.many:
             return self._one(value)
         items = value if isinstance(value, list) else [value]
+        if self.kind.startswith("punto") and items and is_number(items[0]):  # un solo punto, sin otra lista alrededor
+            items = [items]
         if not items:
             raise SceneError(f"la lista de «{self.name}» está vacía")
         return tuple(self._one(v) for v in items)
@@ -116,6 +119,18 @@ class Param:
                              hint=f"Por ejemplo, [0, 10] {self.unit}: x (lateral) y z (profundidad).")
         return tuple(x if isinstance(x, Pending) else to_unit(x, self.unit) for x in v)  # type: ignore[return-value]
 
+    def _punto_3d(self, v) -> tuple[float, float, float]:
+        if not isinstance(v, list) or len(v) != 3 or not all(is_number(x) or isinstance(x, Pending) for x in v):
+            raise SceneError(f"«{self.name}» es un punto en el espacio: tres números entre corchetes",
+                             hint=f"Por ejemplo, [900, 0, 120] {self.unit}: x (de los pies a la cabeza), y (hacia la "
+                                  "izquierda) y z (hacia atrás).")
+        return tuple(x if isinstance(x, Pending) else to_unit(x, self.unit) for x in v)  # type: ignore[return-value]
+
+    def _organo(self, v) -> str:
+        if not isinstance(v, str):
+            raise self._wrong("el nombre de un órgano", v)
+        return strip_accents(v).lower()
+
     def _objeto(self, v) -> SceneObject:
         if not isinstance(v, SceneObject) or v.type not in self.types:
             raise self._wrong(f"un componente de tipo {listing(self.types)}", v)
@@ -132,11 +147,15 @@ class Param:
 
 @dataclass(frozen=True)
 class Child:
-    """Componente que se puede escribir dentro de otro. ``many``: varios; si no, el último sustituye al anterior."""
+    """Componente que se puede escribir dentro de otro. ``many``: varios; si no, el último sustituye al anterior.
+
+    ``starter``: sin él no hay nada que calcular, así que los formularios ponen uno al crear el de fuera.
+    """
 
     type: str
     doc: str
     many: bool = True
+    starter: bool = False
 
 
 @dataclass(frozen=True)
@@ -226,6 +245,7 @@ def unit_help(p: Param) -> str:
     text = {
         "cantidad": p.unit if p.unit else "número", "entero": "entero", "opcion": " · ".join(p.options),
         "texto": "texto", "logico": "verdadero o falso", "punto": f"[x, z] en {p.unit}",
+        "punto_3d": f"[x, y, z] en {p.unit}", "organo": "órgano o lesión",
         "objeto": listing(p.types) if p.types else "", "material": "material", "valor": "valor",
     }[p.kind]
     return f"lista de: {text}" if p.many else text
@@ -239,10 +259,13 @@ def as_dict() -> dict:
                 "repeat": p.repeat, "advanced": p.advanced, "default": default_text(p),
                 "defaultValue": None if p.default is None else literal(p, p.default), "help": unit_help(p)}
 
+    # lo que sólo tiene sentido escrito dentro de otro; la fractura es, además, un parámetro del cuerpo
+    nested = {k.type for c in COMPONENTS.values() for k in c.children} | {"fractura"}
     return {
         "componentGroups": list(COMPONENT_GROUPS), "functionGroups": list(FUNCTION_GROUPS),
         "components": [{"name": c.name, "group": c.group, "summary": c.summary, "params": [param(p) for p in c.params],
                         "example": c.example, "properties": c.properties, "notes": c.notes,
+                        "nested": c.name in nested,
                         "children": [{"type": k.type, "doc": k.doc, "many": k.many} for k in c.children]}
                        for c in COMPONENTS.values()],
         "functions": [{"name": f.name, "group": f.group, "signature": f.signature, "summary": f.summary,

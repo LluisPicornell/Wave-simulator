@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
+from ..core.grid3d import Grid3D
 from .errors import SceneError, suggest
 from .units import (LENGTH, NONE, Dim, Quantity, best_unit, describe_dim, format_quantity, is_number, make, split,
                     strip_accents)
@@ -135,7 +136,8 @@ def from_param(p, value):
 
     if isinstance(value, tuple):
         return [from_param(p, v) for v in value]
-    if isinstance(value, (int, float)) and not isinstance(value, bool) and p.kind in ("cantidad", "punto", "entero"):
+    number = isinstance(value, (int, float)) and not isinstance(value, bool)
+    if number and p.kind in ("cantidad", "punto", "punto_3d", "entero"):
         factor, dim = parse_unit(p.unit)
         return make(value * factor, dim)
     return value
@@ -259,8 +261,54 @@ class Movie:
                           self.label)]
 
 
+@dataclass
+class Volume:
+    """Mapa 3D: ``data[z, y, x]`` en la malla ``grid``. ``tissues`` (índices de tejido) va debajo, como fondo."""
+
+    data: np.ndarray | None
+    grid: Grid3D
+    label: str = ""
+    dim: Dim = NONE
+    name: str = ""
+    cmap: str = "gris"
+    vmin: float | None = None
+    vmax: float | None = None
+    tissues: np.ndarray | None = None
+    masks: dict[str, np.ndarray] = field(default_factory=dict)
+    at: tuple[float, float, float] | None = None  # punto (m) por el que se corta al enseñarlo
+
+    def data_bytes(self) -> bytes:
+        return b"" if self.data is None else np.ascontiguousarray(self.data).tobytes()
+
+    def views(self) -> list:
+        from .views import VolumeView
+
+        return [VolumeView.of(self)]
+
+    def nearest(self, x: float, y: float, z: float) -> tuple[int, int, int]:
+        g = self.grid
+        for name, v, axis in (("x", x, g.x), ("y", y, g.y), ("z", z, g.z)):
+            if not axis[0] - g.dx <= v <= axis[-1] + g.dx:
+                raise SceneError(f"el punto queda fuera del volumen: {name} = {v * 1e3:.4g} mm",
+                                 hint=f"{name} va de {axis[0] * 1e3:.4g} a {axis[-1] * 1e3:.4g} mm.")
+        return g.index_of(x, y, z)
+
+
+class Curves(list):
+    """Lista de curvas que se enseña en una sola gráfica."""
+
+    def __init__(self, curves, name: str = ""):
+        super().__init__(curves)
+        self.name = name
+
+    def views(self) -> list:
+        from .views import plot_of
+
+        return [plot_of(self, self.name or self[0].y_label)]
+
+
 #: Resultados con datos, que se pueden mostrar y guardar.
-DATA = (Curve, Image, Movie)
+DATA = (Curve, Image, Movie, Volume, Curves)
 
 
 # --------------------------------------------------------------------------
@@ -286,6 +334,8 @@ def describe(v) -> str:
         return "una imagen"
     if isinstance(v, Movie):
         return "una película"
+    if isinstance(v, Volume):
+        return "un volumen"
     if v is None:
         return "nada"
     return "una función" if callable(v) else type(v).__name__
@@ -309,6 +359,9 @@ def display(v) -> str:
         return f"imagen «{v.name or v.label}» de {v.data.shape[1]} × {v.data.shape[0]} píxeles"
     if isinstance(v, Movie):
         return f"película «{v.name or v.label}» de {len(v.times)} fotogramas"
+    if isinstance(v, Volume):
+        nz, ny, nx = v.grid.shape
+        return f"volumen «{v.name or v.label}» de {nx} × {ny} × {nz} celdas"
     if isinstance(v, SceneObject):
         return v.label
     if isinstance(v, Pending):
@@ -337,5 +390,5 @@ def curve_units(c: Curve) -> tuple[tuple[str, float], tuple[str, float]]:
     return pick(c.x, c.x_dim, c.x_unit), pick(c.y, c.y_dim, c.y_unit)
 
 
-__all__ = ["DATA", "Args", "Curve", "Family", "Image", "Movie", "Pending", "SceneObject", "curve_units", "describe",
-           "display", "from_param", "length", "strip_accents"]
+__all__ = ["DATA", "Args", "Curve", "Curves", "Family", "Image", "Movie", "Pending", "SceneObject", "Volume",
+           "curve_units", "describe", "display", "from_param", "length", "strip_accents"]

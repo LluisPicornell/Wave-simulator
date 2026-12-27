@@ -6,9 +6,9 @@ import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import analysis  # noqa: F401  (registra sus instrucciones, como los módulos de abajo)
+from . import analysis, radiation  # noqa: F401  (registran sus instrucciones, como los módulos de abajo)
 from . import nodes as n
-from .bodies import Body
+from .bodies import Body, Segment
 from .context import Context, Emit, PlannedRun, ResultCache
 from .errors import SceneCancelled, SceneError
 from .interpreter import MATERIALS, Interpreter, Scope
@@ -16,6 +16,7 @@ from .parser import parse
 from .simulations import Simulation
 from .values import Family, Pending, SceneObject
 from .views import View
+from .volumes import Body3D
 
 #: Nombres del lenguaje que siempre están definidos.
 CONSTANTS = {"pi": math.pi, **MATERIALS}
@@ -101,7 +102,7 @@ class Session:
         found: dict[str, SceneObject] = {}
         for key, value in scope.names.items():
             for obj in value.values() if isinstance(value, Family) else [value]:
-                if isinstance(obj, (Body, Simulation)):
+                if isinstance(obj, (Body, Segment, Body3D, Simulation)):
                     found[obj.name or key] = obj
         simulations = [o for o in found.values() if isinstance(o, Simulation)]
         obj = found.get(name) if name else None

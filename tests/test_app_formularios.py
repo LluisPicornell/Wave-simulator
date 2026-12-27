@@ -103,12 +103,13 @@ def test_new_components_go_where_they_can_be_used():
 @pytest.mark.parametrize("kind", [c.name for c in COMPONENTS.values() if c.group in ("Anatomía", "Equipo",
                                                                                     "Simulaciones")])
 def test_every_new_component_is_valid(kind):
-    nested = {"fractura": "pierna", "emisor": None, "receptor": None}
-    if kind in ("emisor", "receptor"):
-        text, _ = add(SCENE, "onda")
-        text, _ = add(text, kind, start(text, "onda_1"))
-    else:
-        text, _ = add(SCENE, kind, start(SCENE, nested[kind]) if nested.get(kind) else None)
+    text, host = SCENE, "pierna" if kind == "fractura" else None
+    for c in COMPONENTS.values():
+        if kind in (k.type for k in c.children):  # va dentro de otro: se crea antes
+            text, host = add(SCENE, c.name)[0], f"{c.name}_1"
+            if kind == "fuente":  # una dosis lleva haces o una fuente
+                text = remove(text, outline(text)[-1]["children"][0]["start"])
+    text, _ = add(text, kind, start(text, host) if host else None)
     check = Session().check(text)
     assert check.ok, (text, check.errors)
 

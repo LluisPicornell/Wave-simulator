@@ -4,8 +4,6 @@
 import { guard, h, menu, post } from "./api.js";
 import { plain } from "./lang.js";
 
-const NESTED_ONLY = ["fractura", "emisor", "receptor"];
-
 export class ScenePanel {
   // `apply(texto)` cambia el código; `select(componente)` lleva el cursor hasta él.
   constructor(root, info, { text, apply, select }) {
@@ -97,8 +95,9 @@ export class ScenePanel {
   }
 
   addMenu(close) {
-    return this.info.componentGroups.filter((g) => g !== "Formas").flatMap((group) => [h("h4", {}, group),
-      ...this.info.components.filter((c) => c.group === group && !NESTED_ONLY.includes(c.name)).map((c) => h("button", {
+    const alone = this.info.components.filter((c) => !c.nested);
+    return this.info.componentGroups.filter((g) => alone.some((c) => c.group === g)).flatMap((group) => [
+      h("h4", {}, group), ...alone.filter((c) => c.group === group).map((c) => h("button", {
         onclick: () => { close(); this.add(c.name); },
       }, c.name, h("small", {}, c.summary)))]);
   }
@@ -196,7 +195,7 @@ export class ScenePanel {
   nudge(e, p) {
     const direction = { ArrowUp: 1, ArrowDown: -1 }[e.key];
     const m = (e.target.value || e.target.placeholder).match(/^(-?\d+(?:\.\d+)?)(\s*\S*)$/);
-    if (!direction || !m || p.many || p.kind === "punto") return;
+    if (!direction || !m || p.many || p.kind.startsWith("punto")) return;
     e.preventDefault();
     const now = Number(m[1]);
     const step = p.kind === "entero" ? 1 : 10 ** Math.floor(Math.log10(Math.abs(now) || 1) - 0.5);

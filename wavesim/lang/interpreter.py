@@ -12,7 +12,7 @@ from .context import Context
 from .errors import SceneError, Span, suggest
 from .parser import parse
 from .registry import COMPONENTS, FUNCTIONS, Component, Param
-from .values import DATA, Args, Curve, Family, Image, Pending, SceneObject, describe, display, pending
+from .values import DATA, Args, Curve, Curves, Family, Image, Pending, SceneObject, describe, display, pending
 
 LIBRARY = Path(__file__).parent / "biblioteca"
 #: Topes para que ninguna escena se quede calculando sin fin.
@@ -198,6 +198,10 @@ class Interpreter:
                 found = self.scope.find(node.id)
                 if found is None or not isinstance(found.names[node.id], SceneObject):
                     return MATERIALS[node.id]
+            if p.kind == "organo":  # «higado» es también un material, y puede ser el nombre de un corte del usuario
+                found = self.scope.find(node.id)
+                if found is None or not isinstance(found.names[node.id], (str, Pending)):
+                    return node.id
             if p.kind == "objeto" and self.scope.find(node.id) is None:
                 raise SceneError(f"no hay ningún componente llamado «{node.id}»", node.span,
                                  suggest(node.id, self.scope.all_names()) or
@@ -257,7 +261,8 @@ class Interpreter:
             return []
         if isinstance(value, Family):
             return [v for item in value.values() for v in self._views(item, span)]
-        if isinstance(value, list) and value and all(isinstance(v, (SceneObject, *DATA)) for v in value):
+        many = isinstance(value, list) and not isinstance(value, Curves)
+        if many and value and all(isinstance(v, (SceneObject, *DATA)) for v in value):
             return [v for item in value for v in self._views(item, span)]
         if isinstance(value, (SceneObject, *DATA)):
             return [] if self.ctx.dry else value.views()

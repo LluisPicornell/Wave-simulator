@@ -16,10 +16,12 @@ from pathlib import Path
 
 import numpy as np
 
+from ..core.grid3d import Grid3D
+from ..materials.acoustic import ACOUSTIC
 from ..materials.tissues import TISSUES, tissue_keys
 from .errors import SceneError, listing
 from .units import NONE, best_unit, format_number, format_quantity, is_number, make, parse_unit, split
-from .values import Curve, Image, curve_units, display
+from .values import Curve, Image, Volume, curve_units, display
 
 #: Colores de las series, en orden fijo (claro, oscuro). El orden evita que dos vecinas se confundan con daltonismo.
 SERIES_COLORS = (("#257de0", "#338ced"), ("#f47230", "#e76624"), ("#00b894", "#00a888"), ("#f2a600", "#d28e05"),
@@ -29,9 +31,12 @@ SERIES_COLORS = (("#257de0", "#338ced"), ("#f47230", "#e76624"), ("#00b894", "#0
 #: magnitudes positivas (luminosidad creciente).
 COLORMAPS = ("gris", "campo", "calor")
 
-#: Tamaño máximo de lo que se manda al visor (píxeles por lado y fotogramas).
-MAX_PIXELS, MAX_MOVIE_PIXELS, MAX_FRAMES = 900, 400, 90
+#: Tamaño máximo de lo que se manda al visor (píxeles por lado, fotogramas y celdas de un volumen).
+MAX_PIXELS, MAX_MOVIE_PIXELS, MAX_FRAMES, MAX_VOXELS = 900, 400, 90, 3_000_000
 FEW_POINTS = 25  # las curvas con tan pocos puntos los marcan: la línea entre ellos no está calculada
+#: Nombre y color de las lesiones en los dibujos.
+MASK_COLORS = {"fracture": ("fractura", "#ec4647"), "hematoma": ("hematoma", "#f2a600"), "edema": ("edema", "#00b894"),
+               "callus": ("callo", "#6a4ce2")}
 #: Rango dinámico de las películas (dB): se ven a la vez el pulso y ecos cien veces más débiles.
 MOVIE_DB = 40.0
 
@@ -316,6 +321,157 @@ class MovieView(View):
         return {"fotogramas": self.frames, "tiempos_s": self.times, "bordes_mm": np.array(self.extent_mm)}
 
 
+#: Cortes de un volumen: eje que se fija, ejes horizontal y vertical, y si el vertical crece hacia arriba. Así los
+#: transversales se ven como en un TAC y los otros dos, con la cabeza arriba.
+PLANES = {"transversal": ("x", "y", "z", False), "sagital": ("y", "z", "x", True), "coronal": ("z", "y", "x", True)}
+
+
+@dataclass
+class VolumeView(View):
+    """Un volumen: tejidos, un mapa de valores, o el mapa encima de los tejidos."""
+
+    title: str
+    grid: Grid3D
+    tissues: np.ndarray | None
+    data: np.ndarray | None
+    label: str
+    cmap: str
+    vmin: float
+    vmax: float
+    masks: dict[str, np.ndarray]
+    at: tuple[float, float, float]
+
+    kind = "volumen"
+    #: Hueco entre los cortes y a los lados, y lo que se reserva para la leyenda (fracciones del ancho).
+    GAP, ASIDE = 0.055, 0.16
+    #: Por debajo de esta parte del rango no se pinta el mapa sobre los tejidos: taparía la anatomía sin decir nada.
+    FLOOR = 0.03
+
+    @classmethod
+    def of(cls, v: Volume) -> "VolumeView":
+        data, label, vmin, vmax = v.data, v.label, v.vmin, v.vmax
+        if data is not None:
+            if v.dim != NONE:
+                unit, factor = best_unit(float(np.nanmax(np.abs(data)) if vmax is None else vmax), v.dim)
+                data = data / factor
+                vmin, vmax = (None if x is None else x / factor for x in (vmin, vmax))
+                label = f"{label} [{unit}]"
+            vmin = float(np.nanmin(data)) if vmin is None else vmin
+            vmax = float(np.nanmax(data)) if vmax is None else vmax
+        g = v.grid
+        middle = tuple(float(0.5 * (a[0] + a[-1])) for a in (g.x, g.y, g.z))
+        vmin, vmax = vmin or 0.0, 1.0 if vmax is None else vmax
+        return cls(v.name or v.label, g, v.tissues, data, label, v.cmap, vmin, vmax if vmax > vmin else vmin + 1.0,
+                   v.masks, v.at or middle)
+
+    def _legend(self) -> tuple[np.ndarray, list[dict]]:
+        present, inverse = np.unique(self.tissues, return_inverse=True)
+        keys = tissue_keys()
+        legend = [{"name": TISSUES[keys[i]].name, "color": TISSUES[keys[i]].color,
+                   "density": 0.0 if keys[i] == "air" else ACOUSTIC[keys[i]].density} for i in present]
+        return inverse.reshape(self.tissues.shape).astype(np.uint8), legend
+
+    def payload(self) -> dict:
+        g = self.grid
+        step = 1
+        while np.prod([-(-n // step) for n in g.shape]) > MAX_VOXELS:
+            step += 1
+        thin = np.s_[::step, ::step, ::step]
+        out = {"kind": self.kind, "title": self.title, "shape": [-(-n // step) for n in g.shape],
+               "dx": 1e3 * step * g.dx, "origin": [1e3 * (v - 0.5 * g.dx) for v in (g.x0, g.y0, g.z0)],
+               "at": [1e3 * v for v in self.at], "note": "", "tissues": None, "values": None, "masks": []}
+        if self.tissues is not None:
+            index, legend = self._legend()
+            out["tissues"] = {"data": _b64(index[thin], "u1"), "legend": legend}
+        if self.data is not None:
+            span = self.vmax - self.vmin
+            scaled = np.clip((self.data[thin] - self.vmin) / span, 0.0, 1.0)
+            out["values"] = {"data": _b64(np.round(scaled * 65535.0), "<u2"), "vmin": self.vmin, "vmax": self.vmax,
+                             "label": self.label, "lut": lut(self.cmap), "floor": self.FLOOR}
+        for name, mask in self.masks.items():
+            label, color = MASK_COLORS.get(name, (name, "#257de0"))
+            out["masks"].append({"label": label, "color": color, "data": _b64(mask[thin], "u1")})
+        return out
+
+    def plane(self, a: np.ndarray, name: str) -> np.ndarray:
+        """Corte de ``a`` por ``at``, con filas en el eje vertical del dibujo."""
+        k, j, i = self.grid.index_of(*self.at)
+        return {"transversal": a[:, :, i], "sagital": a[:, j].T, "coronal": a[k].T}[name]
+
+    def _layout(self) -> tuple[dict[str, float], float, float]:
+        """Longitud de cada eje (m) y, con los tres cortes en fila, lo que ocupan a lo ancho y a lo alto."""
+        g = self.grid
+        length = {"x": g.nx * g.dx, "y": g.ny * g.dx, "z": g.nz * g.dx}
+        return (length, sum(length[h] for _, h, _, _ in PLANES.values()),
+                max(length[v] for _, _, v, _ in PLANES.values()))
+
+    @property
+    def size(self) -> tuple[float, float]:  # type: ignore[override]
+        _, wide, tall = self._layout()
+        width = 12.0
+        return width, float(np.clip(width * (1.0 - self.ASIDE - 3 * self.GAP) * tall / wide / 0.72, 3.6, 10.0))
+
+    def draw(self, ax) -> None:
+        from matplotlib.colors import ListedColormap
+        from matplotlib.patches import Patch
+
+        ax.axis("off")
+        ax.set_title(self.title)
+        g, gap = self.grid, self.GAP
+        half, axes = 0.5 * g.dx, {"x": g.x, "y": g.y, "z": g.z}
+        length, wide, tall = self._layout()
+        fig = ax.get_position()  # el dibujo puede ser una celda de una rejilla
+        width, height = (a * b for a, b in zip(ax.figure.get_size_inches(), (fig.width, fig.height)))
+        scale = min(width * (1.0 - self.ASIDE - 3 * gap) / wide, height * 0.78 / tall)
+        left, painted = gap, None
+        if self.tissues is not None:
+            index, legend = self._legend()
+            colors = ListedColormap([t["color"] for t in legend])
+        for name, (fixed, across, up, grows) in PLANES.items():
+            w, h = length[across] * scale / width, length[up] * scale / height
+            sub = ax.inset_axes([left, 0.5 - 0.5 * h, w, h])
+            left += w + gap
+            a, b = axes[across], axes[up]
+            extent = [1e3 * v for v in (a[0] - half, a[-1] + half, b[0] - half, b[-1] + half)]
+            if self.tissues is not None:
+                sub.imshow(self.plane(index, name), cmap=colors, vmin=-0.5, vmax=len(legend) - 0.5, extent=extent,
+                           origin="lower", interpolation="nearest")
+            if self.data is not None:
+                values = self.plane(self.data, name)
+                if self.tissues is not None:
+                    floor = self.vmin + self.FLOOR * (self.vmax - self.vmin)
+                    values = np.ma.masked_less(values, floor)
+                painted = sub.imshow(values, cmap=colormap(self.cmap), vmin=self.vmin, vmax=self.vmax, extent=extent,
+                                     origin="lower", interpolation="nearest",
+                                     alpha=0.65 if self.tissues is not None else 1.0)
+            for key, mask in self.masks.items():
+                cut = self.plane(mask, name)
+                if cut.any() and not cut.all():
+                    sub.contour(1e3 * a, 1e3 * b, cut.astype(float), levels=[0.5], linewidths=0.9,
+                                colors=MASK_COLORS.get(key, (key, "#257de0"))[1])
+            sub.set(xlim=extent[:2], ylim=extent[2:] if grows else extent[:1:-1])
+            where = 1e3 * self.at["xyz".index(fixed)]
+            sub.set_title(f"{name}, {fixed} = {format_number(round(where) + 0.0)} mm", fontsize=9)
+            sub.set_xlabel(f"{across} [mm]", fontsize=8)
+            sub.set_ylabel(f"{up} [mm]", fontsize=8)
+            sub.tick_params(labelsize=7)
+        if painted is not None:
+            bar = ax.inset_axes([left, 0.5 - 0.5 * h, 0.015, h])
+            ax.figure.colorbar(painted, cax=bar, label=self.label)
+        else:
+            ax.legend(handles=[Patch(facecolor=t["color"], edgecolor="k", lw=0.3, label=t["name"]) for t in legend],
+                      loc="center left", bbox_to_anchor=(left - 0.02, 0.5), fontsize=6.5, frameon=False)
+
+    def arrays(self) -> dict[str, np.ndarray]:
+        g = self.grid
+        out = {"origen_m": np.array([g.x0, g.y0, g.z0]), "celda_m": np.array(g.dx)}
+        if self.data is not None:
+            out["valores"] = self.data
+        if self.tissues is not None:
+            out |= {"tejidos": self.tissues, "claves": np.array(tissue_keys())}
+        return out | {f"mascara_{k}": m for k, m in self.masks.items()}
+
+
 @dataclass
 class Series:
     name: str
@@ -411,13 +567,19 @@ class TableView(View):
 
     @property
     def size(self) -> tuple[float, float]:  # type: ignore[override]
-        return max(4.0, 1.7 * len(self.columns)), 0.8 + 0.32 * len(self.data)
+        return max(4.0, 0.1 * sum(self._widths())), 0.8 + 0.32 * len(self.data)
+
+    def _widths(self) -> list[int]:
+        """Letras que necesita cada columna."""
+        return [max(len(r[k]) for r in [self.columns, *self.cells()]) + 4 for k in range(len(self.columns))]
 
     def draw(self, ax) -> None:
         ax.axis("off")
         ax.set_title(self.title)
         if self.data:
-            t = ax.table(cellText=self.cells(), colLabels=self.columns, loc="center", cellLoc="left")
+            widths = self._widths()
+            t = ax.table(cellText=self.cells(), colLabels=self.columns, loc="center", cellLoc="left",
+                         colWidths=[w / sum(widths) for w in widths])
             t.auto_set_font_size(False)
             t.set_fontsize(9)
             t.scale(1.0, 1.4)
@@ -460,11 +622,12 @@ def montage(views: list[View], columns: int = 3):
     import matplotlib.pyplot as plt
 
     n = len(views)
-    cols = min(columns, n)
+    cols = 1 if any(isinstance(v, VolumeView) for v in views) else min(columns, n)  # un volumen ya son tres cortes
     rows = -(-n // cols)
     w = max(v.size[0] for v in views)
-    h = max(v.size[1] for v in views)
-    fig, axs = plt.subplots(rows, cols, figsize=(w * cols, h * rows), squeeze=False)
+    heights = [max(v.size[1] for v in views[cols * r:cols * (r + 1)]) for r in range(rows)]
+    fig, axs = plt.subplots(rows, cols, figsize=(w * cols, sum(heights)), squeeze=False,
+                            gridspec_kw={"height_ratios": heights})
     for ax, v in zip(axs.ravel(), views):
         v.draw(ax)
     for ax in axs.ravel()[n:]:

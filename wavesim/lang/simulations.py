@@ -6,7 +6,9 @@ from __future__ import annotations
 import numpy as np
 
 from ..analysis import resample_mask, resample_mask_apparent_depth
+from ..core.gpu import gpu
 from ..core.grid import Grid2D
+from ..core.grid3d import Grid3D
 from ..core.signals import gaussian_pulse, pulse_duration, ramped_sine
 from ..em import (QuasiStaticSolver, reconstruct_difference, ring_electrodes, sensitivity_matrix, simulate_eit,
                   simulate_em_plane_wave)
@@ -31,8 +33,9 @@ from .context import Context, Estimate
 from .errors import SceneError
 from .registry import Child, Param, component
 from .units import DECIBEL, FREQUENCY, LENGTH, NONE, POWER, PRESSURE, TEMPERATURE, TIME, VOLTAGE
-from .values import Args, Curve, Family, Image, Movie, SceneObject
-from .views import MAX_MOVIE_PIXELS, BodyView, Marker, Outline
+from .values import Args, Curve, Family, Image, Movie, SceneObject, Volume
+from .views import MAX_MOVIE_PIXELS, BodyView, Marker, Outline, View
+from .volumes import Body3D, shown_masks
 
 _HEAT = tuple(a - 3 * b for a, b in zip(POWER, LENGTH))  # potencia por unidad de volumen
 C_SOFT = 1450.0  # velocidad de la grasa: la longitud de onda más corta de los tejidos blandos
@@ -162,7 +165,7 @@ class Simulation(SceneObject):
         """Aparatos que se colocan sobre el cuerpo."""
         return []
 
-    def setup_view(self) -> BodyView:
+    def setup_view(self) -> View:
         """El montaje: el cuerpo con los aparatos en su sitio. No hace falta haber simulado."""
         ph = self.body.phantom(self.body.view_dx)
         return BodyView(self.titled("montaje"), ph, tuple(outlines(ph)), tuple(self.equipment()))
@@ -190,7 +193,8 @@ class Simulation(SceneObject):
         return auto
 
 
-_BODY = Param("cuerpo", "objeto", "lo que se examina", types=("cuerpo",), required=True)
+_BODIES = ("cuerpo", "seccion")
+_BODY = Param("cuerpo", "objeto", "lo que se examina", types=_BODIES, required=True)
 _RESOLUTION = Param("resolucion", "cantidad", "tamaño de celda del cálculo", "mm", low=0.002, high=5.0,
                     auto="la que necesita la frecuencia", advanced=True)
 _NOISE_SEED = Param("semilla_ruido", "entero", "otra semilla da otra realización del ruido", default=0, low=0,
@@ -348,10 +352,8 @@ class Ultrasound(Simulation):
         depth = self.args["profundidad"]
         if depth is not None:
             bottom = z0 + depth * MM
-        elif self.body.empty:
-            bottom = z0 + d
-        else:  # bajo la superficie del hueso ya no hay más que reverberaciones
-            bottom = self.body.prop_endostio().value + 8 * MM
+        else:
+            bottom = self.body.deepest_echo()
         self.bottom = min(bottom, z0 + d)
         if self.bottom <= self.probe_z + 2 * MM:
             raise _param_error("la profundidad es demasiado pequeña", "profundidad")
@@ -653,7 +655,7 @@ class Wave(Simulation):
     "pelicula": "la onda propagándose", "senales": "lo que mide cada receptor: senales[1] o senales[\"nombre\"]",
     "presion_maxima": "presión máxima en cada punto",
     "absorcion": "energía que cada pulso deja en los tejidos (J/m³) o, en onda continua, potencia (W/m³)"},
-    children=(Child("emisor", "fuente de la onda"), Child("receptor", "punto de medida")),
+    children=(Child("emisor", "fuente de la onda", starter=True), Child("receptor", "punto de medida")),
     notes="Los bordes absorben la onda. El modelo es bidimensional. Con «no_lineal» la malla resuelve hasta el "
           "segundo armónico; el hueso sigue siendo lineal.")
 def _build_wave(args: Args, ctx, name):
@@ -818,7 +820,7 @@ class Impedance(Simulation):
     _BODY, Param("electrodos", "objeto", "los electrodos", types=("electrodos",), auto="16 de 8 mm"),
     Param("frecuencia", "cantidad", "frecuencia de la corriente", "kHz", default=50.0, low=0.01, high=10000.0),
     Param("referencia", "objeto", "cuerpo sano con el que comparar: se reconstruye dónde cambia la impedancia",
-          types=("cuerpo",), auto="sin comparar"),
+          types=_BODIES, auto="sin comparar"),
     Param("inyeccion", "entero", "electrodo desde el que se enseña la corriente", default=1, low=1, high=64,
           advanced=True),
     Param("metodo", "opcion", "cómo se reconstruye la tomografía: «greit» se entrena con el cuerpo de referencia y da "
@@ -1022,98 +1024,164 @@ def _build_tomography(args: Args, ctx, name):
     return Tomography("tac", args, ctx, name)
 
 
-class ConeBeam(Simulation):
-    """Lo común a las dos simulaciones con haz cónico: el objeto es un ``segmento_3d``."""
+#: Dónde se calcula lo que también sabe hacer la tarjeta gráfica.
+DEVICE = Param("calculo", "opcion", "en el procesador o en la tarjeta gráfica, que pide «pip install wavesim[gpu]»",
+               default="procesador", options=("procesador", "grafica"), advanced=True)
+
+
+def backend(args: Args) -> str:
+    """El ``backend`` de los simuladores, comprobando que haya tarjeta si se ha pedido."""
+    if args["calculo"] == "procesador":
+        return "auto"
+    try:
+        gpu()
+    except RuntimeError as e:
+        raise _param_error(str(e), "calculo", "Quita «calculo» para usar el procesador.") from None
+    return "gpu"
+
+
+BODY_3D = Param("cuerpo", "objeto", "lo que se examina", types=("cuerpo_3d", "segmento_3d"), required=True)
+
+
+class Simulation3D(Simulation):
+    """Base de las simulaciones sobre un ``cuerpo_3d`` o un ``segmento_3d``."""
+
+    main = "volumen"
+
+    def find_body(self) -> Body3D | Segment:
+        return self.args["cuerpo"]
+
+    def setup_view(self) -> View:
+        return self.body.views()[0]
+
+    def device(self) -> str:
+        return ", en la tarjeta gráfica" if self.args["calculo"] == "grafica" else ""
+
+
+class ConeBeam(Simulation3D):
+    """Lo común a las dos simulaciones con haz cónico."""
 
     tube = (90.0, 2.5)  # kV y mm de aluminio
 
-    def find_body(self) -> Segment:
-        return self.args["segmento"]
-
     def prepare(self) -> None:
+        self.whole = isinstance(self.body, Body3D)
         self.spectrum = _spectrum(self.args["tubo"], *self.tube)
+        self.backend = backend(self.args)
 
-    def setup_view(self) -> BodyView:
-        return self.body.views()[0]
+    def geometry(self) -> conebeam.ConeGeometry:
+        # Un brazo en C pequeño para una extremidad; para el cuerpo, las distancias de una sala o de un acelerador
+        distances = (1.0, 1.5) if self.whole else (0.4, 0.6)
+        return conebeam.ConeGeometry.covering(self.body.volume.grid, *distances)
 
     def views_of_detector(self) -> int:
         return 1
 
     def estimate(self) -> Estimate:
         n, shots = self.body.cells, self.views_of_detector()
-        length = self.body.args["longitud"] * MM / self.body.dx
+        low, high = self.body.x_range
+        length = (high - low) / self.body.dx
         side = (n / length) ** 0.5
         columns, rows = 1.45 * side, 1.1 * length
         # Segundos con un hilo, medidos: proyectar los dos materiales, sumar energías y retroproyectar
         view = 3 * columns * side * (length + rows) / 4.8e8 + columns * rows / 1.5e6 + (n / 1.9e8 if shots > 1 else 0)
         memory = (30 * n + 12 * shots * columns * rows) / 1e6
         return Estimate(shots * view * RATES["proyeccion"], _rate("proyeccion"), memory,
-                        f"{n / 1e6:.1f} millones de celdas, energía media {self.spectrum.mean_energy:.0f} keV")
-
-
-_SEGMENT = Param("segmento", "objeto", "lo que se examina", types=("segmento_3d",), required=True)
+                        f"{n / 1e6:.1f} millones de celdas, energía media {self.spectrum.mean_energy:.0f} "
+                        f"keV{self.device()}")
 
 
 class Plate(ConeBeam):
-    tube = (60.0, 2.5)
+    main = "imagen"
+
+    @property
+    def tube(self) -> tuple[float, float]:
+        return (90.0 if isinstance(self.body, Body3D) and self.body.thick else 60.0), 2.5
 
     def compute(self, progress) -> dict:
         p = conebeam.radiograph(self.body.volume, self.args["angulo"], self.spectrum, photons=self.args["fotones"],
+                                geometry=self.geometry(), backend=self.backend,
                                 rng=np.random.default_rng(self.args["semilla_ruido"]))
-        scale = p.geometry.sid / p.geometry.sdd  # a tamaño real en el eje del hueso
+        scale = p.geometry.sid / p.geometry.sdd  # a tamaño real en el eje de giro
         return {"line": p.line_integrals[0].T, "x": p.geometry.v * scale, "u": p.geometry.u * scale}
 
     def prop_imagen(self) -> Image:
-        d = self.data
-        return Image(d["line"], d["x"], d["u"], "atenuación, −ln(I/I₀)", name=self.titled("radiografía"),
-                     axes=("x", "detector u"))
+        d, name = self.data, self.titled("radiografía")
+        if self.whole:  # de pie, con la cabeza arriba
+            return Image(d["line"].T[::-1], d["u"], d["x"], "atenuación, −ln(I/I₀)", name=name,
+                         axes=("lateral", "desde el centro, hacia los pies z"))
+        return Image(d["line"], d["x"], d["u"], "atenuación, −ln(I/I₀)", name=name, axes=("x", "detector u"))
 
 
-@component("radiografia_3d", "Simulaciones", "Radiografía de un segmento: la imagen que da un equipo de rayos X.", [
-    _SEGMENT, _TUBE, Param("angulo", "cantidad", "dirección del haz (0 = desde arriba, 90 = de lado)", "grados",
-                           default=0.0),
-    _PHOTONS, _NOISE_SEED,
-], example="radiografia_3d de_lado { segmento: tramo, angulo: 90 grados }", properties={
-    "imagen": "atenuación en el detector, con el hueso en claro; las medidas son las del plano del hueso"},
-    notes="Sin radiación dispersa. Para la radiografía de un «cuerpo», que es un corte, está «radiografia».")
+@component("radiografia_3d", "Simulaciones", "Radiografía del cuerpo o de un segmento, como la de un equipo real.", [
+    BODY_3D, _TUBE, Param("angulo", "cantidad", "dirección del haz: 0 entra por delante; 90, de lado", "grados",
+                          default=0.0),
+    _PHOTONS, _NOISE_SEED, DEVICE,
+], example="radiografia_3d de_lado { cuerpo: tramo, angulo: 90 grados }", properties={
+    "imagen": "atenuación en el detector, con el hueso en claro; las medidas son las del plano del centro del cuerpo"},
+    notes="Sin radiación dispersa. En el tronco y la cabeza el tubo es de 90 kV si no se dice otra cosa. Para la "
+          "radiografía de un «cuerpo», que es un corte, está «radiografia».")
 def _build_plate(args: Args, ctx, name):
     return Plate("radiografia_3d", args, ctx, name)
 
 
-class ConeTomography(ConeBeam):
-    main = "transversal longitudinal frontal"
+def _halved(a: np.ndarray, limit: float = 1.2e7) -> int:
+    """Paso con el que hay que tomar un volumen para guardar menos de ``limit`` celdas."""
+    step = 1
+    while a.size / step**3 > limit:
+        step += 1
+    return step
 
+
+class ConeTomography(ConeBeam):
     def views_of_detector(self) -> int:
         return self.args["proyecciones"]
 
     def prepare(self) -> None:
         super().prepare()
-        a, half = self.args, self.body.args["longitud"] / 2
-        self.cut = a["corte"] if a["corte"] is not None else self.body.args["posicion"]
-        if abs(self.cut) > half:
-            raise _param_error("ese corte queda fuera del segmento", "corte", f"x va de {-half:g} a {half:g} mm.")
+        a, (low, high) = self.args, self.body.x_range
+        self.at = self.body.center
+        if a["corte"] is not None:
+            if not low <= a["corte"] * MM <= high:
+                raise _param_error("ese corte queda fuera del cuerpo", "corte",
+                                   f"x va de {low / MM:g} a {high / MM:g} mm.")
+            self.at = (a["corte"] * MM, *self.at[1:])
+        if self.whole and high - low > 0.35:
+            self.warn(f"un haz cónico no reconstruye bien {high - low:.2g} m de una vuelta: los extremos salen con "
+                      "sombras. Con una región más corta mejora")
 
     def compute(self, progress) -> dict:
         a, volume = self.args, self.body.volume
         g = volume.grid
         hu = conebeam.cbct_scan(volume, a["proyecciones"], self.spectrum, a["fotones"], short_scan=a["media_vuelta"],
+                                geometry=self.geometry(), backend=self.backend,
                                 rng=np.random.default_rng(a["semilla_ruido"])).hu
-        # Sólo se guardan los tres planos: el volumen entero llenaría la memoria de resultados
-        k, j, i = g.index_of(self.cut * MM, 0.0, 0.0)
-        cuts = {"transversal": outlines(self.body.cut("transversal", self.cut * MM)[0]),
-                "longitudinal": outlines(self.body.cut("longitudinal", 0.0)[0])}
+        k, j, i = g.index_of(*self.at)
+        cuts = {"transversal": outlines(self.body.cut("transversal", self.at[0])[0]),
+                "longitudinal": outlines(self.body.cut("longitudinal", self.at[1])[0])}
         x0, x1 = (1e3 * (v + s * g.dx / 2) for v, s in ((g.x[0], -1), (g.x[-1], 1)))
         y0, y1 = (1e3 * (v + s * g.dx / 2) for v, s in ((g.y[0], -1), (g.y[-1], 1)))
         crack = volume.fracture_mask[k]
         cuts["frontal"] = (Outline("fractura", crack, (x0, x1, y0, y1)),) if crack.any() else ()
-        return {"transversal": hu[:, :, i], "longitudinal": hu[:, j], "frontal": hu[k], "x": g.x, "y": g.y, "z": g.z,
-                "outlines": cuts}
+        step = _halved(hu)
+        thin = np.s_[::step, ::step, ::step]
+        return {"transversal": hu[:, :, i].copy(), "longitudinal": hu[:, j].copy(), "frontal": hu[k].copy(),
+                "x": g.x, "y": g.y, "z": g.z, "outlines": cuts,
+                "hu": np.clip(np.round(hu[thin]), -32768, 32767).astype(np.int16), "step": step,
+                "masks": {name: m[thin] for name, m in shown_masks(volume).items()}}
 
     def _plane(self, name: str, x: str, z: str, axes: tuple[str, str]) -> Image:
         center, width = self.args["ventana"]
         d = self.data
         return Image(d[name], d[x], d[z], "densidad [HU]", name=self.titled(f"corte {name}"), vmin=center - width / 2,
                      vmax=center + width / 2, outlines=d["outlines"][name], axes=axes)
+
+    def prop_volumen(self) -> Volume:
+        center, width = self.args["ventana"]
+        d, step = self.data, self.data["step"]
+        nz, ny, nx = d["hu"].shape
+        grid = Grid3D(nx, ny, nz, step * float(d["x"][1] - d["x"][0]), *(float(d[a][0]) for a in "xyz"))
+        return Volume(d["hu"], grid, "densidad [HU]", name=self.titled("TAC"), vmin=center - width / 2,
+                      vmax=center + width / 2, masks=d["masks"], at=self.at)
 
     def prop_transversal(self) -> Image:
         return self._plane("transversal", "y", "z", ("lateral y", "profundidad z"))
@@ -1125,19 +1193,19 @@ class ConeTomography(ConeBeam):
         return self._plane("frontal", "x", "y", ("x", "lateral y"))
 
 
-@component("tac_3d", "Simulaciones", "TAC de haz cónico de un segmento: un volumen en unidades Hounsfield.", [
-    _SEGMENT, _TUBE, Param("proyecciones", "entero", "radiografías de la vuelta", default=360, low=30, high=2000),
+@component("tac_3d", "Simulaciones", "TAC de haz cónico del cuerpo o de un segmento: un volumen en Hounsfield.", [
+    BODY_3D, _TUBE, Param("proyecciones", "entero", "radiografías de la vuelta", default=360, low=30, high=2000),
     Param("media_vuelta", "logico", "gira sólo media vuelta más la abertura del haz", default=False, advanced=True),
     Param("fotones", "cantidad", "fotones por píxel y radiografía; menos es menos dosis y más ruido", default=1e4,
           low=1.0, high=1e12),
-    Param("corte", "cantidad", "coordenada x del corte transversal", "mm", auto="el de la fractura"),
+    Param("corte", "cantidad", "coordenada x del corte transversal", "mm", auto="el centro, o la fractura"),
     Param("ventana", "cantidad", "[centro, ancho] de la escala de grises, en HU", default=(800.0, 3000.0), many=True),
-    _NOISE_SEED,
-], example="tac_3d volumen { segmento: tramo, proyecciones: 200 }", properties={
-    "transversal": "corte de través, en «corte»", "longitudinal": "corte a lo largo del hueso, visto de lado (y = 0)",
-    "frontal": "corte a lo largo del hueso, visto desde arriba (z = 0)"},
-    notes="Sin radiación dispersa. Una fractura transversal pierde contraste al alejarse del centro del segmento: es "
-          "un límite de girar en círculo.")
+    _NOISE_SEED, DEVICE,
+], example="tac_3d volumen { cuerpo: tramo, proyecciones: 200 }", properties={
+    "volumen": "el volumen entero, para recorrerlo", "transversal": "corte de través, en «corte»",
+    "longitudinal": "corte a lo largo, visto de lado", "frontal": "corte a lo largo, visto de frente"},
+    notes="Sin radiación dispersa. Una fractura transversal pierde contraste al alejarse del centro: es un límite de "
+          "girar en círculo.")
 def _build_cone_tomography(args: Args, ctx, name):
     if len(args["ventana"]) != 2 or args["ventana"][1] <= 0:
         raise _param_error("«ventana» es [centro, ancho], con el ancho positivo", "ventana")

@@ -203,9 +203,10 @@ def _snippet(spec: Component, defined: dict[str, list[str]], name: str) -> str:
         value = value_for(p) if p.required else None
         if value:
             lines.append(f"{p.name}: {value}")
-    if spec.name == "onda":  # sin emisor no hay onda
-        lines.append("emisor { " + ", ".join(f"{k}: {v}" for k, v in _example_params(COMPONENTS["emisor"]).items())
-                     + " }")
+    for child in spec.children:
+        if child.starter:
+            inside = _example_params(COMPONENTS[child.type])
+            lines.append(child.type + " { " + ", ".join(f"{k}: {v}" for k, v in inside.items()) + " }")
     head = f"{spec.name} {name}".rstrip()
     if not lines:
         return head + (" {\n}" if name else " { }")  # suelto y en varias líneas, para que crezca una por parámetro

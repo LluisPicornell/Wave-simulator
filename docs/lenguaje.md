@@ -125,16 +125,49 @@ sobrecarga (`estres`) y contusiones que sólo se ven en resonancia (`contusion_o
 
 `cuerpo.intacto` es el mismo cuerpo sin la fractura, para comparar.
 
-### En tres dimensiones
+### El cuerpo entero
 
-Un `cuerpo` es un corte. Para una fractura que rompe sólo un lado del hueso está `segmento_3d`, un tramo de extremidad
-con un hueso tubular. `arco` dice cuánto contorno rompe y `giro`, hacia dónde mira. De él salen las radiografías, que
-aquí son imágenes, y un TAC de haz cónico. Las demás simulaciones trabajan con cortes.
+`cuerpo_3d` es el cuerpo de un hombre adulto con sus órganos, huesos y vasos, o una `region`: `abdomen`, `pelvis`,
+`cabeza`, `pierna`... Los puntos llevan tres coordenadas, `[x, y, z]`: **x** va de los pies (0) a la cabeza (1720 mm),
+**y** hacia la izquierda del paciente, con el cero en el centro, y **z** de delante hacia atrás. Dentro se pueden poner
+lesiones e implantes (`esfera`, `cilindro`) y una `fractura_3d`.
+
+```onda
+cuerpo_3d vientre {
+  region: abdomen
+  esfera tumor { centro: [1080, -60, 120] mm, radio: 15 mm, material: glandula }
+}
+radiografia_3d placa { cuerpo: vientre }
+tac_3d escaner { cuerpo: vientre, proyecciones: 180, ventana: [40, 400] }
+mostrar vientre, vientre.organos, placa, escaner
+```
+
+`seccion` saca un corte plano para las simulaciones en dos dimensiones: ecografía, onda, resonancia, microondas,
+impedancia, luz y TAC lo aceptan como si fuera un `cuerpo`. En el corte, `x = 0` es el centro de la ventana y `z` la
+profundidad desde la piel. `desde` dice qué lado queda arriba, que es donde se apoya la sonda.
+
+```onda
+cuerpo_3d vientre { region: abdomen }
+seccion higado { cuerpo: vientre, en: 1150 mm, centro: -80 mm, ancho: 80 mm, profundidad: 90 mm }
+seccion de_perfil { cuerpo: vientre, plano: sagital, en: 0 mm }
+ecografia eco { cuerpo: higado, frecuencia: 2 MHz }
+resonancia rm { cuerpo: de_perfil, secuencia: T2 }
+```
+
+La anatomía es de [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/) (© The Database Center for
+Life Science, CC BY 4.0), con celdas de 2 mm. Con una resolución más fina los contornos salen lisos, pero no aparece
+más detalle: las capas finas de la piel o un nervio pequeño no están.
+
+### Un tramo de hueso con detalle
+
+Para una fractura que rompe sólo un lado del hueso está `segmento_3d`, un tramo de extremidad con un hueso tubular y
+celdas de décimas de milímetro. `arco` dice cuánto contorno rompe y `giro`, hacia dónde mira. Vale para las
+radiografías, el TAC de haz cónico y la dosis.
 
 ```onda
 segmento_3d tramo { hueso: tibia, longitud: 24 mm, hueco: 1 mm, arco: 140 grados, giro: 90 grados }
-radiografia_3d de_lado { segmento: tramo, angulo: 90 grados }
-tac_3d volumen { segmento: tramo, proyecciones: 180 }
+radiografia_3d de_lado { cuerpo: tramo, angulo: 90 grados }
+tac_3d volumen { cuerpo: tramo, proyecciones: 180 }
 mostrar tramo, de_lado, volumen.transversal, volumen.frontal
 ```
 
@@ -195,7 +228,8 @@ Hay dos bibliotecas: `usar "implantes"` (titanio, acero, cemento óseo, PEEK, po
 | `impedancia` | Corrientes de baja frecuencia entre electrodos y tomografía de impedancia |
 | `luz` | Luz visible o infrarroja, por difusión o siguiendo fotones |
 | `radiografia`, `tac` | Rayos X con el espectro del tubo, ruido y radiación dispersa |
-| `radiografia_3d`, `tac_3d` | Placa y TAC de haz cónico de un tramo de extremidad en tres dimensiones |
+| `radiografia_3d`, `tac_3d` | Placa y TAC de haz cónico del cuerpo o de un tramo de extremidad |
+| `dosis` | Dosis de un tratamiento de radioterapia, un radiofármaco o unas semillas, órgano por órgano |
 | `resonancia` | Imagen de resonancia magnética, por ecuaciones de señal o simulando los espines |
 | `penetracion` | Pérdida al atravesar el cuerpo según la frecuencia |
 
@@ -229,6 +263,41 @@ calentamiento sesion { origen: ultrasonidos, duracion: 5 min, enfriamiento: 2 mi
 mostrar sesion
 escribir "Punto más caliente: {maximo(sesion.temperatura)} °C"
 ```
+
+`dosis` sigue una a una las partículas que entran en un `cuerpo_3d`. Dentro lleva uno o varios `haz` (fotones,
+electrones o protones) o una `fuente` (un radionúclido en un órgano, o en semillas). Da un volumen que se recorre por
+cortes, el histograma de cada órgano y una tabla; `plan.rinon` es la dosis media del riñón.
+
+```onda
+cuerpo_3d vientre {
+  region: abdomen
+  esfera tumor { centro: [1080, -60, 120] mm, radio: 15 mm, material: glandula }
+}
+dosis plan {
+  cuerpo: vientre
+  prescrita: 2 Gy                              # en el centro del haz; todo lo demás va en proporción
+  para giro en [0, 120, 240] grados { haz { energia: 6 MeV, angulo: giro, campo: 50 mm } }
+}
+dosis protones {
+  cuerpo: vientre
+  haz { particula: protones, energia: 130 MeV, meseta: 40 mm, angulo: 270 grados, campo: 40 mm }
+}
+mostrar plan
+escribir "El riñón recibe {plan.rinon}, y el tumor, {plan.tumor}"
+
+cuerpo_3d cuello { region: cuello }
+dosis yodo {
+  cuerpo: cuello
+  fuente { nucleido: I131, organos: tiroides, actividad: 400 MBq, captacion: 30 % }
+}
+mostrar yodo.volumen, yodo.organos
+```
+
+El transporte está [contrastado con Geant4](validacion/particulas.md). Sirve para aprender e investigar, no para
+planificar el tratamiento de una persona.
+
+Las simulaciones en tres dimensiones aceptan `calculo: grafica` para usar la tarjeta gráfica, si se ha instalado con
+`pip install "wavesim[gpu]"` ([qué hace falta](validacion/gpu.md)).
 
 La resolución se elige sola a partir de la frecuencia. Se puede fijar con `resolucion`, y si es demasiado gruesa
 aparece un aviso.

@@ -36,6 +36,7 @@ VOLTAGE = _dim(m=2, kg=1, s=-3, A=-1)
 MAGNETIC = _dim(kg=1, s=-2, A=-1)
 RESISTANCE = _dim(m=2, kg=1, s=-3, A=-2)
 CONDUCTANCE = _dim(m=-2, kg=-1, s=3, A=2)
+DOSE = _dim(m=2, s=-2)
 EV = 1.602176634e-19
 
 #: Unidades que admiten prefijo: símbolo -> (factor SI, dimensiones, prefijos admitidos).
@@ -53,6 +54,8 @@ _PREFIXED: dict[str, tuple[float, Dim, str]] = {
     "T": (1.0, MAGNETIC, "um"),
     "S": (1.0, CONDUCTANCE, "m"),
     "ohm": (1.0, RESISTANCE, "k"),
+    "Gy": (1.0, DOSE, "nuµmck"),
+    "Bq": (1.0, FREQUENCY, "kMGT"),
 }
 _PREFIX = {"n": 1e-9, "p": 1e-12, "u": 1e-6, "µ": 1e-6, "m": 1e-3, "c": 1e-2, "k": 1e3, "M": 1e6, "G": 1e9, "T": 1e12}
 
@@ -239,7 +242,8 @@ _DIM_NAMES: dict[Dim, str] = {
     CURRENT: "una corriente", TEMPERATURE: "una temperatura", ANGLE: "un ángulo", DECIBEL: "un nivel en dB",
     FREQUENCY: "una frecuencia", ENERGY: "una energía", PRESSURE: "una presión", POWER: "una potencia",
     VOLTAGE: "una tensión", MAGNETIC: "un campo magnético", RESISTANCE: "una resistencia",
-    CONDUCTANCE: "una conductancia", _dim(m=1, s=-1): "una velocidad", _dim(kg=1, m=-3): "una densidad",
+    CONDUCTANCE: "una conductancia", DOSE: "una dosis", _dim(m=1, s=-1): "una velocidad",
+    _dim(kg=1, m=-3): "una densidad",
     _dim(m=2): "un área", _dim(m=3): "un volumen",
 }
 
@@ -256,6 +260,7 @@ _DISPLAY: dict[Dim, tuple[str, ...]] = {
     MAGNETIC: ("uT", "mT", "T"),
     RESISTANCE: ("ohm", "kohm"),
     CONDUCTANCE: ("mS", "S"),
+    DOSE: ("nGy", "µGy", "mGy", "Gy", "kGy"),
     ANGLE: ("grados",),
     DECIBEL: ("dB",),
     TEMPERATURE: ("K",),
