@@ -9,7 +9,7 @@ generate labelled synthetic images to train a neural network that detects
 fractures.
 
 It works on 2D slices of a limb and on a **whole body in 3D** with its organs:
-focused ultrasound, radiography and CT, magnetic resonance, radiotherapy and
+focused ultrasound, radiography and CT, magnetic resonance, light, radiotherapy and
 nuclear medicine dose, and heating. It is written in Python + NumPy, with optional Numba and graphics
 card (OpenCL) backends. It can be used from a graphical application, a small
 scene language, a console or Python.
@@ -30,7 +30,7 @@ need about 10¹⁰ points per millimetre).
 | **3D ultrasound** | Same scheme (velocity-stress, 4th order, CPML or M-PML via `pml_ratio`, GSLS, optional anisotropic cortex, interface correction) on a 3D grid, with a tubular tibia phantom. For domains of a few cm at ≲ 1 MHz. Continuous-wave focused ultrasound with `simulate_focused`: bowl or disc transducer, with one or many elements, and phase correction through bone. | `wavesim.ultrasound.elastic3d`, `focused`, `wavesim.phantoms.limb3d` |
 | **Radio and microwaves** (10 MHz-300 GHz) | TM-mode Maxwell FDTD with Gabriel 1996 Cole-Cole tissue models: narrowband (properties at f₀) or **broadband** with a multipole Debye fit (ADE) in a single pulse; optional sub-cell averaging; Numba kernels. Gives the field, penetration and SAR. | `wavesim.em.fdtd_tm`, `fdtd_dispersive` |
 | **Low frequency** (< 10 MHz) | Quasi-static regime div(σ* ∇φ) = 0 with Gabriel's complex admittivity, ideal electrodes or the **complete electrode model (CEM)**, one-step difference reconstruction or **Gauss-Newton** (Tikhonov, Laplacian, NOSER, TV), **GREIT** trained on each body, multigrid preconditioner (EIT). | `wavesim.em.quasistatic`, `eit`, `multigrid` |
-| **Terahertz, IR, visible, UV** | Light transport: diffusion, ballistic attenuation and **photon Monte Carlo** (MCML/MCX style, Fresnel, optional time resolution, Numba). | `wavesim.em.optics`, `montecarlo` |
+| **Terahertz, IR, visible, UV** | Light transport: diffusion, ballistic attenuation and **photon Monte Carlo** (MCML/MCX style, Fresnel, optional time resolution, Numba). **In 3D** (`simulate_light`), on the whole body: laser, LED or fibre, and skin detectors with the path and time of flight of the light. | `wavesim.em.optics`, `montecarlo`, `montecarlo3d` |
 | **X-rays and gamma** (10 keV-10 MeV) | Beer-Lambert with NIST/ICRU-44 data, tube spectrum with K lines, heel effect and Al/Cu filters; parallel or fan beam (FBP with full rotation or short scan, OS-SART with TV) and cone beam on 3D segments or the whole body (2D radiograph and FDK); Monte Carlo scatter (Compton with S(x,Z), Rayleigh) and its correction in CT (`scatter_correction`), both in the 2D slice and in the cone beam, with an anti-scatter grid; detector with MTF and noise; beam hardening, Poisson noise. | `wavesim.em.xray`, `fanbeam`, `conebeam`, `xray_scatter`, `cone_scatter`, `xray_detector` |
 | **Radiotherapy and nuclear medicine** | 3D Monte Carlo of photons, electrons, positrons and protons with coupled transport, in the whole body: linac beams, spread-out proton peaks, 22 radionuclides in an organ or in seeds; organ doses and histograms. | `wavesim.particles` |
 | **Magnetic resonance** | Two engines: analytic signal equations (default, instantaneous) or **spatial Bloch** (`engine="bloch"`) with isochromats: fat chemical shift, susceptibility B0 field, T2*, surface coil and k-space noise; Cartesian, radial or spiral readout. T1, T2, PD-FS, STIR, GRE and UTE sequences. **In 3D** (`mri_volume`), on the whole body: multi-slice with a selective pulse or a volume with two phase encodings, in any orientation, with the three-dimensional dipole field of susceptibility. | `wavesim.mri` |
@@ -347,7 +347,7 @@ docs/           guides, language reference, comparison and validation results
 
 ## Validation
 
-`pytest` (1312 tests) compares each solver
+`pytest` (1347 tests) compares each solver
 with analytic solutions and checks the phantoms and datasets. The scripts in
 `benchmarks/` repeat the comparisons at higher resolution and write their
 tables to [`docs/validacion/`](docs/validacion/) (one document per topic, with
@@ -399,6 +399,8 @@ risks). Summary of what was measured:
   Hulst (R and T within ≤ 1.6 σ), exact Fresnel (1e-7) and ballistic
   attenuation (≤ 1.2 σ); against diffusion, ±1.3 % in μ_eff and 27 % more
   fluence in the illuminated skin.
+  In 3D ([optica3d](docs/validacion/optica3d.md)), what each tissue of a forearm
+  absorbs matches MCX within ≤ 0.0005 of the light.
 - **X-rays** ([rayos_x](docs/validacion/rayos_x.md)): fan beam equal to
   parallel beam in FBP, also with a short scan (207°, 42 % fewer views); OS-SART
   beats FBP by 25-32 % with 30-60 views; HVL against SpekPy within 0.4 % on average
@@ -437,7 +439,7 @@ environment; they are not project dependencies; details in
 | Ultrasound | k-Wave, Devito | waveform 0.6-1.7 % (delay removed); 2nd harmonic ≤ 1.5 %; R and T ≤ 0.28 %; attenuation ±1.1 %; water-bone \|R\| at 45° within 0.1-0.7 % of the analytic value |
 | 3D transcranial ultrasound | k-Wave, OptimUS (and 9 others) | [international benchmark](docs/validacion/cruzada_transcraneal.md): 1-3 % with flat layers, 7 % with curved layers, 17 % with a piece of real skull, where the others differ by 5-20 % among themselves |
 | Maxwell | gprMax | slab 0.013 dB; leg: field 0.04-0.6 %, SAR 0.13-1.2 % |
-| Light | MCML, MCX | totals ≤ 0.15 %; profiles ≤ 2.5 % |
+| Light | MCML, MCX | totals ≤ 0.15 %; profiles ≤ 2.5 %. In 3D, a forearm against MCX: ≤ 0.1 % |
 | X-rays | ASTRA, SpekPy, Geant4, XCIST | projector ≤ 0.4 %; HVL 0.4 % on average; scatter within 0.7-3.0 % of Geant4 (XCIST uses a generic kernel and does not agree) |
 | MRI | MRzeroCore, Sycomore | complex signal of six sequences to one part per million; shaped pulse 0.3 % |
 | EIT | pyEIT | voltage change 0.5 %; position 0-0.9 mm |
@@ -497,8 +499,8 @@ those tools, without needing to install them.
   source must sit in a homogeneous region; the field error outside the bone
   cylinder stays at ~0.8 % with no identified cause.
 - **Optics**: Monte Carlo with a single refractive index per tissue (1.4) and
-  the same g for all (0.9): no verified per-tissue g values; staircased curved
-  surface; the leg's transmission at 800 nm is 10⁻⁸ in the thickest columns,
+  the same g for all (0.9): no verified per-tissue g values; curved surfaces are
+  staircased in 2D and have approximate normals in 3D; the leg's transmission at 800 nm is 10⁻⁸ in the thickest columns,
   at the limit of what can be measured.
 - **X-rays**: the scatter of the 2D slice assumes an object infinite in y, without
   fluorescence or Doppler, and that of the cone beam stops at the edge of the grid; its CT

@@ -33,7 +33,7 @@ en §10.0); el modelo completo de electrodo de EIT y el calentamiento siguen sin
 | Sólo 2D (US) | **Parcialmente cerrada**: solver 3D de dominio pequeño | Velocidades ≤ 0.4 %; 2D extruido = 3D a ~1e-6; ~40 Mceldas·paso/s por hilo; M-PML opcional; sin speckle ni porosidad. Ultrasonido focalizado en 3D a través de la anatomía, en agua a ≤ 0.4 % de la integral de Rayleigh, tras una placa de hueso a ≤ 0.3 % de la solución exacta y contrastado con los once programas del banco transcraneal. [elastico3d](validacion/elastico3d.md), [ultrasonido_focalizado](validacion/ultrasonido_focalizado.md) |
 | Sonda realista, STA, formadores de haz (US) | **Cerrada** en la cadena, con imagen armónica; sin sondas reales | Lateral ≤ 13 % de la teoría; **axial +6 a +13 % (cumple el 10 % sólo con onda plana)**; SNR de speckle 1.85 vs 1.91. [imagen_ultrasonido](validacion/imagen_ultrasonido.md) |
 | Maxwell de banda estrecha (EM) | **Cerrada**: Debye multipolo (ADE), banda ancha, Numba | Debye ≤ 0.7 %; β ≤ 0.23 %, α ≤ 1.6 %; losa ≤ 0.31 dB; Mie 1.7-3.3 %. Sigue 2D TM, sin antenas. [maxwell](validacion/maxwell.md) |
-| Monte Carlo óptico (óptica) | **Cerrada** (índice único por tejido) | van de Hulst ≤ 1.6 σ; Fresnel 1e-7; balístico ≤ 1.2 σ; la difusión da ×1.27 menos fluencia cerca de la piel. [optica](validacion/optica.md) |
+| Monte Carlo óptico (óptica) | **Cerrada** (índice único por tejido) | van de Hulst ≤ 1.6 σ; Fresnel 1e-7; balístico ≤ 1.2 σ; la difusión da ×1.27 menos fluencia cerca de la piel. [optica](validacion/optica.md). En 3D, sobre el cuerpo entero, frente a MCX en un antebrazo: absorción por tejido a ≤ 0.0005 de la luz. [optica3d](validacion/optica3d.md) |
 | Scatter, líneas K, abanico, haz cónico, iterativo, detector (rayos X) | **Parcialmente cerrada** | Abanico = paralelo; OS-SART −25-32 % de RMSE con 30-60 vistas; *short scan* con pesos de Parker; corrección de scatter por Monte Carlo sobre la imagen segmentada; HVL vs SpekPy 0.4 % de media (máx. 1.2 %) en 14 casos reservados; haz cónico 3D con FDK y radiación dispersa a un 1.6-2.7 % de Geant4. Falta el modelo de detector en 3D. [rayos_x](validacion/rayos_x.md) |
 | RM: Bloch espacial y artefactos | **Cerrada** en 2D, con lecturas cartesiana, radial y espiral, y en 3D con lectura cartesiana | Señal vs analítico 1e-11 o mejor; radial y espiral ≤ 1.5 %; desplazamiento químico exacto; cilindro de susceptibilidad ≤ 0.7 % (B0 alineado); señal igual a la de MRzeroCore a 1e-6. [rm](validacion/rm.md), [cruzada_rm](validacion/cruzada_rm.md) |
 | EIT: CEM, Gauss-Newton, solver rápido | **Cerrada** en 2D; sin FEM ni 3D | CEM vs Fourier ≤ 1.5 %; GN-TV 0.08 mm en el disco; GREIT a 2.2 mm de la fractura con 20 ruidos; multigrid 922 → 13-16 iteraciones. [eit](validacion/eit.md), [rendimiento_em](validacion/rendimiento_em.md) |
@@ -279,7 +279,7 @@ tejidos que usa el ultrasonido.
 
 | Herramienta | Método | 2D/3D | GPU | Atenuación/dispersión | Validación publicada | Licencia | Lenguaje | Uso |
 |---|---|---|---|---|---|---|---|---|
-| **wavesim `em.optics`, `em.montecarlo`** | Difusión estacionaria (FD + CG), balístico y Monte Carlo de fotones (MCML/MCX, Numba) | 2D extruido (fotones en 3D) | No (Numba en CPU) | μa, μs' por tejido y longitud de onda (orden de magnitud en IR medio y UV); n = 1.4 y g = 0.9 únicos | MC frente a van de Hulst (R, T a ≤ 1.6 σ), Fresnel exacto (1e-7), balístico (≤ 1.2 σ) ([optica](validacion/optica.md)) | (ver arriba) | Python/NumPy (+ Numba) | Penetración de la luz en la extremidad |
+| **wavesim `em.optics`, `em.montecarlo`, `em.montecarlo3d`** | Difusión estacionaria (FD + CG), balístico y Monte Carlo de fotones (MCML/MCX, Numba) | 2D extruido (fotones en 3D) y 3D sobre el cuerpo entero | No (Numba en CPU) | μa, μs' por tejido y longitud de onda (orden de magnitud en IR medio y UV); n = 1.4 y g = 0.9 únicos | MC frente a van de Hulst (R, T a ≤ 1.6 σ), Fresnel exacto (1e-7), balístico (≤ 1.2 σ) ([optica](validacion/optica.md)) | (ver arriba) | Python/NumPy (+ Numba) | Penetración de la luz en la extremidad |
 | **MCX** | Monte Carlo de fotones en voxels 3D (Fang & Boas 2009) | 3D | Sí (CUDA); MCXCL para OpenCL | μa, μs, g, n por voxel | Fang & Boas, Opt. Express 17 (2009) 20178 | GPL v3 | C/CUDA; Python (`pmcx`), MATLAB | Estándar de facto para Monte Carlo GPU |
 | **MCML** | Monte Carlo en capas planas infinitas (Wang, Jacques & Zheng 1995) | Capas 1D (simetría cilíndrica) | No | μa, μs, g, n por capa | Wang et al., Comput. Methods Programs Biomed. 47 (1995) 131 [NV: cita] | [?] | C | Referencia histórica |
 | **NIRFAST** | FEM, difusión (Dehghani et al., 2009) | 2D/3D | [NV] | Múltiples longitudes de onda | Dehghani et al., Commun. Numer. Methods Eng. 25 (2009) 711 | [?] | MATLAB | Tomografía óptica difusa |
@@ -287,7 +287,7 @@ tejidos que usa el ultrasonido.
 
 **Qué hacen mejor ellos.** Brechas de la primera redacción:
 
-- **Monte Carlo: cerrada en 2D extruido.** wavesim tiene ahora un Monte Carlo
+- **Monte Carlo: cerrada, en 2D extruido y en 3D.** wavesim tiene ahora un Monte Carlo
   estilo MCML/MCX con Henyey-Greenstein, Fresnel, ruleta rusa y resolución
   temporal opcional, con 540 000 fotones/s en la losa (Numba, 1 hilo). Frente a
   la tabla 35 de van de Hulst, R = 0.09758 ± 0.00012 (0.09739) y T = 0.66084 ±
@@ -296,20 +296,22 @@ tejidos que usa el ultrasonido.
   piel iluminada es ×1.27 la de la difusión a 0.25 mm y la difusión sobreestima
   ~7 % en el interior de la grasa; lejos de las fronteras coinciden en μ_eff a
   ≤ 1.3 % ([optica](validacion/optica.md)).
-- **Abiertas:** MCX sigue siendo el estándar (3D, GPU, fluorescencia); el
-  fantoma de wavesim es 2D extruido y de superficie en escalera, con un índice de
-  refracción (1.4) y un g (0.9) únicos y **sin valores de g por tejido
-  verificados**. La transmisión de la pierna es ~10⁻⁸ en las columnas gruesas, al
-  límite de lo medible con 2·10⁶ fotones. No se ha comparado con MCX ni MCML
-  ejecutados. NIRFAST/Toast++ siguen aportando reconstrucción inversa y 3D.
+  En 3D (`em.montecarlo3d`) la fuente es un láser, un LED o una fibra, los detectores
+  van en la piel y la reflexión usa la normal del contorno suavizado, no la cara de la
+  celda ([optica3d](validacion/optica3d.md)).
+- **Abiertas:** MCX sigue por delante en velocidad (GPU) y en fluorescencia. wavesim
+  usa un índice de refracción (1.4) y un g (0.9) únicos, **sin valores de g por tejido
+  verificados**, y en 2D la superficie es una escalera. La transmisión de la pierna es
+  ~10⁻⁸ en las columnas gruesas, al límite de lo medible con 2·10⁶ fotones.
+  NIRFAST/Toast++ aportan reconstrucción inversa.
   En una extremidad de ~5 cm la señal es completamente difusa.
 
 **Qué aporta wavesim.** El mismo corte con fractura, en el mismo "paciente"
 que la ecografía, y la conclusión cuantitativa (pérdida en dB) de que la luz
 no forma imagen del hueso a través de la extremidad.
 
-**Cuándo recomendar otra:** cualquier estudio cuantitativo de fluencia en
-3D o con fuentes cercanas al tejido (MCX), tomografía óptica difusa con
+**Cuándo recomendar otra:** muchos fotones con tarjeta gráfica o fluorescencia
+(MCX), índices de refracción distintos en cada tejido (MCX), tomografía óptica difusa con
 inversión (NIRFAST o Toast++).
 
 ## 5. Rayos X y TAC
@@ -513,7 +515,7 @@ de referencia están guardados en `benchmarks/data/cross_*/` y los tests
 | Ultrasonido, elástico | Devito 4.8.23 (mismo esquema, orden 4) | Devito coincide a ≤ 0.01 % con wavesim *sin* la corrección de interfaz; con ella, \|R\| a 45° queda a 0.11-0.69 % de la analítica frente a 1.4-3.2 % de Devito. Lamb S0/A0 ≤ 0.47 %. k-wave-python no tiene solver elástico | ídem |
 | Ultrasonido, transcraneal 3D | k-Wave, OptimUS y otros nueve (Aubry y otros, 2022) | Media cuadrática frente a k-Wave: 1.2-3.2 % en agua y con capas planas, 6.7-6.9 % con capas curvas, 17 % con un trozo de cráneo. Los demás programas, frente a k-Wave: mediana de 1 a 14 % según el caso | [cruzada_transcraneal](validacion/cruzada_transcraneal.md) |
 | Maxwell | gprMax 4.0.1 (mismos polos de Debye) | Losa 0.5-6 GHz: 0.013 dB y 0.00°. Pierna a 0.5 mm, banda ancha: \|E\| 0.04 % y SAR 0.13 % de mediana; banda estrecha: 0.62 % y 1.24 %; pico de SAR en la misma celda (cociente 0.993-1.011). La banda estrecha se separa ~0.5 % sin causa identificada. Meep no instaló | [cruzada_maxwell](validacion/cruzada_maxwell.md) |
-| Óptica | MCML 1.2 y MCX (pmcxcl 0.8.1, CPU) | R, A y T totales a ≤ 0.0008 de MCML (≤ 0.15 % de R); perfiles R(x), T(x) y fluencia a ≤ 2.5 % (MCX frente a MCML: ≤ 4.8 %). La difusión se aparta hasta −25 % bajo la fuente. Un solo escenario (800 nm, g = 0.9) | [cruzada_optica](validacion/cruzada_optica.md) |
+| Óptica | MCML 1.2 y MCX (pmcxcl 0.8.1, CPU) | R, A y T totales a ≤ 0.0008 de MCML (≤ 0.15 % de R); perfiles R(x), T(x) y fluencia a ≤ 2.5 % (MCX frente a MCML: ≤ 4.8 %). La difusión se aparta hasta −25 % bajo la fuente. En 3D, un antebrazo frente a MCX: absorción total a ≤ 0.0002 y perfiles de fluencia a ≤ 2 % ([optica3d](validacion/optica3d.md)). Sólo a 800 nm y con g = 0.9 | [cruzada_optica](validacion/cruzada_optica.md) |
 | Rayos X, geometría | ASTRA 2.5.0 (CPU) | Proyector a 0.09-0.40 %; FBP paralela y SIRT a 1-4 % del error frente al objeto. Sin referencia para el abanico curvo ni su FBP (ASTRA sólo en GPU; TIGRE exige CUDA) | [cruzada_xray](validacion/cruzada_xray.md) |
 | Rayos X, espectro | SpekPy 2.5.4, 14 casos fuera del ajuste | HVL: error medio 0.4 %, máx. 1.2 %; energía media ≤ 0.4 % | ídem |
 | Rayos X, scatter | XCIST 1.6.9 | **No concuerdan**: SPR wavesim/XCIST = 1.2 (10 cm), 3.0 (20 cm), 8.4 (35 cm). XCIST usa un núcleo de convolución calibrado, no un Monte Carlo: no decide cuál acierta | ídem |

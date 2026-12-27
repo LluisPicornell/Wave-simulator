@@ -9,7 +9,7 @@ y con qué facilidad. También sirve para generar imágenes sintéticas
 etiquetadas con las que entrenar una red neuronal detectora de fracturas.
 
 Trabaja en cortes 2D de una extremidad y en un **cuerpo entero en 3D** con sus
-órganos: ultrasonido focalizado, radiografía y TAC, resonancia magnética, dosis de
+órganos: ultrasonido focalizado, radiografía y TAC, resonancia magnética, luz, dosis de
 radioterapia y de medicina nuclear, y calentamiento. Está escrito en Python + NumPy, con Numba y
 tarjeta gráfica (OpenCL) opcionales. Se puede usar con una aplicación gráfica,
 un pequeño lenguaje de escenas, una consola o Python.
@@ -27,7 +27,7 @@ malla exigiría unos 10¹⁰ puntos por milímetro).
 | **Ultrasonido 3D** | Mismo esquema (velocidad-tensión, 4.º orden, CPML o M-PML con `pml_ratio`, GSLS, cortical anisótropa opcional, corrección de interfaz) en malla 3D, con fantoma de tibia tubular. Para dominios de pocos cm a ≲ 1 MHz. Ultrasonido focalizado en onda continua con `simulate_focused`: transductor de cuenco o de disco, de uno o muchos elementos, y corrección de las fases a través del hueso. | `wavesim.ultrasound.elastic3d`, `focused`, `wavesim.phantoms.limb3d` |
 | **Radio y microondas** (10 MHz-300 GHz) | Maxwell FDTD modo TM con Cole-Cole de Gabriel 1996: banda estrecha (propiedades a f₀) o **banda ancha** con ajuste de Debye multipolo (ADE) en un solo pulso; promedio sub-celda opcional; kernels Numba. Da el campo, la penetración y el SAR. | `wavesim.em.fdtd_tm`, `fdtd_dispersive` |
 | **Baja frecuencia** (< 10 MHz) | Régimen cuasi-estático div(σ* ∇φ) = 0 con la admitividad compleja de Gabriel, electrodos ideales o **modelo completo de electrodo (CEM)**, reconstrucción de diferencias de un paso o **Gauss-Newton** (Tikhonov, Laplaciano, NOSER, TV), **GREIT** entrenado con cada cuerpo, precondicionador multigrid (EIT). | `wavesim.em.quasistatic`, `eit`, `multigrid` |
-| **Terahercios, IR, visible, UV** | Transporte de luz: difusión, atenuación balística y **Monte Carlo de fotones** (estilo MCML/MCX, Fresnel, resolución temporal opcional, Numba). | `wavesim.em.optics`, `montecarlo` |
+| **Terahercios, IR, visible, UV** | Transporte de luz: difusión, atenuación balística y **Monte Carlo de fotones** (estilo MCML/MCX, Fresnel, resolución temporal opcional, Numba). **En 3D** (`simulate_light`), sobre el cuerpo entero: láser, LED o fibra, y detectores en la piel con el camino y el tiempo de vuelo de la luz. | `wavesim.em.optics`, `montecarlo`, `montecarlo3d` |
 | **Rayos X y gamma** (10 keV-10 MeV) | Beer-Lambert con NIST/ICRU-44, espectro de tubo con líneas K, efecto ánodo y filtros de Al/Cu; haz paralelo o en abanico (FBP con vuelta completa o *short scan*, OS-SART con TV) y haz cónico sobre segmentos 3D o el cuerpo entero (radiografía 2D y FDK); radiación dispersa por Monte Carlo (Compton con S(x,Z), Rayleigh) y su corrección en el TAC (`scatter_correction`), en el corte y en el haz cónico, con rejilla antidifusora; detector con MTF y ruido; endurecimiento del haz, ruido de Poisson. | `wavesim.em.xray`, `fanbeam`, `conebeam`, `xray_scatter`, `cone_scatter`, `xray_detector` |
 | **Radioterapia y medicina nuclear** | Monte Carlo 3D de fotones, electrones, positrones y protones con el transporte acoplado, en el cuerpo entero: haces de acelerador, protones con meseta, 22 radionúclidos en un órgano o en semillas; dosis por órgano e histogramas. | `wavesim.particles` |
 | **Resonancia magnética** | Dos motores: ecuaciones de señal analíticas (por defecto, instantáneo) o **Bloch espacial** (`engine="bloch"`) con isocromatos: desplazamiento químico de la grasa, campo B0 por susceptibilidad, T2*, bobina de superficie y ruido en k-space; lectura cartesiana, radial o espiral. Secuencias T1, T2, DP-FS, STIR, GRE y UTE. **En 3D** (`mri_volume`), sobre el cuerpo entero: varios cortes con pulso selectivo o un volumen con doble codificación de fase, en cualquier orientación, con el campo dipolar de la susceptibilidad en las tres dimensiones. | `wavesim.mri` |
@@ -345,7 +345,7 @@ docs/           guías, referencia del lenguaje, comparativa y resultados de val
 
 ## Validación
 
-`pytest` (1312 tests) compara cada solver con
+`pytest` (1347 tests) compara cada solver con
 soluciones analíticas y comprueba los fantomas y los datasets. Los benchmarks
 de `benchmarks/` repiten las comparaciones con más resolución y escriben sus
 tablas en [`docs/validacion/`](docs/validacion/) (un documento por tema, con
@@ -396,6 +396,8 @@ riesgos). Resumen de lo medido:
 - **Óptica** ([optica](docs/validacion/optica.md)): Monte Carlo frente a van de
   Hulst (R y T a ≤ 1.6 σ), Fresnel exacto (1e-7) y atenuación balística (≤ 1.2 σ);
   frente a la difusión, ±1.3 % en μ_eff y 27 % más fluencia en la piel iluminada.
+  En 3D ([optica3d](docs/validacion/optica3d.md)), lo que absorbe cada tejido de un
+  antebrazo coincide con MCX a ≤ 0.0005 de la luz.
 - **Rayos X** ([rayos_x](docs/validacion/rayos_x.md)): abanico igual al haz
   paralelo en FBP, también con *short scan* (207°, un 42 % menos de vistas);
   OS-SART gana a FBP un 25-32 % con 30-60 vistas; HVL frente a SpekPy a un 0.4 %
@@ -434,7 +436,7 @@ entorno aparte; no son dependencias del proyecto; detalle en
 | Ultrasonido | k-Wave, Devito | forma de onda 0.6-1.7 % (descontado el retardo); 2.º armónico ≤ 1.5 %; R y T ≤ 0.28 %; atenuación ±1.1 %; \|R\| agua-hueso a 45° a 0.1-0.7 % de la analítica |
 | Ultrasonido transcraneal 3D | k-Wave, OptimUS (y otros 9) | [banco internacional](docs/validacion/cruzada_transcraneal.md): 1-3 % con capas planas, 7 % con capas curvas, 17 % con un trozo de cráneo real, donde los demás difieren entre sí un 5-20 % |
 | Maxwell | gprMax | losa 0.013 dB; pierna: campo 0.04-0.6 %, SAR 0.13-1.2 % |
-| Luz | MCML, MCX | totales ≤ 0.15 %; perfiles ≤ 2.5 % |
+| Luz | MCML, MCX | totales ≤ 0.15 %; perfiles ≤ 2.5 %. En 3D, un antebrazo frente a MCX: ≤ 0.1 % |
 | Rayos X | ASTRA, SpekPy, Geant4, XCIST | proyector ≤ 0.4 %; HVL 0.4 % de media; radiación dispersa a un 0.7-3.0 % de Geant4 (XCIST usa un núcleo genérico y no concuerda) |
 | Resonancia | MRzeroCore, Sycomore | señal compleja de seis secuencias a una parte por millón; pulso con forma 0.3 % |
 | EIT | pyEIT | cambio de tensiones 0.5 %; posición 0-0.9 mm |
@@ -496,7 +498,7 @@ esas herramientas, sin necesidad de instalarlas.
   cilindro de hueso se queda en ~0.8 % sin origen identificado.
 - **Óptica**: Monte Carlo con índice de refracción único por tejido (1.4) y g
   igual para todos (0.9): sin valores de g verificados por tejido; superficie
-  curva en escalera; la transmisión de la pierna a 800 nm es 10⁻⁸ en las
+  curva en escalera en 2D y con la normal aproximada en 3D; la transmisión de la pierna a 800 nm es 10⁻⁸ en las
   columnas gruesas, al límite de lo medible.
 - **Rayos X**: la radiación dispersa del corte supone un objeto infinito en y, sin
   fluorescencia ni Doppler, y la del haz cónico acaba en el borde de la malla; su

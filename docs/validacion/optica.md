@@ -10,6 +10,8 @@ NUMBA_NUM_THREADS=1 python benchmarks/optics_validation.py --quick  # ~1.5 min
 
 Tests rápidos (umbrales de la forma `k·sem` con semilla fija): `python -m pytest tests/test_montecarlo.py`.
 
+La versión en tres dimensiones tiene [su propio documento](optica3d.md).
+
 ## Modelo
 
 Algoritmo MCML/MCX (Wang, Jacques & Zheng 1995): paquetes con peso, paso libre exponencial con `mu_s`,

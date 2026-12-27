@@ -7,8 +7,8 @@ Todas las instrucciones, con sus parámetros, unidades y valores por defecto. Pa
 - [Sentencias](#sentencias)
 - [Anatomía](#anatomía): [`material`](#material), [`fractura`](#fractura), [`cuerpo`](#cuerpo), [`segmento_3d`](#segmento_3d), [`fractura_3d`](#fractura_3d), [`cuerpo_3d`](#cuerpo_3d), [`seccion`](#seccion)
 - [Formas](#formas): [`circulo`](#circulo), [`elipse`](#elipse), [`rectangulo`](#rectangulo), [`poligono`](#poligono), [`linea`](#linea), [`capa`](#capa), [`anillo`](#anillo), [`esfera`](#esfera), [`cilindro`](#cilindro)
-- [Equipo](#equipo): [`sonda`](#sonda), [`emisor`](#emisor), [`receptor`](#receptor), [`tubo`](#tubo), [`electrodos`](#electrodos), [`haz`](#haz), [`fuente`](#fuente), [`transductor`](#transductor)
-- [Simulaciones](#simulaciones): [`ecografia`](#ecografia), [`onda`](#onda), [`microondas`](#microondas), [`impedancia`](#impedancia), [`luz`](#luz), [`radiografia`](#radiografia), [`tac`](#tac), [`radiografia_3d`](#radiografia_3d), [`tac_3d`](#tac_3d), [`resonancia`](#resonancia), [`calentamiento`](#calentamiento), [`penetracion`](#penetracion), [`dosis`](#dosis), [`onda_3d`](#onda_3d), [`resonancia_3d`](#resonancia_3d)
+- [Equipo](#equipo): [`sonda`](#sonda), [`emisor`](#emisor), [`receptor`](#receptor), [`tubo`](#tubo), [`electrodos`](#electrodos), [`lampara`](#lampara), [`fotodetector`](#fotodetector), [`haz`](#haz), [`fuente`](#fuente), [`transductor`](#transductor)
+- [Simulaciones](#simulaciones): [`ecografia`](#ecografia), [`onda`](#onda), [`microondas`](#microondas), [`impedancia`](#impedancia), [`luz`](#luz), [`radiografia`](#radiografia), [`tac`](#tac), [`radiografia_3d`](#radiografia_3d), [`tac_3d`](#tac_3d), [`resonancia`](#resonancia), [`calentamiento`](#calentamiento), [`penetracion`](#penetracion), [`luz_3d`](#luz_3d), [`dosis`](#dosis), [`onda_3d`](#onda_3d), [`resonancia_3d`](#resonancia_3d)
 - [Resultados](#resultados): [`grafica`](#grafica), [`tabla`](#tabla), [`comparacion`](#comparacion)
 - [Funciones](#funciones)
 - [Materiales](#materiales)
@@ -496,6 +496,45 @@ electrodos corona { numero: 32, ancho: 5 mm }
 | `corriente` | mA | 1 mA | Corriente inyectada por metro de extremidad (mínimo 0). |
 | `contacto` | ohm·m2 | contacto ideal | Impedancia de contacto con la piel (mínimo 0, máximo 10). |
 
+### `lampara`
+
+Luz que entra en el cuerpo: un láser, un LED o la punta de una fibra.
+
+```onda
+lampara { punto: [1655, 30, 165] mm, angulo: 90 grados, diametro: 5 mm }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `punto` | [x, y, z] en mm | el centro del cuerpo, de la fractura o de la primera lesión | Punto al que apunta; con «forma: fibra», donde está la punta. |
+| `angulo` | grados | 0 | Desde dónde: 0 es por delante, 90 por la izquierda del paciente, 180 por detrás (mínimo -360, máximo 360). |
+| `direccion` | lista de: número | la del ángulo | Hacia dónde va, como vector [x, y, z]; sustituye a «angulo». [-1, 0, 0] es desde lo alto de la cabeza. |
+| `forma` | haz · fibra | haz | «haz», desde fuera, o «fibra»: un punto dentro del tejido que brilla hacia todas partes. |
+| `diametro` | mm | 5 mm | El del haz (mínimo 0.01, máximo 500). |
+| `apertura` | grados | 0 grados | Ángulo entero en el que se abre: 0 en un láser, unos 120 grados en un LED (mínimo 0, máximo 180). |
+| `perfil` | uniforme · gaussiano | uniforme | Reparto de la luz en el haz; en el gaussiano, «diametro» es el ancho a 1/e². |
+| `distancia` | mm | apoyada | Hueco entre la lámpara y la piel (mínimo 0, máximo 2000). |
+
+Va dentro de «luz_3d».
+
+### `fotodetector`
+
+Detector sobre la piel que recoge la luz que sale por ella.
+
+```onda
+fotodetector { separacion: 30 mm }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `separacion` | mm | la que salga de «punto» y «angulo» | Distancia en línea recta a la lámpara, por la piel y a lo largo del cuerpo; positiva, hacia la cabeza (mínimo -500, máximo 500). |
+| `punto` | [x, y, z] en mm | el de la lámpara | Punto al que mira. |
+| `angulo` | grados | el mismo que la lámpara | Por qué lado se apoya, como en «lampara»; 180 más que ella es justo enfrente (mínimo -360, máximo 360). |
+| `direccion` | lista de: número | la del ángulo | Hacia dónde mira, como vector; sustituye a «angulo». |
+| `diametro` | mm | 4 mm | El de la superficie que recoge (mínimo 0.1, máximo 100). |
+
+Va dentro de «luz_3d».
+
 ### `haz`
 
 Haz de radioterapia: fotones, electrones o protones que entran en el cuerpo.
@@ -852,7 +891,7 @@ resonancia edema { cuerpo: pierna, secuencia: STIR, campo: 3 T }
 
 ### `calentamiento`
 
-Cuánto calienta los tejidos una onda mecánica o de microondas.
+Cuánto calienta los tejidos una onda mecánica, de microondas o de luz.
 
 ```onda
 calentamiento fisioterapia {
@@ -863,14 +902,14 @@ calentamiento fisioterapia {
 
 | Parámetro | Qué se escribe | Por defecto | Qué es |
 |---|---|---|---|
-| `origen` | onda, onda_3d o microondas | obligatorio | La simulación que pone el calor. |
+| `origen` | onda, onda_3d, microondas o luz_3d | obligatorio | La simulación que pone el calor. |
 | `duracion` | s | 60 s | Tiempo de exposición (mínimo 0.001, máximo 86400). |
 | `enfriamiento` | s | 0 s | Tiempo que se sigue mirando después (mínimo 0, máximo 86400). |
 | `repeticion` | kHz | 1 kHz | Pulsos por segundo, si la onda es de pulsos (mínimo 1e-06). |
 | `ciclo` | % | 100 % | Parte del tiempo que está encendido lo que emite sin parar (mínimo 0, máximo 100). |
 | `densidad` | W/m2 | 10 W/m2 | Densidad de potencia de las microondas (mínimo 0). |
 | `conveccion` | W/m2/K | 10 W/m2/K | Calor que se lleva el aire de la piel (mínimo 0.1). |
-| `resolucion` | mm | 0.25 mm; en tres dimensiones, un sexto de la longitud de onda y como mucho 1 mm | Tamaño de celda, que nunca es menor que el de la onda (mínimo 0.02, máximo 5). |
+| `resolucion` | mm | 0.25 mm; con «onda_3d», un sexto de la longitud de onda y como mucho 1 mm | Tamaño de celda, que nunca es menor que el de la onda (mínimo 0.02, máximo 5). |
 
 | Propiedad | Qué da |
 |---|---|
@@ -879,7 +918,7 @@ calentamiento fisioterapia {
 | `.dosis` | Minutos equivalentes a 43 °C; se suele tomar como indicio de daño irreversible 240 en el músculo y 16 en el hueso |
 | `.curva` | Temperatura del punto más caliente en el tiempo |
 
-Ecuación de Pennes: conducción más el calor que se lleva la sangre. Con una «onda_3d» el resultado es un volumen. En dos dimensiones el calor no escapa hacia los lados del plano, así que en exposiciones largas sale algo más de lo real.
+Ecuación de Pennes: conducción más el calor que se lleva la sangre. Con «onda_3d» o «luz_3d» el resultado es un volumen. En dos dimensiones el calor no escapa hacia los lados del plano, así que en exposiciones largas sale algo más de lo real.
 
 ### `penetracion`
 
@@ -902,6 +941,41 @@ penetracion p { cuerpo: pierna, onda: electromagnetica, desde: 100 MHz, hasta: 1
 | Propiedad | Qué da |
 |---|---|
 | `.perdida` | Pérdida en dB para cada frecuencia |
+
+### `luz_3d`
+
+Luz visible o infrarroja en el cuerpo, fotón a fotón: láser, LED o fibra, con detectores en la piel.
+
+```onda
+luz_3d frente {
+  cuerpo: cabeza
+  longitud_onda: 800 nm
+  lampara { punto: [1650, 30, 165] mm, diametro: 3 mm }
+  fotodetector { separacion: 20 mm }
+}
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `cuerpo` | cuerpo_3d o segmento_3d | obligatorio | Lo que se examina. |
+| `longitud_onda` | nm | 800 nm | Longitud de onda (mínimo 450, máximo 1100). |
+| `potencia` | W | 1 W | La que da la lámpara (mínimo 0, máximo 10000). |
+| `fotones` | entero | 1e6 | Cuántos se siguen; con el cuádruple, la mitad de ruido (mínimo 100, máximo 1e+10). |
+| `margen` | mm | 40 mm | Lo que se simula alrededor de la lámpara y de los detectores (mínimo 2, máximo 500). |
+| `resolucion` | mm | 1 mm; en un «segmento_3d», la suya | Tamaño de celda del cálculo (mínimo 0.002, máximo 20). |
+| `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
+
+Dentro lleva: `lampara`, de dónde sale la luz; `fotodetector`, dónde se mide (uno o varios).
+
+| Propiedad | Qué da |
+|---|---|
+| `.fluencia` | La luz que hay en cada punto, en dB sobre 1 mW/cm² |
+| `.reparto` | Cuánta se absorbe y dónde, cuánta vuelve a salir y cuánta rebota |
+| `.detectores` | Lo que recoge cada uno, con el camino que ha hecho esa luz |
+| `.profundidad` | Fluencia en el eje de la lámpara, desde la piel |
+| `.absorcion` | Potencia que se queda en los tejidos (W/m³); es lo que usa «calentamiento» |
+
+El aire y el agua se atraviesan sin perder luz, y la que llega al borde de lo simulado se da por salida. El índice de refracción es el mismo, 1.4, en todos los tejidos.
 
 ### `dosis`
 

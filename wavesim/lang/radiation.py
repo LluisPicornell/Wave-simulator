@@ -19,7 +19,7 @@ from .simulations import (_NOISE_SEED, BODY_3D, DEVICE, PYTHON_SLOWDOWN, Simulat
 from .units import DOSE, LENGTH, NONE, Quantity, make
 from .values import Args, Curve, Curves, Image, SceneObject, Volume
 from .views import Beamlines, Outline, VolumeView
-from .volumes import _FILLING, ORGAN_LABELS, ORGAN_NAMES, Body3D, shown_masks
+from .volumes import _FILLING, ORGAN_LABELS, ORGAN_NAMES, Body3D, shown_masks, skin_point
 
 _PARTICLES = {"fotones": "foton", "electrones": "electron", "protones": "proton", "positrones": "positron"}
 #: Cómo se escribe cada radionúclido en una escena: «F-18» sería una resta.
@@ -106,17 +106,10 @@ def _build_source(args: Args, ctx, name):
 
 def _skin(phantom: Phantom3D, point: np.ndarray, direction: np.ndarray) -> np.ndarray:
     """Punto en el que entra en el cuerpo la recta que pasa por ``point`` con esa dirección."""
-    g = phantom.grid
-    reach = float(np.linalg.norm([g.nx, g.ny, g.nz])) * g.dx
-    s = np.arange(-reach, reach, 0.25 * g.dx)
-    at = point + s[:, None] * direction
-    index = np.rint((at - [g.x0, g.y0, g.z0]) / g.dx).astype(int)
-    inside = np.all((index >= 0) & (index < [g.nx, g.ny, g.nz]), axis=1)
-    index, at = index[inside], at[inside]
-    solid = ~phantom.mask("air")[index[:, 2], index[:, 1], index[:, 0]]
-    if not solid.any():
+    at = skin_point(phantom.grid, ~phantom.mask("air"), point, direction)
+    if at is None:
         raise SceneError("el eje del haz no pasa por el cuerpo", param="centro")
-    return at[np.argmax(solid)]
+    return at
 
 
 def _outline(beam: pt.Beam, phantom: Phantom3D) -> list[list[tuple[float, float, float]]]:

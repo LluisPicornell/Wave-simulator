@@ -227,9 +227,10 @@ Hay dos bibliotecas: `usar "implantes"` (titanio, acero, cemento óseo, PEEK, po
 | `ecografia` | Imagen en modo B, con la propagación elástica completa (ondas longitudinales y transversales) |
 | `onda` | Propagación con los emisores y receptores que se quieran |
 | `microondas` | Onda electromagnética (Maxwell) y potencia absorbida |
-| `calentamiento` | Temperatura y dosis térmica que produce una `onda`, una `onda_3d` o unas `microondas` |
+| `calentamiento` | Temperatura y dosis térmica que produce una `onda`, unas `microondas`, una `onda_3d` o una `luz_3d` |
 | `impedancia` | Corrientes de baja frecuencia entre electrodos y tomografía de impedancia |
 | `luz` | Luz visible o infrarroja, por difusión o siguiendo fotones |
+| `luz_3d` | Láser, LED o fibra sobre el cuerpo en tres dimensiones, con detectores en la piel |
 | `onda_3d` | Ultrasonido focalizado en el cuerpo en tres dimensiones, con hueso y corrección de fases |
 | `radiografia`, `tac` | Rayos X con el espectro del tubo, ruido y radiación dispersa |
 | `radiografia_3d`, `tac_3d` | Placa y TAC de haz cónico del cuerpo o de un tramo de extremidad |
@@ -331,6 +332,21 @@ resonancia_3d eco { cuerpo: cabeza, secuencia: GRE, campo: 3 T, voxel: 2 mm, mot
 mostrar cerebro.imagen, eco.campo
 ```
 
+`luz_3d` sigue fotones por el cuerpo desde una `lampara`: un láser, un LED o la punta de una fibra. Cada `fotodetector`
+dice cuánta luz recoge, por qué tejidos ha pasado y cuánto ha tardado, y `calentamiento` puede partir de ella
+([validación](validacion/optica3d.md)).
+
+```onda
+cuerpo_3d cabeza { region: cabeza }
+
+luz_3d frente {
+  cuerpo: cabeza, longitud_onda: 800 nm, potencia: 50 mW
+  lampara { punto: [1650, 30, 165] mm, diametro: 3 mm }
+  fotodetector { separacion: 20 mm }
+}
+mostrar frente.fluencia, frente.detectores
+```
+
 `onda_3d`, `radiografia_3d`, `tac_3d` y `dosis` aceptan `calculo: grafica` para usar la tarjeta gráfica, si se ha
 instalado con `pip install "wavesim[gpu]"` ([qué hace falta](validacion/gpu.md)).
 
@@ -427,10 +443,12 @@ la ayuda, el autocompletado, los formularios, la referencia y el asistente.
 
 ## Límites
 
-- Todo son cortes de **dos dimensiones**. El haz no se abre fuera del plano, y una radiografía es una línea.
+- Lo que no lleva `_3d` en el nombre es un corte de **dos dimensiones**. El haz no se abre fuera del plano, y una
+  radiografía es una línea.
 - La propagación mecánica es lineal salvo que se pida lo contrario con `no_lineal` en una `onda` o `armonico` en una
   `ecografia`. Entonces los tejidos blandos generan armónicos ([validación](validacion/no_lineal.md)); el hueso no.
-- El calentamiento es bidimensional y con riego constante, así que tiende a salir mayor que el real.
+- El calentamiento lleva riego constante, y en dos dimensiones el calor no escapa del plano: tiende a salir mayor que
+  el real.
 - La comparación con el mismo cuerpo sano es ideal: en la práctica no se tiene. `visibilidad` mide cuánta señal deja la
   lesión, no si un médico la vería.
 - Es una herramienta para aprender e investigar, no un producto sanitario.

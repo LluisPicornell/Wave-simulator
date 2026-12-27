@@ -1352,11 +1352,12 @@ class Heating(Simulation):
 
     def prepare(self) -> None:
         a, origin = self.args, self.args["origen"]
-        self.solid = origin.type == "onda_3d"
+        self.solid = origin.type in ("onda_3d", "luz_3d")
+        # ``waves``: las que ya dan su calor; las microondas dan el SAR de 1 V/m
         self.waves = origin.type == "onda" or self.solid
         steady = self.solid or not self.waves or origin.continuous
         if self.waves and a["densidad"] is not None:
-            raise _param_error("«densidad» es para las microondas; en una «onda» manda la «amplitud» de los emisores",
+            raise _param_error("«densidad» es para las microondas; en lo demás manda la potencia de la fuente",
                                "densidad")
         if a["repeticion"] is not None and steady:
             raise _param_error("«repeticion» sólo vale para una «onda» con emisores de pulsos", "repeticion")
@@ -1369,7 +1370,7 @@ class Heating(Simulation):
             raise _param_error(f"con pulsos de {origin.pulse * 1e6:.3g} µs no caben {self.rate:.4g} por segundo",
                                "repeticion", "Baja la repetición o usa «senal: continua» en los emisores.")
         # en 3D, seis celdas por longitud de onda: el foco no baja mucho de una
-        auto = min(1.0, C_SOFT / origin.frequency / 6 / MM) if self.solid else 0.25
+        auto = min(1.0, C_SOFT / origin.frequency / 6 / MM) if origin.type == "onda_3d" else 0.25
         self.group = max(int(round((a["resolucion"] or auto) * MM / origin.dx)), 1)
 
     def estimate(self) -> Estimate:
@@ -1430,8 +1431,8 @@ class Heating(Simulation):
                      f"punto más caliente, en ({where}) mm")
 
 
-@component("calentamiento", "Simulaciones", "Cuánto calienta los tejidos una onda mecánica o de microondas.", [
-    Param("origen", "objeto", "la simulación que pone el calor", types=("onda", "onda_3d", "microondas"),
+@component("calentamiento", "Simulaciones", "Cuánto calienta los tejidos una onda mecánica, de microondas o de luz.", [
+    Param("origen", "objeto", "la simulación que pone el calor", types=("onda", "onda_3d", "microondas", "luz_3d"),
           required=True),
     Param("duracion", "cantidad", "tiempo de exposición", "s", default=60.0, low=0.001, high=86400.0),
     Param("enfriamiento", "cantidad", "tiempo que se sigue mirando después", "s", default=0.0, low=0.0, high=86400.0),
@@ -1442,7 +1443,7 @@ class Heating(Simulation):
     Param("conveccion", "cantidad", "calor que se lleva el aire de la piel", "W/m2/K", default=10.0, low=0.1,
           advanced=True),
     Param("resolucion", "cantidad", "tamaño de celda, que nunca es menor que el de la onda", "mm", low=0.02, high=5.0,
-          auto="0.25 mm; en tres dimensiones, un sexto de la longitud de onda y como mucho 1 mm", advanced=True),
+          auto="0.25 mm; con «onda_3d», un sexto de la longitud de onda y como mucho 1 mm", advanced=True),
 ], example="""calentamiento fisioterapia {
   origen: ultrasonidos
   duracion: 5 min
@@ -1450,9 +1451,9 @@ class Heating(Simulation):
     "temperatura": "la temperatura más alta de cada punto, en °C (se parte de 37 °C)",
     "aumento": "lo mismo, como aumento", "dosis": "minutos equivalentes a 43 °C; se suele tomar como indicio de "
     "daño irreversible 240 en el músculo y 16 en el hueso", "curva": "temperatura del punto más caliente en el tiempo"},
-    notes="Ecuación de Pennes: conducción más el calor que se lleva la sangre. Con una «onda_3d» el resultado es un "
-          "volumen. En dos dimensiones el calor no escapa hacia los lados del plano, así que en exposiciones largas "
-          "sale algo más de lo real.")
+    notes="Ecuación de Pennes: conducción más el calor que se lleva la sangre. Con «onda_3d» o «luz_3d» el resultado "
+          "es un volumen. En dos dimensiones el calor no escapa hacia los lados del plano, así que en exposiciones "
+          "largas sale algo más de lo real.")
 def _build_heating(args: Args, ctx, name):
     return Heating("calentamiento", args, ctx, name)
 
