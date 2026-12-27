@@ -7,8 +7,8 @@ Todas las instrucciones, con sus parámetros, unidades y valores por defecto. Pa
 - [Sentencias](#sentencias)
 - [Anatomía](#anatomía): [`material`](#material), [`fractura`](#fractura), [`cuerpo`](#cuerpo), [`segmento_3d`](#segmento_3d), [`fractura_3d`](#fractura_3d), [`cuerpo_3d`](#cuerpo_3d), [`seccion`](#seccion)
 - [Formas](#formas): [`circulo`](#circulo), [`elipse`](#elipse), [`rectangulo`](#rectangulo), [`poligono`](#poligono), [`linea`](#linea), [`capa`](#capa), [`anillo`](#anillo), [`esfera`](#esfera), [`cilindro`](#cilindro)
-- [Equipo](#equipo): [`sonda`](#sonda), [`emisor`](#emisor), [`receptor`](#receptor), [`tubo`](#tubo), [`electrodos`](#electrodos), [`lampara`](#lampara), [`fotodetector`](#fotodetector), [`electrodo`](#electrodo), [`cinturon`](#cinturon), [`dipolo`](#dipolo), [`haz`](#haz), [`fuente`](#fuente), [`transductor`](#transductor)
-- [Simulaciones](#simulaciones): [`ecografia`](#ecografia), [`onda`](#onda), [`microondas`](#microondas), [`impedancia`](#impedancia), [`luz`](#luz), [`radiografia`](#radiografia), [`tac`](#tac), [`radiografia_3d`](#radiografia_3d), [`tac_3d`](#tac_3d), [`resonancia`](#resonancia), [`calentamiento`](#calentamiento), [`penetracion`](#penetracion), [`luz_3d`](#luz_3d), [`impedancia_3d`](#impedancia_3d), [`dosis`](#dosis), [`onda_3d`](#onda_3d), [`resonancia_3d`](#resonancia_3d)
+- [Equipo](#equipo): [`sonda`](#sonda), [`emisor`](#emisor), [`receptor`](#receptor), [`tubo`](#tubo), [`electrodos`](#electrodos), [`lampara`](#lampara), [`fotodetector`](#fotodetector), [`electrodo`](#electrodo), [`cinturon`](#cinturon), [`dipolo`](#dipolo), [`antena`](#antena), [`haz`](#haz), [`fuente`](#fuente), [`transductor`](#transductor)
+- [Simulaciones](#simulaciones): [`ecografia`](#ecografia), [`onda`](#onda), [`microondas`](#microondas), [`impedancia`](#impedancia), [`luz`](#luz), [`radiografia`](#radiografia), [`tac`](#tac), [`radiografia_3d`](#radiografia_3d), [`tac_3d`](#tac_3d), [`resonancia`](#resonancia), [`calentamiento`](#calentamiento), [`penetracion`](#penetracion), [`luz_3d`](#luz_3d), [`impedancia_3d`](#impedancia_3d), [`microondas_3d`](#microondas_3d), [`dosis`](#dosis), [`onda_3d`](#onda_3d), [`resonancia_3d`](#resonancia_3d)
 - [Resultados](#resultados): [`grafica`](#grafica), [`tabla`](#tabla), [`comparacion`](#comparacion)
 - [Funciones](#funciones)
 - [Materiales](#materiales)
@@ -588,6 +588,26 @@ dipolo { punto: [1260, 30, 100] mm, momento: [-5, 4, 0] mA·mm }
 
 Va dentro de «impedancia_3d». En este cuerpo, una derivación II de 1 mV corresponde a unos 6 mA·mm en el corazón. En la corteza, 0.01 mA·mm (10 nA·m) dejan alrededor de 1 µV en la piel.
 
+### `antena`
+
+Antena de dipolo cerca del cuerpo: un hilo de media onda con la fuente en el centro.
+
+```onda
+antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia: 0.25 W }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `punto` | [x, y, z] en mm | el centro del cuerpo, de la fractura o de la primera lesión | Punto del cuerpo frente al que se pone. |
+| `angulo` | grados | 0 | Por qué lado: 0 es por delante, 90 por la izquierda del paciente, 180 por detrás (mínimo -360, máximo 360). |
+| `direccion` | lista de: número | la del ángulo | Hacia dónde mira, como vector [x, y, z]; sustituye a «angulo». |
+| `distancia` | mm | 15 mm | Del hilo a la piel (mínimo 1, máximo 1000). |
+| `eje` | largo · ancho · fondo | largo | Hacia dónde va el hilo: a lo largo del cuerpo (x), a lo ancho (y) o de delante atrás (z). |
+| `longitud` | mm | media longitud de onda | La del hilo (mínimo 2, máximo 5000). |
+| `potencia` | W | 1 W | La que entrega la antena: lo que radia y lo que absorbe el cuerpo (mínimo 0, máximo 100000). |
+
+Va dentro de «microondas_3d».
+
 ### `haz`
 
 Haz de radioterapia: fotones, electrones o protones que entran en el cuerpo.
@@ -955,7 +975,7 @@ calentamiento fisioterapia {
 
 | Parámetro | Qué se escribe | Por defecto | Qué es |
 |---|---|---|---|
-| `origen` | onda, onda_3d, microondas, luz_3d o impedancia_3d | obligatorio | La simulación que pone el calor. |
+| `origen` | onda, onda_3d, microondas, luz_3d, impedancia_3d o microondas_3d | obligatorio | La simulación que pone el calor. |
 | `duracion` | s | 60 s | Tiempo de exposición (mínimo 0.001, máximo 86400). |
 | `enfriamiento` | s | 0 s | Tiempo que se sigue mirando después (mínimo 0, máximo 86400). |
 | `repeticion` | kHz | 1 kHz | Pulsos por segundo, si la onda es de pulsos (mínimo 1e-06). |
@@ -1075,6 +1095,42 @@ Dentro lleva: `electrodo`, electrodos sueltos (uno o varios); `cinturon`, electr
 | `.reconstruccion` | Imagen del cambio de admitancia (necesita «referencia» y un «cinturon») |
 
 En un cinturón la corriente entra y sale por electrodos vecinos y se mide entre los demás pares de vecinos. Con un cinturón alrededor del tronco los brazos se apartan. En la cabeza y por debajo de 1 kHz se usan las conductividades de McCann et al. (2019). Necesita Numba.
+
+### `microondas_3d`
+
+Microondas y ondas de radio en el cuerpo (Maxwell completo): una onda que llega de lejos o una antena cercana, y cuánta potencia absorbe cada tejido.
+
+```onda
+microondas_3d movil {
+  cuerpo: cabeza
+  frecuencia: 900 MHz
+  antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia: 0.25 W }
+}
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `cuerpo` | cuerpo_3d o segmento_3d | obligatorio | Lo que se examina. |
+| `frecuencia` | GHz | 0.9 GHz | Frecuencia (mínimo 0.03, máximo 10). |
+| `intensidad` | W/m2 | 10 W/m2 | Densidad de potencia de la onda que llega de lejos (mínimo 0, máximo 1e+07). |
+| `angulo` | grados | 0 | Desde dónde llega: 0 es por delante, 90 por la izquierda del paciente, 180 por detrás (mínimo -360, máximo 360). |
+| `direccion` | lista de: número | la del ángulo | Hacia dónde va, como vector [x, y, z]; sustituye a «angulo». |
+| `polarizacion` | largo · ancho · fondo | largo | Hacia dónde apunta el campo eléctrico: a lo largo del cuerpo (x), a lo ancho (y) o de delante atrás (z). |
+| `resolucion` | mm | un octavo de la onda más corta dentro del cuerpo, entre 0.5 y 8 mm; en un «segmento_3d», la suya | Tamaño de celda del cálculo (mínimo 0.002, máximo 20). |
+
+Dentro lleva: `antena`, de dónde sale la onda; sin ella llega de lejos.
+
+| Propiedad | Qué da |
+|---|---|
+| `.sar` | Potencia absorbida por kilo en cada punto |
+| `.sar_10g` | La misma, media en cubos de 10 gramos: la que limitan las normas |
+| `.exposicion` | Potencia absorbida, SAR media y máxima, y qué parte del límite de la ICNIRP es |
+| `.tejidos` | Qué absorbe cada tejido |
+| `.campo` | Valor eficaz del campo eléctrico, en dB sobre 1 V/m |
+| `.onda` | El campo en un instante, con su signo |
+| `.absorcion` | Potencia que se queda en los tejidos (W/m³); es lo que usa «calentamiento» |
+
+Los límites son los de la ICNIRP (2020) para el público, hasta 6 GHz. Una parte del cuerpo se calcula sola en el aire, como si estuviera cortada: para la SAR media usa «region: cuerpo». Un cubo de 10 g mide 21 mm: con celdas de más de 10 mm su SAR sólo es orientativa. Necesita Numba.
 
 ### `dosis`
 

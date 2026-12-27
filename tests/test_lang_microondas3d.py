@@ -1,0 +1,123 @@
+"""Microondas en el cuerpo en 3D, desde el lenguaje de escenas."""
+
+import re
+
+import numpy as np
+import pytest
+
+from wavesim.em.maxwell3d import HAS_NUMBA
+from wavesim.lang import SceneError, Session
+from wavesim.lang.values import Volume
+
+needs_numba = pytest.mark.skipif(not HAS_NUMBA, reason="las microondas en 3D necesitan Numba")
+HEAD = "cuerpo_3d cabeza { region: cabeza }\n"
+PHONE = HEAD + """
+microondas_3d movil {
+  cuerpo: cabeza, frecuencia: 900 MHz, resolucion: 6 mm
+  antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia: 0.25 W }
+}
+"""
+
+
+@pytest.fixture()
+def session(tmp_path):
+    return Session(tmp_path)
+
+
+def _rows(session, line):
+    return {r[0]: r[1:] for r in session.run_line(line).args["fila"]}
+
+
+@needs_numba
+def test_phone_by_the_ear(session):
+    session.run(PHONE)
+    s = session.names["movil"]
+    d = s.data
+    absorbed = d["heat"].sum(dtype=float) * d["grid"].dx ** 3
+    assert absorbed == pytest.approx(d["absorbed"], rel=1e-5) and 0.4 < absorbed / 0.25 < 0.9
+    # el máximo está en el lado de la antena, y la otra mitad de la cabeza apenas absorbe
+    ten = s.get("sar_10g")
+    assert isinstance(ten, Volume) and ten.patient and len(ten.beams) == 1
+    left = d["grid"].y > 0
+    assert 0.5 < ten.data.max() < 2.0 < d["sar"].max()
+    assert ten.data[:, ~left].max() < 0.3 * ten.data[:, left].max()
+    rows = _rows(session, "movil.exposicion")
+    value, limit, part = rows["SAR máxima en 10 g, cabeza y tronco [W/kg]"]
+    assert limit == 2.0 and part == pytest.approx(50 * value) and value == pytest.approx(ten.data.max())
+    assert "SAR media del cuerpo [W/kg]" not in rows  # es sólo la cabeza
+    tissues = _rows(session, "movil.tejidos")
+    assert {"sustancia gris", "piel"} <= set(tissues) and "aire" not in tissues
+    assert sum(v[0] for v in tissues.values()) == pytest.approx(100, abs=0.1)
+    wave = s.get("onda")
+    assert wave.vmin == -wave.vmax and wave.data.min() < 0 < wave.data.max()
+    assert s.get("campo").vmax - s.get("campo").vmin == pytest.approx(40)
+    # el doble de potencia, el doble de todo; y una hora de llamada calienta décimas
+    session.run_line("microondas_3d doble = movil con { antena { potencia: 0.5 W } }")
+    assert session.names["doble"].data["sar_10g"].max() == pytest.approx(2 * ten.data.max(), rel=1e-5)
+    session.run_line("calentamiento llamada { origen: movil, duracion: 1800 s }")
+    assert 0.05 < session.names["llamada"].get("aumento").data.max() < 0.5
+
+
+@needs_numba
+def test_a_standing_person_resonates_like_an_antenna(session):
+    """A 70 MHz, con el campo a lo largo del cuerpo; de través absorbe diez veces menos."""
+    session.run("cuerpo_3d persona { region: cuerpo }\n"
+                "microondas_3d radio { cuerpo: persona, frecuencia: 70 MHz, intensidad: 1 W/m2, resolucion: 20 mm }\n"
+                "microondas_3d otra = radio con { polarizacion: ancho }")
+    along, across = (_rows(session, f"{n}.exposicion")["SAR media del cuerpo [W/kg]"] for n in ("radio", "otra"))
+    assert along[0] == pytest.approx(0.0315, rel=0.1) and along[1] == 0.08
+    assert across[0] < 0.15 * along[0]
+    assert session.names["radio"].get("campo").beams[0].label == "hacia dónde va la onda"
+
+
+@needs_numba
+def test_segment_with_an_antenna_that_sticks_out(session):
+    """La malla crece hasta donde llega la antena, y el segmento sigue en su sitio."""
+    session.run("""
+segmento_3d tramo { hueso: radio, longitud: 20 mm, hueco: 2 mm, resolucion: 1 mm }
+microondas_3d hilo { cuerpo: tramo, frecuencia: 5 GHz, antena { distancia: 5 mm, longitud: 30 mm } }
+""")
+    s = session.names["hilo"]
+    g, own = s.grid, session.names["tramo"].volume
+    assert g.nx > own.grid.nx and g.nz > own.grid.nz
+    shift = (own.grid.x0 - g.x0) / g.dx
+    assert shift == pytest.approx(round(shift), abs=1e-6)
+    d = s.data
+    k, j, i = g.index_of(own.grid.x0, own.grid.y0, own.grid.z0)
+    nz, ny, nx = own.labels.shape
+    np.testing.assert_array_equal(d["labels"][k:k + nz, j:j + ny, i:i + nx], own.labels)
+    assert d["masks"]["fracture"].sum() == own.fracture_mask.sum() > 0
+    rows = _rows(session, "hilo.exposicion")
+    assert "SAR máxima en 10 g, cabeza y tronco [W/kg]" not in rows
+
+
+def test_automatic_cells_follow_the_shortest_wave(session):
+    check = session.check(HEAD + "\n".join(f"microondas_3d onda_{f} {{ cuerpo: cabeza, frecuencia: {f} MHz }}"
+                                           for f in (100, 900, 2400, 6000)))
+    assert check.ok
+    sizes = [float(re.search(r"celdas de ([\d.]+) mm", plan.detail)[1]) for plan in check.planned]
+    assert sizes[0] == 8 and sizes == sorted(sizes, reverse=True) and sizes[-1] < 1
+
+
+@pytest.mark.parametrize("inside, message", [
+    ("polarizacion: fondo", "de través"),
+    ("polarizacion: largo, antena { }", "sale de la antena"),
+    ("intensidad: 5 W/m2, antena { }", "sale de la antena"),
+    ("antena { punto: [1600, 900, 165] mm }", "no apunta al cuerpo"),
+    ("antena { }, antena { }", "antena"),
+])
+def test_what_does_not_make_sense(session, inside, message):
+    with pytest.raises(SceneError, match=message):
+        session.run(HEAD + f"microondas_3d m {{ cuerpo: cabeza, {inside} }}")
+
+
+def test_a_segment_keeps_its_own_cells(session):
+    with pytest.raises(SceneError, match="resolución del segmento"):
+        session.run("segmento_3d tramo { hueso: tibia }\nmicroondas_3d m { cuerpo: tramo, resolucion: 2 mm }")
+
+
+def test_setup_view_needs_no_calculation(session):
+    scene = PHONE + "microondas_3d lejos { cuerpo: cabeza, angulo: 90 grados }"
+    near, far = (session.preview(scene, name) for name in ("movil", "lejos"))
+    assert [b.label for b in near.beams] == ["antena"]
+    assert [b.label for b in far.beams] == ["hacia dónde va la onda", "campo eléctrico"]

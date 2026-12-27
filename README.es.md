@@ -9,8 +9,9 @@ y con qué facilidad. También sirve para generar imágenes sintéticas
 etiquetadas con las que entrenar una red neuronal detectora de fracturas.
 
 Trabaja en cortes 2D de una extremidad y en un **cuerpo entero en 3D** con sus
-órganos: ultrasonido focalizado, radiografía y TAC, resonancia magnética, luz,
-corrientes entre electrodos, dosis de radioterapia y de medicina nuclear, y calentamiento. Está escrito en Python + NumPy, con Numba y
+órganos: ultrasonido focalizado, ondas de radio y microondas, radiografía y TAC,
+resonancia magnética, luz, corrientes entre electrodos, dosis de radioterapia y de
+medicina nuclear, y calentamiento. Está escrito en Python + NumPy, con Numba y
 tarjeta gráfica (OpenCL) opcionales. Se puede usar con una aplicación gráfica,
 un pequeño lenguaje de escenas, una consola o Python.
 
@@ -25,7 +26,7 @@ malla exigiría unos 10¹⁰ puntos por milímetro).
 | **Ultrasonido** (0.5-15 MHz) | Elastodinámica completa: ondas P y S, conversión de modo en el hueso, reflexión y refracción según la impedancia, speckle por microestructura, rugosidad de las superficies. FDTD de 4.º orden, con corrección de la dispersión numérica en `simulate_scan` y `acquire_fmc`. Atenuación viscoelástica GSLS con un peso por mecanismo (2 mecanismos por defecto: error < 2 % frente a la ley α₀·f^y en la banda del pulso). Corrección de la interfaz fluido-sólido a incidencia oblicua. Bordes CPML, con M-PML automática si una capa sólida (cortical) los cruza. Cortical transversalmente isótropa opcional (`anisotropic_bone=True`, desactivada por defecto). Propagación no lineal opcional en los tejidos blandos (Westervelt, B/A por tejido; `nonlinear=True`). | `wavesim.ultrasound` |
 | **Imagen de ultrasonido** | Sonda con respuesta de elemento y apodización; onda plana, emisión focalizada y STA; imagen armónica por inversión de pulso (`harmonic=True`); formadores de haz DAS, factor de coherencia, DMAS y SLSC; corrección de velocidad por dos capas; ruido electrónico por canal opcional (`noise_db`); métricas de PSF, speckle, CNR y gCNR; captura de matriz completa (FMC) y reconstrucción con cualquier subconjunto de emisores y receptores. | `wavesim.ultrasound` (`transducer`, `scan`, `beamforming`, `quality`, `fmc`) |
 | **Ultrasonido 3D** | Mismo esquema (velocidad-tensión, 4.º orden, CPML o M-PML con `pml_ratio`, GSLS, cortical anisótropa opcional, corrección de interfaz) en malla 3D, con fantoma de tibia tubular. Para dominios de pocos cm a ≲ 1 MHz. Ultrasonido focalizado en onda continua con `simulate_focused`: transductor de cuenco o de disco, de uno o muchos elementos, y corrección de las fases a través del hueso. | `wavesim.ultrasound.elastic3d`, `focused`, `wavesim.phantoms.limb3d` |
-| **Radio y microondas** (10 MHz-300 GHz) | Maxwell FDTD modo TM con Cole-Cole de Gabriel 1996: banda estrecha (propiedades a f₀) o **banda ancha** con ajuste de Debye multipolo (ADE) en un solo pulso; promedio sub-celda opcional; kernels Numba. Da el campo, la penetración y el SAR. | `wavesim.em.fdtd_tm`, `fdtd_dispersive` |
+| **Radio y microondas** (10 MHz-300 GHz) | Maxwell FDTD modo TM con Cole-Cole de Gabriel 1996: banda estrecha (propiedades a f₀) o **banda ancha** con ajuste de Debye multipolo (ADE) en un solo pulso; promedio sub-celda opcional; kernels Numba. Da el campo, la penetración y el SAR. **En 3D** (`MaxwellSolver3D`), una onda plana o un dipolo cerca del cuerpo entero, con la SAR media en 10 g y los límites de la ICNIRP. | `wavesim.em.fdtd_tm`, `fdtd_dispersive`, `maxwell3d` |
 | **Baja frecuencia** (< 10 MHz) | Régimen cuasi-estático div(σ* ∇φ) = 0 con la admitividad compleja de Gabriel, electrodos ideales o **modelo completo de electrodo (CEM)**, reconstrucción de diferencias de un paso o **Gauss-Newton** (Tikhonov, Laplaciano, NOSER, TV), **GREIT** entrenado con cada cuerpo, precondicionador multigrid (EIT). **En 3D** (`QuasiStaticSolver3D`), sobre el cuerpo entero: tomografía con uno o varios anillos de electrodos, campo de la estimulación eléctrica en cada tejido, ECG y EEG de un dipolo, músculo con fibras. | `wavesim.em.quasistatic`, `quasistatic3d`, `eit`, `multigrid` |
 | **Terahercios, IR, visible, UV** | Transporte de luz: difusión, atenuación balística y **Monte Carlo de fotones** (estilo MCML/MCX, Fresnel, resolución temporal opcional, Numba). **En 3D** (`simulate_light`), sobre el cuerpo entero: láser, LED o fibra, y detectores en la piel con el camino y el tiempo de vuelo de la luz. | `wavesim.em.optics`, `montecarlo`, `montecarlo3d` |
 | **Rayos X y gamma** (10 keV-10 MeV) | Beer-Lambert con NIST/ICRU-44, espectro de tubo con líneas K, efecto ánodo y filtros de Al/Cu; haz paralelo o en abanico (FBP con vuelta completa o *short scan*, OS-SART con TV) y haz cónico sobre segmentos 3D o el cuerpo entero (radiografía 2D y FDK); radiación dispersa por Monte Carlo (Compton con S(x,Z), Rayleigh) y su corrección en el TAC (`scatter_correction`), en el corte y en el haz cónico, con rejilla antidifusora; detector con MTF y ruido; endurecimiento del haz, ruido de Poisson. | `wavesim.em.xray`, `fanbeam`, `conebeam`, `xray_scatter`, `cone_scatter`, `xray_detector` |
@@ -320,6 +321,11 @@ En 3D, `impedancia_3d` pone los electrodos sobre el cuerpo entero. Con dos anill
 el tórax, una bola de sangre de 3 cm de radio en el pulmón sale a unos 2 mm de su sitio
 (sin ruido). Ver `docs/validacion/impedancia3d.md`.
 
+`microondas_3d` da la potencia que absorbe el cuerpo de una emisora lejana o de un dipolo
+cerca de la piel. Una antena como la de un móvil, de 0.25 W a 900 MHz y a 2 cm de la oreja,
+deja 1.0 W/kg de media en 10 g, la mitad del límite para el público. Ver
+`docs/validacion/microondas3d.md`.
+
 ## Estructura
 
 ```
@@ -349,7 +355,7 @@ docs/           guías, referencia del lenguaje, comparativa y resultados de val
 
 ## Validación
 
-`pytest` (1383 tests) compara cada solver con
+`pytest` (1407 tests) compara cada solver con
 soluciones analíticas y comprueba los fantomas y los datasets. Los benchmarks
 de `benchmarks/` repiten las comparaciones con más resolución y escriben sus
 tablas en [`docs/validacion/`](docs/validacion/) (un documento por tema, con
@@ -396,7 +402,9 @@ riesgos). Resumen de lo medido:
   frente a Gabriel (0.1-10 GHz); β y α en músculo y grasa a ≤ 0.23 % y ≤ 1.6 %;
   losa multicapa a ≤ 0.11 dB (banda estrecha) y ≤ 0.31 dB (banda ancha,
   dx 0.125 mm); cilindro frente a Mie 2D a 1.7-3.3 % con 15-20 puntos por
-  longitud de onda y promedio sub-celda.
+  longitud de onda y promedio sub-celda. En 3D ([microondas3d](docs/validacion/microondas3d.md)),
+  una esfera de músculo absorbe un 4-17 % más que en la serie de Mie (de 40 a 10 celdas de
+  radio), y el cuerpo entero resuena a 70 MHz.
 - **Óptica** ([optica](docs/validacion/optica.md)): Monte Carlo frente a van de
   Hulst (R y T a ≤ 1.6 σ), Fresnel exacto (1e-7) y atenuación balística (≤ 1.2 σ);
   frente a la difusión, ±1.3 % en μ_eff y 27 % más fluencia en la piel iluminada.
@@ -441,7 +449,7 @@ entorno aparte; no son dependencias del proyecto; detalle en
 |---|---|---|
 | Ultrasonido | k-Wave, Devito | forma de onda 0.6-1.7 % (descontado el retardo); 2.º armónico ≤ 1.5 %; R y T ≤ 0.28 %; atenuación ±1.1 %; \|R\| agua-hueso a 45° a 0.1-0.7 % de la analítica |
 | Ultrasonido transcraneal 3D | k-Wave, OptimUS (y otros 9) | [banco internacional](docs/validacion/cruzada_transcraneal.md): 1-3 % con capas planas, 7 % con capas curvas, 17 % con un trozo de cráneo real, donde los demás difieren entre sí un 5-20 % |
-| Maxwell | gprMax | losa 0.013 dB; pierna: campo 0.04-0.6 %, SAR 0.13-1.2 % |
+| Maxwell | gprMax | losa 0.013 dB; pierna: campo 0.04-0.6 %, SAR 0.13-1.2 %; dipolo y maniquí plano en 3D ≤ 0.02 % |
 | Luz | MCML, MCX | totales ≤ 0.15 %; perfiles ≤ 2.5 %. En 3D, un antebrazo frente a MCX: ≤ 0.1 % |
 | Rayos X | ASTRA, SpekPy, Geant4, XCIST | proyector ≤ 0.4 %; HVL 0.4 % de media; radiación dispersa a un 0.7-3.0 % de Geant4 (XCIST usa un núcleo genérico y no concuerda) |
 | Resonancia | MRzeroCore, Sycomore | señal compleja de seis secuencias a una parte por millón; pulso con forma 0.3 % |
@@ -499,8 +507,9 @@ esas herramientas, sin necesidad de instalarlas.
 - **Radiación**: con protones no se siguen los neutrones ni los gamma nucleares;
   no hay iones pesados, colimadores ni mesa. Es la dosis física, sin eficacia
   biológica, y no sirve para planificar el tratamiento de una persona.
-- **Maxwell**: 2D TM, sin antenas ni fuentes reales; la fuente de onda plana de
-  banda ancha debe estar en una zona homogénea; el error de campo fuera del
+- **Maxwell**: en 2D, sólo TM. En 3D, una frecuencia en cada cálculo, dipolos rectos como única antena, y
+  los cuerpos de 10-20 celdas de radio absorben un 5-17 % de más. En 2D, la fuente de onda plana de
+  banda ancha debe estar en una zona homogénea, y el error de campo fuera del
   cilindro de hueso se queda en ~0.8 % sin origen identificado.
 - **Óptica**: Monte Carlo con índice de refracción único por tejido (1.4) y g
   igual para todos (0.9): sin valores de g verificados por tejido; superficie
@@ -535,6 +544,6 @@ esas herramientas, sin necesidad de instalarlas.
 - Completar la comparación cruzada: SimSonic o k-Wave elástico para el hueso.
 - Medir la GPU en una tarjeta de verdad y llevar a ella los B-mode a frecuencias altas.
 - Un p de la M-PML dependiente del material.
-- Flujo y movimiento en RM; FEM en EIT; antenas y 3D en Maxwell.
+- Flujo y movimiento en RM; FEM en EIT; más antenas y bobinas de resonancia en Maxwell.
 - Otras anatomías, callo endóstico y remodelación; entrenamiento de la red
   neuronal (PyTorch) sobre los datasets generados.

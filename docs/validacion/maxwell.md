@@ -382,9 +382,9 @@ banda estrecha (§4). El test hace lo mismo a dx = 0.9 mm.
 
 ## 4. Límites y riesgos
 
-- **2D TM.** Sigue sin haber 3D ni modo TE; las antenas reales, la
-  adaptación de impedancia y el SAR en cuerpo entero siguen siendo terreno de
-  openEMS, gprMax o Sim4Life.
+- **2D TM.** No hay modo TE. Las tres dimensiones, los dipolos y el SAR en el
+  cuerpo entero están en [microondas3d](microondas3d.md), a una sola frecuencia;
+  para otras antenas y sus circuitos siguen haciendo falta openEMS, gprMax o Sim4Life.
 - **Fuente de onda plana en banda ancha**: tiene que estar en una zona
   homogénea (el solver avisa si no). El de banda estrecha no lo exige porque
   normaliza celda a celda a una sola frecuencia.

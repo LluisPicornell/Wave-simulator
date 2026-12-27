@@ -1352,7 +1352,7 @@ class Heating(Simulation):
 
     def prepare(self) -> None:
         a, origin = self.args, self.args["origen"]
-        self.solid = origin.type in ("onda_3d", "luz_3d", "impedancia_3d")
+        self.solid = origin.type in ("onda_3d", "luz_3d", "impedancia_3d", "microondas_3d")
         # ``waves``: las que ya dan su calor; las microondas dan el SAR de 1 V/m
         self.waves = origin.type == "onda" or self.solid
         steady = self.solid or not self.waves or origin.continuous
@@ -1434,7 +1434,7 @@ class Heating(Simulation):
 @component("calentamiento", "Simulaciones", "Cuánto calienta los tejidos una onda mecánica, de microondas o de luz, o "
            "una corriente.", [
     Param("origen", "objeto", "la simulación que pone el calor",
-          types=("onda", "onda_3d", "microondas", "luz_3d", "impedancia_3d"), required=True),
+          types=("onda", "onda_3d", "microondas", "luz_3d", "impedancia_3d", "microondas_3d"), required=True),
     Param("duracion", "cantidad", "tiempo de exposición", "s", default=60.0, low=0.001, high=86400.0),
     Param("enfriamiento", "cantidad", "tiempo que se sigue mirando después", "s", default=0.0, low=0.0, high=86400.0),
     Param("repeticion", "cantidad", "pulsos por segundo, si la onda es de pulsos", "kHz", low=1e-6, auto="1 kHz"),
