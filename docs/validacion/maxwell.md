@@ -1,4 +1,4 @@
-# Validación del solver de Maxwell (FDTD 2D, modo TM)
+# Validación del solver de Maxwell (FDTD 2D, modos TM y TE)
 
 Cierra tres brechas de `wavesim.em` frente a gprMax, Meep y openEMS
 (`docs/comparativa_simuladores.md`, §3): **tejidos dispersivos de banda
@@ -376,11 +376,71 @@ periostio), dx = 0.8 mm, fuente en el agua. A 2.45 GHz el fasor del pulso de
 desfase de medio paso y la normalización con impedancia real de la fuente de
 banda estrecha (§4). El test hace lo mismo a dx = 0.9 mm.
 
+### 3.7 Campo eléctrico en el plano (modo TE)
+
+`em.fdtd_te.MaxwellTESolver` resuelve la otra polarización del corte: Hy
+perpendicular al plano y E dentro de él, que es el caso de una antena tumbada
+en el corte y el único en el que el campo cruza las superficies. La serie de
+Mie correspondiente (H paralelo al eje del cilindro, con las dos componentes
+de E) es `analytic.mie_cylinder_te`.
+
+Onda plana en el vacío a 915 MHz, celdas de 0.5 mm: |Ex| entre 0.9987 y
+1.0047 V/m, giro de fase por celda −0.546° frente a −0.549° exactos, y Ez
+exactamente nulo.
+
+Losa piel/grasa/músculo/hueso a incidencia normal, donde las dos
+polarizaciones son la misma física:
+
+| Frecuencia | TE frente a la matriz de transferencia | TM, para comparar |
+|---|---|---|
+| 128 MHz | +0.091 dB, −0.03° | +0.091 dB, −0.03° |
+| 915 MHz | +0.035 dB, +0.05° | +0.029 dB, +0.08° |
+| 2450 MHz | +0.006 dB, −0.76° | −0.039 dB, −0.85° |
+
+Cilindro en aire frente a la serie de Mie (error L2 relativo del campo, en un
+cuadro de lado `2 (a + lambda0/4)`):
+
+| Tejido | Frecuencia | Radio | Puntos/lambda | Dentro | Fuera |
+|---|---|---|---|---|---|
+| Músculo | 915 MHz | 20 mm | 20 | 9.3 % | 5.3 % |
+| | | | 40 | 5.5 % | 3.5 % |
+| Cortical | 2.45 GHz | 15 mm | 20 | 8.0 % | 7.2 % |
+| | | | 40 | 5.6 % | 4.8 % |
+
+Es entre dos y tres veces el error del modo TM en el mismo montaje (1.7-3.3 %
+con 15-20 puntos por longitud de onda), y baja como la celda, no como su
+cuadrado: en TE el campo tiene componente normal a la superficie, y ahí el
+salto que la malla dibuja en escalera se nota mucho más. El promedio
+sub-celda de `em.subpixel` mejora el campo de dentro (de 9.3 a 6.0 %) pero
+empeora el de fuera (de 5.3 a 8.2 %), y la variante tensorial con la normal
+local sale peor que no hacer nada (22 %): como en 3D, ninguna mejora las dos
+cosas a la vez, así que el solver no promedia.
+
+Las dos fuentes que sólo tienen sentido con el campo en el plano, en el vacío
+a 915 MHz:
+
+| Fuente | Potencia por cajas de 0.3, 0.6 y 1 lambda | Amplitud a 0°, 45° y 90° del eje z |
+|---|---|---|
+| Dipolo tumbado | 13.630, 13.481, 13.522 mW/m (0.46 %) | 1.777, 1.276, 0.267 |
+| Espira | 4.754, 4.740, 4.711 mW/m (0.37 %) | 0.766, 0.748, 0.755 |
+
+El dipolo da el coseno exacto (1.777 × cos 45° = 1.257, medido 1.276) con su
+nulo en el propio eje, y la espira, cuyo momento magnético sale del plano,
+radia igual en todas las direcciones de él. Que la potencia que sale sea la
+misma por las tres cajas dice que ni la fuente ni la capa absorbente se
+inventan energía.
+
 ## 4. Límites y riesgos
 
-- **2D TM.** No hay modo TE. Las tres dimensiones, los dipolos y el SAR en el
-  cuerpo entero están en [microondas3d](microondas3d.md), a una sola frecuencia;
-  para otras antenas y sus circuitos siguen haciendo falta openEMS, gprMax o Sim4Life.
+- **Dos dimensiones.** Las dos polarizaciones del corte están (TM en
+  `fdtd_tm`, TE en `fdtd_te`), pero el modo TE sólo en banda estrecha: el
+  solver dispersivo de banda ancha es TM. Las tres dimensiones, los dipolos y
+  el SAR en el cuerpo entero están en [microondas3d](microondas3d.md), a una
+  sola frecuencia; para otras antenas y sus circuitos siguen haciendo falta
+  openEMS, gprMax o Sim4Life.
+- **El modo TE converge más despacio** (los números de §3.7): con superficies
+  curvas pide el doble de celdas por longitud de onda que el TM para el mismo
+  error. En el lenguaje es `polarizacion: plano` dentro de `microondas`.
 - **Fuente de onda plana en banda ancha**: tiene que estar en una zona
   homogénea (el solver avisa si no). El de banda estrecha no lo exige porque
   normaliza celda a celda a una sola frecuencia.
@@ -418,6 +478,6 @@ banda estrecha (§4). El test hace lo mismo a dx = 0.9 mm.
 
 ```bash
 NUMBA_NUM_THREADS=1 python benchmarks/em_validation.py            # todo
-python benchmarks/em_validation.py --case fit|propagation|slab|mie
-python -m pytest -q tests/test_em_dispersive.py                   # versión rápida (~40 s)
+python benchmarks/em_validation.py --case fit|propagation|slab|mie|te
+python -m pytest -q tests/test_em_dispersive.py tests/test_em_te.py  # versión rápida (~70 s)
 ```

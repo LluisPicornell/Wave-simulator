@@ -11,7 +11,7 @@ from ..core.grid import Grid2D
 from ..core.grid3d import Grid3D
 from ..core.signals import gaussian_pulse, pulse_duration, ramped_sine
 from ..em import (QuasiStaticSolver, reconstruct_difference, ring_electrodes, sensitivity_matrix, simulate_eit,
-                  simulate_em_plane_wave)
+                  simulate_em_plane_wave, simulate_em_plane_wave_te)
 from ..em import conebeam, montecarlo, optics, xray
 from ..em.cone_scatter import ConeScatter
 from ..em.fanbeam import FanGeometry
@@ -686,16 +686,22 @@ class Microwaves(Simulation):
 
     def compute(self, progress) -> dict:
         ph = self.body.phantom(self.dx, self.warn, "air" if self.args["exterior"] == "aire" else "water")
-        r = simulate_em_plane_wave(_pad(ph, BORDER), self.f0, npml=NPML, progress=progress)
-        return {"phasor": _inner(r.phasor, BORDER), "sar": _inner(r.sar, BORDER), "x": ph.grid.x, "z": ph.grid.z,
-                "outlines": outlines(ph)}
+        padded = _pad(ph, BORDER)
+        if self.args["polarizacion"] == "plano":
+            r = simulate_em_plane_wave_te(padded, self.f0, npml=NPML, progress=progress)
+            phasor, amplitude = r.center[0], r.amplitude  # Ex es la componente de la onda que llega
+        else:
+            r = simulate_em_plane_wave(padded, self.f0, npml=NPML, progress=progress)
+            phasor, amplitude = r.phasor, np.abs(r.phasor)
+        return {"phasor": _inner(phasor, BORDER), "amplitud": _inner(amplitude, BORDER),
+                "sar": _inner(r.sar, BORDER), "x": ph.grid.x, "z": ph.grid.z, "outlines": outlines(ph)}
 
     def _image(self, data, label: str, name: str, cmap: str, **limits) -> Image:
         d = self.data
         return Image(data, d["x"], d["z"], label, name=self.titled(name), cmap=cmap, outlines=d["outlines"], **limits)
 
     def prop_campo(self) -> Image:
-        db = 20 * np.log10(np.maximum(np.abs(self.data["phasor"]), 1e-6))
+        db = 20 * np.log10(np.maximum(self.data["amplitud"], 1e-6))
         return self._image(db, "campo eléctrico [dB resp. al incidente]", "campo eléctrico", "calor",
                            vmin=max(float(db.min()), -80.0))
 
@@ -710,11 +716,16 @@ class Microwaves(Simulation):
     _BODY, Param("frecuencia", "cantidad", "frecuencia", "GHz", default=2.45, low=0.05, high=100.0),
     Param("exterior", "opcion", "lo que rodea al cuerpo: aire, o agua para acoplar mejor la onda", default="aire",
           options=("aire", "agua")),
+    Param("polarizacion", "opcion", "hacia dónde apunta el campo eléctrico: perpendicular al corte, como el de una "
+          "onda que llega de lado a un cuerpo largo, o dentro de él", default="perpendicular",
+          options=("perpendicular", "plano")),
     _RESOLUTION,
 ], example="microondas horno { cuerpo: pierna, frecuencia: 2.45 GHz }", properties={
     "campo": "amplitud del campo eléctrico (dB respecto a la onda incidente)",
     "onda": "el campo en un instante, con su signo", "sar": "potencia absorbida por kilo para 1 V/m incidente"},
-    notes="Por debajo de unos 50 MHz la onda es mucho mayor que el cuerpo: usa «impedancia».")
+    notes="Por debajo de unos 50 MHz la onda es mucho mayor que el cuerpo: usa «impedancia». Con «polarizacion: "
+          "plano» el campo cruza las superficies curvas, donde la malla las dibuja en escalera: el error es mayor que "
+          "con la perpendicular, y hace falta «resolucion» más fina.")
 def _build_microwaves(args: Args, ctx, name):
     return Microwaves("microondas", args, ctx, name)
 
