@@ -9,8 +9,8 @@ y con qué facilidad. También sirve para generar imágenes sintéticas
 etiquetadas con las que entrenar una red neuronal detectora de fracturas.
 
 Trabaja en cortes 2D de una extremidad y en un **cuerpo entero en 3D** con sus
-órganos: ultrasonido focalizado, radiografía y TAC, dosis de radioterapia y de
-medicina nuclear, y calentamiento. Está escrito en Python + NumPy, con Numba y
+órganos: ultrasonido focalizado, radiografía y TAC, resonancia magnética, dosis de
+radioterapia y de medicina nuclear, y calentamiento. Está escrito en Python + NumPy, con Numba y
 tarjeta gráfica (OpenCL) opcionales. Se puede usar con una aplicación gráfica,
 un pequeño lenguaje de escenas, una consola o Python.
 
@@ -30,7 +30,7 @@ malla exigiría unos 10¹⁰ puntos por milímetro).
 | **Terahercios, IR, visible, UV** | Transporte de luz: difusión, atenuación balística y **Monte Carlo de fotones** (estilo MCML/MCX, Fresnel, resolución temporal opcional, Numba). | `wavesim.em.optics`, `montecarlo` |
 | **Rayos X y gamma** (10 keV-10 MeV) | Beer-Lambert con NIST/ICRU-44, espectro de tubo con líneas K, efecto ánodo y filtros de Al/Cu; haz paralelo o en abanico (FBP con vuelta completa o *short scan*, OS-SART con TV) y haz cónico sobre segmentos 3D o el cuerpo entero (radiografía 2D y FDK); radiación dispersa por Monte Carlo (Compton con S(x,Z), Rayleigh) y su corrección en el TAC (`scatter_correction`), en el corte y en el haz cónico, con rejilla antidifusora; detector con MTF y ruido; endurecimiento del haz, ruido de Poisson. | `wavesim.em.xray`, `fanbeam`, `conebeam`, `xray_scatter`, `cone_scatter`, `xray_detector` |
 | **Radioterapia y medicina nuclear** | Monte Carlo 3D de fotones, electrones, positrones y protones con el transporte acoplado, en el cuerpo entero: haces de acelerador, protones con meseta, 22 radionúclidos en un órgano o en semillas; dosis por órgano e histogramas. | `wavesim.particles` |
-| **Resonancia magnética** | Dos motores: ecuaciones de señal analíticas (por defecto, instantáneo) o **Bloch espacial** (`engine="bloch"`) con isocromatos: desplazamiento químico de la grasa, campo B0 por susceptibilidad, T2*, bobina de superficie y ruido en k-space; lectura cartesiana, radial o espiral. Secuencias T1, T2, DP-FS, STIR, GRE y UTE. | `wavesim.mri` |
+| **Resonancia magnética** | Dos motores: ecuaciones de señal analíticas (por defecto, instantáneo) o **Bloch espacial** (`engine="bloch"`) con isocromatos: desplazamiento químico de la grasa, campo B0 por susceptibilidad, T2*, bobina de superficie y ruido en k-space; lectura cartesiana, radial o espiral. Secuencias T1, T2, DP-FS, STIR, GRE y UTE. **En 3D** (`mri_volume`), sobre el cuerpo entero: varios cortes con pulso selectivo o un volumen con doble codificación de fase, en cualquier orientación, con el campo dipolar de la susceptibilidad en las tres dimensiones. | `wavesim.mri` |
 | **Calentamiento** | Calor que dejan el ultrasonido (lo que disipa el propio modelo viscoelástico, con ondas P y S) y las microondas (SAR), ecuación de Pennes con riego por tejido, en 2D y en 3D, y dosis térmica CEM43. | `wavesim.thermal` |
 
 ### Tejidos
@@ -345,7 +345,7 @@ docs/           guías, referencia del lenguaje, comparativa y resultados de val
 
 ## Validación
 
-`pytest` (1284 tests) compara cada solver con
+`pytest` (1312 tests) compara cada solver con
 soluciones analíticas y comprueba los fantomas y los datasets. Los benchmarks
 de `benchmarks/` repiten las comparaciones con más resolución y escriben sus
 tablas en [`docs/validacion/`](docs/validacion/) (un documento por tema, con
@@ -402,7 +402,8 @@ riesgos). Resumen de lo medido:
   de media (máx. 1.2 %) en 14 espectros que no entraron en el ajuste.
 - **RM** ([rm](docs/validacion/rm.md)): el Bloch espacial reproduce las
   ecuaciones de señal a 1e-11 o mejor; desplazamiento químico y campo de un
-  cilindro (≤ 0.7 % con B0 alineado con la malla) frente a la solución exacta.
+  cilindro (≤ 0.7 % con B0 alineado con la malla) frente a la solución exacta. El 3D
+  da lo mismo que el 2D en un objeto extruido.
 - **EIT** ([eit](docs/validacion/eit.md)): CEM frente a la serie de Fourier a
   ≤ 1.5 %; Gauss-Newton localiza una inclusión en un disco a 0.08-0.33 mm
   (Laplaciano, TV, Tikhonov); GREIT, entrenado con cada cuerpo, a 2.2 mm de la
@@ -501,7 +502,7 @@ esas herramientas, sin necesidad de instalarlas.
   fluorescencia ni Doppler, y la del haz cónico acaba en el borde de la malla; su
   corrección en el TAC usa el mismo Monte Carlo que la genera, así que es más
   favorable que con datos reales; el espectro está ajustado a SpekPy, no a medidas.
-- **RM**: 2D (sin perfil de corte, flujo ni movimiento), spoiling ideal, lecturas
+- **RM**: sin flujo ni movimiento; en 3D, sin interferencia entre cortes vecinos ni UTE; spoiling ideal, lecturas
   radial y espiral sin corregir el desvío de frecuencia, χ de los tejidos blandos ≈ agua, error de 2.6-5.5 %
   en el campo B0 con B0 oblicuo a la malla. Comparada con MRzeroCore,
   no con KomaMRI ni JEMRIS.

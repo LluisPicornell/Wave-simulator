@@ -8,7 +8,7 @@ Todas las instrucciones, con sus parámetros, unidades y valores por defecto. Pa
 - [Anatomía](#anatomía): [`material`](#material), [`fractura`](#fractura), [`cuerpo`](#cuerpo), [`segmento_3d`](#segmento_3d), [`fractura_3d`](#fractura_3d), [`cuerpo_3d`](#cuerpo_3d), [`seccion`](#seccion)
 - [Formas](#formas): [`circulo`](#circulo), [`elipse`](#elipse), [`rectangulo`](#rectangulo), [`poligono`](#poligono), [`linea`](#linea), [`capa`](#capa), [`anillo`](#anillo), [`esfera`](#esfera), [`cilindro`](#cilindro)
 - [Equipo](#equipo): [`sonda`](#sonda), [`emisor`](#emisor), [`receptor`](#receptor), [`tubo`](#tubo), [`electrodos`](#electrodos), [`haz`](#haz), [`fuente`](#fuente), [`transductor`](#transductor)
-- [Simulaciones](#simulaciones): [`ecografia`](#ecografia), [`onda`](#onda), [`microondas`](#microondas), [`impedancia`](#impedancia), [`luz`](#luz), [`radiografia`](#radiografia), [`tac`](#tac), [`radiografia_3d`](#radiografia_3d), [`tac_3d`](#tac_3d), [`resonancia`](#resonancia), [`calentamiento`](#calentamiento), [`penetracion`](#penetracion), [`dosis`](#dosis), [`onda_3d`](#onda_3d)
+- [Simulaciones](#simulaciones): [`ecografia`](#ecografia), [`onda`](#onda), [`microondas`](#microondas), [`impedancia`](#impedancia), [`luz`](#luz), [`radiografia`](#radiografia), [`tac`](#tac), [`radiografia_3d`](#radiografia_3d), [`tac_3d`](#tac_3d), [`resonancia`](#resonancia), [`calentamiento`](#calentamiento), [`penetracion`](#penetracion), [`dosis`](#dosis), [`onda_3d`](#onda_3d), [`resonancia_3d`](#resonancia_3d)
 - [Resultados](#resultados): [`grafica`](#grafica), [`tabla`](#tabla), [`comparacion`](#comparacion)
 - [Funciones](#funciones)
 - [Materiales](#materiales)
@@ -979,6 +979,39 @@ Dentro lleva: `transductor`, la fuente.
 | `.foco` | Punto [x, y, z] del tejido blando con más presión |
 
 Onda continua, con el cuerpo rodeado de agua como en una bolsa de acoplamiento. El hueso lleva sus ondas transversales. El modelo es lineal: por encima de unos megapascales en el foco la onda real tiene armónicos que aquí no salen. Es una herramienta para aprender e investigar, no para tratar a nadie.
+
+### `resonancia_3d`
+
+Resonancia magnética del cuerpo: cortes en cualquier orientación o un volumen.
+
+```onda
+resonancia_3d craneo { cuerpo: cabeza, secuencia: T2, orientacion: sagital }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `cuerpo` | cuerpo_3d o segmento_3d | obligatorio | Lo que se examina. |
+| `secuencia` | T1 · T2 · PD · PD_FS · T2_FS · STIR · GRE · UTE | T1 | Contraste, como en «resonancia». |
+| `campo` | T | 1.5 T | Campo magnético, de los pies a la cabeza (mínimo 0.05, máximo 10). |
+| `orientacion` | transversal · coronal · sagital | transversal | La de los cortes. |
+| `modo` | cortes · volumen | cortes | «cortes», uno a uno, o «volumen», todo a la vez y con vóxeles más finos. |
+| `voxel` | mm | 1 mm, o la celda del cuerpo | Lado del píxel (mínimo 0.05, máximo 20). |
+| `grosor` | mm | 5 mm, y en un volumen, el píxel | Grosor del corte (mínimo 0.1, máximo 100). |
+| `separacion` | mm | 0 mm | Hueco entre un corte y el siguiente (mínimo 0, máximo 100). |
+| `corte` | mm | el centro, o la fractura | Coordenada del corte que enseña «imagen»: x en los transversales, y en los sagitales, z en los coronales. |
+| `senal_ruido` | número | 40 | Relación señal a ruido en el músculo; 0 = sin ruido (mínimo 0, máximo 1e+06). |
+| `motor` | ecuacion · bloch | ecuacion | «ecuacion» usa la señal de cada tejido; «bloch» simula los espines, con el perfil del corte, la grasa desplazada y el campo que deforman los tejidos y el aire. |
+| `ancho_banda` | Hz | 130 Hz, o lo que quepa en el eco | Velocidad de lectura por píxel: más alta, menos desplazamiento de la grasa (mínimo 1, máximo 100000). |
+| `susceptibilidad` | verdadero o falso | sí, con «bloch» | Si los tejidos y el aire deforman el campo. |
+| `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
+
+| Propiedad | Qué da |
+|---|---|
+| `.volumen` | El volumen entero, para recorrerlo |
+| `.imagen` | El corte más cercano a «corte» |
+| `.campo` | Cuánto se desvía el campo en cada punto (con «bloch») |
+
+Cada corte se calcula como si se adquiriera solo: los pulsos de uno no saturan a sus vecinos.
 
 
 ## Resultados

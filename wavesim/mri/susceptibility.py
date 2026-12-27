@@ -99,6 +99,42 @@ def dipole_field(chi_ppm: np.ndarray, direction="z", reference: float = CHI_WATE
     return field[pz:pz + nz, px:px + nx]
 
 
+def dipole_field_3d(chi_ppm: np.ndarray, direction="x", reference: float = CHI_WATER,
+                    padding: float = 0.25) -> np.ndarray:
+    """Campo relativo ``ΔB/B0`` (ppm) de un volumen ``chi_ppm[z, y, x]``, sin suponer nada invariante.
+
+    ``padding``, como en ``dipole_field``: parte del tamaño que se añade a cada lado repitiendo el borde, así que una
+    pierna cortada sigue fuera de la malla. En ``k = 0`` se toma la media angular del núcleo, que es cero.
+    """
+    bx, by, bz = b0_unit_vector(direction)
+    d = np.asarray(chi_ppm, dtype=np.float32) - np.float32(reference)
+    pads = [int(np.ceil(padding * n)) for n in d.shape]
+    padded = np.pad(d, [(p, p) for p in pads], mode="edge")
+    spectrum = np.fft.rfftn(padded)
+    ky, kx = np.fft.fftfreq(padded.shape[1])[:, None], np.fft.rfftfreq(padded.shape[2])
+    for plane, kz in zip(spectrum, np.fft.fftfreq(padded.shape[0])):  # de uno en uno: el núcleo entero no cabe
+        k2 = kx**2 + ky**2 + kz**2
+        k2[k2 == 0] = np.inf
+        plane *= 1.0 / 3.0 - (kx * bx + ky * by + kz * bz) ** 2 / k2
+    spectrum[0, 0, 0] = 0.0
+    field = np.fft.irfftn(spectrum, s=padded.shape, axes=(0, 1, 2))
+    return field[tuple(slice(p, p + n) for p, n in zip(pads, d.shape))].astype(np.float32)
+
+
+def sphere_field(X: np.ndarray, Y: np.ndarray, Z: np.ndarray, radius: float, delta_chi: float,
+                 direction="x") -> np.ndarray:
+    """Solución exacta ``ΔB/B0`` (unidades de ``delta_chi``) de una esfera centrada en 0.
+
+    Cero dentro (la esfera de Lorentz compensa justo su propio campo) y un dipolo fuera:
+    ``(Δχ/3) (a/r)³ (3 cos²θ - 1)``.
+    """
+    bx, by, bz = b0_unit_vector(direction)
+    r2 = X**2 + Y**2 + Z**2
+    safe = np.where(r2 > 0, r2, 1.0)
+    along = (X * bx + Y * by + Z * bz) ** 2 / safe
+    return np.where(r2 <= radius**2, 0.0, delta_chi / 3.0 * (radius**2 / safe) ** 1.5 * (3.0 * along - 1.0))
+
+
 def cylinder_field(X: np.ndarray, Z: np.ndarray, radius: float, delta_chi: float, direction="z") -> np.ndarray:
     """Solución exacta ``ΔB/B0`` (unidades de ``delta_chi``) de un cilindro infinito a lo largo de y centrado en 0.
 

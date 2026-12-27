@@ -164,6 +164,14 @@ class Phantom3D:
         return Phantom(g.plane_xz(), self.labels[:, j, :].copy(), {k: m[:, j, :].copy() for k, m in self.masks.items()},
                        het, meta)
 
+    def slice_z(self, z: float = 0.0) -> Phantom:
+        """Corte ``z = cte`` (coronal) como ``Phantom`` 2D: x a lo ancho e y donde los otros cortes llevan z."""
+        g = self.grid
+        k = g.index_of(g.x0, g.y0, z)[0]
+        return Phantom(Grid2D(g.nx, g.ny, g.dx, g.x0, g.y0), self.labels[k].copy(),
+                       {name: m[k].copy() for name, m in self.masks.items()}, np.zeros((g.ny, g.nx), np.float32),
+                       dict(self.meta, z_slice=float(g.z[k]), view="coronal"))
+
 
 def homogeneous_phantom(grid: Grid3D, tissue: str = "water") -> Phantom3D:
     """Bloque de un solo tejido (útil con un ``ElasticMedium3D`` propio)."""

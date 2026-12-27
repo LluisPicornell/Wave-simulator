@@ -235,6 +235,7 @@ Hay dos bibliotecas: `usar "implantes"` (titanio, acero, cemento óseo, PEEK, po
 | `radiografia_3d`, `tac_3d` | Placa y TAC de haz cónico del cuerpo o de un tramo de extremidad |
 | `dosis` | Dosis de un tratamiento de radioterapia, un radiofármaco o unas semillas, órgano por órgano |
 | `resonancia` | Imagen de resonancia magnética, por ecuaciones de señal o simulando los espines |
+| `resonancia_3d` | Cortes en cualquier orientación, o un volumen, del cuerpo |
 | `penetracion` | Pérdida al atravesar el cuerpo según la frecuencia |
 
 ```onda
@@ -318,8 +319,20 @@ escribir "Al foco llegan {maximo(foco.presion)}"
 Con `corregir: verdadero` cada elemento adelanta o retrasa su fase para compensar el hueso
 ([validación](validacion/ultrasonido_focalizado.md)).
 
-Las simulaciones en tres dimensiones aceptan `calculo: grafica` para usar la tarjeta gráfica, si se ha instalado con
-`pip install "wavesim[gpu]"` ([qué hace falta](validacion/gpu.md)).
+`resonancia_3d` da cortes transversales, coronales o sagitales, o un volumen entero. Con `motor: bloch` simula los
+espines: la grasa sale desplazada, el corte tiene su perfil y el aire deforma el campo a su alrededor
+([validación](validacion/rm.md)).
+
+```onda
+cuerpo_3d cabeza { region: cabeza }
+
+resonancia_3d cerebro { cuerpo: cabeza, secuencia: T2, orientacion: sagital }
+resonancia_3d eco { cuerpo: cabeza, secuencia: GRE, campo: 3 T, voxel: 2 mm, motor: bloch }
+mostrar cerebro.imagen, eco.campo
+```
+
+`onda_3d`, `radiografia_3d`, `tac_3d` y `dosis` aceptan `calculo: grafica` para usar la tarjeta gráfica, si se ha
+instalado con `pip install "wavesim[gpu]"` ([qué hace falta](validacion/gpu.md)).
 
 La resolución se elige sola a partir de la frecuencia. Se puede fijar con `resolucion`, y si es demasiado gruesa
 aparece un aviso.

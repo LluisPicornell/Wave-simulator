@@ -1,0 +1,21 @@
+# Resonancia de la cabeza en tres dimensiones
+# El mismo cerebro con dos contrastes, y lo que hace el aire de la nariz y los oídos en la imagen.
+
+cuerpo_3d cabeza { region: cabeza, resolucion: 2 mm }
+
+# En T2 el líquido brilla; en T1 brilla la grasa
+para s en ["T1", "T2"] {
+  resonancia_3d rm[s] { cuerpo: cabeza, secuencia: s, orientacion: sagital, corte: 0 mm, voxel: 2 mm }
+}
+mostrar rm
+
+# Con «motor: bloch» se simulan los espines: donde el aire deforma el campo, el eco de gradiente se apaga
+resonancia_3d eco {
+  cuerpo: cabeza
+  secuencia: GRE
+  campo: 3 T
+  corte: 1590 mm
+  voxel: 2 mm
+  motor: bloch
+}
+mostrar eco.imagen, eco.campo, eco.volumen

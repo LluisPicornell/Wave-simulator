@@ -12,7 +12,7 @@ señalaba, cada una con sus cifras medidas en [`validacion/`](validacion/).
 Maxwell dispersivo, Monte Carlo óptico, scatter de rayos X, Bloch espacial,
 EIT con CEM y Gauss-Newton, ultrasonido 3D de dominio pequeño, no linealidad
 acústica, calentamiento). Después se han añadido un cuerpo entero en 3D, el
-transporte de fotones, electrones y protones, ultrasonido focalizado en 3D y un
+transporte de fotones, electrones y protones, ultrasonido focalizado y resonancia en 3D y un
 cálculo opcional en la tarjeta gráfica. **Siguen abiertas** la validación
 revisada por pares, la comparación con medidas y buena parte de la escala: la
 tarjeta sólo sirve para algunos cálculos y no se ha medido en una de verdad, y
@@ -35,7 +35,7 @@ en §10.0); el modelo completo de electrodo de EIT y el calentamiento siguen sin
 | Maxwell de banda estrecha (EM) | **Cerrada**: Debye multipolo (ADE), banda ancha, Numba | Debye ≤ 0.7 %; β ≤ 0.23 %, α ≤ 1.6 %; losa ≤ 0.31 dB; Mie 1.7-3.3 %. Sigue 2D TM, sin antenas. [maxwell](validacion/maxwell.md) |
 | Monte Carlo óptico (óptica) | **Cerrada** (índice único por tejido) | van de Hulst ≤ 1.6 σ; Fresnel 1e-7; balístico ≤ 1.2 σ; la difusión da ×1.27 menos fluencia cerca de la piel. [optica](validacion/optica.md) |
 | Scatter, líneas K, abanico, haz cónico, iterativo, detector (rayos X) | **Parcialmente cerrada** | Abanico = paralelo; OS-SART −25-32 % de RMSE con 30-60 vistas; *short scan* con pesos de Parker; corrección de scatter por Monte Carlo sobre la imagen segmentada; HVL vs SpekPy 0.4 % de media (máx. 1.2 %) en 14 casos reservados; haz cónico 3D con FDK y radiación dispersa a un 1.6-2.7 % de Geant4. Falta el modelo de detector en 3D. [rayos_x](validacion/rayos_x.md) |
-| RM: Bloch espacial y artefactos | **Cerrada** en 2D, con lecturas cartesiana, radial y espiral | Señal vs analítico 1e-11 o mejor; radial y espiral ≤ 1.5 %; desplazamiento químico exacto; cilindro de susceptibilidad ≤ 0.7 % (B0 alineado); señal igual a la de MRzeroCore a 1e-6. [rm](validacion/rm.md), [cruzada_rm](validacion/cruzada_rm.md) |
+| RM: Bloch espacial y artefactos | **Cerrada** en 2D, con lecturas cartesiana, radial y espiral, y en 3D con lectura cartesiana | Señal vs analítico 1e-11 o mejor; radial y espiral ≤ 1.5 %; desplazamiento químico exacto; cilindro de susceptibilidad ≤ 0.7 % (B0 alineado); señal igual a la de MRzeroCore a 1e-6. [rm](validacion/rm.md), [cruzada_rm](validacion/cruzada_rm.md) |
 | EIT: CEM, Gauss-Newton, solver rápido | **Cerrada** en 2D; sin FEM ni 3D | CEM vs Fourier ≤ 1.5 %; GN-TV 0.08 mm en el disco; GREIT a 2.2 mm de la fractura con 20 ruidos; multigrid 922 → 13-16 iteraciones. [eit](validacion/eit.md), [rendimiento_em](validacion/rendimiento_em.md) |
 | GPU y escala | **Parcialmente cerrada** | OpenCL opcional (`wavesim[gpu]`) para el ultrasonido 3D, el haz cónico y la dosis: igual que la CPU a ≤ 2e-6, < 1e-5 y ≤ 1e-4. Sólo probado con OpenCL en el procesador; sin medir en una tarjeta. [gpu](validacion/gpu.md) |
 | 3D de cuerpo entero, fantomas segmentados | **Cerrada con una persona** | Cuerpo de un hombre con 2 mm de celda, segmentado de BodyParts3D (CC BY 4.0): 1.72 m y 70.7 kg. Sin mujer, niño ni otras complexiones; parte de los tejidos, deducidos. [cuerpo_entero](validacion/cuerpo_entero.md) |
@@ -76,7 +76,7 @@ en §10.0); el modelo completo de electrodo de EIT y el calentamiento siguen sin
 
 Paquete Python + NumPy (Numba y OpenCL opcionales) con dos anatomías, una
 extremidad paramétrica con fractura y un cuerpo entero en 3D, compartidas por
-todas las modalidades. Las ondas y la RM se calculan casi siempre en 2D:
+todas las modalidades. Las ondas se calculan casi siempre en 2D:
 
 | Modalidad | Qué resuelve realmente | Límites principales |
 |---|---|---|
@@ -85,7 +85,7 @@ todas las modalidades. Las ondas y la RM se calculan casi siempre en 2D:
 | Maxwell | FDTD de Yee 2D modo TM, CPML; banda estrecha o **banda ancha** con Debye multipolo (ADE), promedio sub-celda, Numba; SAR | 2D TM, sin antenas ni fuentes realistas; Debye sólo vale dentro de la banda ajustada |
 | Óptica | Difusión estacionaria (FD + gradiente conjugado), atenuación balística y **Monte Carlo de fotones** (MCML/MCX en 2D extruido, Fresnel, resolución temporal, Numba) | n único por tejido y g = 0.9 para todos (no verificado); superficie curva en escalera; sin fluorescencia |
 | Rayos X/TAC | Beer-Lambert NIST/ICRU-44, espectro de tubo con líneas K, ánodo y filtros, haz paralelo, en abanico (FBP con *short scan*, OS-SART con TV) y cónico (FDK), scatter Monte Carlo y su corrección, detector (MTF, NPS) | Sin modelo de detector en 3D; el scatter del corte, sin electrones ni fluorescencia |
-| RM | Ecuaciones de señal analíticas (rápidas, por defecto) o **Bloch espacial** (isocromatos, desplazamiento químico, B0 por susceptibilidad, T2*, bobina, ruido en k-space) | 2D, spoiling ideal, sin flujo ni movimiento |
+| RM | Ecuaciones de señal analíticas (rápidas, por defecto) o **Bloch espacial** (isocromatos, desplazamiento químico, B0 por susceptibilidad, T2*, bobina, ruido en k-space); en 3D, cortes con pulso selectivo o volumen | Spoiling ideal, sin flujo ni movimiento; en 3D, sin interferencia entre cortes |
 | EIT | Cuasi-estático div(σ*∇φ) = 0 con la admitividad de Gabriel, COCG con multigrid, electrodos ideales o **CEM**, matriz de sensibilidad, reconstrucción de un paso y **Gauss-Newton** (Tikhonov, Laplaciano, NOSER, TV), GREIT entrenado con cada cuerpo y sus métricas | 2D con diferencias finitas (sin FEM ni 3D); impedancia de contacto sin valor de referencia verificado |
 
 Qué lo distingue: **una misma anatomía (la paramétrica 2D de tibia, antebrazo,
@@ -370,7 +370,7 @@ detectores y equipos reales en 3D (XCIST), reconstrucción rápida en GPU (TIGRE
 
 | Herramienta | Método | 2D/3D | GPU | Física | Validación publicada | Licencia | Lenguaje | Uso |
 |---|---|---|---|---|---|---|---|---|
-| **wavesim `mri`** | Dos motores: señal analítica por tejido (rápida, por defecto) y Bloch espacial de isocromatos con eventos y estados de desfase | 2D cartesiano | No | T1, T2, PD, T2', desplazamiento químico (1 o 6 picos), campo B0 por susceptibilidad, bobina de superficie, ruido en k-space; SE/IR/GRE | Bloch espacial = ecuaciones de señal a 1e-11; desplazamiento químico exacto; cilindro de susceptibilidad ≤ 0.7 % con B0 alineado ([rm](validacion/rm.md)); señal igual a la de MRzeroCore a 1e-6 | (ver arriba) | Python/NumPy (+ Numba) | Contraste y artefactos de la fractura (edema, hematoma) |
+| **wavesim `mri`** | Dos motores: señal analítica por tejido (rápida, por defecto) y Bloch espacial de isocromatos con eventos y estados de desfase | 2D (cartesiana, radial, espiral) y 3D (multicorte y volumen, cartesiana) | No | T1, T2, PD, T2', desplazamiento químico (1 o 6 picos), campo B0 por susceptibilidad, bobina de superficie, ruido en k-space; SE/IR/GRE | Bloch espacial = ecuaciones de señal a 1e-11; desplazamiento químico exacto; cilindro de susceptibilidad ≤ 0.7 % con B0 alineado ([rm](validacion/rm.md)); señal igual a la de MRzeroCore a 1e-6 | (ver arriba) | Python/NumPy (+ Numba) | Contraste y artefactos de la fractura (edema, hematoma) |
 | **JEMRIS** | Bloch con sólo CPU multihilo; secuencias autocontenidas | 3D | No | Bloch completo con campos B0/B1/gradiente, pulsos reales | Stöcker et al., Magn. Reson. Med. 64 (2010) 186 | GPL-2.0 o posterior (catálogo Helmholtz) | C++ (MATLAB/Python) | Secuencias, artefactos |
 | **MRiLab** | Bloch en GPU, GUI | 3D | Sí | Bloch completo | Liu et al., Magn. Reson. Med. 2017 | [?] | MATLAB/C++/CUDA | Docencia, diseño de secuencias |
 | **KomaMRI.jl** | Bloch en CPU y GPU, secuencias Pulseq | 3D | Sí | Bloch completo, movimiento | Castillo-Passi et al., Magn. Reson. Med. (2023): error medio absoluto del 0.1 % frente a JEMRIS | MIT | Julia | Simulación general |
@@ -387,7 +387,10 @@ detectores y equipos reales en 3D (XCIST), reconstrucción rápida en GPU (TIGRE
   y ~50 s línea a línea ([rm](validacion/rm.md)). Hay lecturas cartesiana,
   radial (también desde el centro, para el UTE) y espiral con los límites de
   gradiente de un equipo, con la amplitud correcta al 1.5 %.
-- **Abiertas:** 3D, perfil de corte y pulsos selectivos reales, flujo,
+- **3D: cerrada** en lo básico. `mri_volume` hace varios cortes con un pulso selectivo y su
+  gradiente (con su perfil y el desplazamiento de la grasa entre cortes) o un volumen con dos
+  codificaciones de fase, sobre el cuerpo entero y con el campo dipolar en 3D ([rm](validacion/rm.md)).
+- **Abiertas:** interferencia entre cortes, flujo,
   movimiento y difusión, spoiling con gradientes
   reales y ecos estimulados residuales, secuencias Pulseq, GPU. La señal de seis
   secuencias coincide con la de MRzeroCore a una parte por millón
@@ -398,7 +401,7 @@ detectores y equipos reales en 3D (XCIST), reconstrucción rápida en GPU (TIGRE
 **Qué aporta wavesim.** Valores de T1/T2/PD de fractura (edema, hematoma)
 sobre la misma anatomía que el resto, a segundos por imagen.
 
-**Cuándo recomendar otra:** flujo, movimiento, 3D o secuencias arbitrarias
+**Cuándo recomendar otra:** flujo, movimiento o secuencias arbitrarias
 (KomaMRI, JEMRIS), diseño de secuencias o fantomas cardíacos (MRXCAT).
 
 ## 7. Impedancia eléctrica (EIT)
