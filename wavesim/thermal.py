@@ -13,7 +13,17 @@ con él con un coeficiente ``convection``. El agua y el gel conducen como un tej
 Vale para un corte y para un volumen. En un corte no hay salida de calor hacia los lados del plano: en exposiciones
 largas y focos pequeños el aumento sale mayor que el real.
 
-Límites: riego constante, vasos a la temperatura de la sangre y sin cambios de los tejidos al calentarse.
+Con ``response`` (lo normal) el tejido reacciona al calor de tres maneras:
+
+- **El riego sube.** ``w`` se multiplica por una curva que crece con la temperatura hasta ``vasodilation`` veces a
+  45 °C y se queda ahí por encima, como en los modelos no lineales que usan los planificadores de hipertermia.
+- **El tejido se coagula.** La integral de Arrhenius ``Ω`` da la fracción muerta ``1 − exp(−Ω)``, y los vasos de lo
+  que ya está coagulado dejan de llevarse calor.
+- **El agua hierve.** Al llegar a 100 °C hace falta el calor latente para evaporarla, así que la temperatura se
+  queda en una meseta mientras dura el agua de la celda.
+
+Límites: los vasos están a la temperatura de la sangre, las demás propiedades no cambian al calentarse, el vapor no
+se mueve ni empuja y la partida son 37 °C uniformes.
 
 Validación en ``docs/validacion/termico.md``.
 """
@@ -28,13 +38,23 @@ from .core.grid import Grid2D
 from .core.grid3d import Grid3D
 from .core.progress import Progress, report
 from .materials.acoustic import ACOUSTIC
-from .materials.thermal import THERMAL
+from .materials.thermal import THERMAL, water_fraction
 from .phantoms.limb3d import Phantom3D
 from .phantoms.phantom import TISSUE_INDEX, Phantom
 
 BODY_TEMPERATURE = 37.0
 #: Densidad (kg/m³) y calor específico (J/(kg·K)) de la sangre que riega los tejidos.
 BLOOD = (ACOUSTIC["blood"].density, THERMAL["blood"].heat_capacity)
+#: Temperatura a la que el riego llega a su máximo, y anchura de la curva que lleva hasta ahí (°C).
+VASODILATION_PEAK, VASODILATION_WIDTH = 45.0, 3.5
+#: Arrhenius de la coagulación: factor de frecuencia (1/s) y energía de activación (J/mol) del hígado, los valores
+#: más usados en los modelos de ablación (doi 10.1038/s41598-022-13420-w, PMC9166745, tabla 1). Se aplican a todos
+#: los tejidos a falta de datos propios, y sólo por encima de ``DAMAGE_FLOOR``: por debajo, un modelo de un solo paso
+#: como éste da por muerto en minutos tejido que la clínica da por intacto, y ahí la referencia es el CEM43.
+ARRHENIUS_A, ARRHENIUS_E, DAMAGE_FLOOR = 7.39e39, 2.577e5, 45.0
+GAS_CONSTANT = 8.314462618  # J/(mol·K)
+#: Calor latente de vaporización del agua (J/kg) y temperatura a la que hierve (°C).
+VAPORIZATION, BOILING = 2.26e6, 100.0
 
 
 @dataclass
@@ -48,12 +68,35 @@ class HeatingResult:
     t: np.ndarray
     hottest: np.ndarray  # temperatura del punto más caliente en cada instante
     hottest_point: tuple[float, ...]  # (x, z) o (x, y, z) en m
+    necrosis: np.ndarray  # fracción de tejido coagulado al acabar, de 0 a 1 (Arrhenius)
 
 
 def cem43_rate(temperature: np.ndarray) -> np.ndarray:
-    """Minutos equivalentes a 43 °C por minuto (Sapareto y Dewey): R = 0.5 por encima de 43 °C y 0.25 por debajo."""
+    """Minutos equivalentes a 43 °C por minuto (Sapareto y Dewey): R = 0.5 por encima de 43 °C y 0.25 por debajo.
+
+    El exponente se corta en 60 (más de 10^18 minutos equivalentes por minuto): por ahí arriba la dosis hace mucho
+    que ha perdido sentido, lo que vale es la fracción coagulada, y así no se desborda con las de la ablación.
+    """
     d = temperature - 43.0
-    return np.exp2(np.where(d > 0, d, 2.0 * d))
+    return np.exp2(np.minimum(np.where(d > 0, d, 2.0 * d), 60.0))
+
+
+def arrhenius_rate(temperature: np.ndarray) -> np.ndarray:
+    """Velocidad de la coagulación (1/s): ``A exp(−E/RT)`` por encima de ``DAMAGE_FLOOR`` y 0 por debajo."""
+    kelvin = np.maximum(temperature, DAMAGE_FLOOR) + 273.15
+    return np.where(temperature > DAMAGE_FLOOR, ARRHENIUS_A * np.exp(-ARRHENIUS_E / (GAS_CONSTANT * kelvin)), 0.0)
+
+
+def vasodilation(temperature: np.ndarray, most: np.ndarray) -> np.ndarray:
+    """Cuánto se multiplica el riego a cada temperatura: 1 a 37 °C y ``most`` a partir de 45 °C.
+
+    Entre medias, una campana centrada en el máximo, que es la forma que usan los modelos no lineales de la
+    hipertermia; queda en 1.9 veces a 40 °C y 3.5 a 43 °C para un tejido que llega a 4.
+    """
+    d = np.minimum(temperature, VASODILATION_PEAK) - VASODILATION_PEAK
+    floor = np.exp(-0.5 * ((BODY_TEMPERATURE - VASODILATION_PEAK) / VASODILATION_WIDTH) ** 2)
+    grow = (np.exp(-0.5 * (d / VASODILATION_WIDTH) ** 2) - floor) / (1.0 - floor)
+    return 1.0 + (most - 1.0) * np.maximum(grow, 0.0)
 
 
 def simulate_heating(
@@ -66,13 +109,16 @@ def simulate_heating(
     baseline: float = BODY_TEMPERATURE,
     dx: float | None = None,
     samples: int = 200,
+    response: bool = True,
     progress: Progress = False,
 ) -> HeatingResult:
     """Calienta ``phantom`` con ``power`` (W/m³, un valor por celda) durante ``exposure`` segundos y espera ``cooling``.
 
     ``convection``: W/(m²·K) entre la piel y el aire; 10 es aire en reposo con la radiación incluida. ``dx`` agrupa
     las celdas del fantoma hasta más o menos ese tamaño: el calor se difunde y no necesita la malla de la onda.
-    ``samples``: instantes que guarda la curva del punto más caliente.
+    ``samples``: instantes que guarda la curva del punto más caliente. ``response``: el tejido responde al calor
+    (riego que sube, coagulación que lo apaga y ebullición); sin ella, riego fijo y propiedades fijas, que es la
+    ecuación de Pennes de libro.
     """
     if exposure <= 0 or cooling < 0:
         raise ValueError("la exposición tiene que durar algo y el enfriamiento no puede ser negativo")
@@ -88,8 +134,12 @@ def simulate_heating(
     perfusion = ph.property_map(lambda key: ACOUSTIC[key].density * THERMAL[key].perfusion * 1e-6 / 60
                                 * BLOOD[0] * BLOOD[1])
     between, loss = _conductances(ph.property_map(lambda key: THERMAL[key].conductivity), air, convection, grid.dx)
-    loss += perfusion
-    total = loss.copy()
+    # cuánto puede llegar a multiplicarse el riego, y la energía que hay que dar para evaporar el agua de cada celda
+    most = ph.property_map(lambda key: THERMAL[key].vasodilation) if response else np.ones(grid.shape)
+    latent = ph.property_map(lambda key: ACOUSTIC[key].density * water_fraction(THERMAL[key]) * VAPORIZATION)
+    total = loss + perfusion * most
+    if not response:
+        loss = loss + perfusion
     # de x a z: las celdas que tienen vecina detrás y las que la tienen delante, en cada eje
     sides = [(axis, *_neighbours(axis)) for axis in reversed(range(labels.ndim))]
     for axis, first, second in sides:
@@ -101,34 +151,51 @@ def simulate_heating(
     dt = exposure / n_on
     steps = n_on + int(round(cooling / dt))
 
-    rate, source = dt / capacity, dt * q / capacity
+    # El estado es la energía que ha entrado en cada celda, no su temperatura: así la ebullición es sólo un tramo en
+    # el que la energía va al vapor y la temperatura no se mueve, sin que el paso de tiempo pueda saltárselo.
+    boiling_heat = capacity * (BOILING - baseline)
 
-    def step(rise: np.ndarray, on: bool) -> np.ndarray:
+    def warming(heat: np.ndarray) -> np.ndarray:
+        """Temperatura sobre ``baseline`` que corresponde a esa energía por unidad de volumen."""
+        if not response:
+            return heat / capacity
+        return np.where(heat <= boiling_heat, heat / capacity,
+                        (BOILING - baseline) + np.maximum(heat - boiling_heat - latent, 0.0) / capacity)
+
+    def step(heat: np.ndarray, rise: np.ndarray, omega: np.ndarray, on: bool) -> tuple[np.ndarray, ...]:
         flow = -loss * rise
         for axis, first, second in sides:
             crossing = between[axis] * (rise[second] - rise[first])
             flow[first] += crossing
             flow[second] -= crossing
-        flow *= rate
-        flow += rise
+        if response:
+            t = baseline + rise
+            # el riego sube con la temperatura, y lo que ya está coagulado deja de tener sangre que circule
+            open_vessels = vasodilation(t, most)
+            if omega.any():
+                open_vessels = open_vessels * np.exp(-omega)
+            flow -= perfusion * open_vessels * rise
+            if t.max() > DAMAGE_FLOOR:  # por debajo no hay coagulación que seguir
+                omega = omega + arrhenius_rate(t) * dt
         if on:
-            flow += source
-        return flow
+            flow += q
+        heat = heat + flow * dt
+        return heat, warming(heat), omega
 
     # Con la fuente constante todo sube hasta que se apaga, y después el máximo ya sólo baja: el punto más caliente es
     # el que lo es en ese momento. Buscarlo antes evita guardar el campo entero de cada instante para su curva.
-    rise = np.zeros(grid.shape)
+    heat, rise, omega = (np.zeros(grid.shape) for _ in range(3))
     for n in range(1, n_on + 1):
-        rise = step(rise, True)
+        heat, rise, omega = step(heat, rise, omega, True)
         report(progress, n, n_on + steps)
     hot = np.unravel_index(int(np.argmax(rise)), rise.shape)
 
-    rise = np.zeros(grid.shape)
+    heat, rise, omega = (np.zeros(grid.shape) for _ in range(3))
     peak, dose = np.zeros(grid.shape), np.zeros(grid.shape)
     kept = np.unique(np.linspace(0, steps, samples + 1).astype(int))
     curve = [0.0]
     for n in range(1, steps + 1):
-        rise = step(rise, n <= n_on)
+        heat, rise, omega = step(heat, rise, omega, n <= n_on)
         np.maximum(peak, rise, out=peak)
         dose += cem43_rate(baseline + rise) * (dt / 60)
         if n == kept[len(curve)]:
@@ -136,8 +203,9 @@ def simulate_heating(
         report(progress, n_on + n, n_on + steps)
     axes = (grid.x, grid.z) if peak.ndim == 2 else (grid.x, grid.y, grid.z)
     dose[air] = 0.0
+    necrosis = np.where(air, 0.0, -np.expm1(-omega))
     return HeatingResult(grid, baseline + peak, baseline + rise, dose, dt * kept, baseline + np.array(curve),
-                         tuple(float(a[i]) for a, i in zip(axes, reversed(hot))))
+                         tuple(float(a[i]) for a, i in zip(axes, reversed(hot))), necrosis)
 
 
 def _group(ph: Phantom | Phantom3D, power: np.ndarray, k: int) -> tuple[Grid2D | Grid3D, np.ndarray, np.ndarray]:

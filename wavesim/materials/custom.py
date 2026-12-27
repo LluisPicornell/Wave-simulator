@@ -46,6 +46,8 @@ def register_material(
     thermal_conductivity: float | None = None,
     heat_capacity: float | None = None,
     perfusion: float | None = None,
+    vasodilation: float | None = None,
+    water: float | None = None,
     permittivity: float | None = None,
     conductivity: float | None = None,
     composition: dict[str, float] | None = None,
@@ -62,7 +64,9 @@ def register_material(
     ``density`` en kg/m³ (vale para el ultrasonido y para los rayos X), velocidades en m/s, atenuaciones en
     dB/(cm·MHz^y), ``echogenicity`` como en ``ultrasound.medium.SCATTER_STRENGTH``, ``b_over_a`` es el parámetro
     de no linealidad B/A (sólo cuenta en los fluidos: ``c_s = 0``), ``thermal_conductivity`` en W/(m·K),
-    ``heat_capacity`` en J/(kg·K), ``perfusion`` en ml de sangre por minuto y kg, ``conductivity`` (la eléctrica) en
+    ``heat_capacity`` en J/(kg·K), ``perfusion`` en ml de sangre por minuto y kg, ``vasodilation`` cuántas veces
+    llega a multiplicarse ese riego al calentarse y ``water`` la fracción de agua en masa (las dos, en
+    ``wavesim.thermal``), ``conductivity`` (la eléctrica) en
     S/m, ``composition`` en porcentaje de masa por elemento, coeficientes ópticos en 1/m, ``refraction`` es el índice
     de refracción, T1 y T2 en ms y susceptibilidad en ppm (SI). Lo que no se da se copia de ``base``.
     """
@@ -75,6 +79,10 @@ def register_material(
     for key in ("density", "c_p", "permittivity", "t1", "t2", "heat_capacity", "thermal_conductivity", "refraction"):
         if key in given and given[key] <= 0:
             raise ValueError(f"{key} tiene que ser positivo")
+    if vasodilation is not None and vasodilation < 1:
+        raise ValueError("vasodilation es cuántas veces sube el riego al calentarse: no puede bajar de 1")
+    if water is not None and not 0 <= water <= 1:
+        raise ValueError("water es la fracción de agua en masa, de 0 a 1")
     if composition is not None:
         _check_composition(composition)
 
@@ -86,7 +94,8 @@ def register_material(
     acoustic = {"density": density, "c_p": c_p, "c_s": c_s, "alpha_p": alpha_p, "alpha_s": alpha_s,
                 "y": alpha_exponent, "b_over_a": b_over_a}
     ACOUSTIC[key] = replace(ACOUSTIC[base], **{k: float(v) for k, v in acoustic.items() if v is not None})
-    heat = {"conductivity": thermal_conductivity, "heat_capacity": heat_capacity, "perfusion": perfusion}
+    heat = {"conductivity": thermal_conductivity, "heat_capacity": heat_capacity, "perfusion": perfusion,
+            "vasodilation": vasodilation, "water": water}
     THERMAL[key] = replace(THERMAL[base], **{k: float(v) for k, v in heat.items() if v is not None})
     _register_scattering(key, base, echogenicity)
     if permittivity is not None:

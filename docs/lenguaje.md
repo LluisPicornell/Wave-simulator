@@ -513,8 +513,9 @@ la ayuda, el autocompletado, los formularios, la referencia y el asistente.
 - La propagación mecánica es lineal salvo que se pida lo contrario con `no_lineal` en una `onda` o `armonico` en una
   `ecografia` o una `ecografia_3d`. Entonces los tejidos blandos generan armónicos
   ([validación](validacion/no_lineal.md)); el hueso no.
-- El calentamiento lleva riego constante, y en dos dimensiones el calor no escapa del plano: tiende a salir mayor que
-  el real.
+- En el calentamiento, el riego sube con la temperatura y se para donde el tejido se coagula, y el agua hierve a
+  100 °C, pero cuánto sube el riego es aproximado y por encima de la meseta de ebullición el modelo se queda corto.
+  En dos dimensiones el calor no escapa del plano: el aumento tiende a salir mayor que el real.
 - La comparación con el mismo cuerpo sano es ideal: en la práctica no se tiene. `visibilidad` mide cuánta señal deja la
   lesión, no si un médico la vería.
 - Es una herramienta para aprender e investigar, no un producto sanitario.

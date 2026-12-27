@@ -27,7 +27,7 @@ from ..mri import resolve as resolve_sequence
 from ..particles._transport import HAS_NUMBA
 from ..phantoms import Phantom
 from ..phantoms.limb3d import Phantom3D
-from ..thermal import BODY_TEMPERATURE, simulate_heating
+from ..thermal import BODY_TEMPERATURE, BOILING, simulate_heating
 from ..ultrasound import LinearArray, simulate_scan
 from ..ultrasound.beamforming import BEAMFORMERS
 from ..ultrasound.elastic_fdtd import ElasticSolver, Receiver, Source
@@ -1449,10 +1449,13 @@ class Heating(Simulation):
             rho = ph.property_map(lambda k: ACOUSTIC[k].density)
             power = origin.data["sar"] * rho * 2 * 376.73 * self.density
         r = simulate_heating(ph, self.duty * power, self.args["duracion"], self.args["enfriamiento"],
-                             convection=self.args["conveccion"], dx=self.group * origin.dx, progress=progress)
-        if r.peak.max() > 100:
-            self.warn("pasa de 100 °C: el agua herviría y los tejidos cambiarían, y eso no está en el modelo")
-        out = {"peak": r.peak, "dose": r.dose, "t": r.t, "hottest": r.hottest, "point": r.hottest_point}
+                             convection=self.args["conveccion"], dx=self.group * origin.dx,
+                             response=self.args["riego"] == "variable", progress=progress)
+        if r.peak.max() > BOILING:
+            self.warn("pasa de 100 °C: el agua hierve, y más allá de la meseta el modelo se queda corto porque "
+                      "el vapor no se mueve ni empuja y el tejido no se carboniza")
+        out = {"peak": r.peak, "dose": r.dose, "t": r.t, "hottest": r.hottest, "point": r.hottest_point,
+               "necrosis": r.necrosis}
         if self.solid:
             n = self.group
             thin = tuple(slice(n // 2, n // 2 + n * (size - 1) + 1, n) for size in r.grid.shape)
@@ -1478,6 +1481,9 @@ class Heating(Simulation):
     def prop_dosis(self) -> Image:
         return self._image(self.data["dose"], "minutos equivalentes a 43 °C", "dosis térmica")
 
+    def prop_necrosis(self) -> Image:
+        return self._image(self.data["necrosis"], "fracción coagulada", "tejido muerto")
+
     def prop_curva(self) -> Curve:
         d = self.data
         where = ", ".join(f"{1e3 * v:.{0 if self.solid else 3}{'f' if self.solid else 'g'}}" for v in d["point"])
@@ -1497,6 +1503,9 @@ class Heating(Simulation):
     Param("densidad", "cantidad", "densidad de potencia de las microondas", "W/m2", low=0.0, auto="10 W/m2"),
     Param("conveccion", "cantidad", "calor que se lleva el aire de la piel", "W/m2/K", default=10.0, low=0.1,
           advanced=True),
+    Param("riego", "opcion", "«variable»: la sangre que llega sube con la temperatura y se para donde el tejido se "
+          "coagula, y el agua hierve a 100 °C; «fijo»: el riego de reposo y nada cambia", default="variable",
+          options=("variable", "fijo")),
     Param("resolucion", "cantidad", "tamaño de celda, que nunca es menor que el de la onda", "mm", low=0.02, high=5.0,
           auto="0.25 mm; con «onda_3d», un sexto de la longitud de onda y como mucho 1 mm", advanced=True),
 ], example="""calentamiento fisioterapia {
@@ -1505,10 +1514,13 @@ class Heating(Simulation):
 }""", properties={
     "temperatura": "la temperatura más alta de cada punto, en °C (se parte de 37 °C)",
     "aumento": "lo mismo, como aumento", "dosis": "minutos equivalentes a 43 °C; se suele tomar como indicio de "
-    "daño irreversible 240 en el músculo y 16 en el hueso", "curva": "temperatura del punto más caliente en el tiempo"},
-    notes="Ecuación de Pennes: conducción más el calor que se lleva la sangre. Con un origen en 3D el resultado "
-          "es un volumen. En dos dimensiones el calor no escapa hacia los lados del plano, así que en exposiciones "
-          "largas sale algo más de lo real.")
+    "daño irreversible 240 en el músculo y 16 en el hueso", "curva": "temperatura del punto más caliente en el tiempo",
+    "necrosis": "parte del tejido que queda coagulada, de 0 a 1 (Arrhenius); sirve para la ablación, por encima "
+    "de 45 °C"},
+    notes="Ecuación de Pennes: conducción más el calor que se lleva la sangre. Con «riego: variable» la sangre "
+          "responde al calor, el tejido coagulado deja de recibirla y el agua hierve a 100 °C. Con un origen en 3D "
+          "el resultado es un volumen. En dos dimensiones el calor no escapa hacia los lados del plano, así que en "
+          "exposiciones largas sale algo más de lo real.")
 def _build_heating(args: Args, ctx, name):
     return Heating("calentamiento", args, ctx, name)
 

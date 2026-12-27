@@ -13,7 +13,8 @@ from wavesim.materials.acoustic import ACOUSTIC
 from wavesim.materials.thermal import THERMAL
 from wavesim.materials.tissues import TISSUES
 from wavesim.phantoms.phantom import TISSUE_INDEX, Phantom
-from wavesim.thermal import cem43_rate, simulate_heating
+from wavesim.materials.thermal import water_fraction
+from wavesim.thermal import arrhenius_rate, cem43_rate, simulate_heating, vasodilation
 from wavesim.ultrasound.elastic_fdtd import ElasticSolver
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
@@ -60,6 +61,40 @@ def _spot_3d():
 def test_ecuacion_del_calor_frente_a_soluciones_exactas(case, tolerance):
     sim, exact = case()
     assert np.abs(sim - exact).max() < tolerance * exact.max()
+
+
+def test_el_riego_que_sube_con_la_temperatura_frena_el_calentamiento():
+    """Con la respuesta del tejido el músculo se calienta menos, y menos cuanto más caliente está."""
+    g = Grid2D(12, 12, 1e-3, 0.0, 0.0)
+    ph = Phantom(g, np.full(g.shape, TISSUE_INDEX["muscle"], np.uint8))
+    for power, least in ((2e4, 0.85), (1e5, 0.5)):
+        fixed, variable = (simulate_heating(ph, np.full(g.shape, power), 600.0, response=r).peak.max() - 37
+                           for r in (False, True))
+        assert least * fixed < variable < fixed
+    # el riego de la tabla es el de reposo: a 37 °C no se toca, y llega a su máximo a 45 °C
+    most = np.full(3, 4.0)
+    np.testing.assert_allclose(vasodilation(np.array([37.0, 45.0, 60.0]), most), [1.0, 4.0, 4.0])
+    assert 1.5 < vasodilation(np.array(40.0), np.array(4.0)) < 2.5
+
+
+def test_coagulacion_y_ebullicion():
+    """Arrhenius mata el tejido en el tiempo que toca, y el agua se lleva su calor latente antes de pasar de 100 °C."""
+    assert arrhenius_rate(np.array(44.0)) == 0  # por debajo de 45 °C no se acumula daño (ver wavesim/thermal.py)
+    seconds = 1 / arrhenius_rate(np.array([50.0, 60.0]))
+    assert 30 < seconds[0] < 300 and 1 < seconds[1] < 10
+
+    g = Grid2D(3, 3, 1e-3, 0.0, 0.0)
+    ph = Phantom(g, np.full(g.shape, TISSUE_INDEX["muscle"], np.uint8))
+    power = 4e7  # tanta que la celda sólo pierde una parte pequeña por los lados
+    r = simulate_heating(ph, np.full(g.shape, power), 200.0, samples=400)
+    assert r.necrosis.min() > 0.999
+    rho, p = ACOUSTIC["muscle"].density, THERMAL["muscle"]
+    warm = rho * p.heat_capacity * (100.0 - 37.0) / power  # hasta que hierve
+    boiling = rho * water_fraction(p) * 2.26e6 / power  # lo que dura la meseta
+    at = lambda t: r.hottest[min(int(np.searchsorted(r.t, t)), len(r.t) - 1)]  # noqa: E731
+    assert at(0.8 * warm) < 100.0
+    assert at(1.2 * warm) == pytest.approx(100.0, abs=0.5) and at(0.9 * (warm + boiling)) == pytest.approx(100.0, abs=1)
+    assert at(1.3 * (warm + boiling)) > 150.0
 
 
 def test_dosis_termica():
@@ -112,10 +147,11 @@ def session(tmp_path_factory):
 
 
 def test_calentamiento_con_ultrasonido(session):
+    """Con «riego: fijo» (la ecuación lineal) el calor va con el cuadrado de la presión."""
     rise = []
     for pressure in (50, 100):
         session.run(wave(f"senal: continua, amplitud: {pressure} kPa")
-                    + "calentamiento c { origen: w, duracion: 20 s }\n")
+                    + "calentamiento c { origen: w, duracion: 20 s, riego: fijo }\n")
         rise.append(session.names["c"].get("aumento").data.max())
     assert rise[1] == pytest.approx(4 * rise[0], rel=1e-3) and rise[0] > 0.01
     # donde la onda es casi plana la potencia es 2 alfa I, con la intensidad que da la presión de ese punto
@@ -129,9 +165,9 @@ def test_calentamiento_con_ultrasonido(session):
 
 def test_calentamiento_con_pulsos_y_con_microondas(session):
     code = wave("amplitud: 1000 kPa") + "".join(
-        f"calentamiento c{k} {{ origen: w, duracion: 5 s, repeticion: {k} kHz }}\n" for k in (1, 3))
+        f"calentamiento c{k} {{ origen: w, duracion: 5 s, repeticion: {k} kHz, riego: fijo }}\n" for k in (1, 3))
     code += "microondas m { cuerpo: b, frecuencia: 2.45 GHz }\n" + "".join(
-        f"calentamiento m{k} {{ origen: m, duracion: 30 s, densidad: {k} W/m2 }}\n" for k in (10, 50))
+        f"calentamiento m{k} {{ origen: m, duracion: 30 s, densidad: {k} W/m2, riego: fijo }}\n" for k in (10, 50))
     session.run(code)
     for low, high, ratio in (("c1", "c3", 3), ("m10", "m50", 5)):
         a, b = (session.names[n].get("aumento").data.max() for n in (low, high))
