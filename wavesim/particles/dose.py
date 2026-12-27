@@ -46,8 +46,8 @@ def precision_for(dx: float) -> Precision:
 class DoseResult:
     """``dose``: Gy por partícula o desintegración (lo dice ``per``). ``error``: desviación típica relativa por celda.
 
-    ``regions``: dosis media de cada órgano, o de cada tejido si el fantoma no distingue órganos, como
-    ``{clave: (Gy, error relativo)}``. ``deposited``: fracción de la energía emitida que se queda en el fantoma.
+    ``regions``: dosis media de cada órgano (o de cada tejido si el fantoma no distingue órganos) y de cada máscara del
+    fantoma, como ``{clave: (Gy, error relativo)}``. ``deposited``: fracción de la energía emitida que se queda en él.
     """
 
     phantom: Phantom3D = field(repr=False)
@@ -64,16 +64,24 @@ class DoseResult:
         regions = {k: (number * d, e) for k, (d, e) in self.regions.items()}
         return replace(self, dose=number * self.dose, regions=regions, per="total")
 
-    def prescribed(self, gray: float, position: tuple[float, float, float], radius: float = 0.0) -> "DoseResult":
-        """Dosis en Gy si en ``position`` (m) se dan ``gray``. La referencia es la media en una esfera de ``radius``."""
+    def dose_at(self, position: tuple[float, float, float], radius: float = 0.0) -> tuple[float, float]:
+        """Dosis media en una esfera de ``radius`` metros alrededor de ``position`` (m), y su error relativo.
+
+        El error supone que el de cada celda es independiente; el real es algo mayor.
+        """
         g = self.phantom.grid
         distance2 = ((g.x - position[0]) ** 2 + (g.y[:, None] - position[1]) ** 2
                      + (g.z[:, None, None] - position[2]) ** 2)
         inside = distance2 <= max(radius, 0.51 * g.dx) ** 2
         reference = float(self.dose[inside].mean()) if inside.any() else 0.0
         if reference <= 0:
-            raise ValueError(f"el punto {position} está fuera del fantoma o no recibe dosis")
-        return self.scaled(gray / reference)
+            where = ", ".join(f"{1e3 * float(v):.0f}" for v in position)
+            raise ValueError(f"el punto ({where}) mm está fuera del cuerpo o no recibe dosis")
+        return reference, float(np.linalg.norm(self.error[inside] * self.dose[inside]) / inside.sum() / reference)
+
+    def prescribed(self, gray: float, position: tuple[float, float, float], radius: float = 0.0) -> "DoseResult":
+        """Dosis en Gy si en ``position`` (m) se dan ``gray``. La referencia es la de ``dose_at``."""
+        return self.scaled(gray / self.dose_at(position, radius)[0])
 
     def in_tissue(self) -> np.ndarray:
         """Dosis sin las celdas de aire: pesan tan poco que la suya es casi todo ruido."""
@@ -145,6 +153,7 @@ def simulate_dose(phantom: Phantom3D, source: Source, histories: float = 1e6, *,
     each = max(int(np.ceil(histories / batches)), 1)
     labels, names = _regions(phantom)
     labels = labels.ravel()
+    marked = {k: np.flatnonzero(m) for k, m in phantom.masks.items() if m.any()}
     if on_card:
         from ._opencl_transport import Transport
 
@@ -170,7 +179,8 @@ def simulate_dose(phantom: Phantom3D, source: Source, histories: float = 1e6, *,
         for energy, given in (map_threads(run, items) if together > 1 else map(run, items)):
             first += energy
             second += energy ** 2
-            by_region.append(np.bincount(labels, weights=energy.ravel(), minlength=len(names)))
+            by_region.append(np.concatenate([np.bincount(labels, weights=energy.ravel(), minlength=len(names)),
+                                             [energy.ravel()[inside].sum() for inside in marked.values()]]))
             emitted += given / batches
     report(progress, batches, batches)
     mean = first / batches
@@ -179,10 +189,12 @@ def simulate_dose(phantom: Phantom3D, source: Source, histories: float = 1e6, *,
         error = np.where(mean > 0, np.sqrt(variance) / mean, 0.0)
     volume = h.prod()
     mass = 1e-3 * volume * tables.density  # kg por celda de cada material
-    mass_of_region = np.bincount(labels, weights=mass[cells].ravel(), minlength=len(names))
+    mass_of_region = np.concatenate([np.bincount(labels, weights=mass[cells].ravel(), minlength=len(names)),
+                                     [mass[cells.ravel()[inside]].sum() for inside in marked.values()]])
+    names = [*names, *marked]
     per_region = np.array(by_region)
     regions = {}
-    for i in np.flatnonzero(np.bincount(labels, minlength=len(names))):
+    for i in np.flatnonzero(mass_of_region):
         values = per_region[:, i]
         average = values.mean()
         spread = values.std(ddof=1) / np.sqrt(batches) / average if average > 0 else 0.0
@@ -199,11 +211,15 @@ def _threads() -> int:
     return get_num_threads()
 
 
-def decays(nuclide: str, activity: float, uptake: float = 1.0, biological_half_life: float | None = None) -> float:
-    """Desintegraciones en un órgano que capta ``uptake`` de ``activity`` (Bq) y la elimina con ese periodo (s)."""
+def decays(nuclide: str, activity: float, uptake: float = 1.0, biological_half_life: float | None = None,
+           duration: float | None = None) -> float:
+    """Desintegraciones en un órgano que capta ``uptake`` de ``activity`` (Bq) y la elimina con ese periodo (s).
+
+    ``duration``: sólo las de ese tiempo (s), como en un implante que se retira; por defecto, todas.
+    """
     rate = radionuclide(nuclide).decay_constant
     if biological_half_life is not None:
         rate += np.log(2.0) / biological_half_life
-    return activity * uptake / rate
+    return activity * uptake / rate * (1.0 if duration is None else -np.expm1(-rate * duration))
 
 

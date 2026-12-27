@@ -66,6 +66,43 @@ def linac_spectrum(megavolts: int, filtration: float | None = None, n: int = 80)
     return EnergySpectrum(k, weight / weight.sum())
 
 
+#: Regla de Bragg y Kleeman en agua: alcance = 0.0022 cm · E^1.77 (Bortfeld, 1997).
+BRAGG_KLEEMAN = (0.0022, 1.77)
+
+
+def _bragg_curve(reach: float, edges: np.ndarray) -> np.ndarray:
+    """Dosis relativa en agua de protones de alcance ``reach`` entre cada dos ``edges`` (cm), según Bortfeld (1997)."""
+    _, p = BRAGG_KLEEMAN
+    lost, local = 0.012, 0.6  # protones perdidos por cm en reacciones, y la parte de su energía que se queda allí
+    left = np.clip(reach - edges, 0.0, None)
+    total = p * left ** (1.0 / p) + lost * (1.0 + local * p) * p / (1.0 + p) * left ** (1.0 / p + 1.0)
+    dose = (total[:-1] - total[1:]) / np.diff(edges) / (1.0 + lost * reach)
+    z, sigma = 0.5 * (edges[1:] + edges[:-1]), 0.012 * reach ** 0.935  # dispersión del alcance
+    blur = np.exp(-0.5 * ((z[:, None] - z) / sigma) ** 2)
+    return blur @ dose / blur.sum(axis=1).max()
+
+
+def spread_out_peak(energy: float, width: float, layers: int | None = None) -> EnergySpectrum:
+    """Protones de varias energías que dejan una dosis casi constante en los últimos ``width`` metros de agua.
+
+    ``energy`` (MeV) es la del más penetrante. Por defecto hay una capa cada 4 mm.
+    """
+    a, p = BRAGG_KLEEMAN
+    reach, width = a * energy ** p, 100.0 * width  # cm
+    if not 0 < width < reach:
+        raise ValueError(f"la meseta tiene que ser más corta que el alcance de {energy:g} MeV ({10 * reach:.0f} mm)")
+    n = layers or max(int(np.ceil(width / 0.4)), 3)
+    ranges = np.linspace(reach - width, reach, n + 1)
+    edges = np.arange(0.0, 1.2 * reach + 0.05, 0.05)
+    curves = np.array([_bragg_curve(r, edges) for r in ranges]).T
+    z = 0.5 * (edges[1:] + edges[:-1])
+    curves = curves[(z > reach - width) & (z < reach)]
+    weight = np.ones(n + 1)
+    for _ in range(500):  # ajuste multiplicativo a una dosis de 1: los pesos nunca se hacen negativos
+        weight *= (curves / (curves @ weight)[:, None]).sum(axis=0) / curves.sum(axis=0)
+    return EnergySpectrum((ranges / a) ** (1.0 / p), weight / weight.sum())
+
+
 def _basis(direction) -> np.ndarray:
     """Matriz de filas ``(a, b, w)``: ``w`` es la dirección y ``a`` y ``b``, los ejes del campo."""
     w = np.asarray(direction, float)
@@ -272,11 +309,18 @@ Source = Beam | MultiBeam | PointSource | OrganSource
 
 
 def region_mask(phantom: Phantom3D, keys: tuple[str, ...]) -> np.ndarray:
-    """Celdas de esos órganos, o de esos tejidos si el fantoma no distingue órganos."""
+    """Celdas de esos órganos, o de esos tejidos si el fantoma no distingue órganos. También vale una máscara suya."""
+    out = np.zeros(phantom.grid.shape, dtype=bool)
+    for k in keys:
+        if k in phantom.masks:
+            out |= phantom.masks[k]
+    keys = tuple(k for k in keys if k not in phantom.masks)
     if hasattr(phantom, "organ_mask"):
-        return phantom.organ_mask(*keys)
+        return out | phantom.organ_mask(*keys)
     present = phantom.present_tissues()
     unknown = [k for k in keys if k not in present]
     if unknown:
         raise ValueError(f"en este fantoma no hay {', '.join(unknown)} (hay: {', '.join(present)})")
-    return np.any([phantom.mask(k) for k in keys], axis=0)
+    for k in keys:
+        out |= phantom.mask(k)
+    return out

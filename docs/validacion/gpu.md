@@ -43,7 +43,7 @@ Sin tarjeta se puede repetir lo mismo con `pip install pyopencl pocl-binary-dist
 
 ## Límites
 
-- La memoria de la tarjeta limita la malla. El ultrasonido 3D guarda unos treinta valores por celda con dos mecanismos de
+- La memoria de la tarjeta limita la malla. El ultrasonido 3D guarda unos cuarenta valores por celda con dos mecanismos de
   atenuación, y OpenCL no admite un bloque mayor que una parte de la memoria (`CL_DEVICE_MAX_MEM_ALLOC_SIZE`).
 - La M-PML (`pml_ratio`) no está en la GPU.
 - Los cálculos 2D siguen en el procesador: son pequeños y tardan poco.

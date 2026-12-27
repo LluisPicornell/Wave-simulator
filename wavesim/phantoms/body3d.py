@@ -51,7 +51,7 @@ REGIONS: dict[str, Region] = {
     "cuello": Region((1.420, 1.560), (-0.100, 0.100)),
     "tronco": Region((0.800, 1.460), (-0.250, 0.250)),
     "torax": Region((1.120, 1.460), (-0.250, 0.250)),
-    "abdomen": Region((0.960, 1.220), (-0.186, 0.186), seed=(1.05, 0.0, 0.19)),
+    "abdomen": Region((0.960, 1.196), (-0.186, 0.186), seed=(1.05, 0.0, 0.19)),
     "pelvis": Region((0.800, 1.050), (-0.206, 0.206), seed=(0.95, 0.0, 0.20)),
     "hombro": Region((1.300, 1.460), (0.080, 0.262), True),
     "brazo": Region((1.110, 1.360), (0.140, 0.275), True, (1.265, 0.199, 0.175)),
@@ -203,20 +203,28 @@ def organ_tissues(background: str = "air") -> np.ndarray:
     return table
 
 
-def body_phantom(region: str = "cuerpo", dx: float | None = None, side: str = "izquierda",
-                 background: str = "air", fracture: BodyFracture | None = None,
-                 box: tuple[tuple[float, float], ...] | None = None,
-                 atlas: str | Path | None = None) -> BodyPhantom:
-    """Cuerpo entero o una de sus ``REGIONS``.
+def _joined(filled: np.ndarray, seed: tuple[int, int, int], limb: bool) -> np.ndarray:
+    """Lo que está unido a la celda ``seed``.
 
-    - ``dx``: lado de la celda en metros; ``None`` deja el del atlas (2 mm). El cuerpo entero a 4 mm son 5.6 millones de
-      celdas y a 2 mm, 45 millones.
-    - ``side``: ``"izquierda"`` o ``"derecha"`` en las regiones que están a los dos lados.
-    - ``background``: lo que hay fuera de la piel. Para la ecografía conviene ``"water"``, que hace de gel.
-    - ``box``: ``((x0, x1), (y0, y1), (z0, z1))`` en metros, para recortar a mano en lugar de ``region``.
-
-    La malla del resultado conserva las coordenadas del cuerpo. Máscaras: ``fracture`` y ``hematoma`` con fractura.
+    En el tronco se avanza de corte transversal en corte: así los brazos, que lo tocan arriba, sólo cuentan a partir de
+    ahí y no dejan trozos sueltos a los lados. En una extremidad no: perdería la punta de un dedo doblado.
     """
+    start = np.zeros(filled.shape, dtype=bool)
+    start[seed] = True
+    if limb:
+        return flood(filled, start)
+    for step in (1, -1):
+        end = filled.shape[2] if step > 0 else -1
+        near = start[:, :, seed[2]:seed[2] + 1].copy()
+        for i in range(seed[2], end, step):
+            near = flood(filled[:, :, i:i + 1], near)
+            start[:, :, i:i + 1] = near
+    return start
+
+
+def region_organs(region: str = "cuerpo", side: str = "izquierda", box: tuple[tuple[float, float], ...] | None = None,
+                  atlas: str | Path | None = None) -> tuple[Grid3D, np.ndarray]:
+    """``(malla, órganos)`` de una región con las celdas del atlas, sin las capas de alrededor que son sólo aire."""
     grid, organs = load_atlas(atlas)
     seed = None
     if box is None:
@@ -238,12 +246,11 @@ def body_phantom(region: str = "cuerpo", dx: float | None = None, side: str = "i
     part = organs[cut[2], cut[1], cut[0]]
     g = Grid3D(part.shape[2], part.shape[1], part.shape[0], grid.dx, *(float(v) for v in sub))
     if seed is not None:
-        start = np.zeros(g.shape, dtype=bool)
-        start[g.index_of(*seed)] = True
-        part = np.where(flood(part != ORGAN_INDEX["outside"], start), part, ORGAN_INDEX["outside"]).astype(np.uint8)
+        kept = _joined(part != ORGAN_INDEX["outside"], g.index_of(*seed), REGIONS[region].paired)
+        part = np.where(kept, part, ORGAN_INDEX["outside"]).astype(np.uint8)
     # fuera las capas de sólo aire: en una región estrecha son casi todo el volumen
     filled = part != ORGAN_INDEX["outside"]
-    if box is not None and region != "cuerpo" and filled.any():
+    if region != "cuerpo" and filled.any():
         keep = []
         for axis in (2, 1, 0):
             used = np.nonzero(filled.any(axis=tuple(a for a in range(3) if a != axis)))[0]
@@ -251,6 +258,24 @@ def body_phantom(region: str = "cuerpo", dx: float | None = None, side: str = "i
         part = part[keep[2], keep[1], keep[0]]
         g = Grid3D(part.shape[2], part.shape[1], part.shape[0], g.dx, *(
             float(c[s.start]) for c, s in zip((g.x, g.y, g.z), keep)))
+    return g, part
+
+
+def body_phantom(region: str = "cuerpo", dx: float | None = None, side: str = "izquierda",
+                 background: str = "air", fracture: BodyFracture | None = None,
+                 box: tuple[tuple[float, float], ...] | None = None,
+                 atlas: str | Path | None = None) -> BodyPhantom:
+    """Cuerpo entero o una de sus ``REGIONS``.
+
+    - ``dx``: lado de la celda en metros; ``None`` deja el del atlas (2 mm). El cuerpo entero a 4 mm son 5.6 millones de
+      celdas y a 2 mm, 45 millones.
+    - ``side``: ``"izquierda"`` o ``"derecha"`` en las regiones que están a los dos lados.
+    - ``background``: lo que hay fuera de la piel. Para la ecografía conviene ``"water"``, que hace de gel.
+    - ``box``: ``((x0, x1), (y0, y1), (z0, z1))`` en metros, para recortar a mano en lugar de ``region``.
+
+    La malla del resultado conserva las coordenadas del cuerpo. Máscaras: ``fracture`` y ``hematoma`` con fractura.
+    """
+    g, part = region_organs(region, side, box, atlas)
     if dx is not None and abs(dx - g.dx) > 1e-9:
         size = [max(int(round(n * g.dx / dx)), 4) for n in (g.nx, g.ny, g.nz)]
         edge = [a0 - 0.5 * g.dx + 0.5 * dx for a0 in (g.x0, g.y0, g.z0)]
@@ -259,7 +284,7 @@ def body_phantom(region: str = "cuerpo", dx: float | None = None, side: str = "i
     labels = organ_tissues(background)[part]
     masks: dict[str, np.ndarray] = {}
     if fracture is not None:
-        masks["fracture"] = _fracture_cells(g, part, fracture)
+        masks["fracture"] = fracture_cells(g, part, fracture)
         if not masks["fracture"].any():
             raise ValueError(f"la fractura de {fracture.bone} queda fuera de la región '{region}' o es más estrecha "
                              "que una celda: usa una dx menor o un hueco mayor")
@@ -270,7 +295,8 @@ def body_phantom(region: str = "cuerpo", dx: float | None = None, side: str = "i
     return BodyPhantom(g, labels, masks, meta, np.array(part))
 
 
-def _fracture_cells(grid: Grid3D, organs: np.ndarray, fracture: BodyFracture) -> np.ndarray:
+def fracture_cells(grid: Grid3D, organs: np.ndarray, fracture: BodyFracture) -> np.ndarray:
+    """Celdas de hueso que ocupa la fractura."""
     center, normal = fracture.plane()
     x, y, z = grid.x - center[0], grid.y[:, None] - center[1], grid.z[:, None, None] - center[2]
     height = normal[0] * x + normal[1] * y + normal[2] * z
