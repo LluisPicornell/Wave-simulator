@@ -46,16 +46,36 @@ float slope(__global const float *f, ulong c, int p, int n, ulong s, int forward
 }
 float keep(float v) { return fabs(v) > FLUSH ? v : 0.0f; }
 
+#if MPML
+// M-PML (elastic3d.MPML3D) de una derivada. psi sólo guarda la cáscara: a la posición de la celda en la malla se le
+// quitan las que ha dejado atrás del interior, que es la caja [Z0, Z1) x [Y0, Y1) x [X0, X1).
+float damped(float d, int k, int j, int i, table ab, __global const int *rows, int wide, grid psi) {
+    const bool z = k >= Z0 && k < Z1, y = j >= Y0 && j < Y1;
+    if (z && y && i >= X0 && i < X1) return d;
+    ulong inner = (ulong)(clamp(k, Z0, Z1) - Z0) * (Y1 - Y0) * (X1 - X0);
+    if (z) inner += (ulong)(clamp(j, Y0, Y1) - Y0) * (X1 - X0);
+    if (z && y) inner += clamp(i, X0, X1) - X0;
+    const ulong w = AT(k, j, i) - inner, q = 2 * (((ulong)rows[k] * wide + rows[NZ + j]) * NX + i);
+    const float v = ab[q + 1] * psi[w] + ab[q] * d;
+    psi[w] = v;
+    return d + v;
+}
+#define LAYER(d, N) damped(d, k, j, i, ab + AB_##N, rows + ROWS_##N, WIDE_##N, psi + PSI_##N)
+#else
+#define LAYER(d, N) d
+#endif
+
 // DX(campo, sentido, nombre): las constantes de cada derivada (NL_, NR_, AB_ y PSI_) las escribe Python
-#define DX(f, fwd, N) slope(f, c, i, NX, 1, fwd, ab + AB_##N, NL_##N, NR_##N, psi + PSI_##N, 1, \\
-                            ((ulong)k * NY + j) * (NL_##N + NX - NR_##N))
-#define DY(f, fwd, N) slope(f, c, j, NY, NX, fwd, ab + AB_##N, NL_##N, NR_##N, psi + PSI_##N, NX, \\
-                            (ulong)k * (NL_##N + NY - NR_##N) * NX + i)
-#define DZ(f, fwd, N) slope(f, c, k, NZ, (ulong)NX * NY, fwd, ab + AB_##N, NL_##N, NR_##N, psi + PSI_##N, \\
-                            (ulong)NX * NY, (ulong)j * NX + i)
+#define DX(f, fwd, N) LAYER(slope(f, c, i, NX, 1, fwd, ab + AB_##N, NL_##N, NR_##N, psi + PSI_##N, 1, \\
+                                  ((ulong)k * NY + j) * (NL_##N + NX - NR_##N)), N)
+#define DY(f, fwd, N) LAYER(slope(f, c, j, NY, NX, fwd, ab + AB_##N, NL_##N, NR_##N, psi + PSI_##N, NX, \\
+                                  (ulong)k * (NL_##N + NY - NR_##N) * NX + i), N)
+#define DZ(f, fwd, N) LAYER(slope(f, c, k, NZ, (ulong)NX * NY, fwd, ab + AB_##N, NL_##N, NR_##N, psi + PSI_##N, \\
+                                  (ulong)NX * NY, (ulong)j * NX + i), N)
 
 __kernel void velocity(grid vx, grid vy, grid vz, table sxx, table syy, table szz, table sxy, table sxz, table syz,
-                       table dtbx, table dtby, table dtbz, table ab, grid psi) {
+                       table dtbx, table dtby, table dtbz, table ab, grid psi,
+                       __global const int *rows) {
     const int i = get_global_id(0), j = get_global_id(1), k = get_global_id(2);
     const ulong c = AT(k, j, i);
 #if SHEAR
@@ -84,7 +104,7 @@ __kernel void stress(table vx, table vy, table vz, grid sxx, grid syy, grid szz,
                      grid rxx, grid ryy, grid rzz, grid rxy, grid rxz, grid ryz,
                      table n0, table n1, table n2, table n3, table t0, table t1, table t2, table t3,
                      table mu_xy, table mu_xz, table mu_yz, table mu_t_xy, table mu_t_xz, table mu_t_yz,
-                     table ab, grid psi) {
+                     table ab, grid psi, __global const int *rows) {
     const int i = get_global_id(0), j = get_global_id(1), k = get_global_id(2);
     const ulong c = AT(k, j, i);
     const float e1 = DX(vx, 0, exx), e2 = DY(vy, 0, eyy), e3 = DZ(vz, 0, ezz);
@@ -165,6 +185,35 @@ __kernel void loudest(table a, table b, table c, grid peak) {
     const ulong q = get_global_id(0);
     peak[q] = fmax(peak[q], fabs(-(a[q] + b[q] + c[q]) / 3.0f));
 }
+__kernel void phasor(table a, table b, table c, float u, float v, grid real, grid imag) {
+    const ulong q = get_global_id(0);
+    const float p = -(a[q] + b[q] + c[q]) / 3.0f;
+    real[q] += u * p;
+    imag[q] += v * p;
+}
+float spent(table r, table coef, ulong c) { return coef[c] != 0.0f ? r[c] * r[c] / coef[c] : 0.0f; }
+__kernel void dissipate(table rxx, table ryy, table rzz, table rxy, table rxz, table ryz, table pi_t, table mu2_t,
+                        table mu_xy, table mu_xz, table mu_yz, table tau, grid heat) {
+    const int i = get_global_id(0), j = get_global_id(1), k = get_global_id(2);
+    const ulong c = AT(k, j, i), row = NX, sheet = (ulong)NX * NY;
+    float sum = 0.0f;
+    for (int m = 0; m < MECHANISMS; m++) {
+        const ulong r = m * CELLS + c;
+        const float trace = rxx[r] + ryy[r] + rzz[r], bulk = 3.0f * pi_t[r] - 2.0f * mu2_t[r];
+        float spend = bulk != 0.0f ? trace * trace / 3.0f / bulk : 0.0f;
+#if SHEAR
+        if (mu2_t[r] != 0.0f)
+            spend += (rxx[r] * rxx[r] + ryy[r] * ryy[r] + rzz[r] * rzz[r] - trace * trace / 3.0f) / mu2_t[r];
+        if (i > 0 && j > 0 && k > 0)
+            for (int p = 0; p < 2; p++)
+                for (int q = 0; q < 2; q++)
+                    spend += 0.25f * ((spent(rxy, mu_xy, r - p * row - q) + spent(rxz, mu_xz, r - p * sheet - q)) +
+                                      spent(ryz, mu_yz, r - p * sheet - q * row));
+#endif
+        sum += tau[m] * spend;
+    }
+    heat[c] += sum;
+}
 """
 
 
@@ -174,18 +223,32 @@ class OpenCLStepper:
     def __init__(self, solver):
         from .elastic3d import STRESS_DERIVS, VELOCITY_DERIVS
 
-        if solver.pml_ratio > 0:
-            raise ValueError("la M-PML (pml_ratio > 0) no está en la GPU: usa backend='numba'")
         self.solver, self.gpu = solver, gpu()
         self.shape = nz, ny, nx = solver.grid.shape
         self.cells = nz * ny * nx
         g, up = self.gpu, self.gpu.upload
-        constants, psi_size, ab = {}, {}, []
+        constants, psi_size, ab, rows = {}, {}, [], []
+        if solver.pml_ratio > 0:
+            # el interior común a todas las derivadas: las desplazadas media celda empiezan la capa una celda después
+            layers = solver.pml.values()
+            inner = [np.all([~p.full.all(axis=1 - a) for p in layers], axis=0).nonzero()[0] for a in (0, 1)]
+            bounds = [(int(v[0]), int(v[-1]) + 1) if v.size else (0, 0) for v in inner]
+            bounds.append((max(p.nl for p in layers), min(p.nr_start for p in layers)))
+            constants = {f"{a}{side}": v for a, pair in zip("ZYX", bounds) for side, v in enumerate(pair)}
+            shell = self.cells - int(np.prod([b - a for a, b in bounds]))
         for stage, names in (("velocity", VELOCITY_DERIVS), ("stress", STRESS_DERIVS)):
             offset = 0
             for name in names:
                 layer = solver.pml[name]
                 n = self.shape[layer.axis]
+                if solver.pml_ratio > 0:
+                    constants.update({f"NL_{name}": 0, f"NR_{name}": n, f"PSI_{name}": f"{offset}ul",
+                                      f"AB_{name}": sum(a.size for a in ab), f"WIDE_{name}": layer.a.shape[1],
+                                      f"ROWS_{name}": sum(r.size for r in rows)})
+                    ab.append(np.stack([layer.a, layer.b], axis=-1).ravel())
+                    rows += [layer.kz, layer.ky]
+                    offset += shell
+                    continue
                 wide = layer.nl + n - layer.nr_start
                 both = np.zeros((n, 2), np.float32)
                 both[:layer.nl, 0], both[:layer.nl, 1] = layer.a_l.ravel(), layer.b_l.ravel()
@@ -203,11 +266,13 @@ class OpenCLStepper:
             f"__constant float MEM[] = {{{literal}}};\n{SOURCE}", NX=nx, NY=ny, NZ=nz, CELLS=f"{self.cells}ul",
             C1=f"{float(np.float32(C1 * solver.inv_dx)).hex()}f", C2=f"{float(np.float32(C2 * solver.inv_dx)).hex()}f",
             FLUSH=f"{float(FLUSH).hex()}f", SHEAR=int(solver.has_shear), ANISOTROPIC=int(solver.anisotropic),
+            MPML=int(solver.pml_ratio > 0),
             MECHANISMS=solver.n_mech, **constants)
         self.kernels = {k.function_name: k for k in self.program.all_kernels()}
         self.fields = {name: up(getattr(solver, name)) for name in FIELDS}
         self.memories = {name: up(solver.mem[name]) for name in STRESSES}
         self.ab = up(np.concatenate(ab))
+        where = up(np.concatenate(rows).astype(np.int32) if rows else np.zeros(1, np.int32))
         self.dtb = {name: up(v) for name, v in solver.dtb.items()}
         self.mu = {s: up(v) for s, v in solver.dt_mu.items()}
         empty = up(np.zeros(1, np.float32))
@@ -221,11 +286,12 @@ class OpenCLStepper:
             late = [up(solver.dt_pi_t), up(solver.dt_mu2_t), empty, empty] if solver.n_mech else [empty] * 4
         psi = {stage: g.zeros(size) for stage, size in psi_size.items()}
         f, self._held = self.fields, {}
-        self._set("velocity", *f.values(), *self.dtb.values(), self.ab, psi["velocity"])
+        self._set("velocity", *f.values(), *self.dtb.values(), self.ab, psi["velocity"], where)
         self._set("stress", *f.values(), *self.memories.values(), *normal, *late, *self.mu.values(),
-                  *self.mu_t.values(), self.ab, psi["stress"])
+                  *self.mu_t.values(), self.ab, psi["stress"], where)
         self._prepare_slip(VELOCITY_DERIVS, STRESS_DERIVS)
         self.sources, self.receivers, self.traces, self.peak = [], [], {}, None
+        self._late = late[:2]
 
     def _set(self, kernel: str, *args) -> None:
         self.kernels[kernel].set_args(*args)
@@ -323,6 +389,15 @@ class OpenCLStepper:
     def track_peak(self) -> None:
         f = self.fields
         self._run("loudest", self.cells, f["sxx"], f["syy"], f["szz"], self.peak)
+
+    def add_phasor(self, real, imag, a: float, b: float) -> None:
+        f = self.fields
+        self._run("phasor", self.cells, f["sxx"], f["syy"], f["szz"], np.float32(a), np.float32(b), real, imag)
+
+    def add_dissipation(self, tau, heat) -> None:
+        nz, ny, nx = self.shape
+        self._run("dissipate", (nx, ny, nz), *self.memories.values(), *self._late, *self.mu_t.values(),
+                  tau, heat)
 
     def plane(self, name: str, axis: int, index: int) -> np.ndarray:
         """Un plano del campo ``name`` (``axis``: 0 = z, 1 = y, 2 = x)."""

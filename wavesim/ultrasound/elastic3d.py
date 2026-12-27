@@ -55,11 +55,13 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from ..core.progress import Progress, report
 from ..core.pml import cpml_coefficients, cpml_profiles, recursion_coefficients
 from ..materials.acoustic import ACOUSTIC, CORTICAL_STIFFNESS
 from ..phantoms.limb3d import Phantom3D
 from ..phantoms.phantom import TISSUE_INDEX
 from . import attenuation as att
+from ._meters3d import HeatMeter3D, PhasorMeter
 from .dispersion import correct, predistorted
 from .elastic_fdtd import C1, C2, ElasticSolver
 from .medium import MIN_SHEAR_PPW, christoffel_speeds
@@ -131,7 +133,7 @@ def isotropic_stiffness_3d(cp, cs) -> np.ndarray:
 
 
 def elastic_medium_3d(phantom: Phantom3D, f0: float, n_mechanisms: int = 2, attenuation: bool = True,
-                      anisotropic_bone: bool = False, dtype=np.float32) -> ElasticMedium3D:
+                      anisotropic_bone: bool = False, dtype=np.float32, continuous: bool = False) -> ElasticMedium3D:
     """Medio del solver 3D a partir de un ``Phantom3D`` (tablas de ``materials.acoustic``).
 
     Los pesos GSLS se ajustan por tejido exactamente como en
@@ -143,10 +145,13 @@ def elastic_medium_3d(phantom: Phantom3D, f0: float, n_mechanisms: int = 2, atte
     ponen los generadores de ``phantoms.limb3d``). Las velocidades resultantes
     son 4024 m/s (P axial), 3221 m/s (P transversal), 1690 y 1457 m/s (S). La
     atenuación (Q) es la de la tabla en todas las direcciones.
+
+    ``continuous``: sólo va a haber ondas de frecuencia ``f0``. Un mecanismo basta para que su atenuación sea exacta;
+    ajustado a toda la banda de un pulso fallaría un 8 % en ella.
     """
-    n_mech = n_mechanisms if attenuation else 0
+    n_mech = 0 if not attenuation else 1 if continuous else n_mechanisms
     tau_sigma = att.relaxation_times(f0, n_mech)
-    band = att.fit_band(f0, n_mech)
+    band = np.array([f0]) if continuous else att.fit_band(f0, n_mech)
     rho = phantom.property_map(lambda k: ACOUSTIC[k].density, dtype)
     cp = phantom.property_map(lambda k: ACOUSTIC[k].c_p, dtype)
     cs = phantom.property_map(lambda k: ACOUSTIC[k].c_s, dtype)
@@ -190,7 +195,8 @@ class Source3D:
     ``2 cp dt / dx``): un plano de celdas emite una onda plana de ~``signals``
     Pa (presión) o m/s (fuerza, onda P en un fluido) hacia cada lado. Una
     celda aislada en un fluido es un monopolo de caudal ``Q(t) = 2 dx² s(t) /
-    (rho c)`` (ver ``point_source_pressure``).
+    (rho c)`` (ver ``point_source_pressure``). ``weight``: factor de cada celda,
+    para superficies que no siguen la malla (``focused.Transducer``).
     """
 
     k: np.ndarray
@@ -199,6 +205,7 @@ class Source3D:
     channel: np.ndarray
     signals: np.ndarray
     kind: str = "pressure"
+    weight: np.ndarray | None = None
 
 
 @dataclass
@@ -224,6 +231,8 @@ class SimulationResult3D:
     snapshots: list[np.ndarray] = field(default_factory=list)
     snapshot_times: list[float] = field(default_factory=list)
     peak_pressure: np.ndarray | None = None
+    amplitude: np.ndarray | None = None  # compleja: p(t) = Im(amplitude · e^{iωt}) en régimen estacionario
+    heat: np.ndarray | None = None  # energía que los tejidos convierten en calor, en J/m³
     elapsed_s: float = 0.0
     steps_per_second: float = 0.0
 
@@ -377,10 +386,12 @@ class ElasticSolver3D:
         fluido-sólido (``_slip_terms``). Desactivarla sólo sirve para comparar
         con un solver que no la tenga.
       - ``pml_ratio``: cociente de la M-PML (``MPML3D``). Por defecto 0, la CPML clásica, que absorbe mejor
-        pero amplifica poco a poco las ondas de un hueso que la atraviesa si no hay atenuación. En simulaciones
-        de más de ~5000 pasos sin atenuación, 0.1 basta para un tubo (``docs/validacion/elastico3d.md``).
+        pero amplifica poco a poco las ondas de un hueso que la atraviesa: el cráneo, desde los ~2000 pasos y
+        aun con atenuación. 0.1 basta para quitarlo (``docs/validacion/elastico3d.md``).
       - ``track_peak`` de ``run`` está desactivado por defecto: el mapa de
         presión máxima ocupa un array 3D más.
+      - ``period``: periodo de una onda continua. El paso se acorta lo justo para que en él quepa un múltiplo de
+        cuatro pasos, que es lo que necesita ``track_amplitude``.
     """
 
     def __init__(
@@ -400,6 +411,7 @@ class ElasticSolver3D:
         dispersion_correction: bool = False,
         reference_speed: float | None = None,
         pml_ratio: float = 0.0,
+        period: float | None = None,
     ):
         if backend == "gpu" and np.dtype(dtype) != np.float32:
             raise ValueError("El backend 'gpu' sólo admite dtype=np.float32")
@@ -411,7 +423,8 @@ class ElasticSolver3D:
             raise ValueError(f"La malla necesita al menos 4 celdas por eje (es {g.shape})")
         self.f0 = f0
         self.dtype = dtype
-        self.medium = m = medium or elastic_medium_3d(phantom, f0, n_mechanisms, attenuation, anisotropic_bone)
+        self.medium = m = medium or elastic_medium_3d(phantom, f0, n_mechanisms, attenuation, anisotropic_bone,
+                                                      continuous=period is not None)
         if m.rho.shape != g.shape:
             raise ValueError(f"El medio tiene forma {m.rho.shape} y la malla {g.shape}")
         dx = g.dx
@@ -459,6 +472,12 @@ class ElasticSolver3D:
         if dt is not None and dt > dt_limit * (1 + 1e-9):
             raise ValueError(f"dt = {dt:.3e} s supera el límite de estabilidad 3D ({dt_limit:.3e} s)")
         self.dt = float(dt) if dt is not None else cfl * dt_limit
+        self.period_steps = None
+        if period is not None:
+            if dt is not None:
+                raise ValueError("Con «period» el paso de tiempo se elige solo: no se puede dar además dt")
+            self.period_steps = 4 * int(np.ceil(period / (4 * self.dt)))
+            self.dt = period / self.period_steps
         dt = self.dt
         self._check_sampling(dx)
 
@@ -527,7 +546,11 @@ class ElasticSolver3D:
     # ------------------------------------------------------------------
     def _check_sampling(self, dx: float) -> None:
         m = self.medium
-        speeds = [m.cp.ravel(), m.cs[m.cs > 0].ravel()]
+        # En el aire casi no entra sonido: que su onda quede mal muestreada no cambia lo demás
+        dense = m.rho > 100.0
+        if not dense.any():
+            dense = np.ones_like(dense)
+        speeds = [m.cp[dense], m.cs[dense & (m.cs > 0)]]
         if m.stiffness is not None:
             solid = m.stiffness[3] > 0
             st = m.stiffness[:, solid].astype(np.float64)
@@ -576,6 +599,8 @@ class ElasticSolver3D:
             raise ValueError(f"Tipo de fuente desconocido '{source.kind}'")
         # Escala 2 cp dt / dx de cada celda (ver ``Source3D``)
         scale = 2.0 * self.medium.cp[source.k, source.j, source.i].astype(np.float64) * self.dt * self.inv_dx
+        if source.weight is not None:
+            scale *= source.weight
         self.sources.append((source, scale))
 
     def add_receiver(self, name: str, receiver: Receiver3D) -> None:
@@ -782,13 +807,24 @@ class ElasticSolver3D:
         return sums / np.maximum(counts, 1)
 
     def run(self, nt: int, snapshot_every: int | None = None, snapshot_field: str = "p",
-            snapshot_plane: tuple[str, int] | None = None, track_peak: bool = False,
-            progress: bool = False) -> SimulationResult3D:
+            snapshot_plane: tuple[str, int] | None = None, track_peak: bool = False, track_amplitude: bool = False,
+            track_heat: bool = False, measure_from: int = 0, progress: Progress = False) -> SimulationResult3D:
         """Ejecuta ``nt`` pasos. Devuelve trazas, snapshots de un plano y (opcional) la presión máxima 3D.
 
         ``snapshot_plane``: ``("x" | "y" | "z", índice)``; por defecto el plano
         ``y`` central. ``snapshot_field``: "p", "vx", "vy", "vz" o "vmag".
+
+        ``track_amplitude``: amplitud y fase de la presión en una onda continua (pide ``period`` en el solver).
+        ``track_heat``: energía que se queda en los tejidos. Las dos se miden desde el paso ``measure_from``, que con
+        ``period`` tiene que dejar un número entero de periodos hasta el final.
         """
+        every = self.period_steps // 4 if self.period_steps else max(int(1.0 / (self.f0 * self.dt)) // 10, 1)
+        if track_amplitude and not self.period_steps:
+            raise ValueError("«track_amplitude» necesita el periodo de la onda: ElasticSolver3D(..., period=1/f)")
+        if self.period_steps and (track_amplitude or track_heat) and (
+                nt <= measure_from or (nt - measure_from) % self.period_steps):
+            raise ValueError(f"hay que medir periodos enteros: {nt - measure_from} pasos no son un múltiplo de "
+                             f"{self.period_steps}")
         for s, _ in self.sources:
             if s.signals.shape[1] < nt:
                 raise ValueError("Las señales de la fuente son más cortas que la simulación")
@@ -796,6 +832,8 @@ class ElasticSolver3D:
         traces = {k: np.zeros((r.n_channels, nt)) for k, r in self.receivers.items()}
         peak = np.zeros(self.grid.shape, self.dtype) if track_peak else None
         peak_every = max(int(1.0 / (self.f0 * self.dt)) // 10, 1)
+        phasor = PhasorMeter(self, (nt - measure_from) // every) if track_amplitude else None
+        heat = HeatMeter3D(self) if track_heat and self.n_mech else None
         plane = snapshot_plane or ("y", self.grid.ny // 2)
         t_start = time.time()
         spacing = (self.grid.dx, self.reference_speed) if self.reference_speed else None
@@ -815,6 +853,11 @@ class ElasticSolver3D:
                         traces[k][:, n] = self._sample(r)
                     if track_peak and n % peak_every == 0:
                         np.maximum(peak, np.abs(self.pressure()), out=peak)
+                if n >= measure_from and (n - measure_from) % every == 0:
+                    if phasor:
+                        phasor.add(n)
+                    if heat:
+                        heat.add()
                 if snapshot_every and n % snapshot_every == 0:
                     res.snapshots.append(self._snapshot(snapshot_field, plane))
                     res.snapshot_times.append(float(res.t[n]))
@@ -822,8 +865,7 @@ class ElasticSolver3D:
                     else self.vz[::8, ::8, ::8]
                 if probe is not None and not np.isfinite(probe).all():
                     raise FloatingPointError(f"La simulación se ha vuelto inestable en el paso {n}")
-                if progress and n % max(nt // 10, 1) == 0:
-                    print(f"  paso {n}/{nt} ({100 * n / nt:.0f} %)", flush=True)
+                report(progress, n, nt)
             if on_gpu:
                 traces, peak = self._gpu.finish()
         if self.dispersion_correction:
@@ -831,6 +873,9 @@ class ElasticSolver3D:
                 traces[k] = correct(traces[k], self.dt, 0.0 if r.quantity == "p" else 0.5, spacing)
         res.traces = traces
         res.peak_pressure = peak
+        res.amplitude = phasor.total() if phasor else None
+        if track_heat:
+            res.heat = heat.total(every) if heat else np.zeros(self.grid.shape, self.dtype)
         res.elapsed_s = time.time() - t_start
         res.steps_per_second = nt / max(res.elapsed_s, 1e-12)
         return res

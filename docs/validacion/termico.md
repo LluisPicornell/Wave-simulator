@@ -35,6 +35,9 @@ La comprobación es un balance de energía. El calor sumado dentro de una caja t
 El error que queda es del orden de `(ωΔt)²/4`, por medir las memorias en un instante de cada paso, y baja al afinar la
 malla.
 
+El solver 3D suma lo mismo en su onda continua: con celdas de un octavo de longitud de onda da `2αI` en hígado y en
+músculo con menos del 1 % de diferencia ([ultrasonido focalizado](ultrasonido_focalizado.md)).
+
 **Microondas.** `ρ·SAR`, con el SAR validado en [maxwell](maxwell.md).
 
 ## Cuánto sube la temperatura
@@ -47,6 +50,7 @@ Mayor diferencia con la solución exacta, respecto al aumento máximo:
 | Calentamiento uniforme de músculo con riego, 10 min | 0.03 % |
 | Foco gaussiano de σ = 1.5 mm que se calienta 20 s y se enfría 40 s, celda de 0.50 mm | 0.69 % |
 | El mismo, celda de 0.25 mm (la que usa el lenguaje) | 0.25 % |
+| El mismo foco en 3D, celda de 0.50 mm | 0.96 % |
 | Dos capas (cortical y cartílago) que se enfrían por el aire, régimen estacionario | 0.05 % |
 
 La dosis térmica son los minutos equivalentes a 43 °C (CEM43) de Sapareto y Dewey. Como referencia, se suele tomar
@@ -54,9 +58,10 @@ como indicio de daño irreversible 240 en el músculo y 16 en el hueso (doi 10.1
 
 ## Límites
 
-- **2D**: ni el haz ni el calor se abren hacia los lados del plano. El haz pierde menos intensidad con la distancia, y
-  el calor de un foco tarda más en irse. En exposiciones largas y con emisores pequeños el aumento sale mayor que el
-  real; con emisores anchos y tiempos cortos la diferencia es pequeña.
+- **2D** (con una `onda` o unas `microondas`; con una `onda_3d` no pasa): ni el haz ni el calor se abren hacia los lados
+  del plano. El haz pierde menos intensidad con la distancia, y el calor de un foco tarda más en irse. En exposiciones
+  largas y con emisores pequeños el aumento sale mayor que el real; con emisores anchos y tiempos cortos la diferencia
+  es pequeña.
 - **Riego constante**, el de reposo. En la piel y el músculo calientes se multiplica varias veces, así que también por
   aquí se peca por exceso.
 - La absorción se toma igual a la atenuación de la tabla. En un tejido real una parte es dispersión.

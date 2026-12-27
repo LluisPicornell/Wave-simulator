@@ -16,6 +16,7 @@ from wavesim.core.grid import Grid2D
 from wavesim.core.grid3d import Grid3D
 from wavesim.core.signals import gaussian_pulse
 from wavesim.phantoms import Fracture, longitudinal_limb
+from wavesim.phantoms.body3d import body_phantom
 from wavesim.phantoms.limb3d import homogeneous_phantom
 from wavesim.phantoms.phantom import Phantom
 from wavesim.ultrasound import ElasticMedium, ElasticSolver, LinearArray, Source
@@ -123,3 +124,25 @@ def test_placa_que_entra_en_la_cpml_del_solver_3d(ratio, crece):
         assert e[-1] > 100 * min(e)
     else:
         assert e[-1] <= 1.05 * min(e) and e[-1] < 1e-2 * max(e)
+
+
+@sin_numba
+@pytest.mark.parametrize("ratio, crece", [(0.0, True), (0.1, False)], ids=["CPML", "M-PML"])
+def test_craneo_que_entra_en_la_cpml_del_solver_3d(ratio, crece):
+    """Un hueso curvo y fino crece con la CPML clásica aunque atenúe: por eso ``simulate_focused`` usa la M-PML."""
+    f0 = 250e3
+    ph = body_phantom("cabeza", 2e-3 / 3, background="water", box=((1.677, 1.697), (0.0327, 0.0553), (0.177, 0.1996)))
+    s = ElasticSolver3D(ph, f0, npml=10, period=1 / f0, pml_ratio=ratio, backend="numba")
+    nt = 3000
+    t = s.time_axis(nt)
+    center = [np.array([n // 2]) for n in ph.grid.shape]
+    s.add_source(Source3D(*center, np.zeros(1, int), (np.sin(2 * np.pi * f0 * t) * (t < 3 / f0))[None]))
+    late = []
+    for n in range(nt):
+        s.step(n)
+        if n % 500 == 499:
+            late.append(max(float(np.abs(v).max()) for v in (s.vx, s.vy, s.vz)))
+    if crece:
+        assert late[-1] > 100 * min(late)
+    else:
+        assert late[-1] < 0.1 * late[0] and late[-1] < 2 * min(late)

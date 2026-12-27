@@ -91,5 +91,6 @@ usar `pml_ratio=0`: la M-PML amortiguaría la propia onda plana.
   envolvente 1.3 %; píxeles por encima de −30 dB: p95 de |Δ| 0.69 dB, máx
   2.5 dB (bordes laterales). El test de absorción de la CPML (agua) no cambia.
 - El solver 3D (`elastic3d.py`) tiene la M-PML como opción (`pml_ratio`), pero
-  no la activa solo: refleja más que la CPML y su inestabilidad sólo aparece en
-  simulaciones largas sin atenuación ([elastico3d](elastico3d.md)).
+  no la activa solo: refleja más que la CPML y la inestabilidad sólo se nota a
+  partir de unos 2000 pasos ([elastico3d](elastico3d.md)). `simulate_focused`
+  la pide siempre.

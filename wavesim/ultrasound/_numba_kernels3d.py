@@ -338,3 +338,52 @@ def slip_stress(stress, coef, coef_t, r, mem_b, src, t, S, W):
             s = s - F32(forcing * (0.5 * mem_b[m]))
             r[m, tt] = r[m, tt] - F32(forcing * mem_b[m])
         stress[tt] = s
+
+
+@njit(parallel=True, cache=True)
+def add_phasor(sxx, syy, szz, a, b, real, imag):
+    """Suma la presión por ``a`` y por ``b``; ver ``_meters3d.PhasorMeter``."""
+    for k in prange(sxx.shape[0]):
+        for j in range(sxx.shape[1]):
+            x, y, z, re, im = sxx[k, j], syy[k, j], szz[k, j], real[k, j], imag[k, j]
+            for i in range(x.shape[0]):
+                p = -(x[i] + y[i] + z[i]) / F32(3.0)
+                re[i] += a * p
+                im[i] += b * p
+
+
+@njit(cache=True, inline="always")
+def _spent(r, coef):
+    return r * r / coef if coef != 0 else F32(0.0)
+
+
+@njit(parallel=True, cache=True)
+def add_dissipation(rxx, ryy, rzz, rxy, rxz, ryz, pi_t, mu2_t, mu_xy, mu_xz, mu_yz, tau, shear_rows, heat):
+    """Suma la energía que disipan las memorias de todos los mecanismos; ver ``_meters3d.HeatMeter3D``."""
+    n_mech, nz, ny, nx = rxx.shape
+    third, quarter = F32(1.0 / 3.0), F32(0.25)
+    for k in prange(nz):
+        for m in range(n_mech):
+            t = tau[m]
+            for j in range(ny):
+                a, b, c, out = rxx[m, k, j], ryy[m, k, j], rzz[m, k, j], heat[k, j]
+                pi, mu2 = pi_t[m, k, j], mu2_t[m, k, j]
+                for i in range(nx):
+                    trace, bulk = a[i] + b[i] + c[i], F32(3.0) * pi[i] - F32(2.0) * mu2[i]
+                    if bulk != 0:
+                        out[i] += t * third * trace * trace / bulk
+                    if mu2[i] != 0:
+                        shape = a[i] * a[i] + b[i] * b[i] + c[i] * c[i] - third * trace * trace
+                        out[i] += t * shape / mu2[i]
+                if k < 1 or j < 1 or not (shear_rows[k, j] or shear_rows[k, j - 1] or shear_rows[k - 1, j]
+                                          or shear_rows[k - 1, j - 1]):
+                    continue
+                # Las cizallas viven en las aristas: a cada celda le toca la media de sus cuatro de cada dirección
+                for i in range(1, nx):
+                    total = F32(0.0)
+                    for p in range(2):
+                        for q in range(2):
+                            total += _spent(rxy[m, k, j - p, i - q], mu_xy[m, k, j - p, i - q])
+                            total += _spent(rxz[m, k - p, j, i - q], mu_xz[m, k - p, j, i - q])
+                            total += _spent(ryz[m, k - p, j - q, i], mu_yz[m, k - p, j - q, i])
+                    out[i] += t * quarter * total

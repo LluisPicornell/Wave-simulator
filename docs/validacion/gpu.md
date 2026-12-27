@@ -23,7 +23,8 @@ su nombre:
 
 | cálculo | diferencia máxima medida |
 |---|---|
-| ultrasonido 3D, 260 pasos, con hueso anisótropo o isótropo | 2·10⁻⁶ del máximo de cada campo |
+| ultrasonido 3D, 260 pasos, con hueso anisótropo o isótropo, con CPML o M-PML | 2·10⁻⁶ del máximo de cada campo |
+| amplitud, fase y calor de una onda continua en 3D | menos de 10⁻⁶ del máximo |
 | haz cónico, proyección y reconstrucción | menos de 10⁻⁵ del máximo |
 | fotones, electrones y positrones en doble precisión, historia a historia | 3·10⁻¹³ del máximo |
 | protones en doble precisión, historia a historia | 2·10⁻⁹ del máximo |
@@ -45,5 +46,4 @@ Sin tarjeta se puede repetir lo mismo con `pip install pyopencl pocl-binary-dist
 
 - La memoria de la tarjeta limita la malla. El ultrasonido 3D guarda unos cuarenta valores por celda con dos mecanismos de
   atenuación, y OpenCL no admite un bloque mayor que una parte de la memoria (`CL_DEVICE_MAX_MEM_ALLOC_SIZE`).
-- La M-PML (`pml_ratio`) no está en la GPU.
 - Los cálculos 2D siguen en el procesador: son pequeños y tardan poco.

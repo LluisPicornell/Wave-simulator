@@ -149,8 +149,13 @@ idéntico en los tres planos (el 2D corregido da 3.6 → 0.8 %).
 
 Como el 2D, una cortical sólida que atraviesa la CPML crece sin atenuación;
 anisótropa, de forma exponencial (duplica cada ~1500 pasos; la inestabilidad
-conocida de la PML en medios anisótropos). Con la atenuación por defecto no
-se observa en 3·10⁴ pasos.
+conocida de la PML en medios anisótropos). En este tubo, con la atenuación por
+defecto, no se observa en 3·10⁴ pasos.
+
+En un hueso curvo y fino sí. Un trozo de cráneo de 20 × 23 × 23 mm que entra en
+la CPML (250 kHz, celdas de 0.67 mm, isótropo, con su atenuación) crece ×6 cada
+400 pasos desde el paso 1000, y con `pml_ratio=0.1` decae
+(`tests/test_estabilidad.py`). Antes de unos 2000 pasos no se nota.
 
 La M-PML (`ElasticSolver3D(..., pml_ratio=p)`, el mismo esquema que en
 [estabilidad](estabilidad.md)) la quita con p = 0.05, 0.1 y 0.5, a cambio de
@@ -167,8 +172,9 @@ traza, en un tubo anisótropo (0.6 MHz, sin atenuación) con receptores a 2 / 4 
 Por eso el 3D no la activa solo, al contrario que el 2D. Cortar el hueso antes de
 la capa tampoco es gratis: el extremo refleja −27 / −24 / −17 dB en el fluido y
 −10 / −8 / +5 dB en el hueso, peor que p = 0.1. Coste: ~1.6× por paso.
-Recomendación: con la atenuación por defecto, la CPML clásica; con cortical
-anisótropa y sin atenuación en simulaciones largas, `pml_ratio=0.1`.
+Recomendación: la CPML clásica en simulaciones de menos de ~2000 pasos, y
+`pml_ratio=0.1` en las más largas si un hueso atraviesa la capa. Es lo que usa
+`simulate_focused`.
 
 
 ## Memoria y tiempo

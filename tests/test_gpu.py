@@ -50,7 +50,7 @@ def _tube(nx=56, ny=44, nz=44, dx=0.3e-3):
 
 def _run(backend, **options):
     phantom = _tube()
-    solver = ElasticSolver3D(phantom, 0.8e6, npml=8, backend=backend, **options)
+    solver = ElasticSolver3D(phantom, 0.8e6, **{"npml": 8, "backend": backend, **options})
     nt, g = 260, phantom.grid
     j, i = np.arange(18, 26), np.arange(14, 22)
     signal = np.sin(2 * np.pi * 0.8e6 * solver.time_axis(nt)) * np.exp(-((solver.time_axis(nt) - 2e-6) / 8e-7) ** 2)
@@ -67,7 +67,8 @@ def _run(backend, **options):
 
 @needs_gpu
 @pytest.mark.parametrize("options", [{}, {"anisotropic_bone": True}, {"attenuation": False},
-                                     {"interface_correction": False, "n_mechanisms": 1}], ids=str)
+                                     {"interface_correction": False, "n_mechanisms": 1}, {"pml_ratio": 0.2},
+                                     {"pml_ratio": 0.2, "npml": (8, 0, 6)}], ids=str)
 def test_elastic_solver_gives_the_same_on_the_card(options):
     (a, here), (b, there) = _run("auto", **options), _run("gpu", **options)
     for name in ("vx", "vy", "vz", "sxx", "syy", "szz", "sxy", "sxz", "syz"):
@@ -89,10 +90,24 @@ def test_two_runs_in_a_row_continue_from_the_same_state():
 
 
 @needs_gpu
+def test_the_continuous_wave_is_measured_the_same_on_the_card():
+    """Amplitud, fase y calor, con hueso y con la fuente repartida por pesos."""
+    def run(backend):
+        solver = ElasticSolver3D(_tube(), 0.8e6, npml=8, period=1 / 0.8e6, backend=backend)
+        nt = 10 * solver.period_steps
+        signal = 1e5 * np.sin(2 * np.pi * 0.8e6 * solver.time_axis(nt))[None]
+        solver.add_source(Source3D(np.array([10, 11]), np.array([22, 22]), np.array([28, 28]), np.zeros(2, int), signal,
+                                   weight=np.array([0.7, 0.3])))
+        return solver.run(nt, track_amplitude=True, track_heat=True, measure_from=nt - 2 * solver.period_steps)
+
+    here, there = run("auto"), run("gpu")
+    assert np.abs(there.amplitude - here.amplitude).max() < 2e-5 * np.abs(here.amplitude).max()
+    assert np.abs(there.heat - here.heat).max() < 2e-5 * here.heat.max()
+
+
+@needs_gpu
 def test_what_the_card_does_not_do_is_said():
     phantom = _tube(40, 40, 40)
-    with pytest.raises(ValueError, match="pml_ratio"):
-        ElasticSolver3D(phantom, 0.5e6, backend="gpu", pml_ratio=0.1)
     with pytest.raises(ValueError, match="float32"):
         ElasticSolver3D(phantom, 0.5e6, backend="gpu", dtype=np.float64)
 
