@@ -1,4 +1,4 @@
-"""Fantomas digitales de extremidades (con y sin fractura)."""
+"""Fantomas digitales de extremidades (con y sin fractura) y del cuerpo entero en 3D."""
 
 from .phantom import Phantom, TISSUE_INDEX
 from .limb import (
@@ -8,6 +8,7 @@ from .limb import (
     random_fracture, random_ring_fracture, random_limb_spec, with_healing,
     BodyType, BODY_TYPES, with_body_type, random_body_type,
 )
+from .body3d import REGIONS, BodyFracture, BodyPhantom, body_phantom
 from .realism import (
     RealismSpec, REALISM_PRESETS, CorticalPorosity, TrabecularNetwork, FractalRoughness, SoftTissueStructure,
 )
@@ -19,5 +20,5 @@ __all__ = [
     "random_fracture", "random_ring_fracture", "random_limb_spec", "with_healing",
     "BodyType", "BODY_TYPES", "with_body_type", "random_body_type",
     "RealismSpec", "REALISM_PRESETS", "CorticalPorosity", "TrabecularNetwork", "FractalRoughness",
-    "SoftTissueStructure",
+    "SoftTissueStructure", "REGIONS", "BodyFracture", "BodyPhantom", "body_phantom",
 ]

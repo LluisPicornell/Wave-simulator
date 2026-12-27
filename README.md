@@ -338,7 +338,7 @@ docs/           guides, language reference, comparison and validation results
 
 ## Validation
 
-`pytest` (943 tests) compares each solver
+`pytest` (1029 tests) compares each solver
 with analytic solutions and checks the phantoms and datasets. The scripts in
 `benchmarks/` repeat the comparisons at higher resolution and write their
 tables to [`docs/validacion/`](docs/validacion/) (one document per topic, with
@@ -370,6 +370,8 @@ risks). Summary of what was measured:
   bone, larger in 3D.
 - **3D** ([elastico3d](docs/validacion/elastico3d.md)): velocities ≤ 0.4 %,
   equivalence with extruded 2D to ~1e-6 and oblique reflection within 0.8 %.
+- **Whole body** ([cuerpo_entero](docs/validacion/cuerpo_entero.md)): 1.72 m and 70.7 kg against the 1.76 m and
+  73 kg of the ICRP reference man; organ masses in a table, with the ones that do not match.
 - **Ultrasound imaging** ([imagen_ultrasonido](docs/validacion/imagen_ultrasonido.md)):
   lateral FWHM within 13 % of theory; axial FWHM of a point scatterer +9 to
   +10 % with plane waves and **+6 to +13 %** with STA (misses the 10 % target);
