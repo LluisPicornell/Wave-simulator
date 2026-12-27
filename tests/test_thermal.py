@@ -51,8 +51,12 @@ def test_calor_igual_con_numpy_y_nulo_sin_atenuacion():
     assert not heat(attenuation=False).any()
 
 
+def _spot_3d():
+    return tv.gaussian_spot(0.5e-3, dimensions=3)
+
+
 @pytest.mark.parametrize("case, tolerance", [
-    (tv.uniform_heating, 0.002), (tv.gaussian_spot, 0.005), (tv.cooled_layers, 0.002)])
+    (tv.uniform_heating, 0.002), (tv.gaussian_spot, 0.005), (_spot_3d, 0.015), (tv.cooled_layers, 0.002)])
 def test_ecuacion_del_calor_frente_a_soluciones_exactas(case, tolerance):
     sim, exact = case()
     assert np.abs(sim - exact).max() < tolerance * exact.max()

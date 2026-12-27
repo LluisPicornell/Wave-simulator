@@ -17,9 +17,11 @@ from dataclasses import replace
 import numpy as np
 
 from wavesim.core.grid import Grid2D
+from wavesim.core.grid3d import Grid3D
 from wavesim.core.signals import gaussian_pulse
 from wavesim.materials.acoustic import ACOUSTIC
 from wavesim.materials.thermal import THERMAL
+from wavesim.phantoms.limb3d import Phantom3D
 from wavesim.phantoms.phantom import TISSUE_INDEX, Phantom
 from wavesim.thermal import BLOOD, simulate_heating
 from wavesim.ultrasound.elastic_fdtd import ElasticSolver, Source, _HeatMeter
@@ -85,12 +87,16 @@ def uniform_heating(tissue="muscle", power=2e4, seconds=600.0):
     return r.hottest - 37.0, exact
 
 
-def gaussian_spot(dx=0.25e-3, seconds=20.0, cooling=40.0, sigma=1.5e-3, power=1e6):
+def gaussian_spot(dx=0.25e-3, seconds=20.0, cooling=40.0, sigma=1.5e-3, power=1e6, dimensions=2):
     """Foco gaussiano en músculo, que se calienta y se enfría: temperatura en el centro frente a la integral exacta."""
-    g = Grid2D(int(40e-3 / dx) + 1, int(40e-3 / dx) + 1, dx, -20e-3, -20e-3)
-    x, z = g.meshgrid()
-    r = simulate_heating(Phantom(g, np.full(g.shape, TISSUE_INDEX["muscle"], np.uint8)),
-                         power * np.exp(-(x**2 + z**2) / (2 * sigma**2)), seconds, cooling)
+    half = 20e-3 if dimensions == 2 else 12e-3
+    n = 2 * round(half / dx) + 1
+    a = (np.arange(n) - n // 2) * dx
+    r2 = sum(v**2 for v in np.meshgrid(*[a] * dimensions, indexing="ij"))
+    g, cls = (Grid2D(n, n, dx, a[0], a[0]), Phantom) if dimensions == 2 else \
+        (Grid3D(n, n, n, dx, a[0], a[0], a[0]), Phantom3D)
+    r = simulate_heating(cls(g, np.full(g.shape, TISSUE_INDEX["muscle"], np.uint8)),
+                         power * np.exp(-r2 / (2 * sigma**2)), seconds, cooling)
     rho, p = ACOUSTIC["muscle"].density, THERMAL["muscle"]
     capacity = rho * p.heat_capacity
     decay = rho * p.perfusion * 1e-6 / 60 * BLOOD[0] * BLOOD[1] / capacity
@@ -99,7 +105,7 @@ def gaussian_spot(dx=0.25e-3, seconds=20.0, cooling=40.0, sigma=1.5e-3, power=1e
     for t in r.t:
         # cada instante de calentamiento deja una gaussiana que se ensancha y se enfría con el riego
         age = np.linspace(max(t - seconds, 0.0), t, 4001)
-        f = sigma**2 / (sigma**2 + spread * age) * np.exp(-decay * age)
+        f = (sigma**2 / (sigma**2 + spread * age)) ** (dimensions / 2) * np.exp(-decay * age)
         exact.append(float(np.sum(f[1:] + f[:-1])) / 2 * (age[1] - age[0]) * power / capacity)
     return r.hottest - 37.0, np.array(exact)
 
@@ -143,7 +149,9 @@ def main():
         print(f"  {name:32s} dx {dx * 1e3:.2f} mm: {100 * (heat / inflow - 1):+.2f} %", flush=True)
     print("B) ecuación del calor, mayor diferencia respecto al máximo")
     for name, (sim, exact) in [("uniforme con riego", uniform_heating()), ("foco, dx 0.50 mm", gaussian_spot(0.5e-3)),
-                               ("foco, dx 0.25 mm", gaussian_spot()), ("dos capas y aire", cooled_layers())]:
+                               ("foco, dx 0.25 mm", gaussian_spot()),
+                               ("foco en 3D, dx 0.50 mm", gaussian_spot(0.5e-3, dimensions=3)),
+                               ("dos capas y aire", cooled_layers())]:
         print(f"  {name:20s} {100 * np.abs(sim - exact).max() / exact.max():.2f} %  (máximo {exact.max():.2f} °C)")
 
 
