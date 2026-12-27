@@ -227,8 +227,9 @@ Hay dos bibliotecas: `usar "implantes"` (titanio, acero, cemento óseo, PEEK, po
 | `ecografia` | Imagen en modo B, con la propagación elástica completa (ondas longitudinales y transversales) |
 | `onda` | Propagación con los emisores y receptores que se quieran |
 | `microondas` | Onda electromagnética (Maxwell) y potencia absorbida |
-| `calentamiento` | Temperatura y dosis térmica que produce una `onda`, unas `microondas`, una `onda_3d` o una `luz_3d` |
+| `calentamiento` | Temperatura y dosis térmica que produce una `onda`, unas `microondas`, una `onda_3d`, una `luz_3d` o una `impedancia_3d` |
 | `impedancia` | Corrientes de baja frecuencia entre electrodos y tomografía de impedancia |
+| `impedancia_3d` | Lo mismo sobre el cuerpo en tres dimensiones, estimulación eléctrica, ECG y EEG |
 | `luz` | Luz visible o infrarroja, por difusión o siguiendo fotones |
 | `luz_3d` | Láser, LED o fibra sobre el cuerpo en tres dimensiones, con detectores en la piel |
 | `onda_3d` | Ultrasonido focalizado en el cuerpo en tres dimensiones, con hueso y corrección de fases |
@@ -345,6 +346,23 @@ luz_3d frente {
   fotodetector { separacion: 20 mm }
 }
 mostrar frente.fluencia, frente.detectores
+```
+
+`impedancia_3d` reparte corriente entre electrodos puestos en la piel. Con un `cinturon` alrededor del tronco o de una
+extremidad, y un cuerpo sano como `referencia`, reconstruye dónde cambia la impedancia. Con `electrodo` sueltos da el campo
+que llega a cada tejido. Con un `dipolo` dentro, lo que captan los electrodos: un electrocardiograma o un
+electroencefalograma ([validación](validacion/impedancia3d.md)).
+
+```onda
+cuerpo_3d sano { region: torax }
+cuerpo_3d herido = sano con {
+  esfera { centro: [1250, 80, 185] mm, radio: 30 mm, material: sangre }
+}
+impedancia_3d tomografia {
+  cuerpo: herido, referencia: sano
+  cinturon { punto: [1250, 0, 130] mm, anillos: 2, separacion: 60 mm, diametro: 20 mm }
+}
+mostrar tomografia.reconstruccion
 ```
 
 `onda_3d`, `radiografia_3d`, `tac_3d` y `dosis` aceptan `calculo: grafica` para usar la tarjeta gráfica, si se ha

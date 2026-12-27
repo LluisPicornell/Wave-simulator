@@ -1352,7 +1352,7 @@ class Heating(Simulation):
 
     def prepare(self) -> None:
         a, origin = self.args, self.args["origen"]
-        self.solid = origin.type in ("onda_3d", "luz_3d")
+        self.solid = origin.type in ("onda_3d", "luz_3d", "impedancia_3d")
         # ``waves``: las que ya dan su calor; las microondas dan el SAR de 1 V/m
         self.waves = origin.type == "onda" or self.solid
         steady = self.solid or not self.waves or origin.continuous
@@ -1431,9 +1431,10 @@ class Heating(Simulation):
                      f"punto más caliente, en ({where}) mm")
 
 
-@component("calentamiento", "Simulaciones", "Cuánto calienta los tejidos una onda mecánica, de microondas o de luz.", [
-    Param("origen", "objeto", "la simulación que pone el calor", types=("onda", "onda_3d", "microondas", "luz_3d"),
-          required=True),
+@component("calentamiento", "Simulaciones", "Cuánto calienta los tejidos una onda mecánica, de microondas o de luz, o "
+           "una corriente.", [
+    Param("origen", "objeto", "la simulación que pone el calor",
+          types=("onda", "onda_3d", "microondas", "luz_3d", "impedancia_3d"), required=True),
     Param("duracion", "cantidad", "tiempo de exposición", "s", default=60.0, low=0.001, high=86400.0),
     Param("enfriamiento", "cantidad", "tiempo que se sigue mirando después", "s", default=0.0, low=0.0, high=86400.0),
     Param("repeticion", "cantidad", "pulsos por segundo, si la onda es de pulsos", "kHz", low=1e-6, auto="1 kHz"),
@@ -1451,7 +1452,7 @@ class Heating(Simulation):
     "temperatura": "la temperatura más alta de cada punto, en °C (se parte de 37 °C)",
     "aumento": "lo mismo, como aumento", "dosis": "minutos equivalentes a 43 °C; se suele tomar como indicio de "
     "daño irreversible 240 en el músculo y 16 en el hueso", "curva": "temperatura del punto más caliente en el tiempo"},
-    notes="Ecuación de Pennes: conducción más el calor que se lleva la sangre. Con «onda_3d» o «luz_3d» el resultado "
+    notes="Ecuación de Pennes: conducción más el calor que se lleva la sangre. Con un origen en 3D el resultado "
           "es un volumen. En dos dimensiones el calor no escapa hacia los lados del plano, así que en exposiciones "
           "largas sale algo más de lo real.")
 def _build_heating(args: Args, ctx, name):

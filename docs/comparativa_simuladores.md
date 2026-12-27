@@ -36,7 +36,7 @@ en §10.0); el modelo completo de electrodo de EIT y el calentamiento siguen sin
 | Monte Carlo óptico (óptica) | **Cerrada** (índice único por tejido) | van de Hulst ≤ 1.6 σ; Fresnel 1e-7; balístico ≤ 1.2 σ; la difusión da ×1.27 menos fluencia cerca de la piel. [optica](validacion/optica.md). En 3D, sobre el cuerpo entero, frente a MCX en un antebrazo: absorción por tejido a ≤ 0.0005 de la luz. [optica3d](validacion/optica3d.md) |
 | Scatter, líneas K, abanico, haz cónico, iterativo, detector (rayos X) | **Parcialmente cerrada** | Abanico = paralelo; OS-SART −25-32 % de RMSE con 30-60 vistas; *short scan* con pesos de Parker; corrección de scatter por Monte Carlo sobre la imagen segmentada; HVL vs SpekPy 0.4 % de media (máx. 1.2 %) en 14 casos reservados; haz cónico 3D con FDK y radiación dispersa a un 1.6-2.7 % de Geant4. Falta el modelo de detector en 3D. [rayos_x](validacion/rayos_x.md) |
 | RM: Bloch espacial y artefactos | **Cerrada** en 2D, con lecturas cartesiana, radial y espiral, y en 3D con lectura cartesiana | Señal vs analítico 1e-11 o mejor; radial y espiral ≤ 1.5 %; desplazamiento químico exacto; cilindro de susceptibilidad ≤ 0.7 % (B0 alineado); señal igual a la de MRzeroCore a 1e-6. [rm](validacion/rm.md), [cruzada_rm](validacion/cruzada_rm.md) |
-| EIT: CEM, Gauss-Newton, solver rápido | **Cerrada** en 2D; sin FEM ni 3D | CEM vs Fourier ≤ 1.5 %; GN-TV 0.08 mm en el disco; GREIT a 2.2 mm de la fractura con 20 ruidos; multigrid 922 → 13-16 iteraciones. [eit](validacion/eit.md), [rendimiento_em](validacion/rendimiento_em.md) |
+| EIT: CEM, Gauss-Newton, solver rápido | **Cerrada**; sin FEM | CEM vs Fourier ≤ 1.5 %; GN-TV 0.08 mm en el disco; GREIT a 2.2 mm de la fractura con 20 ruidos; multigrid 922 → 13-16 iteraciones. [eit](validacion/eit.md), [rendimiento_em](validacion/rendimiento_em.md). En 3D, sobre el cuerpo entero: bola y dipolo exactos a ≤ 2.6 % con celdas de 2 mm; campo en el cerebro frente a medidas en pacientes; mano-pie un 45-50 % alta. [impedancia3d](validacion/impedancia3d.md) |
 | GPU y escala | **Parcialmente cerrada** | OpenCL opcional (`wavesim[gpu]`) para el ultrasonido 3D, el haz cónico y la dosis: igual que la CPU a ≤ 2e-6, < 1e-5 y ≤ 1e-4. Sólo probado con OpenCL en el procesador; sin medir en una tarjeta. [gpu](validacion/gpu.md) |
 | 3D de cuerpo entero, fantomas segmentados | **Cerrada con una persona** | Cuerpo de un hombre con 2 mm de celda, segmentado de BodyParts3D (CC BY 4.0): 1.72 m y 70.7 kg. Sin mujer, niño ni otras complexiones; parte de los tejidos, deducidos. [cuerpo_entero](validacion/cuerpo_entero.md) |
 | No linealidad acústica (US) | **Cerrada en 2D** y tejidos blandos (Westervelt), con imagen armónica; sin choques ni 3D | 2.º armónico: Fubini ≤ 0.9 % (σ ≤ 0.6), con atenuación ≤ 0.7 % a 6 cm, k-Wave ≤ 1.5 % en un haz enfocado a través de capas. [no_lineal](validacion/no_lineal.md) |
@@ -86,7 +86,7 @@ todas las modalidades. Las ondas se calculan casi siempre en 2D:
 | Óptica | Difusión estacionaria (FD + gradiente conjugado), atenuación balística y **Monte Carlo de fotones** (MCML/MCX en 2D extruido, Fresnel, resolución temporal, Numba) | n único por tejido y g = 0.9 para todos (no verificado); superficie curva en escalera; sin fluorescencia |
 | Rayos X/TAC | Beer-Lambert NIST/ICRU-44, espectro de tubo con líneas K, ánodo y filtros, haz paralelo, en abanico (FBP con *short scan*, OS-SART con TV) y cónico (FDK), scatter Monte Carlo y su corrección, detector (MTF, NPS) | Sin modelo de detector en 3D; el scatter del corte, sin electrones ni fluorescencia |
 | RM | Ecuaciones de señal analíticas (rápidas, por defecto) o **Bloch espacial** (isocromatos, desplazamiento químico, B0 por susceptibilidad, T2*, bobina, ruido en k-space); en 3D, cortes con pulso selectivo o volumen | Spoiling ideal, sin flujo ni movimiento; en 3D, sin interferencia entre cortes |
-| EIT | Cuasi-estático div(σ*∇φ) = 0 con la admitividad de Gabriel, COCG con multigrid, electrodos ideales o **CEM**, matriz de sensibilidad, reconstrucción de un paso y **Gauss-Newton** (Tikhonov, Laplaciano, NOSER, TV), GREIT entrenado con cada cuerpo y sus métricas | 2D con diferencias finitas (sin FEM ni 3D); impedancia de contacto sin valor de referencia verificado |
+| EIT | Cuasi-estático div(σ*∇φ) = 0 con la admitividad de Gabriel, COCG con multigrid, electrodos ideales o **CEM**, matriz de sensibilidad, reconstrucción de un paso y **Gauss-Newton** (Tikhonov, Laplaciano, NOSER, TV), GREIT entrenado con cada cuerpo y sus métricas; en 2D y en 3D sobre el cuerpo entero, con dipolos para ECG y EEG | Diferencias finitas (sin FEM); impedancia de contacto sin valor de referencia verificado |
 
 Qué lo distingue: **una misma anatomía (la paramétrica 2D de tibia, antebrazo,
 muslo; o cortes del cuerpo entero), con máscara de verdad de
@@ -437,8 +437,13 @@ pierna el máximo cae a 2.2 mm de la fractura en las 20 realizaciones de ruido
 probadas (60-80 dB), incluso con datos CEM y modelo ideal, y en el disco es algo
 más nítido que el de pyEIT ([cruzada_eit](validacion/cruzada_eit.md)).
 
-**Siguen abiertos:** FEM (geometrías curvas), 3D, patrones
-de inyección no adyacentes y electrodos de forma arbitraria. El valor típico de
+En 3D el cálculo se hace sobre el cuerpo entero, con varios anillos de electrodos,
+fibras en el músculo y celdas que conservan las capas finas. También da el campo de
+la estimulación eléctrica y lo que captan los electrodos de un dipolo (ECG, EEG)
+([impedancia3d](validacion/impedancia3d.md)).
+
+**Siguen abiertos:** FEM (geometrías curvas), patrones
+de inyección no adyacentes en la tomografía y electrodos que no sean redondos. El valor típico de
 z_c de un electrodo real no se pudo verificar y, con la piel del fantoma, el
 contacto apenas cambia la imagen. EIDORS y pyEIT siguen siendo los estándares
 validados: para reconstrucción cuantitativa conviene exportar el fantoma y

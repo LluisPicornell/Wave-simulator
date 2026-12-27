@@ -38,8 +38,8 @@ class Volume {
     this.legend = data.tissues?.legend;
     this.masks = data.masks.map((m) => ({ ...m, mask: unpack(m.bits, count) }));
     if (!data.values) return;
-    const { vmin, vmax, floor, full, label } = data.values;
-    Object.assign(this, { values: decode(data.values.data, "<u2"), table: decode(data.values.lut, "u1"), vmin, vmax, floor, full, label });
+    const { vmin, vmax, floor, full, rest, label } = data.values;
+    Object.assign(this, { values: decode(data.values.data, "<u2"), table: decode(data.values.lut, "u1"), vmin, vmax, floor, full, rest, label });
   }
 
   cell(axis, mm) { return clamp(Math.floor((mm - this.origin[axis]) / this.dx), 0, this.size[axis] - 1); }
@@ -65,9 +65,10 @@ class Volume {
     const image = pixels([nz, nx], (n, out, p) => {
       const k = order[n];
       let color = colors ? colors[this.tissues[k]] : [0, 0, 0];
-      const v = this.values ? this.values[k] / 65535 : -1;
-      if (this.values && (!colors || v > this.floor)) {
-        const c = 3 * Math.round(255 * v), part = colors ? COVER * Math.min((v - this.floor) / (this.full - this.floor), 1) : 1;
+      const v = this.values ? this.values[k] / 65535 : 0;
+      const far = Math.abs(v - this.rest) / (1 - this.rest); // en los mapas con signo, lo que se aparta del cero
+      if (this.values && (!colors || far > this.floor)) {
+        const c = 3 * Math.round(255 * v), part = colors ? COVER * Math.min((far - this.floor) / (this.full - this.floor), 1) : 1;
         color = color.map((x, a) => x + part * (this.table[c + a] - x));
       }
       [out[p], out[p + 1], out[p + 2]] = color;

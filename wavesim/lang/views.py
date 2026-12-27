@@ -373,7 +373,7 @@ class VolumeView(View):
     #: Hueco entre los cortes y a los lados, y lo que se reserva para la leyenda (fracciones del ancho).
     GAP, ASIDE = 0.055, 0.16
     #: Partes del rango entre las que el mapa pasa de no verse sobre los tejidos (taparía la anatomía sin decir nada) a
-    #: verse del todo.
+    #: verse del todo. Se cuentan desde el valor más bajo o, en los mapas con signo, desde el cero.
     FLOOR, FULL = 0.03, 0.15
     COVER = 0.65  # lo que tapa el mapa a los tejidos
 
@@ -401,6 +401,11 @@ class VolumeView(View):
                   for i in present]
         return inverse.reshape(self.tissues.shape).astype(np.uint8), legend
 
+    @property
+    def rest(self) -> float:
+        """Sitio del rango (de 0 a 1) desde el que se cuenta lo que se ve el mapa."""
+        return float(np.clip(-self.vmin / (self.vmax - self.vmin), 0.0, 0.5)) if self.cmap == "campo" else 0.0
+
     def payload(self) -> dict:
         g = self.grid
         step = 1
@@ -420,7 +425,7 @@ class VolumeView(View):
             scaled = np.clip((self.data[thin] - self.vmin) / span, 0.0, 1.0)
             out["values"] = {"data": _b64(np.round(scaled * 65535.0), "<u2"), "vmin": self.vmin, "vmax": self.vmax,
                              "label": self.label, "lut": lut(self.cmap), "floor": self.FLOOR,
-                             "full": self.FULL}
+                             "full": self.FULL, "rest": self.rest}
         for name, mask in self.masks.items():
             label, color = MASK_COLORS.get(name, (name, "#257de0"))
             bits = np.packbits(mask[thin], bitorder="little")  # ocho veces menos: casi todo son ceros
@@ -473,7 +478,7 @@ class VolumeView(View):
             if self.data is not None:
                 values, cover = self.plane(self.data, name), 1.0
                 if self.tissues is not None:
-                    part = (values - self.vmin) / (self.vmax - self.vmin)
+                    part = np.abs((values - self.vmin) / (self.vmax - self.vmin) - self.rest) / (1.0 - self.rest)
                     cover = self.COVER * np.clip((part - self.FLOOR) / (self.FULL - self.FLOOR), 0.0, 1.0)
                 painted = sub.imshow(values, cmap=colormap(self.cmap), vmin=self.vmin, vmax=self.vmax, extent=extent,
                                      origin="lower", interpolation="nearest", alpha=cover)

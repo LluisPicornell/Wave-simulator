@@ -7,8 +7,8 @@ Todas las instrucciones, con sus parámetros, unidades y valores por defecto. Pa
 - [Sentencias](#sentencias)
 - [Anatomía](#anatomía): [`material`](#material), [`fractura`](#fractura), [`cuerpo`](#cuerpo), [`segmento_3d`](#segmento_3d), [`fractura_3d`](#fractura_3d), [`cuerpo_3d`](#cuerpo_3d), [`seccion`](#seccion)
 - [Formas](#formas): [`circulo`](#circulo), [`elipse`](#elipse), [`rectangulo`](#rectangulo), [`poligono`](#poligono), [`linea`](#linea), [`capa`](#capa), [`anillo`](#anillo), [`esfera`](#esfera), [`cilindro`](#cilindro)
-- [Equipo](#equipo): [`sonda`](#sonda), [`emisor`](#emisor), [`receptor`](#receptor), [`tubo`](#tubo), [`electrodos`](#electrodos), [`lampara`](#lampara), [`fotodetector`](#fotodetector), [`haz`](#haz), [`fuente`](#fuente), [`transductor`](#transductor)
-- [Simulaciones](#simulaciones): [`ecografia`](#ecografia), [`onda`](#onda), [`microondas`](#microondas), [`impedancia`](#impedancia), [`luz`](#luz), [`radiografia`](#radiografia), [`tac`](#tac), [`radiografia_3d`](#radiografia_3d), [`tac_3d`](#tac_3d), [`resonancia`](#resonancia), [`calentamiento`](#calentamiento), [`penetracion`](#penetracion), [`luz_3d`](#luz_3d), [`dosis`](#dosis), [`onda_3d`](#onda_3d), [`resonancia_3d`](#resonancia_3d)
+- [Equipo](#equipo): [`sonda`](#sonda), [`emisor`](#emisor), [`receptor`](#receptor), [`tubo`](#tubo), [`electrodos`](#electrodos), [`lampara`](#lampara), [`fotodetector`](#fotodetector), [`electrodo`](#electrodo), [`cinturon`](#cinturon), [`dipolo`](#dipolo), [`haz`](#haz), [`fuente`](#fuente), [`transductor`](#transductor)
+- [Simulaciones](#simulaciones): [`ecografia`](#ecografia), [`onda`](#onda), [`microondas`](#microondas), [`impedancia`](#impedancia), [`luz`](#luz), [`radiografia`](#radiografia), [`tac`](#tac), [`radiografia_3d`](#radiografia_3d), [`tac_3d`](#tac_3d), [`resonancia`](#resonancia), [`calentamiento`](#calentamiento), [`penetracion`](#penetracion), [`luz_3d`](#luz_3d), [`impedancia_3d`](#impedancia_3d), [`dosis`](#dosis), [`onda_3d`](#onda_3d), [`resonancia_3d`](#resonancia_3d)
 - [Resultados](#resultados): [`grafica`](#grafica), [`tabla`](#tabla), [`comparacion`](#comparacion)
 - [Funciones](#funciones)
 - [Materiales](#materiales)
@@ -535,6 +535,59 @@ fotodetector { separacion: 30 mm }
 
 Va dentro de «luz_3d».
 
+### `electrodo`
+
+Un electrodo redondo sobre la piel.
+
+```onda
+electrodo { punto: [1700, 60, 160] mm, angulo: 90 grados, diametro: 35 mm }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `punto` | [x, y, z] en mm | el centro del cuerpo, de la fractura o de la primera lesión | Punto del cuerpo sobre el que se pone. |
+| `angulo` | grados | 0 | Por qué lado se apoya: 0 es por delante, 90 por la izquierda del paciente, 180 por detrás (mínimo -360, máximo 360). |
+| `direccion` | lista de: número | la del ángulo | Hacia dónde aprieta, como vector [x, y, z]; sustituye a «angulo». [-1, 0, 0] es desde lo alto de la cabeza. |
+| `diametro` | mm | 20 mm | El del metal (mínimo 1, máximo 200). |
+| `corriente` | mA | entra por el primero y sale por el segundo; los demás sólo miden | La que entra por él; negativa, la que sale. Entre todos tienen que sumar cero (mínimo -100000, máximo 100000). |
+| `contacto` | ohm·m2 | 0.01 ohm·m2 | Impedancia de contacto; 0 es un metal pegado a la piel (mínimo 0, máximo 10). |
+
+Va dentro de «impedancia_3d».
+
+### `cinturon`
+
+Electrodos repartidos alrededor de una extremidad o del tronco.
+
+```onda
+cinturon { numero: 16, anillos: 2 }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `punto` | [x, y, z] en mm | el centro del cuerpo, de la fractura o de la primera lesión | Punto del cuerpo a cuya altura va. |
+| `numero` | entero | 16 | Electrodos de cada anillo (mínimo 4, máximo 64). |
+| `anillos` | entero | 1 | Cuántos anillos; con dos o más se sabe también a qué altura está cada cosa (mínimo 1, máximo 4). |
+| `separacion` | mm | 40 mm | Distancia entre anillos (mínimo 2, máximo 300). |
+| `diametro` | mm | 10 mm | El de cada electrodo (mínimo 1, máximo 100). |
+| `contacto` | ohm·m2 | 0.01 ohm·m2 | Impedancia de contacto; 0 es un metal pegado a la piel (mínimo 0, máximo 10). |
+
+Va dentro de «impedancia_3d».
+
+### `dipolo`
+
+Corriente que nace dentro del cuerpo: el corazón al latir o una zona de la corteza.
+
+```onda
+dipolo { punto: [1260, 30, 100] mm, momento: [-5, 4, 0] mA·mm }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `punto` | [x, y, z] en mm | obligatorio | Dónde está. |
+| `momento` | lista de: mA·mm | obligatorio | Corriente por distancia, como vector [x, y, z]: hacia la cabeza, hacia la izquierda y hacia atrás. |
+
+Va dentro de «impedancia_3d». En este cuerpo, una derivación II de 1 mV corresponde a unos 6 mA·mm en el corazón. En la corteza, 0.01 mA·mm (10 nA·m) dejan alrededor de 1 µV en la piel.
+
 ### `haz`
 
 Haz de radioterapia: fotones, electrones o protones que entran en el cuerpo.
@@ -891,7 +944,7 @@ resonancia edema { cuerpo: pierna, secuencia: STIR, campo: 3 T }
 
 ### `calentamiento`
 
-Cuánto calienta los tejidos una onda mecánica, de microondas o de luz.
+Cuánto calienta los tejidos una onda mecánica, de microondas o de luz, o una corriente.
 
 ```onda
 calentamiento fisioterapia {
@@ -902,7 +955,7 @@ calentamiento fisioterapia {
 
 | Parámetro | Qué se escribe | Por defecto | Qué es |
 |---|---|---|---|
-| `origen` | onda, onda_3d, microondas o luz_3d | obligatorio | La simulación que pone el calor. |
+| `origen` | onda, onda_3d, microondas, luz_3d o impedancia_3d | obligatorio | La simulación que pone el calor. |
 | `duracion` | s | 60 s | Tiempo de exposición (mínimo 0.001, máximo 86400). |
 | `enfriamiento` | s | 0 s | Tiempo que se sigue mirando después (mínimo 0, máximo 86400). |
 | `repeticion` | kHz | 1 kHz | Pulsos por segundo, si la onda es de pulsos (mínimo 1e-06). |
@@ -918,7 +971,7 @@ calentamiento fisioterapia {
 | `.dosis` | Minutos equivalentes a 43 °C; se suele tomar como indicio de daño irreversible 240 en el músculo y 16 en el hueso |
 | `.curva` | Temperatura del punto más caliente en el tiempo |
 
-Ecuación de Pennes: conducción más el calor que se lleva la sangre. Con «onda_3d» o «luz_3d» el resultado es un volumen. En dos dimensiones el calor no escapa hacia los lados del plano, así que en exposiciones largas sale algo más de lo real.
+Ecuación de Pennes: conducción más el calor que se lleva la sangre. Con un origen en 3D el resultado es un volumen. En dos dimensiones el calor no escapa hacia los lados del plano, así que en exposiciones largas sale algo más de lo real.
 
 ### `penetracion`
 
@@ -976,6 +1029,52 @@ Dentro lleva: `lampara`, de dónde sale la luz; `fotodetector`, dónde se mide (
 | `.absorcion` | Potencia que se queda en los tejidos (W/m³); es lo que usa «calentamiento» |
 
 El aire y el agua se atraviesan sin perder luz, y la que llega al borde de lo simulado se da por salida. El índice de refracción es el mismo, 1.4, en todos los tejidos.
+
+### `impedancia_3d`
+
+Corrientes de baja frecuencia entre electrodos: tomografía de impedancia, estimulación eléctrica, ECG y EEG.
+
+```onda
+impedancia_3d corriente_continua {
+  cuerpo: cabeza
+  frecuencia: 0.01 kHz
+  corriente: 2 mA
+  electrodo { punto: [1700, 45, 165] mm, angulo: 90 grados, diametro: 35 mm }
+  electrodo { punto: [1680, -30, 165] mm, angulo: 0 grados, diametro: 35 mm }
+}
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `cuerpo` | cuerpo_3d o segmento_3d | obligatorio | Lo que se examina. |
+| `frecuencia` | kHz | 50 kHz | Frecuencia de la corriente (mínimo 0.01, máximo 1000). |
+| `corriente` | mA | 1 mA | La que entra por un electrodo y sale por otro (amplitud) (mínimo 0, máximo 100000). |
+| `referencia` | cuerpo_3d o segmento_3d | sin comparar | Cuerpo sano con el que comparar: se reconstruye dónde cambia la impedancia. |
+| `piel` | hidratada · seca | hidratada | «hidratada», con gel bajo los electrodos, o «seca», que deja pasar mucha menos corriente. |
+| `fibras` | verdadero o falso | verdadero | El músculo de brazos y piernas conduce mejor a lo largo. |
+| `margen` | mm | lo que se separan entre ellos, y 50 mm como poco | Lo que se simula a lo largo del cuerpo más allá de los electrodos (mínimo 0, máximo 2000). |
+| `inyeccion` | entero | 1 | En un cinturón, electrodo desde el que se enseña la corriente (mínimo 1, máximo 256). |
+| `metodo` | greit · noser | greit | Cómo se reconstruye la tomografía, como en «impedancia». |
+| `suavizado` | número | 0.01 | Regularización de «noser»: más alto, más borroso y más estable (mínimo 1e-08, máximo 100). |
+| `cifra_ruido` | número | 1, o el doble del mínimo que admita el cuerpo | Cuánto ruido deja pasar «greit»: más alta, más nitidez y más ruido (mínimo 0.001, máximo 100). |
+| `resolucion` | mm | entre 2 y 10 mm, según el tamaño y el número de electrodos; en un «segmento_3d», la suya | Tamaño de celda del cálculo (mínimo 0.002, máximo 20). |
+
+Dentro lleva: `electrodo`, electrodos sueltos (uno o varios); `cinturon`, electrodos alrededor del cuerpo, para la tomografía; `dipolo`, corriente que nace dentro: ECG y EEG (uno o varios).
+
+| Propiedad | Qué da |
+|---|---|
+| `.corriente` | Densidad de corriente (amplitud) |
+| `.campo` | Campo eléctrico (amplitud) |
+| `.cerebro` | El campo sólo en el cerebro, que es lo que cuenta para la estimulación |
+| `.potencial` | Potencial eléctrico |
+| `.calor` | Potencia media que se queda en los tejidos (W/m³); es lo que usa «calentamiento» |
+| `.tejidos` | Campo y corriente en cada tejido |
+| `.tensiones` | La de cada electrodo, respecto a la media de todos; en un cinturón, la de cada par de vecinos |
+| `.impedancia` | La que hay entre los electrodos de la corriente, y entre cada dos de los que sólo miden |
+| `.cambio` | Cambio de las tensiones respecto a la referencia |
+| `.reconstruccion` | Imagen del cambio de admitancia (necesita «referencia» y un «cinturon») |
+
+En un cinturón la corriente entra y sale por electrodos vecinos y se mide entre los demás pares de vecinos. Con un cinturón alrededor del tronco los brazos se apartan. En la cabeza y por debajo de 1 kHz se usan las conductividades de McCann et al. (2019). Necesita Numba.
 
 ### `dosis`
 

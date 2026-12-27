@@ -98,6 +98,18 @@ def skin_point(grid: Grid3D, solid: np.ndarray, point: np.ndarray, direction: np
     return at[np.argmax(there)] if there.any() else None
 
 
+def circle(center: np.ndarray, way: np.ndarray, radius: float) -> np.ndarray:
+    """Contorno (33 puntos) de un disco perpendicular a ``way``."""
+    side = np.cross(way, np.eye(3)[np.argmin(np.abs(way))])
+    side /= np.linalg.norm(side)
+    turn = np.linspace(0, 2 * np.pi, 33)[:, None]
+    return center + radius * (np.cos(turn) * side + np.sin(turn) * np.cross(way, side))
+
+
+def lines_in_mm(lines: list[np.ndarray]) -> list[list[tuple[float, ...]]]:
+    return [[tuple(round(float(1e3 * v), 2) for v in p) for p in line] for line in lines]
+
+
 # --------------------------------------------------------------------------
 # Lo que se añade al cuerpo
 # --------------------------------------------------------------------------

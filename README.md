@@ -9,8 +9,8 @@ generate labelled synthetic images to train a neural network that detects
 fractures.
 
 It works on 2D slices of a limb and on a **whole body in 3D** with its organs:
-focused ultrasound, radiography and CT, magnetic resonance, light, radiotherapy and
-nuclear medicine dose, and heating. It is written in Python + NumPy, with optional Numba and graphics
+focused ultrasound, radiography and CT, magnetic resonance, light, currents between
+electrodes, radiotherapy and nuclear medicine dose, and heating. It is written in Python + NumPy, with optional Numba and graphics
 card (OpenCL) backends. It can be used from a graphical application, a small
 scene language, a console or Python.
 
@@ -29,7 +29,7 @@ need about 10¹⁰ points per millimetre).
 | **Ultrasound imaging** | Probe with element response and apodisation; plane-wave, focused and synthetic-aperture (STA) transmission; pulse-inversion harmonic imaging (`harmonic=True`); DAS, coherence factor, DMAS and SLSC beamformers; two-layer speed correction; optional per-channel electronic noise (`noise_db`); PSF, speckle, CNR and gCNR metrics; full matrix capture (FMC) and reconstruction with any subset of transmitters and receivers. | `wavesim.ultrasound` (`transducer`, `scan`, `beamforming`, `quality`, `fmc`) |
 | **3D ultrasound** | Same scheme (velocity-stress, 4th order, CPML or M-PML via `pml_ratio`, GSLS, optional anisotropic cortex, interface correction) on a 3D grid, with a tubular tibia phantom. For domains of a few cm at ≲ 1 MHz. Continuous-wave focused ultrasound with `simulate_focused`: bowl or disc transducer, with one or many elements, and phase correction through bone. | `wavesim.ultrasound.elastic3d`, `focused`, `wavesim.phantoms.limb3d` |
 | **Radio and microwaves** (10 MHz-300 GHz) | TM-mode Maxwell FDTD with Gabriel 1996 Cole-Cole tissue models: narrowband (properties at f₀) or **broadband** with a multipole Debye fit (ADE) in a single pulse; optional sub-cell averaging; Numba kernels. Gives the field, penetration and SAR. | `wavesim.em.fdtd_tm`, `fdtd_dispersive` |
-| **Low frequency** (< 10 MHz) | Quasi-static regime div(σ* ∇φ) = 0 with Gabriel's complex admittivity, ideal electrodes or the **complete electrode model (CEM)**, one-step difference reconstruction or **Gauss-Newton** (Tikhonov, Laplacian, NOSER, TV), **GREIT** trained on each body, multigrid preconditioner (EIT). | `wavesim.em.quasistatic`, `eit`, `multigrid` |
+| **Low frequency** (< 10 MHz) | Quasi-static regime div(σ* ∇φ) = 0 with Gabriel's complex admittivity, ideal electrodes or the **complete electrode model (CEM)**, one-step difference reconstruction or **Gauss-Newton** (Tikhonov, Laplacian, NOSER, TV), **GREIT** trained on each body, multigrid preconditioner (EIT). **In 3D** (`QuasiStaticSolver3D`), on the whole body: tomography with one or more electrode rings, the field of electrical stimulation in each tissue, ECG and EEG of a dipole, muscle with fibres. | `wavesim.em.quasistatic`, `quasistatic3d`, `eit`, `multigrid` |
 | **Terahertz, IR, visible, UV** | Light transport: diffusion, ballistic attenuation and **photon Monte Carlo** (MCML/MCX style, Fresnel, optional time resolution, Numba). **In 3D** (`simulate_light`), on the whole body: laser, LED or fibre, and skin detectors with the path and time of flight of the light. | `wavesim.em.optics`, `montecarlo`, `montecarlo3d` |
 | **X-rays and gamma** (10 keV-10 MeV) | Beer-Lambert with NIST/ICRU-44 data, tube spectrum with K lines, heel effect and Al/Cu filters; parallel or fan beam (FBP with full rotation or short scan, OS-SART with TV) and cone beam on 3D segments or the whole body (2D radiograph and FDK); Monte Carlo scatter (Compton with S(x,Z), Rayleigh) and its correction in CT (`scatter_correction`), both in the 2D slice and in the cone beam, with an anti-scatter grid; detector with MTF and noise; beam hardening, Poisson noise. | `wavesim.em.xray`, `fanbeam`, `conebeam`, `xray_scatter`, `cone_scatter`, `xray_detector` |
 | **Radiotherapy and nuclear medicine** | 3D Monte Carlo of photons, electrons, positrons and protons with coupled transport, in the whole body: linac beams, spread-out proton peaks, 22 radionuclides in an organ or in seeds; organ doses and histograms. | `wavesim.particles` |
@@ -318,6 +318,10 @@ crack. The complete electrode model (`contact_impedance`) includes the contact
 impedance, but with the phantom's skin the contact barely changes the image;
 its typical value is unverified. See `docs/validacion/eit.md`.
 
+In 3D, `impedancia_3d` places the electrodes on the whole body. With two rings around
+the chest, a ball of blood 3 cm in radius inside the lung lands about 2 mm from its
+place (without noise). See `docs/validacion/impedancia3d.md`.
+
 ## Layout
 
 ```
@@ -347,7 +351,7 @@ docs/           guides, language reference, comparison and validation results
 
 ## Validation
 
-`pytest` (1347 tests) compares each solver
+`pytest` (1383 tests) compares each solver
 with analytic solutions and checks the phantoms and datasets. The scripts in
 `benchmarks/` repeat the comparisons at higher resolution and write their
 tables to [`docs/validacion/`](docs/validacion/) (one document per topic, with
@@ -414,6 +418,9 @@ risks). Summary of what was measured:
   0.08-0.33 mm (Laplacian, TV, Tikhonov); GREIT, trained on each body, lands
   2.2 mm from a leg fracture over 20 noise draws; multigrid takes the solver from 922
   to 13-16 iterations ([rendimiento_em](docs/validacion/rendimiento_em.md)).
+  In 3D ([impedancia3d](docs/validacion/impedancia3d.md)), electrodes and dipoles on a ball
+  match the exact solution within 2.6 % with 2 mm cells, and the field of stimulation in the brain is
+  0.16-0.19 V/m per mA (95th percentile), against 0.14 ± 0.02 measured in patients.
 - **Materials**: the dielectric model reproduces the Gabriel/IT'IS reference
   values at 1 GHz (< 1 %); the X-ray decomposition reproduces the NIST muscle
   table (< 1.5 %).
@@ -510,7 +517,8 @@ those tools, without needing to install them.
   off-resonance correction for radial and spiral readouts, soft-tissue χ ≈ water, 2.6-5.5 % error in the B0 field
   when B0 is oblique to the grid. Compared with MRzeroCore,
   not with KomaMRI or JEMRIS.
-- **EIT**: 2D with finite differences (no FEM or 3D); the GREIT image is blurry
+- **EIT**: finite differences, no FEM. In 3D the hand-to-foot resistance comes out 45-50 % above what is
+  measured in people, and Numba is required. In 2D the GREIT image is blurry
   (a 4 mm fracture spreads over about 17); the Gauss-Newton results come from a single noise realisation
   (70 dB) and one inclusion size.
 - **Performance**: a 3 MHz, 24×22 mm ultrasound image with 3 angles takes

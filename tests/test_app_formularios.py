@@ -107,8 +107,11 @@ def test_every_new_component_is_valid(kind):
     for c in COMPONENTS.values():
         if kind in (k.type for k in c.children):  # va dentro de otro: se crea antes
             text, host = add(SCENE, c.name)[0], f"{c.name}_1"
-            if kind == "fuente":  # una dosis lleva haces o una fuente
+            # Una dosis lleva haces o una fuente, y una impedancia, un cinturón o electrodos sueltos
+            if kind in ("fuente", "electrodo"):
                 text = remove(text, outline(text)[-1]["children"][0]["start"])
+            if kind == "electrodo":  # y hacen falta dos
+                text = text.replace(f"{host} {{", f"{host} {{\n  electrodo {{ angulo: 180 grados }}")
     text, _ = add(text, kind, start(text, host) if host else None)
     check = Session().check(text)
     assert check.ok, (text, check.errors)

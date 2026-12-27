@@ -76,6 +76,7 @@ LONG_BONES: dict[str, tuple[tuple[float, float, float], ...]] = {
     "clavicula": ((1.400, 0.022, 0.112), (1.413, 0.082, 0.141), (1.426, 0.128, 0.179)),
 }
 _BONE = ("cortical_bone", "spongiosa", "marrow")
+_CROTCH = 0.80  # altura (m) a la que las piernas se unen al tronco
 
 #: Lo que llevan dentro los órganos que forman capas: al suavizar cuentan como una sola pieza.
 _CORES = {"cortical_bone": ("spongiosa", "marrow"), "heart": ("heart_blood",), "stomach": ("stomach_content",),
@@ -341,6 +342,26 @@ def _joined(filled: np.ndarray, seed: tuple[int, int, int], limb: bool) -> np.nd
             near = flood(filled[:, :, i:i + 1], near)
             start[:, :, i:i + 1] = near
     return start
+
+
+def limb_cells(grid: Grid3D, solid: np.ndarray) -> np.ndarray:
+    """Celdas de brazos y piernas: lo que en cada corte transversal no está unido al centro del tronco.
+
+    Junto a la axila el brazo toca el tronco: ahí se separan por donde el corte se estrecha antes de llegar al brazo.
+    """
+    out = solid.copy()
+    middle = np.abs(grid.y) < 0.02
+    for i in np.flatnonzero(grid.x > _CROTCH):
+        trunk = flood(solid[:, :, i:i + 1], solid[:, :, i:i + 1] & middle[:, None])[..., 0]
+        thickness = trunk.sum(axis=0)
+        for side in (1, -1):
+            gap = np.flatnonzero((side * grid.y > 0.12) & (side * grid.y < 0.20))[::side]
+            if gap.size:
+                neck = int(np.argmin(thickness[gap]))
+                if thickness[gap[neck]] < 0.95 * thickness[gap[neck:]].max():
+                    trunk[:, side * grid.y > side * grid.y[gap[neck]]] = False
+        out[:, :, i] &= ~trunk
+    return out
 
 
 def region_organs(region: str = "cuerpo", side: str = "izquierda", box: tuple[tuple[float, float], ...] | None = None,

@@ -23,17 +23,17 @@ from .simulations import _HEAT, _NOISE_SEED, _RESOLUTION, BODY_3D, PYTHON_SLOWDO
 from .units import LENGTH, NONE, POWER, TIME, make
 from .values import Args, Curve, SceneObject, Volume
 from .views import Beamlines, VolumeView
-from .volumes import Body3D, shown_masks, skin_point
+from .volumes import Body3D, circle, lines_in_mm, shown_masks, skin_point
 
 _SHOWN_DB = 60.0  # lo que se enseña por debajo del máximo
 _AIR = 2  # celdas de aire que se dejan alrededor del cuerpo
 
 
-def _tissue(number: int) -> str:
+def tissue_name(number: int) -> str:
     return TISSUES[tissue_keys()[number]].name
 
 
-def _direction(args: Args, otherwise: np.ndarray | None = None) -> np.ndarray:
+def facing(args: Args, otherwise: np.ndarray | None = None) -> np.ndarray:
     """Hacia dónde mira: su «direccion», su «angulo», o ``otherwise``."""
     if args["direccion"] is not None:
         if len(args["direccion"]) != 3 or not any(args["direccion"]):
@@ -104,7 +104,7 @@ class Light3D(Simulation3D):
         grid, solid = (body.native, body.organs != ORGAN_INDEX["outside"]) if self.whole else (
             body.volume.grid, ~body.volume.mask("air"))
         lamp, solids = self.lamp.args, getattr(body, "solids", [])
-        self.way = _direction(lamp)
+        self.way = facing(lamp)
         self.aim = MM * np.array(lamp["punto"]) if lamp["punto"] is not None else np.array(
             solids[0].center if solids and body.fracture is None else body.center, float)
         self.fibre = lamp["forma"] == "fibra"
@@ -127,7 +127,7 @@ class Light3D(Simulation3D):
         """Punto al que mira un detector y con qué dirección."""
         a = receiver.args
         if a["separacion"] is None:
-            return self.aim if a["punto"] is None else MM * np.array(a["punto"]), _direction(a, self.way)
+            return self.aim if a["punto"] is None else MM * np.array(a["punto"]), facing(a, self.way)
         if self.fibre:
             raise SceneError("«separacion» se mide desde una lámpara apoyada en la piel, y esta es una fibra",
                              receiver.span, "Coloca el fotodetector con «punto» y «angulo».")
@@ -167,28 +167,20 @@ class Light3D(Simulation3D):
     # --- montaje ------------------------------------------------------------
     def _gear(self) -> tuple[Beamlines, ...]:
         """La lámpara, con el borde de su haz, y los detectores (mm)."""
-        def ring(center: np.ndarray, way: np.ndarray, radius: float) -> np.ndarray:
-            side = np.cross(way, np.eye(3)[np.argmin(np.abs(way))])
-            side /= np.linalg.norm(side)
-            turn = np.linspace(0, 2 * np.pi, 33)[:, None]
-            return center + radius * (np.cos(turn) * side + np.sin(turn) * np.cross(way, side))
-
-        def in_mm(lines: list[np.ndarray]) -> list[list[tuple[float, ...]]]:
-            return [[tuple(round(float(1e3 * v), 2) for v in p) for p in line] for line in lines]
-
         a = self.lamp.args
         name = f"{self.args['longitud_onda']:.0f} nm"
         if self.fibre:
-            out = [Beamlines(f"fibra, {name}", in_mm([self.aim[None]]))]
+            out = [Beamlines(f"fibra, {name}", lines_in_mm([self.aim[None]]))]
         else:
             radius, back = 0.5 * a["diametro"] * MM, max(a["distancia"] or 0.0, 15.0) * MM
-            near = ring(self.entry, self.way, radius)
+            near = circle(self.entry, self.way, radius)
             far = near - back * self.way
-            out = [Beamlines(f"lámpara, {name}", in_mm([near, far] + [np.array([near[k], far[k]]) for k in (0, 16)]))]
+            edges = [np.array([near[k], far[k]]) for k in (0, 16)]
+            out = [Beamlines(f"lámpara, {name}", lines_in_mm([near, far, *edges]))]
         grid, solid = self.body.volume.grid, ~self.body.volume.mask("air")
-        spots = [ring(self._skin(grid, solid, *view, d), view[1], 0.5 * d.args["diametro"] * MM)
+        spots = [circle(self._skin(grid, solid, *view, d), view[1], 0.5 * d.args["diametro"] * MM)
                  for view, d in zip(self.views, self.receivers)]
-        return (*out, Beamlines("fotodetectores", in_mm(spots))) if spots else tuple(out)
+        return (*out, Beamlines("fotodetectores", lines_in_mm(spots))) if spots else tuple(out)
 
     def setup_view(self) -> VolumeView:
         (view, *_) = self.body.views()
@@ -295,7 +287,7 @@ class Light3D(Simulation3D):
         tissues = d["tissues"]
         for t in np.argsort(tissues)[::-1]:
             if tissues[t] > 1e-4:
-                rows.append((f"absorbe: {_tissue(t)}", 100 * float(tissues[t]), ""))
+                rows.append((f"absorbe: {tissue_name(t)}", 100 * float(tissues[t]), ""))
         return self._table(("", "% de la luz", "error"), rows, "adónde va la luz")
 
     def prop_detectores(self) -> SceneObject:
@@ -303,7 +295,7 @@ class Light3D(Simulation3D):
             raise SceneError("no hay fotodetectores", hint="Añade dentro: fotodetector { separacion: 30 mm }")
         rows = []
         for n, d in enumerate(self.data["detectors"], 1):
-            path = {_tissue(t): v for t, v in d["path"].items() if t != TISSUE_INDEX["air"]}
+            path = {tissue_name(t): v for t, v in d["path"].items() if t != TISSUE_INDEX["air"]}
             total = sum(path.values())
             most = sorted(path, key=path.get, reverse=True)[:3] if total else []
             rows.append((n, make(d["far"], LENGTH), make(d["fraction"] * self.args["potencia"], POWER),
