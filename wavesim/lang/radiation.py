@@ -14,7 +14,8 @@ from .bodies import MM, TISSUE_NAMES
 from .context import Estimate
 from .errors import SceneError
 from .registry import Child, Param, component
-from .simulations import _NOISE_SEED, BODY_3D, DEVICE, Simulation3D, _param_error, _spectrum, _threads, backend
+from .simulations import (_NOISE_SEED, BODY_3D, DEVICE, PYTHON_SLOWDOWN, Simulation3D, _param_error, _spectrum,
+                          _threads, backend)
 from .units import DOSE, LENGTH, NONE, Quantity, make
 from .values import Args, Curve, Curves, Image, SceneObject, Volume
 from .views import Beamlines, Outline, VolumeView
@@ -27,7 +28,6 @@ _TISSUE_LABELS = {key: name for name, key in TISSUE_NAMES.items()}
 #: Segundos de un hilo por partícula, medidos en el abdomen con celdas de 3 mm: base y lo que se añade por MeV.
 _COST = {"foton": (3e-6, 2.5e-7), "electron": (6e-6, 1.4e-6), "positron": (9e-6, 1.4e-6), "proton": (1e-5, 2.2e-7)}
 _DECAY_COST = 4e-6
-_PYTHON_SLOWDOWN = 300.0  # lo que tarda de más sin Numba
 
 
 # --------------------------------------------------------------------------
@@ -240,7 +240,7 @@ class Dose(Simulation3D):
             what = f"{len(self.beams)} {'haz' if len(self.beams) == 1 else 'haces'}"
         else:
             each, what = _DECAY_COST, self.inner.args["nucleido"]
-        rate = _threads() ** 0.9 if HAS_NUMBA else 1.0 / _PYTHON_SLOWDOWN
+        rate = _threads() ** 0.9 if HAS_NUMBA else 1.0 / PYTHON_SLOWDOWN
         cells = self.body.cells
         return Estimate(n * each + cells * 16 * 4e-9, rate, cells * 8 * (6 + 2 * _threads()) / 1e6,
                         f"{n:.2g} partículas, {what}, {cells / 1e6:.1f} millones de celdas{self.device()}")

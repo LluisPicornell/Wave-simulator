@@ -127,6 +127,8 @@ Física en `materials/xray_processes.py` (el módulo documenta el origen de cada
 - Compton: Klein-Nishina por la función de dispersión incoherente $S(x,Z)$ de cada átomo, por elementos de la composición
   ICRU-44. Sin ensanchamiento Doppler.
 - Rayleigh: $(1+\cos^2\theta)F^2(x,Z)$ con $F$ de orbitales de Slater (analítico, aproximado).
+  La tabla de ángulos estaba corrida media celda hacia delante y daba un 10 % de dispersa de más en haces finos; lo
+  descubrió la comparación con Geant4 (§6) y las cifras de esta sección ya están corregidas.
 - Fotoeléctrico: el resto hasta el total (con suelo del 0.1 %). Sin fluorescencia ni transporte de electrones.
 
 Control del modelo (agua; $\mu/\rho$ en cm²/g, XCOM recordado, no verificado): a 100 keV el modelo da incoherente
@@ -139,27 +141,27 @@ Transporte 3D (delta tracking) por el corte extruido sin límite en $y$, fuente 
 detector de altura igual al haz proyectado. La luz dispersa se registra por elemento: primaria, dispersa
 (Compton o sólo Rayleigh) y energía.
 
-**(a) Primaria frente a Beer-Lambert** (cilindro de agua de 18 cm, 100 kVp con 3 mm Al, 2e7 fotones, 9.5 s con
-Numba, 2.1e6 fotones/s). Esperado: Beer-Lambert exacto sobre el mismo mapa de vóxeles (la discretización del cilindro
+**(a) Primaria frente a Beer-Lambert** (cilindro de agua de 18 cm, 100 kVp con 3 mm Al, 2e7 fotones, 11 s con
+Numba, 1.8e6 fotones/s). Esperado: Beer-Lambert exacto sobre el mismo mapa de vóxeles (la discretización del cilindro
 cambia la cuerda hasta 1.8 cm en algunos rayos respecto al círculo ideal):
 
 | región | contados | esperados | (obs-esp)/sqrt(esp) |
 |---|---|---|---|
-| centro (21 elementos) | 42473 | 42878 | -1.96 |
-| borde interior (20) | 117930 | 117289 | +1.87 |
-| fuera del cilindro (20) | 2237178 | 2237281 | -0.07 |
+| centro (21 elementos) | 42467 | 42878 | -1.99 |
+| borde interior (20) | 117960 | 117289 | +1.96 |
+| fuera del cilindro (20) | 2237446 | 2237281 | +0.11 |
 
 **(b) Distribuciones angulares** (agua, 60 keV, medio tenue para una sola interacción; 3e7 fotones):
 
 | magnitud | Monte Carlo | esperado |
 |---|---|---|
-| ⟨cos θ⟩ Compton (KN × S) | 0.0574 | 0.0583 (≈ 1.4 σ; 443443 colisiones) |
+| ⟨cos θ⟩ Compton (KN × S) | 0.0573 | 0.0583 (443460 colisiones) |
 | ⟨cos θ⟩ Compton, KN libre (sin S) | - | 0.0786 (S la baja un 26 %) |
 | energía media cedida (keV) | 5.712 | 5.739 |
-| ⟨cos θ⟩ Rayleigh | 0.9009 | 0.9021 |
+| ⟨cos θ⟩ Rayleigh | 0.8938 | 0.8950 |
 | Rayleigh / (Rayleigh + Compton) | 0.0736 | 0.0731 |
 
-**(c) Balance** (caso a): fotones, 0 de diferencia; energía, -3.3e-14 relativo (emitida = fotoeléctrico +
+**(c) Balance** (caso a): fotones, 0 de diferencia; energía, -2.2e-14 relativo (emitida = fotoeléctrico +
 electrones Compton + fuera del detector + detectada).
 
 **(d) SPR en el eje** (11 elementos centrales) de cilindros de agua infinitos en $y$; `sid` 1 m, `sdd` 1.5 m; espectro con
@@ -168,25 +170,25 @@ líneas K y ánodo 12° con 2.5 mm Al; 1.2e7 fotones por celda; la rejilla antid
 
 | kVp | diámetro | corte 1 cm | 1 cm + rejilla | corte 4 cm | 4 cm + rejilla |
 |---|---|---|---|---|---|
-| 80 | 16 cm | 0.039 | 0.006 | 0.155 | 0.013 |
-| 80 | 20 cm | 0.072 | 0.010 | 0.262 | 0.019 |
-| 100 | 16 cm | 0.037 | 0.006 | 0.136 | 0.012 |
-| 100 | 20 cm | 0.062 | 0.009 | 0.226 | 0.017 |
-| 120 | 16 cm | 0.035 | 0.006 | 0.128 | 0.013 |
-| 120 | 20 cm | 0.057 | 0.008 | 0.211 | 0.016 |
+| 80 | 16 cm | 0.037 | 0.006 | 0.147 | 0.013 |
+| 80 | 20 cm | 0.066 | 0.007 | 0.254 | 0.016 |
+| 100 | 16 cm | 0.035 | 0.006 | 0.132 | 0.012 |
+| 100 | 20 cm | 0.062 | 0.007 | 0.226 | 0.015 |
+| 120 | 16 cm | 0.032 | 0.005 | 0.122 | 0.011 |
+| 120 | 20 cm | 0.052 | 0.006 | 0.204 | 0.012 |
 
 Losa de agua de campo ancho (infinita en $x$ e $y$, campo de 40 cm en $y$ a 1 m, sin rejilla), 125 kVp:
 
 | espesor | SPR en el eje |
 |---|---|
-| 10 cm | 0.78 |
-| 20 cm | 2.50 |
-| 30 cm | 5.43 |
+| 10 cm | 0.77 |
+| 20 cm | 2.46 |
+| 30 cm | 5.24 |
 
 Comparación con la literatura: una búsqueda web devolvió, para un haz cónico abierto de 125 kVp sobre agua de 10, 20 y
 30 cm, SPR de 0.94, 3.0 y 7.6 (no se pudo abrir el artículo, así que ni la cita ni el tamaño de campo están
-confirmados). Nuestros 0.78, 2.50 y 5.43 son un 17-29 % menores; el orden de magnitud y el crecimiento con el espesor
-coinciden, pero no hay una validación cuantitativa. Para cortes colimados de TAC no se encontró ningún valor
+confirmados). Nuestros 0.77, 2.46 y 5.24 son un 18-31 % menores. La comparación que vale es la de Geant4 (§6), con la
+misma geometría en los dos programas. Para cortes colimados de TAC no se encontró ningún valor
 verificable (un snippet daba SPR 4 y otro 0.59-3.00 con otras definiciones y rejillas, que no son comparables), así que los SPR de
 la tabla anterior (0.06 para 20 cm y corte de 1 cm a 100 kVp) son sólo lo obtenido. Tendencia: el SPR baja
 ligeramente con el kVp y sube con el diámetro y con la apertura del corte, como se espera.
@@ -197,17 +199,17 @@ sin ruido; con corrección de endurecimiento del agua):
 | corte | caso | HU centro | HU borde | *cupping* (borde-centro) | HU hueso | HU grasa | contraste hueso-músculo | contraste músculo-grasa |
 |---|---|---|---|---|---|---|---|---|
 | 1 cm | sin scatter | 45.1 | 47.1 | 2.0 | 1947 | -117 | 1902 | 162 |
-| 1 cm | con scatter | 17.4 | 38.6 | 21.3 | 1759 | -128 | 1742 | 146 |
-| 1 cm | corregido (2 pasadas) | 40.4 | 47.1 | 6.7 | 1955 | -119 | 1914 | 159 |
+| 1 cm | con scatter | 18.1 | 39.1 | 21.0 | 1763 | -127 | 1745 | 145 |
+| 1 cm | corregido (2 pasadas) | 41.1 | 47.1 | 6.1 | 1950 | -118 | 1909 | 159 |
 | 4 cm | sin scatter | 45.1 | 47.1 | 2.0 | 1947 | -117 | 1902 | 162 |
-| 4 cm | con scatter | -37.4 | 17.0 | 54.5 | 1377 | -157 | 1414 | 119 |
-| 4 cm | corregido (2 pasadas) | 44.2 | 47.2 | 3.0 | 1973 | -117 | 1928 | 162 |
+| 4 cm | con scatter | -37.6 | 18.4 | 55.9 | 1387 | -156 | 1425 | 119 |
+| 4 cm | corregido (2 pasadas) | 43.8 | 47.2 | 3.3 | 1967 | -117 | 1923 | 160 |
 
-El scatter produce *cupping* (+21 y +54 HU) y reduce el contraste hueso-músculo un 8 % (corte de 1 cm) y un 26 %
+El scatter produce *cupping* (+21 y +56 HU) y reduce el contraste hueso-músculo un 8 % (corte de 1 cm) y un 25 %
 (4 cm), y el músculo-grasa un 10 % y un 27 %.
 
 La corrección (`ct_scan(scatter_correction=2)`) segmenta la imagen en cinco tejidos, estima su scatter por Monte
-Carlo con otra semilla, lo resta y repite. Deja el *cupping* en 3-7 HU y los contrastes a menos del 2 % de los
+Carlo con otra semilla, lo resta y repite. Deja el *cupping* en 3-6 HU y los contrastes a menos del 2 % de los
 ideales. Es un caso favorable: estima el scatter el mismo Monte Carlo que lo generó y el objeto se compone de tejidos de
 la segmentación. Con una pasada sobrecorrige; con tres no mejora.
 
@@ -298,8 +300,56 @@ planificar, conviene centrar la fractura.
 
 **(d) Tiempo**: 152 × 148 × 120 celdas y 360 vistas de 129 × 213 píxeles, 35 s con un hilo.
 
-No incluye radiación dispersa, que con haz cónico es mayor que en abanico, ni el desenfoque del detector: las HU de un
-equipo real serán peores. Los segmentos 3D son tubos de capas homogéneas.
+No incluye el desenfoque del detector. Los segmentos 3D son tubos de capas homogéneas. La radiación dispersa se pide
+aparte y está en la sección siguiente.
+
+## 6. Radiación dispersa en 3D
+
+`em/cone_scatter.py` sigue los fotones con el núcleo de `wavesim.particles` ([radiación](particulas.md)) desde el foco
+hasta un detector plano. `radiograph`, `acquire` y `cbct_scan` la suman con `scatter=ConeScatter(...)`.
+
+**(a) Frente a Geant4 11.5** (`benchmarks/cross_dispersa.py`; `G4EmStandardPhysics_option4`, las mismas composiciones y de
+2 a 6·10⁷ fotones por caso). Bloques vistos por un foco a 1 m, con el detector a 1.2 m, y un haz fino de 3.6 cm con el
+foco a 60 cm. Fotones que llegan, por cada uno que llegaría sin cuerpo:
+
+| caso | directos: Geant4 / 3D / 2D | dispersados: Geant4 / 3D / 2D | dispersados, 3D | 2D |
+|---|---|---|---|---|
+| 20 cm de agua, 60 keV | 0.0227 / 0.0225 | 0.0347 / 0.0338 | −2.7 % | |
+| 20 cm de agua, 100 keV | 0.0420 / 0.0417 | 0.0660 / 0.0649 | −1.6 % | |
+| músculo, hueso y pulmón, 80 keV | 0.0946 / 0.0943 | 0.0725 / 0.0713 | −1.6 % | |
+| 16 cm de agua sin bordes, 60 keV | 0.0365 / 0.0360 / 0.0362 | 0.0638 / 0.0624 / 0.0634 | −2.2 % | −0.7 % |
+| la misma, haz fino | 0.0373 / 0.0369 / 0.0370 | 0.00227 / 0.00222 / 0.00234 | −2.1 % | +3.0 % |
+
+Por anillos alrededor del eje, entre −1.3 y −3.0 %. Parte de la diferencia es la atenuación: por los fotones directos,
+Geant4 ve el agua un 0.3 % menos opaca que las tablas del NIST, y en 20 cm eso es un 1 % más de fotones. El código 2D
+de la sección 3 es otro programa, con sus propias tablas.
+
+**(b) Cuánta hay.** Cociente dispersa / directa en el centro del detector, con el cuerpo entero, 90 kV y el detector a
+medio metro del centro del cuerpo:
+
+| región | sin rejilla | con rejilla de relación 10 |
+|---|---|---|
+| tórax, de frente | 1.8 | 0.23 |
+| abdomen, de frente | 1.3 | 0.22 |
+| cabeza, de frente | 0.55 | 0.22 |
+
+Con el detector pegado es mayor: 3.1 detrás de 20 cm de agua con 10 cm de aire. La rejilla es ideal, no frena el haz
+directo; una real le quita alrededor de un tercio (valor recordado, sin contrastar).
+
+**(c) TAC.** `scatter_correction` segmenta la imagen, simula ese cuerpo y quita de cada radiografía la fracción que la
+simulación da como dispersa. Error en el centro de un abdomen (celdas de 1 cm, 60 radiografías, 90 kV, 10⁶ fotones por
+vista):
+
+| | HU de más o de menos |
+|---|---|
+| sin corregir | −344 |
+| 1 pasada | −120 |
+| 2 pasadas | −52 |
+| 3 pasadas | −55 |
+
+Restar la cantidad en vez de la fracción, como hace el código 2D, no converge en un cuerpo tan grueso: daba +501, −162 y
++189. En las rodajas finas de la sección 3 sí funciona, porque hay poca. Lo que queda tras dos pasadas es sobre todo
+ruido del Monte Carlo. Como en 2D, es un caso favorable: corrige el mismo cálculo que generó la dispersa.
 
 ## Pendientes y limitaciones
 
@@ -310,5 +360,6 @@ equipo real serán peores. Los segmentos 3D son tubos de capas homogéneas.
   para componentes de baja frecuencia, no resuelve estructura fina del scatter.
 - La corrección de scatter usa el mismo Monte Carlo que lo genera, así que no mide el error que tendría un escáner
   real por no conocer bien la física o la geometría; sólo el de segmentar mal el objeto y el ruido de la estimación.
-- Haz cónico (§5): sin radiación dispersa ni modelo de detector; sólo órbita circular y FDK.
+- Haz cónico (§5 y §6): sin modelo de detector; sólo órbita circular y FDK. El cuerpo acaba en el borde de la malla para
+  los fotones dispersados, así que falta lo que dispersaría el resto del paciente.
 - El tiempo del benchmark completo y de los tests se recoge en el informe final de la sesión.

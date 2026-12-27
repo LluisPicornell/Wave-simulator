@@ -13,6 +13,7 @@ from ..core.signals import gaussian_pulse, pulse_duration, ramped_sine
 from ..em import (QuasiStaticSolver, reconstruct_difference, ring_electrodes, sensitivity_matrix, simulate_eit,
                   simulate_em_plane_wave)
 from ..em import conebeam, montecarlo, optics, xray
+from ..em.cone_scatter import ConeScatter
 from ..em.fanbeam import FanGeometry
 from ..em.fdtd_tm import recommended_dx
 from ..em.eit import reconstruct_greit
@@ -23,6 +24,7 @@ from ..materials.acoustic import ACOUSTIC
 from ..materials.tissues import TISSUES, tissue_keys
 from ..mri import SEQUENCES, mri_scan, noncartesian
 from ..mri import resolve as resolve_sequence
+from ..particles._transport import HAS_NUMBA
 from ..phantoms import Phantom
 from ..phantoms.limb3d import Phantom3D
 from ..thermal import BODY_TEMPERATURE, simulate_heating
@@ -46,6 +48,7 @@ MOVIE_FRAMES = 80
 #: Operaciones por segundo de cada método con un núcleo (se corrigen con lo que tarde la primera ejecución).
 RATES = {"elastico": 9e7, "elastico_3d": 2.7e7, "maxwell": 1.5e8, "cuasiestatico": 2.2e7, "difusion": 2.5e7,
          "montecarlo": 6e4, "proyeccion": 6e7, "resonancia": 4e6, "termico": 6e7}
+PYTHON_SLOWDOWN = 300.0  # lo que tarda de más sin Numba el transporte de partículas
 
 
 def _threads() -> int:
@@ -922,6 +925,14 @@ _PHOTONS = Param("fotones", "cantidad", "fotones por elemento de detector; menos
                  default=1e5, low=1.0, high=1e12)
 _SCATTER = Param("dispersa", "logico", "añade la radiación dispersa, calculada por Monte Carlo", default=False,
                  advanced=True)
+_CORRECT_SCATTER = Param("corregir_dispersa", "logico", "estima la radiación dispersa y la resta", default=False,
+                         advanced=True)
+
+
+def _check_correction(args: Args) -> None:
+    if args["corregir_dispersa"] and not args["dispersa"]:
+        raise _param_error("no hay radiación dispersa que corregir", "corregir_dispersa",
+                           "Añade «dispersa: verdadero».")
 
 
 class Radiograph(Simulation):
@@ -1012,16 +1023,13 @@ class Tomography(Simulation):
     Param("ventana", "cantidad", "[centro, ancho] de la escala de grises, en HU", default=(400.0, 2000.0),
           many=True),
     _SCATTER,
-    Param("corregir_dispersa", "logico", "estima la radiación dispersa y la resta", default=False, advanced=True),
-    _RESOLUTION, _NOISE_SEED,
+    _CORRECT_SCATTER, _RESOLUTION, _NOISE_SEED,
 ], example="tac corte { cuerpo: pierna_transversal, proyecciones: 720, ventana: [400, 2000] }", properties={
     "imagen": "la imagen en unidades Hounsfield"})
 def _build_tomography(args: Args, ctx, name):
     if len(args["ventana"]) != 2 or args["ventana"][1] <= 0:
         raise _param_error("«ventana» es [centro, ancho], con el ancho positivo", "ventana")
-    if args["corregir_dispersa"] and not args["dispersa"]:
-        raise _param_error("no hay radiación dispersa que corregir", "corregir_dispersa",
-                           "Añade «dispersa: verdadero».")
+    _check_correction(args)
     return Tomography("tac", args, ctx, name)
 
 
@@ -1044,6 +1052,17 @@ def backend(args: Args) -> str:
 BODY_3D = Param("cuerpo", "objeto", "lo que se examina", types=("cuerpo_3d", "segmento_3d"), required=True)
 
 
+_PHOTON_SECONDS = 1.3e-6  # con un hilo, cada fotón seguido hasta el detector: medido en tórax, abdomen y cabeza
+_GRID = Param("rejilla", "cantidad", "rejilla antidifusora ideal delante del detector: altura de sus láminas entre su "
+              "separación, de 8 a 12 en un equipo real", auto="sin rejilla", low=1.0, high=30.0, advanced=True)
+
+
+def _check_grid(args: Args) -> None:
+    if args["rejilla"] is not None and not args["dispersa"]:
+        raise _param_error("una rejilla sólo quita radiación dispersa, y aquí no la hay", "rejilla",
+                           "Añade «dispersa: verdadero».")
+
+
 class Simulation3D(Simulation):
     """Base de las simulaciones sobre un ``cuerpo_3d`` o un ``segmento_3d``."""
 
@@ -1063,6 +1082,12 @@ class ConeBeam(Simulation3D):
     """Lo común a las dos simulaciones con haz cónico."""
 
     tube = (90.0, 2.5)  # kV y mm de aluminio
+
+    def scatter(self) -> ConeScatter | None:
+        a = self.args
+        # En un TAC se suman muchas vistas y basta con menos fotones en cada una
+        photons = 4e6 if self.views_of_detector() == 1 else 2e6
+        return ConeScatter(photons, grid_ratio=a["rejilla"], seed=a["semilla_ruido"]) if a["dispersa"] else None
 
     def prepare(self) -> None:
         self.whole = isinstance(self.body, Body3D)
@@ -1085,10 +1110,15 @@ class ConeBeam(Simulation3D):
         columns, rows = 1.45 * side, 1.1 * length
         # Segundos con un hilo, medidos: proyectar los dos materiales, sumar energías y retroproyectar
         view = 3 * columns * side * (length + rows) / 4.8e8 + columns * rows / 1.5e6 + (n / 1.9e8 if shots > 1 else 0)
-        memory = (30 * n + 12 * shots * columns * rows) / 1e6
-        return Estimate(shots * view * RATES["proyeccion"], _rate("proyeccion"), memory,
-                        f"{n / 1e6:.1f} millones de celdas, energía media {self.spectrum.mean_energy:.0f} "
-                        f"keV{self.device()}")
+        seconds, memory = shots * view, (30 * n + 12 * shots * columns * rows) / 1e6
+        detail = f"{n / 1e6:.1f} millones de celdas, energía media {self.spectrum.mean_energy:.0f} keV{self.device()}"
+        options = self.scatter()
+        if options is not None:
+            passes = 3 if shots > 1 and self.args["corregir_dispersa"] else 1
+            photons = passes * min(options.n_views, shots) * options.n_photons
+            seconds = passes * seconds + photons * _PHOTON_SECONDS * (1.0 if HAS_NUMBA else PYTHON_SLOWDOWN)
+            detail += f", {photons:.2g} fotones para la dispersa"
+        return Estimate(seconds * RATES["proyeccion"], _rate("proyeccion"), memory, detail)
 
 
 class Plate(ConeBeam):
@@ -1100,8 +1130,8 @@ class Plate(ConeBeam):
 
     def compute(self, progress) -> dict:
         p = conebeam.radiograph(self.body.volume, self.args["angulo"], self.spectrum, photons=self.args["fotones"],
-                                geometry=self.geometry(), backend=self.backend,
-                                rng=np.random.default_rng(self.args["semilla_ruido"]))
+                                geometry=self.geometry(), backend=self.backend, scatter=self.scatter(),
+                                progress=progress, rng=np.random.default_rng(self.args["semilla_ruido"]))
         scale = p.geometry.sid / p.geometry.sdd  # a tamaño real en el eje de giro
         return {"line": p.line_integrals[0].T, "x": p.geometry.v * scale, "u": p.geometry.u * scale}
 
@@ -1116,12 +1146,14 @@ class Plate(ConeBeam):
 @component("radiografia_3d", "Simulaciones", "Radiografía del cuerpo o de un segmento, como la de un equipo real.", [
     BODY_3D, _TUBE, Param("angulo", "cantidad", "dirección del haz: 0 entra por delante; 90, de lado", "grados",
                           default=0.0),
-    _PHOTONS, _NOISE_SEED, DEVICE,
+    _PHOTONS, _SCATTER, _GRID, _NOISE_SEED, DEVICE,
 ], example="radiografia_3d de_lado { cuerpo: tramo, angulo: 90 grados }", properties={
     "imagen": "atenuación en el detector, con el hueso en claro; las medidas son las del plano del centro del cuerpo"},
-    notes="Sin radiación dispersa. En el tronco y la cabeza el tubo es de 90 kV si no se dice otra cosa. Para la "
-          "radiografía de un «cuerpo», que es un corte, está «radiografia».")
+    notes="Sin «dispersa», la placa es la de un detector que sólo viera los rayos directos. En el tronco y la cabeza "
+          "el tubo es de 90 kV si no se dice otra cosa. Para la radiografía de un «cuerpo», que es un corte, está "
+          "«radiografia».")
 def _build_plate(args: Args, ctx, name):
+    _check_grid(args)
     return Plate("radiografia_3d", args, ctx, name)
 
 
@@ -1154,7 +1186,8 @@ class ConeTomography(ConeBeam):
         a, volume = self.args, self.body.volume
         g = volume.grid
         hu = conebeam.cbct_scan(volume, a["proyecciones"], self.spectrum, a["fotones"], short_scan=a["media_vuelta"],
-                                geometry=self.geometry(), backend=self.backend,
+                                geometry=self.geometry(), backend=self.backend, scatter=self.scatter(),
+                                scatter_correction=2 if a["corregir_dispersa"] else 0, progress=progress,
                                 rng=np.random.default_rng(a["semilla_ruido"])).hu
         k, j, i = g.index_of(*self.at)
         cuts = {"transversal": outlines(self.body.cut("transversal", self.at[0])[0]),
@@ -1201,15 +1234,17 @@ class ConeTomography(ConeBeam):
           low=1.0, high=1e12),
     Param("corte", "cantidad", "coordenada x del corte transversal", "mm", auto="el centro, o la fractura"),
     Param("ventana", "cantidad", "[centro, ancho] de la escala de grises, en HU", default=(800.0, 3000.0), many=True),
-    _NOISE_SEED, DEVICE,
+    _SCATTER, _GRID, _CORRECT_SCATTER, _NOISE_SEED, DEVICE,
 ], example="tac_3d volumen { cuerpo: tramo, proyecciones: 200 }", properties={
     "volumen": "el volumen entero, para recorrerlo", "transversal": "corte de través, en «corte»",
     "longitudinal": "corte a lo largo, visto de lado", "frontal": "corte a lo largo, visto de frente"},
-    notes="Sin radiación dispersa. Una fractura transversal pierde contraste al alejarse del centro: es un límite de "
+    notes="Una fractura transversal pierde contraste al alejarse del centro: es un límite de "
           "girar en círculo.")
 def _build_cone_tomography(args: Args, ctx, name):
     if len(args["ventana"]) != 2 or args["ventana"][1] <= 0:
         raise _param_error("«ventana» es [centro, ancho], con el ancho positivo", "ventana")
+    _check_grid(args)
+    _check_correction(args)
     return ConeTomography("tac_3d", args, ctx, name)
 
 

@@ -680,3 +680,61 @@ def run_batch(particles, seed, first, t, cells, size, h, dose, cuts):
             d += 1e-9 * h[2]
         n = _push(stack, 0, q[0], q[1], x + d * q[5], y + d * q[6], z + d * q[7], q[5], q[6], q[7], q[8])
         _history(state, stack, n, t, cells, size, h, dose, cuts)
+
+
+@njit(cache=True, nogil=True)
+def run_projection(count, seed, first, spectrum, t, cells, size, h, deposited, photon_cut, view, detector, image):
+    """Lanza ``count`` fotones de un foco puntual hacia un detector plano y suma los que llegan a él.
+
+    ``spectrum``: ``(energías, probabilidad acumulada)``. ``view``: foco, dirección del rayo central, de las columnas y
+    de las filas del detector. ``detector``: distancia al foco, media anchura, media altura y relación de la rejilla
+    antidifusora. ``image[0]`` son los que llegan sin haber tocado nada e ``image[1]`` los dispersados, por celda. Los
+    electrones se quedan donde nacen: a estas energías recorren décimas de milímetro.
+    """
+    state = np.zeros(2, np.uint64)
+    stack = np.zeros((STACK, 9))
+    cuts = np.array([photon_cut, 1e30])
+    s, d, across, along = view[0], view[1], view[2], view[3]
+    far, half_u, half_v, ratio = detector[0], detector[1], detector[2], detector[3]
+    rows, columns = image.shape[1], image.shape[2]
+    for p in range(count):
+        seed_state(state, seed, first + p)
+        energy = spectrum[0, min(np.searchsorted(spectrum[1], rand(state)), spectrum.shape[1] - 1)]
+        a, b = half_u * (2.0 * rand(state) - 1.0), half_v * (2.0 * rand(state) - 1.0)
+        norm = 1.0 / math.sqrt(far * far + a * a + b * b)
+        u = (far * d[0] + a * across[0] + b * along[0]) * norm
+        v = (far * d[1] + a * across[1] + b * along[1]) * norm
+        w = (far * d[2] + a * across[2] + b * along[2]) * norm
+        reach = _enter(s[0], s[1], s[2], u, v, w, size)
+        if reach < 0.0:
+            image[0, min(int((b / half_v + 1.0) * 0.5 * rows), rows - 1),
+                  min(int((a / half_u + 1.0) * 0.5 * columns), columns - 1)] += 1.0
+            continue
+        reach += 1e-9 * h[2]
+        n = _push(stack, 0, PHOTON, energy, s[0] + reach * u, s[1] + reach * v, s[2] + reach * w, u, v, w, 1.0)
+        primary = 0
+        while n > 0:
+            n -= 1
+            q = stack[n]
+            n, energy, x, y, z, u, v, w, generation = _photon(
+                state, q[1], q[2], q[3], q[4], q[5], q[6], q[7], q[8], stack, n, t, cells, size, h, deposited, cuts,
+                primary)
+            primary = 1  # los que queden en la pila son de fluorescencia
+            forward = u * d[0] + v * d[1] + w * d[2]
+            if energy == 0.0 or forward <= 1e-9:
+                continue
+            # el último tramo acaba en cualquier punto fuera del cuerpo, a veces más allá del detector: vale su recta
+            x, y, z = x - s[0], y - s[1], z - s[2]
+            step = (far - x * d[0] - y * d[1] - z * d[2]) / forward
+            x, y, z = x + step * u, y + step * v, z + step * w
+            a = x * across[0] + y * across[1] + z * across[2]
+            b = x * along[0] + y * along[1] + z * along[2]
+            if abs(a) >= half_u or abs(b) >= half_v:
+                continue
+            weight = 1.0
+            if generation > 0 and ratio > 0.0:
+                # láminas a lo largo de las filas que apuntan al foco: pasa lo que no llega a tocar la siguiente
+                lean = (u * across[0] + v * across[1] + w * across[2]) / forward - a / far
+                weight = max(1.0 - ratio * abs(lean), 0.0)
+            image[min(generation, 1), int((b / half_v + 1.0) * 0.5 * rows),
+                  int((a / half_u + 1.0) * 0.5 * columns)] += weight
