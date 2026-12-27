@@ -363,7 +363,7 @@ docs/           guides, language reference, comparison and validation results
 
 ## Validation
 
-`pytest` (1540 tests) compares each solver
+`pytest` (1545 tests) compares each solver
 with analytic solutions and checks the phantoms and datasets. The scripts in
 `benchmarks/` repeat the comparisons at higher resolution and write their
 tables to [`docs/validacion/`](docs/validacion/) (one document per topic, with
