@@ -99,12 +99,22 @@ def test_automatic_cells_follow_the_shortest_wave(session):
     assert sizes[0] == 8 and sizes == sorted(sizes, reverse=True) and sizes[-1] < 1
 
 
+def test_antenna_stays_clear_of_the_body_by_itself(session):
+    """A los 15 mm que bastan delante del tórax, el hilo tocaría la cara."""
+    scene = "cuerpo_3d c {{ region: {} }}\nmicroondas_3d m {{ cuerpo: c, antena {{ {} }} }}"
+    for region, fits in (("torax", True), ("cabeza", False)):
+        alone = session.check(scene.format(region, ""))
+        assert alone.ok and not alone.warnings
+        assert session.check(scene.format(region, "distancia: 15 mm")).ok == fits
+
+
 @pytest.mark.parametrize("inside, message", [
     ("polarizacion: fondo", "de través"),
     ("polarizacion: largo, antena { }", "sale de la antena"),
     ("intensidad: 5 W/m2, antena { }", "sale de la antena"),
     ("antena { punto: [1600, 900, 165] mm }", "no apunta al cuerpo"),
-    ("antena { }, antena { }", "antena"),
+    ("antena { }, antena { }", "repetido"),
+    ("antena { distancia: 2 mm }", "se mete en el cuerpo.*distancia: "),
 ])
 def test_what_does_not_make_sense(session, inside, message):
     with pytest.raises(SceneError, match=message):

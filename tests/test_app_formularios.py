@@ -100,6 +100,17 @@ def test_new_components_go_where_they_can_be_used():
     assert "\n  circulo { centro" in text
 
 
+def test_what_fits_only_once_is_not_added_twice():
+    """Donde ya hay uno, lleva a él en vez de escribir otro que la escena rechazaría."""
+    text, at = add(SCENE, "fractura", start(SCENE, "pierna"))
+    assert text == SCENE and at == start(SCENE, "fractura")
+    text, host = add(SCENE, "luz_3d")
+    again, at = add(text, "lampara", host)
+    assert again == text and text[at:].startswith("lampara")
+    more, _ = add(text, "fotodetector", host)
+    assert add(more, "fotodetector", host)[0].count("fotodetector") == 2  # de éstos puede haber varios
+
+
 @pytest.mark.parametrize("kind", [c.name for c in COMPONENTS.values() if c.group in ("Anatomía", "Equipo",
                                                                                     "Simulaciones")])
 def test_every_new_component_is_valid(kind):

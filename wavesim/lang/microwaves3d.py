@@ -41,7 +41,8 @@ _SHOWN_DB = 40.0
           "grados", low=-360.0, high=360.0, auto="0"),
     Param("direccion", "cantidad", "hacia dónde mira, como vector [x, y, z]; sustituye a «angulo»", many=True,
           auto="la del ángulo"),
-    Param("distancia", "cantidad", "del hilo a la piel", "mm", default=15.0, low=1.0, high=1000.0),
+    Param("distancia", "cantidad", "del hilo a la piel, frente al punto", "mm", low=1.0, high=1000.0,
+          auto="15 mm, o la menor con la que el hilo no toca el cuerpo"),
     Param("eje", "opcion", "hacia dónde va el hilo: a lo largo del cuerpo (x), a lo ancho (y) o de delante atrás (z)",
           default="largo", options=tuple(_AXES)),
     Param("longitud", "cantidad", "la del hilo", "mm", low=2.0, high=5000.0, auto="media longitud de onda"),
@@ -103,11 +104,25 @@ class Microwaves3D(Simulation3D):
         if skin is None:
             raise SceneError("la antena no apunta al cuerpo", self.antenna.span,
                              "Cambia «punto» o «angulo» para que apunte a él.")
-        if a["distancia"] * MM < 2 * self.dx:
+        length = a["longitud"] * MM if a["longitud"] else _HALF_WAVE * C0 / self.f0
+
+        def touches(distance: float, gap: float) -> bool:
+            """Si hay cuerpo a menos de ``gap`` (m) del hilo puesto a esa distancia (mm)."""
+            reach = gap + 0.5 * length * np.eye(3)[axis]
+            middle = skin - distance * MM * way - [grid.x0, grid.y0, grid.z0]
+            (x0, y0, z0), (x1, y1, z1) = (np.maximum(np.rint((middle + s * reach) / grid.dx).astype(int) + (s > 0), 0)
+                                          for s in (-1, 1))
+            return bool(solid[z0:z1, y0:y1, x0:x1].any())
+
+        free = next((float(d) for d in range(15, 301) if not touches(d, 2 * self.dx)), None)
+        self.distance = a["distancia"] or free or 15.0
+        if touches(self.distance, 0.0):
+            raise SceneError("la antena se mete en el cuerpo", self.antenna.span,
+                             f"Con «distancia: {free:.0f} mm» queda fuera." if free else "Cambia «eje» o «angulo».")
+        if self.distance * MM < 2 * self.dx:
             self.warn(f"entre la antena y la piel caben menos de dos celdas de {self.dx / MM:.2g} mm, y lo que absorbe "
                       "la piel saldrá aproximado. Baja «resolucion»")
-        length = a["longitud"] * MM if a["longitud"] else _HALF_WAVE * C0 / self.f0
-        return Dipole(tuple(float(v) for v in skin - a["distancia"] * MM * way), length, axis), way
+        return Dipole(tuple(float(v) for v in skin - self.distance * MM * way), length, axis), way
 
     def _box(self, grid: Grid3D, solid: np.ndarray) -> Grid3D:
         """La malla: el cuerpo entero y la antena, con dos celdas de aire."""
@@ -154,7 +169,7 @@ class Microwaves3D(Simulation3D):
 
     def _look(self) -> tuple[float, ...]:
         if self.antenna:
-            at = np.array(self.source.center) + (self.antenna.args["distancia"] + 5.0) * MM * self.way
+            at = np.array(self.source.center) + (self.distance + 5.0) * MM * self.way
         else:
             at = np.array(self.body.center)
         return tuple(float(v) for v in at)

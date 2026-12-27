@@ -622,7 +622,7 @@ antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia
 | `punto` | [x, y, z] en mm | el centro del cuerpo, de la fractura o de la primera lesión | Punto del cuerpo frente al que se pone. |
 | `angulo` | grados | 0 | Por qué lado: 0 es por delante, 90 por la izquierda del paciente, 180 por detrás (mínimo -360, máximo 360). |
 | `direccion` | lista de: número | la del ángulo | Hacia dónde mira, como vector [x, y, z]; sustituye a «angulo». |
-| `distancia` | mm | 15 mm | Del hilo a la piel (mínimo 1, máximo 1000). |
+| `distancia` | mm | 15 mm, o la menor con la que el hilo no toca el cuerpo | Del hilo a la piel, frente al punto (mínimo 1, máximo 1000). |
 | `eje` | largo · ancho · fondo | largo | Hacia dónde va el hilo: a lo largo del cuerpo (x), a lo ancho (y) o de delante atrás (z). |
 | `longitud` | mm | media longitud de onda | La del hilo (mínimo 2, máximo 5000). |
 | `potencia` | W | 1 W | La que entrega la antena: lo que radia y lo que absorbe el cuerpo (mínimo 0, máximo 100000). |

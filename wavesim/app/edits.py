@@ -216,7 +216,8 @@ def _snippet(spec: Component, defined: dict[str, list[str]], name: str) -> str:
 def add(text: str, type_: str, parent: int | None = None) -> tuple[str, int]:
     """Añade un componente nuevo, suelto o dentro de otro. Devuelve el código y dónde empieza el componente.
 
-    Si necesita otro que no está en la escena (un «tac», un cuerpo; un «calentamiento», una onda), lo crea antes.
+    Si necesita otro que no está en la escena (un «tac», un cuerpo; un «calentamiento», una onda), lo crea antes. Si
+    dentro del otro sólo cabe uno y ya está, devuelve el que hay.
     """
     spec = COMPONENTS.get(type_)
     if spec is None:
@@ -231,6 +232,11 @@ def add(text: str, type_: str, parent: int | None = None) -> tuple[str, int]:
             defined.setdefault(i.type, []).append(i.name)
     if parent is not None:
         host = _find(text, parent)
+        outer = COMPONENTS[host.type]
+        slot = outer.child(type_) or next((p for p in outer.params if type_ in p.types), None)
+        there = next((c for c in host.children if c.type == type_), None)
+        if there is not None and slot is not None and not slot.many:
+            return text, there.node.span.start
         code = _snippet(spec, defined, "")
         code = code.replace("{\n" + INDENT, "{ ").replace("\n" + INDENT, ", ").replace("\n}", " }")
         new = _checked(_insert(text, host, code, last=True))
