@@ -56,8 +56,11 @@ muslo). Incluyen:
   con reacción perióstica o endóstica;
 - grieta con superficie rugosa, hematoma perióstico y edema de médula;
 - **consolidación** (`with_healing(fractura, semanas)`): el hematoma pasa a
-  callo blando y se osifica desde los extremos hacia la grieta. El calendario
-  y las propiedades del callo son estimaciones;
+  callo blando, que se osifica desde los extremos hacia la grieta, y dentro del
+  canal crece otro callo de la mitad de grosor; pasada la semana 16 la
+  remodelación reabsorbe los dos (al año queda el 37 % y a los dos, el 14 %) y
+  el canal se recanaliza. El calendario y las propiedades del callo son
+  estimaciones;
 - **tipos de cuerpo** (`BODY_TYPES`: delgado, normal, sobrepeso, obeso,
   musculoso, anciano osteoporótico) que escalan piel, grasa, músculo y hueso
   según rangos publicados; los datasets los sortean;
@@ -570,5 +573,5 @@ esas herramientas, sin necesidad de instalarlas.
 - Completar la comparación cruzada: SimSonic o k-Wave elástico para el hueso.
 - Medir la GPU en una tarjeta de verdad y llevar a ella los B-mode a frecuencias altas.
 - FEM en EIT; cajas de móvil, parches y bobinas de varias vueltas en Maxwell.
-- Otras anatomías, callo endóstico y remodelación; entrenamiento de la red
+- Anatomía de mujer y de niño (hace falta otro atlas); entrenamiento de la red
   neuronal (PyTorch) sobre los datasets generados.

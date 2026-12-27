@@ -122,6 +122,9 @@ class Fracture:
       nuevo inmaduro (modelado como trabecular): avanza desde los extremos
       hacia la grieta, que es lo último en unirse, y el resto es callo blando
       (fibrocartílago). 1 = fractura unida. Ver ``with_healing``.
+    - ``endosteal_callus``: grosor máximo (m) del callo que crece hacia dentro
+      del canal, pegado al endostio que la grieta atraviesa. Se osifica a la
+      vez que el externo y, como él, se reabsorbe con la remodelación.
 
     El hematoma perióstico (y el callo) sólo se forma en las superficies que la
     grieta atraviesa: una grieta intracortical no lo tiene.
@@ -151,6 +154,7 @@ class Fracture:
     callus: float = 0.0
     callus_length: float = 25e-3
     ossification: float = 0.0
+    endosteal_callus: float = 0.0
 
     @property
     def far_side(self) -> bool:
@@ -761,10 +765,16 @@ def _apply_longitudinal_fracture(grid, X, Z, zs, thick, tissues, spec, fr: Fract
         surfaces = [z_top] + ([z_bottom] if fr.depth_fraction >= 1.0 else [])
     else:
         surfaces = ([z_top] if fr.span[0] <= 0 else []) + ([z_bottom] if fr.span[1] >= 3 else [])
-    if fr.gap > 0 and fr.callus > 0:
+    if fr.gap > 0 and (fr.callus > 0 or fr.endosteal_callus > 0):
         lens = np.zeros(grid.shape, dtype=bool)
-        for zsurf in surfaces:
-            lens |= displaceable & _in_ellipse(X, Z, (xc, zsurf), (fr.callus_length / 2, fr.callus))
+        if fr.callus > 0:
+            for zsurf in surfaces:
+                lens |= displaceable & _in_ellipse(X, Z, (xc, zsurf), (fr.callus_length / 2, fr.callus))
+        if fr.endosteal_callus > 0:
+            # el callo medular crece desde el endostio hacia dentro: la elipse se queda en la médula
+            inside = np.isin(out, [TISSUE_INDEX[t] for t in (*MEDULLARY_TISSUES, "edema")])
+            for zsurf in _endosteums(fr, x, zs, xc):
+                lens |= inside & _in_ellipse(X, Z, (xc, zsurf), (fr.callus_length / 2, fr.endosteal_callus))
         _add_callus(out, masks, crack, lens, dist, fr)
     elif fr.gap > 0 and fr.hematoma_thickness > 0 and fr.hematoma_length > 0:
         for zsurf in surfaces:
@@ -774,6 +784,14 @@ def _apply_longitudinal_fracture(grid, X, Z, zs, thick, tissues, spec, fr: Fract
             masks["hematoma"] |= hem
     shift = np.where(dist > 0, fr.displacement, 0.0) if fr.displacement != 0.0 else None
     return out, shift
+
+
+def _endosteums(fr, x, zs, xc: float) -> list[float]:
+    """Los endostios que la grieta atraviesa (ζ = 1 el cercano y ζ = 2 el lejano)."""
+    near, far = (float(np.interp(xc, x, zs[k])) for k in (4, 5))
+    if fr.span is None:
+        return [near] + ([far] if fr.depth_fraction >= 1.0 else [])
+    return ([near] if fr.span[0] <= 1 <= fr.span[1] else []) + ([far] if fr.span[0] <= 2 <= fr.span[1] else [])
 
 
 def _add_callus(labels, masks, crack, lens, axial, fr) -> None:
@@ -929,7 +947,7 @@ class RingFracture:
     - ``gap = 0``: sin grieta principal (contusión ósea).
     - ``min_gap_cells``, ``edema_fraction``, ``microcracks``,
       ``microcrack_length``, ``microcrack_gap``, ``periosteal_reaction``,
-      ``endosteal_reaction``, ``reaction_length``, ``callus``,
+      ``endosteal_reaction``, ``reaction_length``, ``callus``, ``endosteal_callus``,
       ``callus_length``, ``ossification``: como en ``Fracture``. El
       edema (y las microfracturas) ocupan un disco de diámetro
       ``edema_length`` junto al endostio, en la dirección de la grieta.
@@ -955,6 +973,7 @@ class RingFracture:
     callus: float = 0.0
     callus_length: float = 18e-3
     ossification: float = 0.0
+    endosteal_callus: float = 0.0
 
 
 CROSS_PRESETS: dict[str, CrossSectionSpec] = {
@@ -1211,10 +1230,14 @@ def _apply_ring_fracture(X, Z, spec: CrossSectionSpec, fr: RingFracture, labels,
     # Hematoma perióstico (o callo) en la salida de la grieta, si la grieta llega al periostio
     reaches_periosteum = fr.span is None or fr.span[0] <= 0
     soft = np.isin(labels, soft_idx)
-    if fr.gap > 0 and fr.callus > 0:
+    if fr.gap > 0 and (fr.callus > 0 or fr.endosteal_callus > 0):
         lens = np.zeros(X.shape, dtype=bool)
-        if reaches_periosteum:
+        if reaches_periosteum and fr.callus > 0:
             lens = soft & _tangent_ellipse(X, Z, (px, pz), (ux, uz), (fr.callus_length / 2, fr.callus))
+        if fr.endosteal_callus > 0 and (fr.span is None or fr.span[0] <= 1 <= fr.span[1]):
+            inside = np.isin(labels, [TISSUE_INDEX[t] for t in (*MEDULLARY_TISSUES, "edema")])
+            lens |= inside & _tangent_ellipse(X, Z, (ex, ez), (ux, uz),
+                                              (fr.callus_length / 2, fr.endosteal_callus))
         _add_callus(labels, masks, crack, lens, dist, fr)
     elif fr.gap > 0 and reaches_periosteum and fr.hematoma_thickness > 0 and fr.hematoma_length > 0:
         hem = soft & _tangent_ellipse(X, Z, (px, pz), (ux, uz), (fr.hematoma_length / 2, fr.hematoma_thickness))
@@ -1235,20 +1258,34 @@ FRACTURE_KINDS = CORTICAL_FRACTURE_KINDS + INTERNAL_FRACTURE_KINDS
 RING_FRACTURE_KINDS = ("longitudinal/espiroidea",) + INTERNAL_FRACTURE_KINDS
 
 
-def with_healing(fracture: Fracture | RingFracture, weeks: float,
-                 max_callus: float = 4e-3) -> Fracture | RingFracture:
+def with_healing(fracture: Fracture | RingFracture, weeks: float, max_callus: float = 4e-3,
+                 remodeling_weeks: float = 52.0) -> Fracture | RingFracture:
     """La misma fractura tras ``weeks`` semanas de consolidación.
 
     Calendario orientativo de una diáfisis de adulto tratada sin fijación rígida (estimación a partir de las
     fases clínicas habituales; varía mucho con el hueso, la edad y el tratamiento): hematoma la primera semana,
-    callo blando que crece hasta ``max_callus`` en la sexta y osificación entre la cuarta y la decimosexta. Con
-    fijación rígida la consolidación es directa y no hay callo externo: no se modela, como tampoco el
-    callo endóstico ni la remodelación posterior.
+    callo blando que crece hasta ``max_callus`` en la sexta y osificación entre la cuarta y la decimosexta. Dentro
+    del canal crece a la vez un callo endóstico de la mitad de grosor.
+
+    A partir de la semana 16, con la fractura ya unida, empieza la remodelación: el callo se reabsorbe con
+    constante ``remodeling_weeks`` (un año por defecto), de modo que a los dos años queda el 14 % del máximo y el
+    hueso va recuperando su forma. Es la fase más larga de la consolidación (Staubli et al., Signal Transduct
+    Target Ther 11:397, 2026) y su ritmo aquí es una estimación, no una medida.
+
+    Con fijación rígida la consolidación es directa y no hay callo externo: eso no se modela.
     """
     if weeks < 0:
         raise ValueError("weeks no puede ser negativo")
-    return replace(fracture, callus=max_callus * float(np.clip((weeks - 1.0) / 5.0, 0.0, 1.0)),
-                   ossification=float(np.clip((weeks - 4.0) / 12.0, 0.0, 1.0)))
+    if remodeling_weeks <= 0:
+        raise ValueError("remodeling_weeks tiene que ser positivo")
+    grown = max_callus * float(np.clip((weeks - 1.0) / 5.0, 0.0, 1.0))
+    left = float(np.exp(-max(weeks - _REMODELING_FROM, 0.0) / remodeling_weeks))
+    return replace(fracture, callus=grown * left, ossification=float(np.clip((weeks - 4.0) / 12.0, 0.0, 1.0)),
+                   endosteal_callus=0.5 * grown * left)
+
+
+#: Semana en la que la fractura ya está unida y empieza a reabsorberse el callo.
+_REMODELING_FROM = 16.0
 
 
 def random_fracture(rng: np.random.Generator, kind: str | None = None, x_range: float = 8e-3,

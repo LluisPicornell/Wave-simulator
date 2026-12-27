@@ -398,7 +398,8 @@ class FractureObject(SceneObject):
             values["kind"] = "longitudinal/espiroidea"
         fr = cls(**{"kind": kind, "min_gap_cells": 1.0, **{k: v for k, v in values.items() if k in known}})
         if self.args["semanas"] is not None:
-            fr = with_healing(fr, self.args["semanas"], self.args["callo_maximo"] * MM)
+            fr = with_healing(fr, self.args["semanas"], self.args["callo_maximo"] * MM,
+                              self.args["remodelacion"])
         return fr
 
 
@@ -444,9 +445,12 @@ def _extra_cracks(n: int) -> tuple[tuple[float, float], ...]:
           auto="según el tipo", advanced=True),
     Param("longitud_reaccion", "cantidad", "longitud de la reacción ósea", "mm", low=0.0, high=100.0,
           auto="según el tipo", advanced=True),
-    Param("semanas", "cantidad", "tiempo desde la fractura: el hematoma da paso al callo y éste al hueso", "semanas",
-          low=0.0, high=520.0, auto="fractura reciente"),
-    Param("callo_maximo", "cantidad", "grosor que alcanza el callo", "mm", default=4.0, low=0.0, high=20.0,
+    Param("semanas", "cantidad", "tiempo desde la fractura: el hematoma da paso al callo, éste al hueso y, a partir "
+          "de la semana 16, el callo se va reabsorbiendo", "semanas", low=0.0, high=520.0, auto="fractura reciente"),
+    Param("callo_maximo", "cantidad", "grosor que alcanza el callo; dentro del canal crece otro de la mitad", "mm",
+          default=4.0, low=0.0, high=20.0, advanced=True),
+    Param("remodelacion", "cantidad", "lo que tarda el callo en reabsorberse una vez unida la fractura: en ese tiempo "
+          "se queda en el 37 % y en el doble, en el 14 %", "semanas", default=52.0, low=1.0, high=520.0,
           advanced=True),
     Param("hueso", "entero", "en un corte transversal con varios huesos, cuál se rompe (1 = el principal)", low=1,
           high=4, auto="el principal", advanced=True),

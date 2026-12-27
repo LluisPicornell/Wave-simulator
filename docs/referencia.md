@@ -116,8 +116,9 @@ fractura { tipo: oblicua, angulo: 30 grados, hueco: 0.6 mm, semanas: 4 semanas }
 | `reaccion_periostica` | mm | según el tipo | Grosor del hueso nuevo sobre el periostio (mínimo 0, máximo 10). |
 | `reaccion_endostica` | mm | según el tipo | Engrosamiento del hueso hacia la médula (mínimo 0, máximo 10). |
 | `longitud_reaccion` | mm | según el tipo | Longitud de la reacción ósea (mínimo 0, máximo 100). |
-| `semanas` | semanas | fractura reciente | Tiempo desde la fractura: el hematoma da paso al callo y éste al hueso (mínimo 0, máximo 520). |
-| `callo_maximo` | mm | 4 mm | Grosor que alcanza el callo (mínimo 0, máximo 20). |
+| `semanas` | semanas | fractura reciente | Tiempo desde la fractura: el hematoma da paso al callo, éste al hueso y, a partir de la semana 16, el callo se va reabsorbiendo (mínimo 0, máximo 520). |
+| `callo_maximo` | mm | 4 mm | Grosor que alcanza el callo; dentro del canal crece otro de la mitad (mínimo 0, máximo 20). |
+| `remodelacion` | semanas | 52 semanas | Lo que tarda el callo en reabsorberse una vez unida la fractura: en ese tiempo se queda en el 37 % y en el doble, en el 14 % (mínimo 1, máximo 520). |
 | `hueso` | entero | el principal | En un corte transversal con varios huesos, cuál se rompe (1 = el principal) (mínimo 1, máximo 4). |
 
 ### `cuerpo`

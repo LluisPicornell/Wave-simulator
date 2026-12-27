@@ -57,8 +57,10 @@ thigh). They include:
   with periosteal or endosteal reaction;
 - crack with a rough surface, periosteal haematoma and marrow oedema;
 - **healing** (`with_healing(fracture, weeks)`): the haematoma turns into soft
-  callus and ossifies from its ends towards the crack. The timeline and the
-  callus properties are estimates;
+  callus, which ossifies from its ends towards the crack, and a second callus of
+  half the thickness grows inside the canal; past week 16 remodeling resorbs both
+  (37 % left after a year, 14 % after two) and the canal opens up again. The
+  timeline and the callus properties are estimates;
 - **body types** (`BODY_TYPES`: thin, normal, overweight, obese, muscular,
   osteoporotic elderly) that scale skin, fat, muscle and bone within published
   ranges; the datasets draw them at random;
@@ -570,5 +572,5 @@ those tools, without needing to install them.
 - Complete the cross-validation: SimSonic or elastic k-Wave for bone.
 - Time the GPU backend on a real card and extend it to high-frequency B-mode images.
 - FEM in EIT; phone cases, patches and multi-turn coils in Maxwell.
-- Other anatomies, endosteal callus and remodelling; training the neural network
+- Female and child anatomy (that needs another atlas); training the neural network
   (PyTorch) on the generated datasets.
