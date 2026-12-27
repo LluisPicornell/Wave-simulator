@@ -135,7 +135,20 @@ Física en `materials/xray_processes.py` (el módulo documenta el origen de cada
 - Rayleigh: $(1+\cos^2\theta)F^2(x,Z)$. $F$ y $S$ son los tabulados de cada elemento, los mismos que usa `particles`.
   La tabla de ángulos estaba corrida media celda hacia delante y daba un 10 % de dispersa de más en haces finos; lo
   descubrió la comparación con Geant4 (§6) y las cifras de esta sección ya están corregidas.
-- Fotoeléctrico: el de cada elemento. Sin fluorescencia ni transporte de electrones.
+- Fotoeléctrico: el de cada elemento. Sin fluorescencia ni transporte de electrones: lo que absorbe un átomo se
+  queda donde está. Cuánto se pierde con eso, calculado con xraylib a partir de la misma composición ICRU-44, con el
+  rendimiento de fluorescencia K de cada elemento:
+
+  | tejido | 40 keV | 60 keV | 120 keV | hasta dónde llega el Kα del calcio (3.69 keV) |
+  |---|---|---|---|---|
+  | hueso cortical | 1.29 % | 0.78 % | 0.17 % | 0.031 mm |
+  | tejido blando | 0.11 % | 0.04 % | 0.002 % | 0.094 mm |
+
+  Es la parte de la energía absorbida que un átomo reemite como fotón de fluorescencia; con los tejidos del
+  diccionario, el más pesado es el calcio y su fotón se queda dentro de la misma celda, así que darlo por absorbido
+  en el sitio es exacto al 1 % en el peor caso y no mueve la imagen. Con un contraste yodado (K a 33.2 keV,
+  rendimiento 0.88, Kα de 28.6 keV, que sí recorre centímetros) dejaría de serlo, y haría falta seguirlo; no hay
+  ningún material así en el diccionario.
 
 Hasta esta versión los factores de forma eran de orbitales de Slater y el fotoeléctrico, lo que faltaba hasta el total de
 la tabla. Con los datos tabulados la dispersa del código 2D baja entre un 2 y un 6 % (§6).
@@ -245,6 +258,13 @@ píxel cuadrada el error contra $|\mathrm{sinc}|$ es < 0.06.
 El cociente coincide con la teoría dentro del 3-5 % hasta MTF ideal ≈ 0.3; a 800 ciclos/m la MTF ideal es 0.11 y el
 cociente es poco fiable (ruido de la MTF). La pequeña diferencia es esperable: la ampliación del detector varía con la posición del
 borde respecto al isocentro (el borde del cilindro está a 3 cm del eje).
+
+**(c) Panel plano del haz cónico** (`conebeam.acquire(..., detector=...)`): el desenfoque se aplica a las filas y a
+las columnas, que llevan el mismo píxel. Con una lámina de hueso de 1 cm de borde inclinado, píxel de 0.8 mm y
+$\sigma$ = 0.4 mm, la f50 del sistema baja de 218 a 193 ciclos/m, y la suma en cuadratura con la f50 del panel
+solo (404 ciclos/m) da 192: el panel y el muestreo geométrico se combinan como deben. Donde la señal es
+prácticamente nula, el cambio de signo de la MTF de la apertura dejaría intensidades negativas: se les pone el
+mismo suelo que a una cuenta del camino con ruido.
 
 **(c) Ruido del TAC** (cilindro de agua de 6 cm, ROI central de 20 mm; fotones por elemento y vista):
 
@@ -371,8 +391,9 @@ ruido del Monte Carlo. Como en 2D, es un caso favorable: corrige el mismo cálcu
 ## Pendientes y limitaciones
 
 - El Monte Carlo del corte extruye el objeto a lo largo del eje: sin `largo` lo supone infinito, y entonces la
-  dispersa sale alta en un cuerpo corto (+9 % con 16 cm, +79 % con 8). No incluye fluorescencia, transporte de
-  electrones, ensanchamiento Doppler ni interferencia molecular en Rayleigh.
+  dispersa sale alta en un cuerpo corto (+9 % con 16 cm, +79 % con 8). No incluye transporte de electrones,
+  ensanchamiento Doppler ni interferencia molecular en Rayleigh. La fluorescencia se da por absorbida en el sitio,
+  lo que con estos tejidos vale (§5: 1 % de la energía en hueso a 40 keV, y el fotón no sale de la celda).
 - El scatter de un TAC completo se calcula en pocas vistas y se interpola y suaviza (`ScatterOptions`): válido
   para componentes de baja frecuencia, no resuelve estructura fina del scatter.
 - La corrección de scatter usa el mismo Monte Carlo que lo genera, así que no mide el error que tendría un escáner

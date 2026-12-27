@@ -15,7 +15,8 @@ del eje. Fuera de ese plano una órbita circular no mide todo lo necesario: las 
 fractura transversal, por ejemplo) pierden contraste al alejarse del centro. Es un límite de la medida, no del método.
 
 Con ``scatter`` se añade la radiación dispersa (``cone_scatter``), que con haz cónico es mucho mayor que en abanico, y
-``cbct_scan`` puede estimarla y quitarla. No incluye el desenfoque del detector.
+``cbct_scan`` puede estimarla y quitarla. Con ``detector`` (``xray_detector.DetectorModel``) la imagen pasa por el
+panel antes del ruido: su desenfoque, el tamaño del píxel y el ruido electrónico, en las dos direcciones.
 
 ``backend``: "numpy", "numba", "auto" (Numba si está) o "gpu" (``_opencl_cone``, pide ``wavesim[gpu]``).
 """
@@ -35,6 +36,7 @@ from .cone_scatter import ConeScatter, scatter_images, segment_volume
 from .fanbeam import FanGeometry, _filter_rows, parker_weights
 from .projection import _resolve_backend
 from .xray import CLINICAL_TUBE, XraySpectrum, basis_coefficients, transmission, tube_spectrum, water_linearize
+from .xray_detector import DetectorModel, blur_signal
 
 #: Orden de los ejes de un volumen ``(z, y, x)`` que lo deja como ``(z, t, eje)``; cada uno es su propio inverso.
 _ORDER = {"x": (0, 1, 2), "y": (0, 2, 1)}
@@ -243,13 +245,24 @@ def fdk(projections: np.ndarray, angles_deg, geom: ConeGeometry, grid: Grid3D, a
     return (image * weight).transpose(_order(axis))
 
 
+def _through_panel(image: np.ndarray, spacing: float, detector: DetectorModel | None) -> np.ndarray:
+    """Desenfoque del panel en las dos direcciones (las filas y las columnas llevan el mismo píxel)."""
+    if detector is None:
+        return image
+    blurred = blur_signal(blur_signal(image, spacing, detector).T, spacing, detector).T
+    # la MTF de la apertura cambia de signo, así que donde no llega casi nada puede dar valores negativos:
+    # se deja el mínimo que distingue un panel de verdad, como el suelo de una cuenta del camino con ruido
+    return np.maximum(blurred, 1e-6)
+
+
 def acquire(phantom: Phantom3D, angles_deg, spectrum: XraySpectrum | None = None, photons: float | None = 1e4,
             geometry: ConeGeometry | None = None, axis: str | None = None,
             rng: np.random.Generator | None = None, backend: str = "auto", scatter: ConeScatter | None = None,
-            progress: Progress = False) -> ConeProjections:
+            progress: Progress = False, detector: DetectorModel | None = None) -> ConeProjections:
     """Radiografías de un volumen, una por ángulo. ``photons``: por píxel y vista sin objeto (None = sin ruido).
 
     ``scatter`` suma la radiación dispersa antes del ruido; ``progress`` cuenta su cálculo, que es lo que más tarda.
+    ``detector`` (``DetectorModel``) desenfoca la imagen como el panel y le suma su ruido electrónico.
     """
     spectrum = spectrum or tube_spectrum(90.0, 2.5, **CLINICAL_TUBE)
     axis = axis or phantom.meta.get("bone_axis") or "x"
@@ -267,8 +280,12 @@ def acquire(phantom: Phantom3D, angles_deg, spectrum: XraySpectrum | None = None
         if scatter is not None:
             dispersed[a] = image(a)
             intensity = intensity + dispersed[a]
+        intensity = _through_panel(intensity, geometry.det_spacing, detector)
         if photons is not None:
-            intensity = np.maximum(rng.poisson(intensity * photons), 1) / photons
+            counts = np.maximum(rng.poisson(intensity * photons), 1.0)
+            if detector is not None and detector.electronic_noise > 0:
+                counts = np.maximum(counts + rng.normal(0.0, detector.electronic_noise, counts.shape), 1.0)
+            intensity = counts / photons
         out[a] = -np.log(intensity)
     return ConeProjections(angles, out, spectrum, geometry, axis, dispersed)
 
@@ -283,12 +300,14 @@ def cbct_scan(phantom: Phantom3D, n_angles: int = 360, spectrum: XraySpectrum | 
               photons: float | None = 1e4, geometry: ConeGeometry | None = None, axis: str | None = None,
               short_scan: bool = False, beam_hardening_correction: bool = True, window: str = "shepp-logan",
               rng: np.random.Generator | None = None, backend: str = "auto", scatter: ConeScatter | None = None,
-              scatter_correction: int = 0, progress: Progress = False) -> CBCTImage:
+              scatter_correction: int = 0, progress: Progress = False,
+              detector: DetectorModel | None = None) -> CBCTImage:
     """TAC de haz cónico: ``n_angles`` radiografías en 360° (o media vuelta más el abanico) y FDK.
 
     ``beam_hardening_correction`` linealiza las proyecciones para agua, como en ``xray.ct_scan``. ``scatter`` añade la
     radiación dispersa y ``scatter_correction`` es cuántas veces se estima y se quita: se separan los tejidos de la
-    imagen reconstruida, se calcula la que darían y se reconstruye otra vez sin ella.
+    imagen reconstruida, se calcula la que darían y se reconstruye otra vez sin ella. ``detector`` es el panel: su
+    desenfoque y su ruido electrónico.
     """
     if scatter_correction and scatter is None:
         raise ValueError("scatter_correction requiere scatter: la medida no tiene nada que corregir")
@@ -296,7 +315,7 @@ def cbct_scan(phantom: Phantom3D, n_angles: int = 360, spectrum: XraySpectrum | 
     geometry = geometry or ConeGeometry.covering(phantom.grid, axis=axis)
     arc = geometry.central_fan.short_scan_deg if short_scan else 360.0
     angles = np.arange(n_angles) * arc / n_angles
-    proj = acquire(phantom, angles, spectrum, photons, geometry, axis, rng, backend, scatter, progress)
+    proj = acquire(phantom, angles, spectrum, photons, geometry, axis, rng, backend, scatter, progress, detector)
     e_ref = float(np.clip(proj.spectrum.mean_energy, *xd.ENERGY_RANGE_KEV))
     mu_water = float(xd.linear_attenuation("water", e_ref))
 
