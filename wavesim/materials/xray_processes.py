@@ -152,20 +152,18 @@ def compton_s_over_z(key: str, x_grid: np.ndarray) -> np.ndarray:
 
 def rayleigh_cdf(key: str, energy_kev: float, n_cos: int = 1024) -> np.ndarray:
     """CDF de ``cos θ`` (rejilla uniforme en [-1, 1]) de la dispersión coherente del tejido a esa energía."""
-    c = np.linspace(-1.0, 1.0, n_cos)
-    x = energy_kev / HC_KEV_A * np.sqrt(0.5 * (1.0 - c))
     if key in xd.VOLUME_MIXTURES:
-        pdf = np.zeros_like(c)
-        for k, f in xd.VOLUME_MIXTURES[key]:
-            cdf = rayleigh_cdf(k, energy_kev, n_cos)
-            w = f * process_attenuation(k, energy_kev)["coherent"][0]
-            pdf += w * np.gradient(cdf)
-        cum = np.cumsum(pdf)
-    else:
-        pdf = np.zeros_like(c)
-        for el, n_per_g in _atoms_per_gram(composition_of(key)).items():
-            pdf += n_per_g * form_factor(x, xd.ATOMIC[el][0]) ** 2
-        cum = np.cumsum(pdf * (1.0 + c**2))
+        cum = sum(f * process_attenuation(k, energy_kev)["coherent"][0] * rayleigh_cdf(k, energy_kev, n_cos)
+                  for k, f in xd.VOLUME_MIXTURES[key])
+        return cum / cum[-1]
+    # Se integra en pasos ocho veces menores: hacia delante la densidad cae un 35 % en una sola celda de la rejilla
+    c = np.linspace(-1.0, 1.0, 8 * (n_cos - 1) + 1)
+    x = energy_kev / HC_KEV_A * np.sqrt(0.5 * (1.0 - c))
+    pdf = np.zeros_like(c)
+    for el, n_per_g in _atoms_per_gram(composition_of(key)).items():
+        pdf += n_per_g * form_factor(x, xd.ATOMIC[el][0]) ** 2
+    pdf *= 1.0 + c**2
+    cum = np.concatenate([[0.0], np.cumsum(0.5 * (pdf[1:] + pdf[:-1]))])[::8]
     return cum / cum[-1]
 
 

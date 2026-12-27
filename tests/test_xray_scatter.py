@@ -63,9 +63,19 @@ def test_fotoelectrico_domina_a_baja_energia_y_se_apaga_a_alta():
     assert bone["photoelectric"][0] > 2 * xpr.process_attenuation("water", 30.0)["photoelectric"][0]
 
 
+def rayleigh_pdf(cosine, energy_kev):
+    """Densidad (sin normalizar) del coseno en agua: Thomson por el factor de forma de sus átomos."""
+    x = energy_kev / xpr.HC_KEV_A * np.sqrt(0.5 * (1 - cosine))
+    return (1 + cosine**2) * (2 * xpr.form_factor(x, 1) ** 2 + xpr.form_factor(x, 8) ** 2)
+
+
 def test_cdf_de_rayleigh_valida():
     cdf = xpr.rayleigh_cdf("water", 60.0)
-    assert cdf[-1] == pytest.approx(1.0) and np.all(np.diff(cdf) >= 0)
+    assert cdf[0] == 0.0 and cdf[-1] == pytest.approx(1.0) and np.all(np.diff(cdf) >= 0)
+    # Hacia delante cae deprisa: una acumulada corrida media celda ponía un 20 % de más en los 3.6 grados de la última
+    fine = np.linspace(-1, 1, 400_001)
+    near = np.sum(rayleigh_pdf(fine, 60.0)[fine > 1 - 2 / (cdf.size - 1)]) / np.sum(rayleigh_pdf(fine, 60.0))
+    assert 1.0 - cdf[-2] == pytest.approx(near, rel=0.01)
     # Dispersión muy hacia delante a 60 keV, pero menos a 20 keV
     c = np.linspace(-1, 1, cdf.size)
     mean = lambda e: float(np.sum(c * np.diff(xpr.rayleigh_cdf("water", e), prepend=0.0)))  # noqa: E731
@@ -113,12 +123,13 @@ def test_distribucion_angular_y_energia_de_compton_y_rayleigh(backend):
     xq = energy / xpr.HC_KEV_A * np.sqrt(0.5 * (1 - cosg))
     kn = eps**2 * (eps + 1 / eps - (1 - cosg**2)) * np.interp(xq, prep.tables.x_grid, prep.tables.s_over_z[0])
     mean_cos = np.sum(cosg * kn) / np.sum(kn)
-    mean_loss = energy * np.sum((1 - eps) * kn) / np.sum(kn)
+    loss = energy * (1 - eps)
+    mean_loss = np.sum(loss * kn) / np.sum(kn)
+    sigma_loss = np.sqrt(np.sum(loss**2 * kn) / np.sum(kn) - mean_loss**2) / np.sqrt(c["n_compton"])
     sigma_cos = np.sqrt(np.sum(cosg**2 * kn) / np.sum(kn) - mean_cos**2) / np.sqrt(c["n_compton"])
     assert c["sum_cos_compton"] / c["n_compton"] == pytest.approx(mean_cos, abs=4 * sigma_cos)
-    assert c["e_compton_electron"] / c["n_compton"] == pytest.approx(mean_loss, rel=0.01)
-    cdf = prep.tables.ray_cdf[0, int(round((energy - prep.tables.ray_energies_kev[0]) / 5.0))]
-    ray_mean = float(np.sum(np.linspace(-1, 1, cdf.size) * np.diff(cdf, prepend=0.0)))
+    assert c["e_compton_electron"] / c["n_compton"] == pytest.approx(mean_loss, abs=4 * sigma_loss)
+    ray_mean = np.sum(cosg * rayleigh_pdf(cosg, energy)) / np.sum(rayleigh_pdf(cosg, energy))
     assert c["sum_cos_rayleigh"] / c["n_rayleigh"] == pytest.approx(ray_mean, abs=4 * 0.5 / np.sqrt(c["n_rayleigh"]))
 
 

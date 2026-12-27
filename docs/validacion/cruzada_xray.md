@@ -162,16 +162,16 @@ detector integrador de energía. Promedio en una ventana de ±5 mm.
 
 | diámetro (mm) | x isocentro (mm) | SPR XCIST | SPR wavesim | wavesim / XCIST |
 |---|---|---|---|---|
-| 100 | 0 | 4.8 % | 6.3 % | 1.31 |
-| 200 | 0 | 8.9 % | 26.5 % | 2.98 |
-| 200 | 40 | 8.3 % | 21.4 % | 2.59 |
-| 200 | 80 | 5.8 % | 7.6 % | 1.31 |
-| 300 | 0 | 12.5 % | 76.4 % | 6.13 |
-| 300 | 80 | 10.9 % | 42.1 % | 3.85 |
-| 350 | 0 | 14.2 % | 117.3 % | 8.29 |
-| 350 | 80 | 12.9 % | 74.3 % | 5.75 |
+| 100 | 0 | 4.8 % | 6.0 % | 1.24 |
+| 200 | 0 | 8.9 % | 26.4 % | 2.97 |
+| 200 | 40 | 8.3 % | 20.6 % | 2.49 |
+| 200 | 80 | 5.8 % | 7.3 % | 1.26 |
+| 300 | 0 | 12.5 % | 77.1 % | 6.18 |
+| 300 | 80 | 10.9 % | 42.3 % | 3.87 |
+| 350 | 0 | 14.2 % | 118.6 % | 8.38 |
+| 350 | 80 | 12.9 % | 71.3 % | 5.52 |
 
-**Lectura honesta.** Las dos herramientas **no concuerdan** (factor 1.3 a 8) y XCIST no es una referencia física
+**Lectura honesta.** Las dos herramientas **no concuerdan** (factor 1.2 a 8) y XCIST no es una referencia física
 independiente: su modelo de dispersión es un núcleo de convolución genérico (su código dice "simplified kernel based
 scatter model, will have roughly 15% SPR for 35-cm water phantom, 120 kVp, 40-mm beam width"), con una constante 0.025
 fija y un factor de escala "1 apropiado para 64 mm de detector y 20 cm de agua". Es decir, está calibrado a un caso y
@@ -179,10 +179,11 @@ da SPR casi independiente del diámetro (4.8 → 14 % de 10 a 35 cm), mientras q
 con el diámetro mucho más rápido (la primaria cae como $e^{-\mu d}$ y la dispersa casi no). Dos puntos de la literatura
 orientan sobre cuál es más verosímil, **sin verificar** (cifras de resúmenes encontrados por búsqueda web, no leídos
 en el artículo): un ajuste Monte Carlo de CBCT da SPR 0.44 con campo de 2 cm y 3.7 con 26 cm para un cilindro de 30.6 cm
-([Bootsma et al., Med. Phys. 2015](https://aapm.onlinelibrary.wiley.com/doi/10.1118/1.4903260)); wavesim da 0.76 para 30 cm
+([Bootsma et al., Med. Phys. 2015](https://aapm.onlinelibrary.wiley.com/doi/10.1118/1.4903260)); wavesim da 0.77 para 30 cm
 con 3.6 cm de haz (el orden de magnitud y la tendencia son los de la literatura; XCIST con 0.12 queda lejos). Por lo
 tanto el resultado indica que el modelo de XCIST subestima la dispersión de pacientes grandes, no que el Monte Carlo de
-wavesim esté validado por XCIST. Limitaciones de la comparación: el cilindro de wavesim es infinito en y (XCIST: 200
+wavesim esté validado por XCIST. La validación es la de Geant4: el mismo Monte Carlo queda a −0.7 % en un haz ancho y a
++3.0 % en uno fino ([rayos X, §6](rayos_x.md)). Limitaciones de la comparación: el cilindro de wavesim es infinito en y (XCIST: 200
 mm), el detector de wavesim es ideal (sin eficiencia de absorción ni filtro de grafito), el cociente central a 35 cm
 tiene ruido estadístico del 10-20 % (pocos primarios), y no se ha medido el *cupping* (XCIST sólo da un SPR de una
 vista).
