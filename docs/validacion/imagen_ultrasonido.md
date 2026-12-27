@@ -58,16 +58,16 @@ La predicción del grano con ventana rectangular no es fiable (colas del sinc re
 |---|---|---|---|---|
 | PW 1 ángulo | DAS | -19.8 | 1.79 | 0.91 |
 | PW 1 ángulo | CF | -49.7 | 0.68 | 0.78 |
-| PW 1 ángulo | DMAS | -21.3 | 0.97 | 0.81 |
+| PW 1 ángulo | DMAS | -19.6 | 1.04 | 0.79 |
 | PW 1 ángulo | SLSC | -38.6 | 0.79 | 0.71 |
 | PW 5 ángulos | DAS | -25.8 | 1.88 | 0.96 |
 | Focalizada F#2 | DAS | -26.6 | 1.77 | 0.96 |
 | STA | DAS | -28.3 | 1.97 | 0.97 |
 | STA | CF | -55.0 | 1.21 | 0.95 |
-| STA | DMAS | -37.8 | 1.46 | 0.96 |
+| STA | DMAS | -36.3 | 1.59 | 0.96 |
 | STA | SLSC | -28.7 | 2.68 | 0.96 |
 
-CF y DMAS oscurecen mucho más el quiste (contraste), pero **no mejoran CNR ni gCNR**: aumentan la varianza del fondo. Sólo SLSC en STA sube el CNR (su imagen no es de amplitud).
+CF oscurece mucho más el quiste (contraste), y DMAS sólo con STA, pero **no mejoran CNR ni gCNR**: aumentan la varianza del fondo. Sólo SLSC en STA sube el CNR (su imagen no es de amplitud).
 
 ## Corrección de dos capas (grasa 1450 sobre 1580, dispersor a 21 mm)
 
@@ -93,12 +93,12 @@ Tiempo FDTD (1 hilo): 102 s (ondas planas) y 519 s (STA, 5 fantomas). Figura: `i
 |---|---|---|---|---|---|
 | desplazada | PW×3 DAS | 10.3 | 1.7 | 5.92 | 0.16 |
 | desplazada | PW×3 CF | 9.1 | 0.2 | 42.24 | 0.14 |
-| desplazada | PW×3 DMAS | 9.8 | 0.9 | 11.08 | 0.15 |
+| desplazada | PW×3 DMAS | 10.4 | 1.0 | 10.43 | 0.16 |
 | desplazada | STA DAS | 10.8 | 1.8 | 5.91 | 0.18 |
 | desplazada | STA CF | 10.1 | 0.6 | 15.94 | 0.16 |
 | fisura | PW×3 DAS | 5.1 | 1.1 | 4.82 | 0.04 |
 | fisura | PW×3 CF | 3.6 | 0.3 | 11.47 | 0.03 |
-| fisura | PW×3 DMAS | 4.4 | 0.7 | 6.37 | 0.03 |
+| fisura | PW×3 DMAS | 4.6 | 0.8 | 6.11 | 0.03 |
 | fisura | STA DAS | 5.1 | 1.3 | 3.85 | 0.04 |
 | fisura | STA CF | 3.6 | 0.5 | 7.47 | 0.03 |
 

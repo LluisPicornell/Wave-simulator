@@ -195,6 +195,10 @@ def test_dmas_peaks_at_scatterer_and_slsc_measures_coherence():
     im = bmode([rf], [0.0], t, arr.element_x, 0.0, x, z, beamformer="dmas", **kw)
     j, i = np.unravel_index(np.argmax(im.envelope), im.envelope.shape)
     assert abs(x[i] - xs) < 0.6e-3 and abs(z[j] - zs) < 0.6e-3
+    # Con los canales en fase da su amplitud, aunque la apertura (Hann) crezca con la profundidad
+    half = np.linspace(2e-3, 6e-3, 200)
+    W = np.cos(0.5 * np.pi * np.clip(np.abs(arr.element_x[:, None]) / half, 0, 1))[:, :, None] ** 2
+    assert np.abs(combine_channels(np.full(W.shape, 3.0 + 0j), W, "dmas")) == pytest.approx(3.0, rel=1e-9)
     # SLSC no es una amplitud sino una coherencia: ~max_lag con canales en fase, ~0 con canales independientes
     sl = bmode([rf], [0.0], t, arr.element_x, 0.0, np.array([xs]), np.array([zs]), beamformer="slsc", **kw)
     max_lag = arr.n_elements // 5
