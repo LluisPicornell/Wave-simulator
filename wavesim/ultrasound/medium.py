@@ -32,6 +32,11 @@ SCATTER_STRENGTH: dict[str, float] = {
     "periosteum": 0.03,
     # el callo blando se ve casi tan ecogénico como el músculo, al revés que el hematoma (estimación)
     "soft_callus": 0.02,
+    # órganos (estimación por la ecogenicidad clínica: páncreas > hígado > bazo > riñón; los líquidos, negros)
+    "lung": 0.08, "liver": 0.022, "kidney": 0.016, "spleen": 0.020, "pancreas": 0.030, "heart": 0.018,
+    "gut_wall": 0.020, "gut_content": 0.020, "gray_matter": 0.010, "white_matter": 0.014, "csf": 0.0,
+    "cartilage": 0.006, "tooth": 0.02, "vitreous": 0.0, "lens": 0.004, "urine": 0.0, "bile": 0.0, "gland": 0.024,
+    "nerve": 0.014,
 }
 
 #: Tamaño de celda de referencia (m) de ``SCATTER_STRENGTH``: la ``dx`` de los

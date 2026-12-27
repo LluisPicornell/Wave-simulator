@@ -14,6 +14,11 @@ Fuentes (valores in vivo, aproximados):
     al. 2004): salen oscuros en todas las secuencias convencionales y se ven
     en UTE.
 
+  - Órganos del cuerpo entero: sustancia gris y blanca, corazón y médula espinal de Stanisz et al. (2005); hígado,
+    riñón (media de corteza y médula), bazo, páncreas y próstata (aquí glándula) de de Bazelaire et al. (2004),
+    transcritos de memoria. El resto (pulmón, pared y contenido digestivo, diente, cristalino, vítreo, bilis) son
+    valores representativos.
+
 PD es la densidad protónica relativa al agua. Los tiempos están en ms a 1.5 T
 y 3 T; para otros campos se interpola en escala log-log.
 """
@@ -63,6 +68,26 @@ MRI: dict[str, MRIProps] = {
     "periosteum": MRIProps(0.6, (800.0, 900.0), (15.0, 12.0), t2_prime_15=10.0),
     # callo blando: cartílago articular (Gold et al., AJR 183:343, 2004; los T2, de memoria)
     "soft_callus": MRIProps(0.8, (1066.0, 1240.0), (42.0, 37.0)),
+    # pulmón: poca agua y T2* de 1-2 ms por las paredes de los alveolos
+    "lung": MRIProps(0.25, (1200.0, 1300.0), (40.0, 35.0), t2_prime_15=1.8),
+    "liver": MRIProps(0.8, (586.0, 809.0), (46.0, 34.0)),
+    "kidney": MRIProps(0.85, (1189.0, 1344.0), (86.0, 78.0)),
+    "spleen": MRIProps(0.85, (1057.0, 1328.0), (79.0, 61.0)),
+    "pancreas": MRIProps(0.8, (584.0, 725.0), (46.0, 43.0)),
+    "heart": MRIProps(0.8, (1030.0, 1471.0), (40.0, 47.0)),
+    "gut_wall": MRIProps(0.8, (1000.0, 1300.0), (50.0, 45.0)),
+    "gut_content": MRIProps(0.8, (900.0, 1100.0), (80.0, 70.0), t2_prime_15=10.0),
+    "gray_matter": MRIProps(0.82, (1124.0, 1820.0), (95.0, 99.0), t2_prime_15=150.0),
+    "white_matter": MRIProps(0.70, (884.0, 1084.0), (72.0, 69.0), t2_prime_15=150.0),
+    "csf": MRIProps(1.0, (4000.0, 4200.0), (2000.0, 1800.0), t2_prime_15=300.0),
+    "cartilage": MRIProps(0.8, (1066.0, 1240.0), (42.0, 37.0)),
+    "tooth": MRIProps(0.1, (200.0, 250.0), (0.3, 0.25), t2_prime_15=1.0),
+    "vitreous": MRIProps(1.0, (3500.0, 4000.0), (1500.0, 1300.0), t2_prime_15=300.0),
+    "lens": MRIProps(0.65, (1000.0, 1200.0), (30.0, 27.0)),
+    "urine": MRIProps(1.0, (3500.0, 4000.0), (1800.0, 1600.0), t2_prime_15=300.0),
+    "bile": MRIProps(0.95, (2000.0, 2400.0), (600.0, 500.0), t2_prime_15=200.0),
+    "gland": MRIProps(0.85, (1317.0, 1597.0), (88.0, 74.0)),
+    "nerve": MRIProps(0.75, (745.0, 993.0), (74.0, 78.0)),
 }
 
 
@@ -77,7 +102,7 @@ GAMMA_BAR = 42.577478518e6
 #: grasa entre las láminas de colágeno (estimación).
 FAT_FRACTION: dict[str, float] = {
     "fat": 0.95, "marrow": 0.85, "trabecular_bone": 0.6, "edema": 0.4, "skin": 0.1, "muscle": 0.03,
-    "fascia": 0.05, "periosteum": 0.02, "soft_callus": 0.02,
+    "fascia": 0.05, "periosteum": 0.02, "soft_callus": 0.02, "liver": 0.03, "pancreas": 0.06,
 }
 
 #: Espectro de la grasa: (desplazamiento respecto al agua en ppm, amplitud relativa).
@@ -145,4 +170,10 @@ SUSCEPTIBILITY_PPM: dict[str, float] = {
     "fascia": _soft_chi("fascia"),
     "periosteum": _soft_chi("periosteum"),
     "soft_callus": _soft_chi("soft_callus"),
+    # pulmón inflado: 3/8 de tejido y 5/8 de aire en volumen (394 kg/m³ frente a 1050)
+    "lung": 0.375 * CHI_WATER + 0.625 * CHI_AIR,
+    "tooth": CHI_CORTICAL,
+    **{k: _soft_chi(k) for k in ("liver", "kidney", "spleen", "pancreas", "heart", "gut_wall", "gut_content",
+                                 "gray_matter", "white_matter", "csf", "cartilage", "vitreous", "lens", "urine",
+                                 "bile", "gland", "nerve")},
 }

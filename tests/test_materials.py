@@ -94,3 +94,25 @@ def test_optical_window_in_near_infrared():
     eff = {lam: optical.mu_effective("muscle", lam) for lam in (550, 800, 1450)}
     assert eff[800] < eff[550]
     assert eff[800] < eff[1450]
+
+
+# Permitividad y conductividad de un adulto a 64 y 128 MHz: las de la tabla de PMC7806143 (Gabriel 1996 por un factor de
+# edad) divididas por ese factor, que da la propia tabla.
+@pytest.mark.parametrize("tissue, eps_64, sigma_64, eps_128, sigma_128", [
+    ("gray_matter", 97.43, 0.511, 73.52, 0.587),
+    ("white_matter", 67.84, 0.292, 52.53, 0.342),
+    ("csf", 97.31, 2.066, 84.04, 2.143),
+    ("cartilage", 62.92, 0.452, 52.93, 0.488),
+    ("soft_callus", 62.92, 0.452, 52.93, 0.488),
+    ("heart", 106.52, 0.678, 84.25, 0.766),
+    ("kidney", 118.56, 0.741, 89.61, 0.852),
+    ("liver", 80.56, 0.448, 64.25, 0.511),
+    ("lung", 37.10, 0.289, 29.47, 0.316),
+    ("spleen", 110.56, 0.744, 82.89, 0.835),
+    ("gut_wall", 85.82, 0.878, 74.89, 0.913),
+    ("gland", 73.95, 0.778, 66.78, 0.804),
+])
+def test_organ_dielectrics_against_published_values(tissue, eps_64, sigma_64, eps_128, sigma_128):
+    for f, eps, sigma in ((64e6, eps_64, sigma_64), (128e6, eps_128, sigma_128)):
+        got = dielectric.permittivity_and_conductivity(tissue, f)
+        assert got == pytest.approx((eps, sigma), rel=2e-3)

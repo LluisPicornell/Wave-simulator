@@ -7,6 +7,11 @@ Valores representativos a ~37 °C dentro de los rangos publicados en:
     soft tissues", ARLO 1, 37 (2000).
   - Velocidad de cizalla del hueso cortical: Bossy et al. (2004), Grimal et al.
 
+Los órganos del cuerpo entero (de ``lung`` en adelante) llevan la densidad de IT'IS (en su mayoría comprobada en la
+tabla de PMC8097345); la velocidad, la atenuación y B/A están transcritas de memoria de Duck e IT'IS sin poder
+contrastarlas (itis.swiss no era accesible). El contenido digestivo, la glándula y el humor vítreo son estimaciones. El
+pulmón inflado es un fluido lento que refleja casi todo: el modelo no resuelve los alveolos.
+
 La variabilidad entre personas es grande (±5 % en velocidad, ±50 % en
 atenuación). El hueso trabecular se trata como medio efectivo homogéneo y sus
 valores son especialmente inciertos.
@@ -110,6 +115,27 @@ ACOUSTIC: dict[str, AcousticProps] = {
     "periosteum": AcousticProps(1120.0, 1650.0, 0.0, 2.5, 0.0, 1.0, 7.1),
     # callo blando: como el cartílago (estimación); su cizalla (~MPa) da ondas S de ~30 m/s, así que es un fluido
     "soft_callus": AcousticProps(1100.0, 1640.0, 0.0, 5.0, 0.0, 1.0, 8.1),
+    # órganos (ver arriba)
+    "lung": AcousticProps(394.0, 949.0, 0.0, 41.0, 0.0, 0.6),
+    "liver": AcousticProps(1079.0, 1586.0, 0.0, 0.5, 0.0, 1.05, 6.8),
+    "kidney": AcousticProps(1066.0, 1554.0, 0.0, 1.0, 0.0, 1.0, 7.4),
+    "spleen": AcousticProps(1089.0, 1567.0, 0.0, 0.4, 0.0, 1.3, 7.8),
+    "pancreas": AcousticProps(1087.0, 1591.0, 0.0, 0.9, 0.0, 1.0, 6.8),
+    "heart": AcousticProps(1081.0, 1561.0, 0.0, 0.52, 0.0, 1.0, 7.1),
+    "gut_wall": AcousticProps(1045.0, 1550.0, 0.0, 0.8, 0.0, 1.0, 7.0),
+    "gut_content": AcousticProps(1040.0, 1520.0, 0.0, 0.5, 0.0, 1.0, 6.0),
+    "gray_matter": AcousticProps(1045.0, 1540.0, 0.0, 0.6, 0.0, 1.3, 6.7),
+    "white_matter": AcousticProps(1041.0, 1552.0, 0.0, 0.85, 0.0, 1.2, 6.9),
+    "csf": AcousticProps(1007.0, 1505.0, 0.0, 0.0022, 0.0, 2.0, 5.0),
+    "cartilage": AcousticProps(1100.0, 1640.0, 0.0, 5.0, 0.0, 1.0, 8.1),
+    # promedio de dentina (~3800 m/s) y esmalte (~5800 m/s)
+    "tooth": AcousticProps(2180.0, 4200.0, 2200.0, 10.0, 19.1, 1.0),
+    "vitreous": AcousticProps(1005.0, 1526.0, 0.0, 0.05, 0.0, 1.0, 5.2),
+    "lens": AcousticProps(1076.0, 1643.0, 0.0, 0.8, 0.0, 1.0, 7.0),
+    "urine": AcousticProps(1024.0, 1552.0, 0.0, 0.0022, 0.0, 2.0, 5.5),
+    "bile": AcousticProps(1010.0, 1589.0, 0.0, 0.03, 0.0, 1.5, 6.1),
+    "gland": AcousticProps(1050.0, 1570.0, 0.0, 0.6, 0.0, 1.1, 7.0),
+    "nerve": AcousticProps(1075.0, 1630.0, 0.0, 1.0, 0.0, 1.0, 7.0),
 }
 
 

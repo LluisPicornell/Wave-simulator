@@ -56,7 +56,9 @@ ATOMIC = {  # Z, masa atómica
 }
 
 # Composición elemental en % de masa (ICRU-44; médula: Woodard & White 1986;
-# fascia y periostio: "tejido conectivo" de ICRU-44; callo blando: "cartílago")
+# fascia y periostio: "tejido conectivo" de ICRU-44; callo blando: "cartílago"). Los órganos del cuerpo entero son los
+# de la base de materiales de GATE (github.com/OpenGATE/Gate, ``GateMaterials.db``), que recoge los de ICRU-44; diente,
+# cristalino, orina, bilis y tiroides (sin su 0.1 % de yodo), de memoria.
 COMPOSITION: dict[str, dict[str, float]] = {
     "water": {"H": 11.19, "O": 88.81},
     "muscle": {"H": 10.2, "C": 14.3, "N": 3.4, "O": 71.0, "Na": 0.1, "P": 0.2, "S": 0.3, "Cl": 0.1, "K": 0.4},
@@ -67,13 +69,31 @@ COMPOSITION: dict[str, dict[str, float]] = {
     "marrow": {"H": 11.5, "C": 64.4, "N": 0.7, "O": 23.1, "Na": 0.1, "S": 0.1, "Cl": 0.1},
     "fascia": {"H": 9.4, "C": 20.7, "N": 6.2, "O": 62.2, "Na": 0.6, "S": 0.6, "Cl": 0.3},
     "soft_callus": {"H": 9.6, "C": 9.9, "N": 2.2, "O": 74.4, "Na": 0.5, "P": 2.2, "S": 0.9, "Cl": 0.3},
+    "lung": {"H": 10.3, "C": 10.5, "N": 3.1, "O": 74.9, "Na": 0.2, "P": 0.2, "S": 0.3, "Cl": 0.3, "K": 0.2},
+    "liver": {"H": 10.2, "C": 13.9, "N": 3.0, "O": 71.6, "Na": 0.2, "P": 0.3, "S": 0.3, "Cl": 0.2, "K": 0.3},
+    "kidney": {"H": 10.3, "C": 13.2, "N": 3.0, "O": 72.4, "Na": 0.2, "P": 0.2, "S": 0.2, "Cl": 0.2, "K": 0.2,
+               "Ca": 0.1},
+    "spleen": {"H": 10.3, "C": 11.3, "N": 3.2, "O": 74.1, "Na": 0.1, "P": 0.3, "S": 0.2, "Cl": 0.2, "K": 0.3},
+    "pancreas": {"H": 10.6, "C": 16.9, "N": 2.2, "O": 69.4, "Na": 0.2, "P": 0.2, "S": 0.1, "Cl": 0.2, "K": 0.2},
+    "heart": {"H": 10.4, "C": 13.9, "N": 2.9, "O": 71.8, "Na": 0.1, "P": 0.2, "S": 0.2, "Cl": 0.2, "K": 0.3},
+    "gut_wall": {"H": 10.6, "C": 11.5, "N": 2.2, "O": 75.1, "Na": 0.1, "P": 0.1, "S": 0.1, "Cl": 0.2, "K": 0.1},
+    "gray_matter": {"H": 10.7, "C": 9.5, "N": 1.8, "O": 76.7, "Na": 0.2, "P": 0.3, "S": 0.2, "Cl": 0.3, "K": 0.3},
+    "white_matter": {"H": 10.6, "C": 19.4, "N": 2.5, "O": 66.1, "Na": 0.2, "P": 0.4, "S": 0.2, "Cl": 0.3, "K": 0.3},
+    "csf": {"H": 11.1, "O": 88.0, "Na": 0.5, "Cl": 0.4},
+    "tooth": {"H": 2.2, "C": 9.5, "N": 2.9, "O": 42.1, "Mg": 0.7, "P": 13.7, "Ca": 28.9},
+    "lens": {"H": 9.6, "C": 19.5, "N": 5.7, "O": 64.6, "Na": 0.1, "P": 0.1, "S": 0.3, "Cl": 0.1},
+    "urine": {"H": 11.0, "C": 0.5, "N": 1.0, "O": 86.2, "Na": 0.4, "P": 0.1, "Cl": 0.6, "K": 0.2},
+    "bile": {"H": 10.8, "C": 6.1, "N": 0.1, "O": 82.2, "Na": 0.4, "Cl": 0.4},
+    "gland": {"H": 10.4, "C": 11.9, "N": 2.4, "O": 74.6, "Na": 0.2, "P": 0.1, "S": 0.1, "Cl": 0.2, "K": 0.1},
 }
 
 # Densidad másica en g/cm³ (ICRU-44 / IT'IS)
 DENSITY_G_CM3: dict[str, float] = {
     "water": 1.0, "air": 0.0012, "skin": 1.09, "fat": 0.95, "muscle": 1.05, "blood": 1.06,
     "cortical_bone": 1.92, "marrow": 0.98, "aluminum": 2.699, "fascia": 1.12,
-    "soft_callus": 1.10,
+    "soft_callus": 1.10, "lung": 0.39, "liver": 1.06, "kidney": 1.05, "spleen": 1.06, "pancreas": 1.04, "heart": 1.05,
+    "gut_wall": 1.03, "gray_matter": 1.04, "white_matter": 1.04, "csf": 1.007, "tooth": 2.18, "lens": 1.07,
+    "urine": 1.02, "bile": 1.03, "gland": 1.05,
 }
 
 # Tejidos definidos como mezcla por volumen de otros (fracciones de volumen).
@@ -82,6 +102,10 @@ VOLUME_MIXTURES: dict[str, tuple[tuple[str, float], ...]] = {
     "hematoma": (("blood", 1.0),),
     "edema": (("marrow", 0.6), ("blood", 0.4)),
     "periosteum": (("fascia", 1.0),),
+    "cartilage": (("soft_callus", 1.0),),
+    "nerve": (("white_matter", 1.0),),
+    "vitreous": (("csf", 1.0),),
+    "gut_content": (("water", 0.85), ("fat", 0.15)),
 }
 
 _PE_EXPONENT = 4.0

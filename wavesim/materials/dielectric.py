@@ -83,13 +83,94 @@ COLE_COLE: dict[str, ColeCole] = {
         ((42.0, 12.243 * PS, 0.10), (60.0, 6.366 * NS, 0.10), (6e4, 318.31 * US, 0.22), (2e7, 1.326 * MS, 0.0)),
         0.25,
     ),
-    # "Cartilage" de la misma tabla, transcrita de memoria sin poder contrastarla con el original; da ε' = 42.7 y
-    # σ = 0.78 S/m a 900 MHz. Es la aproximación para el callo blando, que es fibrocartílago.
+    # "Cartilage" de la misma tabla: ε' = 42.7 y σ = 0.78 S/m a 900 MHz. Es la aproximación para el callo blando, que es
+    # fibrocartílago.
     "soft_callus": ColeCole(
         4.0,
         ((38.0, 13.263 * PS, 0.15), (2500.0, 144.686 * NS, 0.15), (1e5, 318.31 * US, 0.10), (4e7, 15.915 * MS, 0.0)),
         0.15,
     ),
+    # Órganos del cuerpo entero, tabla 1 de Gabriel et al. (1996c). Sustancia gris y blanca, líquido cefalorraquídeo,
+    # corazón, riñón, hígado, pulmón, bazo, estómago, tiroides y cartílago (y el callo blando, que es el mismo) dan con
+    # cuatro cifras los valores a 64 y 128 MHz de la tabla de PMC7806143 (``tests/test_materials.py``). Cristalino,
+    # humor vítreo, bilis y médula espinal: transcritos de memoria.
+    "lung": ColeCole(  # inflado
+        2.5,
+        ((18.0, 7.958 * PS, 0.10), (500.0, 63.662 * NS, 0.10), (2.5e5, 159.155 * US, 0.20), (4e7, 7.958 * MS, 0.00)),
+        0.03,
+    ),
+    "liver": ColeCole(
+        4.0,
+        ((39.0, 8.842 * PS, 0.10), (6000.0, 530.516 * NS, 0.20), (5e4, 22.736 * US, 0.20), (3e7, 15.915 * MS, 0.05)),
+        0.02,
+    ),
+    "kidney": ColeCole(
+        4.0,
+        ((47.0, 7.958 * PS, 0.10), (3500.0, 198.944 * NS, 0.22), (2.5e5, 79.577 * US, 0.22), (3e7, 4.547 * MS, 0.00)),
+        0.05,
+    ),
+    "spleen": ColeCole(
+        4.0,
+        ((48.0, 7.958 * PS, 0.10), (2500.0, 63.662 * NS, 0.15), (2e5, 265.258 * US, 0.25), (5e7, 6.366 * MS, 0.00)),
+        0.03,
+    ),
+    "heart": ColeCole(
+        4.0,
+        ((50.0, 7.958 * PS, 0.10), (1200.0, 159.155 * NS, 0.05), (4.5e5, 72.343 * US, 0.22), (2.5e7, 4.547 * MS, 0.00)),
+        0.05,
+    ),
+    "gut_wall": ColeCole(  # estómago
+        4.0,
+        ((60.0, 7.958 * PS, 0.10), (2000.0, 79.577 * NS, 0.10), (1e5, 159.155 * US, 0.20), (4e7, 15.915 * MS, 0.00)),
+        0.5,
+    ),
+    "gray_matter": ColeCole(
+        4.0,
+        ((45.0, 7.958 * PS, 0.10), (400.0, 15.915 * NS, 0.15), (2e5, 106.103 * US, 0.22), (4.5e7, 5.305 * MS, 0.00)),
+        0.02,
+    ),
+    "white_matter": ColeCole(
+        4.0,
+        ((32.0, 7.958 * PS, 0.10), (100.0, 7.958 * NS, 0.10), (4e4, 53.052 * US, 0.30), (3.5e7, 7.958 * MS, 0.02)),
+        0.02,
+    ),
+    "csf": ColeCole(
+        4.0,
+        ((65.0, 7.958 * PS, 0.10), (40.0, 1.592 * NS, 0.00)),
+        2,
+    ),
+    "cartilage": ColeCole(
+        4.0,
+        ((38.0, 13.263 * PS, 0.15), (2500.0, 144.686 * NS, 0.15), (1e5, 318.31 * US, 0.10), (4e7, 15.915 * MS, 0.00)),
+        0.15,
+    ),
+    "vitreous": ColeCole(
+        4.0,
+        ((65.0, 7.234 * PS, 0.00), (30.0, 159.155 * NS, 0.10)),
+        1.5,
+    ),
+    "lens": ColeCole(  # corteza
+        4.0,
+        ((42.0, 7.958 * PS, 0.10), (1500.0, 79.577 * NS, 0.10), (2e5, 159.155 * US, 0.10), (4e7, 15.915 * MS, 0.00)),
+        0.3,
+    ),
+    "bile": ColeCole(
+        4.0,
+        ((66.0, 7.579 * PS, 0.05), (50.0, 1.592 * NS, 0.00)),
+        1.4,
+    ),
+    "gland": ColeCole(  # tiroides
+        4.0,
+        ((55.0, 7.958 * PS, 0.10), (2500.0, 159.155 * NS, 0.10), (1e5, 159.155 * US, 0.20), (4e7, 15.915 * MS, 0.00)),
+        0.5,
+    ),
+    "nerve": ColeCole(  # médula espinal
+        4.0,
+        ((26.0, 7.958 * PS, 0.10), (500.0, 106.103 * NS, 0.15), (7e4, 15.915 * US, 0.20), (4e7, 15.915 * MS, 0.00)),
+        0.006,
+    ),
+    # orina: agua con sales; conductividad a baja frecuencia ~1.75 S/m
+    "urine": ColeCole(4.0, ((70.0, 7.958 * PS, 0.05),), 1.75),
     # agua pura a 25 °C (Debye simple); conductividad de agua ligeramente mineralizada
     "water": ColeCole(5.2, ((73.2, 8.27 * PS, 0.0),), 0.005),
     "air": ColeCole(1.0, (), 0.0),
@@ -102,6 +183,10 @@ MIXTURES: dict[str, tuple[tuple[str, float], ...]] = {
     "hematoma": (("blood", 1.0),),
     "edema": (("marrow", 0.6), ("blood", 0.4)),
     "periosteum": (("fascia", 1.0),),
+    # Gabriel no los distingue: páncreas como tiroides, diente como cortical y contenido digestivo como músculo
+    "pancreas": (("gland", 1.0),),
+    "tooth": (("cortical_bone", 1.0),),
+    "gut_content": (("muscle", 1.0),),
 }
 
 GABRIEL_MAX_FREQ = 100e9

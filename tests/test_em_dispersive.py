@@ -14,7 +14,7 @@ from wavesim.em import analytic, bessel, spectrum, subpixel
 from wavesim.em.fdtd_dispersive import BroadbandMaxwellTMSolver, wideband_pulse
 from wavesim.em.fdtd_tm import MaxwellTMSolver
 from wavesim.materials import dielectric, dispersive, porous
-from wavesim.phantoms import cross_section_limb, longitudinal_limb
+from wavesim.phantoms import body_phantom, cross_section_limb, longitudinal_limb
 from wavesim.phantoms.phantom import TISSUE_INDEX, Phantom
 
 C0 = dielectric.C0
@@ -334,3 +334,16 @@ def test_promedio_subcelda_reduce_el_error_de_escalera():
         smooth.append(_cylinder_error("muscle", 2.45e9, a, ppw=10, smooth=True)[0])
     assert np.mean(smooth) < 0.75 * np.mean(plain)
     assert max(smooth) < 0.09
+
+
+def test_organs_join_the_fit_only_when_the_body_has_them():
+    band = (0.5e9, 3e9)
+    limb = dispersive.tissue_debye_model(band)
+    assert "liver" not in limb.tissues and "muscle" in limb.tissues
+    piece = body_phantom("abdomen").slice_x(1.12)
+    with warnings.catch_warnings():  # a 2 mm faltan puntos por longitud de onda, pero aquí sólo importa el ajuste
+        warnings.simplefilter("ignore")
+        solver = BroadbandMaxwellTMSolver(piece, band, dtype=np.float32)
+    assert {"liver", "muscle"} <= set(solver.model.tissues) and "csf" in solver.model.tissues
+    assert "tooth" not in solver.model.tissues
+    assert solver.model.max_error < 0.01
