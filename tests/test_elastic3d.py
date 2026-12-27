@@ -12,14 +12,16 @@ import pytest
 from wavesim.core.grid3d import Grid3D
 from wavesim.core.signals import amplitude_at, gaussian_pulse
 from wavesim.materials.acoustic import ACOUSTIC, CORTICAL_STIFFNESS
+from wavesim.materials.tissues import tissue_keys
 from wavesim.phantoms import Fracture, longitudinal_limb
 from wavesim.phantoms.limb3d import (
-    LegSegmentSpec, Phantom3D, TransverseFracture3D, extrude, homogeneous_phantom, leg_segment,
+    CutCells, LegSegmentSpec, Phantom3D, TransverseFracture3D, extrude, homogeneous_phantom, leg_segment,
 )
 from wavesim.phantoms.phantom import TISSUE_INDEX
 from wavesim.ultrasound import ElasticSolver, Receiver, Source
 from wavesim.ultrasound.elastic3d import (
-    ElasticMedium3D, ElasticSolver3D, Receiver3D, Source3D, isotropic_stiffness_3d, point_source_pressure,
+    ElasticMedium3D, ElasticSolver3D, Receiver3D, Source3D, elastic_medium_3d, isotropic_stiffness_3d,
+    point_source_pressure,
 )
 
 F0 = 1e6
@@ -412,3 +414,47 @@ def test_longitud_del_hueso_lo_aparta_de_la_cpml():
     # fuera del hueso el anillo es músculo y la médula sigue: todo fluido
     assert ph.mask("marrow")[:, :, 0].sum() == ph.mask("marrow")[:, :, ph.grid.nx // 2].sum()
     assert not (ph.labels[:, :, 0] == TISSUE_INDEX["cortical_bone"]).any()
+
+
+def _ball(grid: Grid3D, radius: float, inside: str) -> Phantom3D:
+    def labels_at(g: Grid3D) -> np.ndarray:
+        r2 = g.x**2 + g.y[:, None]**2 + g.z[:, None, None]**2
+        return np.where(r2 < radius**2, TISSUE_INDEX[inside], TISSUE_INDEX["water"]).astype(np.uint8)
+
+    labels = labels_at(grid)
+    return Phantom3D(grid, labels, cut=CutCells.find(grid, labels, labels_at))
+
+
+def test_las_celdas_cortadas_reparten_el_volumen():
+    grid, radius = Grid3D(24, 24, 24, 1e-3, -11.3e-3, -11.4e-3, -11.7e-3), 8.2e-3
+    ph = _ball(grid, radius, "muscle")
+    cut, exact = ph.cut, 4 / 3 * np.pi * radius**3
+    np.testing.assert_allclose(cut.parts.sum(axis=1), 1.0)
+    np.testing.assert_allclose(cut.ahead.sum(axis=2), 0.0, atol=1e-12)
+    assert (cut.parts.max(axis=1) < 1).all()
+    share = np.where(ph.labels == TISSUE_INDEX["muscle"], 1.0, 0.0)
+    share.reshape(-1)[cut.where] = cut.parts[:, list(cut.labels).index(TISSUE_INDEX["muscle"])]
+    assert share.sum() * grid.dx**3 == pytest.approx(exact, rel=2e-3)
+    # sólo las que toca la superficie: su centro está a menos de media diagonal
+    k, j, i = np.unravel_index(cut.where, grid.shape)
+    away = np.abs(np.sqrt(grid.x[i]**2 + grid.y[j]**2 + grid.z[k]**2) - radius)
+    assert away.max() < 0.5 * np.sqrt(3) * grid.dx
+
+
+def test_una_celda_cortada_suma_las_compresibilidades():
+    """Agua y músculo son fluidos: la celda tiene la densidad media y tarda lo que las dos capas en serie."""
+    f0 = 5e5
+    ph = _ball(Grid3D(12, 12, 12, 1e-3, -5.5e-3, -5.5e-3, -5.5e-3), 4.2e-3, "muscle")
+    medium, plain = (elastic_medium_3d(p, f0, continuous=True) for p in (ph, Phantom3D(ph.grid, ph.labels)))
+    parts = ph.cut.parts
+    materials = [ACOUSTIC[tissue_keys()[n]] for n in ph.cut.labels]
+    density = parts @ [m.density for m in materials]
+    bulk = 1 / (parts @ [1 / (m.density * m.c_p**2) for m in materials])
+    np.testing.assert_allclose(medium.rho.reshape(-1)[ph.cut.where], density)
+    np.testing.assert_allclose(medium.cp.reshape(-1)[ph.cut.where], np.sqrt(bulk / density), rtol=1e-4)
+    assert not medium.cs.any()
+    whole = np.ones(ph.labels.size, bool)
+    whole[ph.cut.where] = False
+    np.testing.assert_array_equal(medium.cp.reshape(-1)[whole], plain.cp.reshape(-1)[whole])
+    # para un pulso no se mezcla: las propiedades sólo son buenas a esa frecuencia
+    np.testing.assert_array_equal(elastic_medium_3d(ph, f0).cp, elastic_medium_3d(Phantom3D(ph.grid, ph.labels), f0).cp)

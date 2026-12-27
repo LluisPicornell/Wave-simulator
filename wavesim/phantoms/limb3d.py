@@ -23,7 +23,10 @@ interfaces ni *speckle* en 3D.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import itertools
+import os
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field, replace
 from typing import Callable
 
 import numpy as np
@@ -46,19 +49,69 @@ TUBE_BONES: dict[str, tuple[str, int, str]] = {
 
 
 @dataclass
+class CutCells:
+    """Celdas que atraviesa el borde entre dos tejidos, con la parte de su volumen que ocupa cada uno.
+
+    ``where``: índices planos en ``labels``; ``parts[n, m]``: parte de la celda ``n`` que es del tejido ``labels[m]``.
+    ``ahead[a, n, m]``: lo que esa parte tiene de más en la mitad de la celda que mira hacia +x, +y o +z (``a``).
+    """
+
+    where: np.ndarray
+    labels: np.ndarray
+    parts: np.ndarray
+    ahead: np.ndarray
+
+    @classmethod
+    def find(cls, grid: Grid3D, labels: np.ndarray, label_at: Callable[[Grid3D], np.ndarray],
+             samples: int = 3) -> CutCells:
+        """``label_at(malla)`` da las etiquetas en los centros de cualquier malla: se piden ``samples``³ iguales que
+        ``grid`` y algo desplazadas, y se cuentan en las celdas que tocan, aunque sea por una esquina, otro tejido."""
+        where = np.flatnonzero(_beside_another(labels))
+        inside = ((np.arange(samples) + 0.5) / samples - 0.5) * grid.dx
+
+        def look(shift: tuple[float, float, float]) -> np.ndarray:
+            dx, dy, dz = shift
+            moved = replace(grid, x0=grid.x0 + dx, y0=grid.y0 + dy, z0=grid.z0 + dz)
+            return label_at(moved).reshape(-1)[where]
+
+        shifts, n = list(itertools.product(inside, repeat=3)), np.arange(where.size)
+        found = np.zeros((4, where.size, len(tissue_keys())), np.int8)  # el total y los tres repartos
+        with ThreadPoolExecutor(os.cpu_count()) as pool:
+            for shift, seen in zip(shifts, pool.map(look, shifts)):
+                found[0, n, seen] += 1
+                for side, half in zip(shift, found[1:]):
+                    half[n, seen] += np.int8(np.sign(side))
+        used, cut = np.flatnonzero(found[0].any(axis=0)), np.flatnonzero(found[0].max(axis=1) < samples**3)
+        found = found[:, cut[:, None], used] / samples**3
+        return cls(where[cut], used, found[0], found[1:])
+
+
+def _beside_another(labels: np.ndarray) -> np.ndarray:
+    """Celdas con alguna de las 26 vecinas de otra etiqueta."""
+    edge = np.zeros(labels.shape, bool)
+    for shift in itertools.product((0, 1, 2), repeat=3):
+        here = tuple(slice(max(1 - s, 0), n + min(1 - s, 0)) for s, n in zip(shift, labels.shape))
+        there = tuple(slice(max(s - 1, 0), n + min(s - 1, 0)) for s, n in zip(shift, labels.shape))
+        edge[here] |= labels[here] != labels[there]
+    return edge
+
+
+@dataclass
 class Phantom3D:
     """Bloque 3D de tejidos: ``labels[k, j, i]`` (z, y, x) con los índices de ``TISSUE_INDEX``.
 
     ``masks``: verdad de terreno ("fracture", "hematoma"...), arrays booleanos
     de la misma forma. ``meta``: parámetros de construcción; ``meta["bone_axis"]
     = "x"`` indica que el eje del hueso va a lo largo de x (lo necesita la
-    cortical anisótropa del solver 3D).
+    cortical anisótropa del solver 3D). ``cut``: las celdas que corta un borde; las usa el ultrasonido en onda
+    continua (``elastic3d.elastic_medium_3d``).
     """
 
     grid: Grid3D
     labels: np.ndarray
     masks: dict[str, np.ndarray] = field(default_factory=dict)
     meta: dict = field(default_factory=dict)
+    cut: CutCells | None = field(default=None, kw_only=True, repr=False)
 
     def __post_init__(self):
         if self.labels.shape != self.grid.shape:

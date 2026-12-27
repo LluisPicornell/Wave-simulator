@@ -377,8 +377,8 @@ riesgos). Resumen de lo medido:
 - **3D** ([elastico3d](docs/validacion/elastico3d.md)): velocidades ≤ 0.4 %,
   equivalencia con el 2D extruido a ~1e-6 y reflexión oblicua a 0.8 %.
 - **Ultrasonido focalizado** ([ultrasonido_focalizado](docs/validacion/ultrasonido_focalizado.md)):
-  foco en agua a ≤ 0.9 % de la integral de Rayleigh y, detrás de una placa de
-  hueso, a ≤ 0.5 % de la solución exacta.
+  foco en agua a ≤ 0.4 % de la integral de Rayleigh y, detrás de una placa de
+  hueso, a ≤ 0.3 % de la solución exacta.
 - **Cuerpo entero** ([cuerpo_entero](docs/validacion/cuerpo_entero.md)): 1.72 m y 70.7 kg frente a los
   1.76 m y 73 kg del hombre de referencia de la ICRP; las masas de los órganos,
   en una tabla, con las que no cuadran.
@@ -412,8 +412,8 @@ riesgos). Resumen de lo medido:
   de Gabriel/IT'IS a 1 GHz (< 1 %); la descomposición de rayos X reproduce
   la tabla NIST del músculo (< 1.5 %).
 
-Además de las soluciones analíticas, cada modalidad salvo la RM se ha
-comparado con al menos un simulador de referencia (ver la sección siguiente).
+Además de las soluciones analíticas, cada modalidad se ha comparado con al
+menos un simulador de referencia (ver la sección siguiente).
 
 ## Comparación con otros simuladores
 
@@ -431,6 +431,7 @@ entorno aparte; no son dependencias del proyecto; detalle en
 | Modalidad | Referencia | Acuerdo medido |
 |---|---|---|
 | Ultrasonido | k-Wave, Devito | forma de onda 0.6-1.7 % (descontado el retardo); 2.º armónico ≤ 1.5 %; R y T ≤ 0.28 %; atenuación ±1.1 %; \|R\| agua-hueso a 45° a 0.1-0.7 % de la analítica |
+| Ultrasonido transcraneal 3D | k-Wave, OptimUS (y otros 9) | [banco internacional](docs/validacion/cruzada_transcraneal.md): 1-3 % con capas planas, 7 % con capas curvas, 17 % con un trozo de cráneo real, donde los demás difieren entre sí un 5-20 % |
 | Maxwell | gprMax | losa 0.013 dB; pierna: campo 0.04-0.6 %, SAR 0.13-1.2 % |
 | Luz | MCML, MCX | totales ≤ 0.15 %; perfiles ≤ 2.5 % |
 | Rayos X | ASTRA, SpekPy, Geant4, XCIST | proyector ≤ 0.4 %; HVL 0.4 % de media; radiación dispersa a un 0.7-3.0 % de Geant4 (XCIST usa un núcleo genérico y no concuerda) |
@@ -484,7 +485,8 @@ esas herramientas, sin necesidad de instalarlas.
   igual a la atenuación; tiende a pecar por exceso. Sin ebullición ni cavitación
   y sin contrastar con medidas ni con otro programa.
 - **Ultrasonido focalizado**: lineal y en onda continua; el transductor no refleja
-  y cada hueso tiene una velocidad fija. No es para tratar a nadie.
+  y cada hueso tiene una velocidad fija. Detrás de un hueso curvo, con 6 celdas por longitud de onda,
+  la presión sale entre un 3 y un 9 % alta. No es para tratar a nadie.
 - **Radiación**: con protones no se siguen los neutrones ni los gamma nucleares;
   no hay iones pesados, colimadores ni mesa. Es la dosis física, sin eficacia
   biológica, y no sirve para planificar el tratamiento de una persona.
@@ -511,8 +513,8 @@ esas herramientas, sin necesidad de instalarlas.
   con Numba y 4 hilos (2 mecanismos); con NumPy ~2 min. A 7-10 MHz la malla crece
   mucho (varios minutos o más). Los cálculos 2D no usan la GPU.
 - **Comparación cruzada parcial**: hecha con k-Wave, Devito, gprMax, MCML, MCX,
-  ASTRA, SpekPy, XCIST, pyEIT, Geant4 y MRzeroCore (ver arriba); falta en el
-  solver 3D y frente a SimSonic o Field II. La radiación dispersa de los
+  ASTRA, SpekPy, XCIST, pyEIT, Geant4 y MRzeroCore (ver arriba), y con los once programas del banco
+  transcraneal; falta frente a SimSonic o Field II. La radiación dispersa de los
   rayos X no concuerda con XCIST, que no es una referencia física, y sí con Geant4, a un
   0.7-3.0 %. `ElasticSolver` usado directamente no corrige
   la dispersión numérica por defecto (`dispersion_correction=False`): su forma de onda

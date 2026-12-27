@@ -7,7 +7,7 @@ import pytest
 
 from wavesim.core.grid3d import Grid3D
 from wavesim.materials.acoustic import ACOUSTIC
-from wavesim.phantoms.limb3d import Phantom3D, homogeneous_phantom
+from wavesim.phantoms.limb3d import CutCells, Phantom3D, homogeneous_phantom
 from wavesim.phantoms.phantom import TISSUE_INDEX
 from wavesim.ultrasound.elastic3d import ElasticSolver3D, Source3D, tone_stencil
 from wavesim.ultrasound.focused import Transducer, settling_time, simulate_focused, tone_weights
@@ -194,6 +194,31 @@ def test_el_foco_detras_de_una_placa_de_hueso_coincide_con_la_solucion_exacta():
     assert np.abs(r.amplitude[axis, n, n] - exact).max() < 0.045 * top
     # y la placa se nota: sin ella habría bastante más
     assert top < 0.75 * np.abs(BOWL.in_water(0.0, 0.0, grid.z[axis], F)).max()
+
+
+@needs_numba
+def test_una_placa_girada_no_se_ve_como_una_escalera():
+    """Hueso de 6.5 mm inclinado 20° respecto a la malla. Con celdas de un solo tejido el error es del 60 %."""
+    way = np.array([0.3, 0.2, 1.0]) / np.linalg.norm([0.3, 0.2, 1.0])
+    bowl = Transducer.focused_at((0, 0, 0), tuple(way), 0.02, 0.02)
+    grid = Grid3D(75, 71, 69, 0.5e-3, -0.0201, -0.0188, -0.0245)
+
+    def labels_at(g: Grid3D) -> np.ndarray:
+        depth = 0.02 + way[0] * g.x + way[1] * g.y[:, None] + way[2] * g.z[:, None, None]
+        bone = (depth > 0.008) & (depth < 0.0145)
+        return np.where(bone, TISSUE_INDEX["cortical_bone"], TISSUE_INDEX["water"]).astype(np.uint8)
+
+    labels = labels_at(grid)
+    r = simulate_focused(Phantom3D(grid, labels, cut=CutCells.find(grid, labels, labels_at)), bowl, F, 1.0)
+    s = np.linspace(0.017, 0.026, 19)
+    at = ((np.array(bowl.vertex) + s[:, None] * way) - [grid.x0, grid.y0, grid.z0]) / grid.dx
+    base = np.floor(at).astype(int)
+    weights = tone_weights(at - base, WATER.c_p / F / grid.dx)
+    on_axis = sum(weights[:, a, 0] * weights[:, b, 1] * weights[:, c, 2]
+                  * r.amplitude[base[:, 2] + c - 1, base[:, 1] + b - 1, base[:, 0] + a - 1]
+                  for a, b, c in np.ndindex(4, 4, 4))
+    exact = np.abs(_bowl_behind_plate(s, bowl, F, 0.008, 0.0065))
+    np.testing.assert_allclose(np.abs(on_axis), exact, atol=0.07 * exact.max())
 
 
 @needs_numba

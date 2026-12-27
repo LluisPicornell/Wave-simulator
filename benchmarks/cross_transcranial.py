@@ -21,7 +21,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from wavesim.core.grid3d import Grid3D
 from wavesim.materials import register_material
-from wavesim.phantoms.limb3d import Phantom3D
+from wavesim.phantoms.body3d import _smooth
+from wavesim.phantoms.limb3d import CutCells, Phantom3D
 from wavesim.phantoms.phantom import TISSUE_INDEX
 from wavesim.ultrasound.focused import FocusedField, Transducer, simulate_focused, tone_weights
 
@@ -63,26 +64,49 @@ def phantom(number: int, dx: float, length: float = 120e-3, width: float = 70e-3
     ny += 1 - ny % 2  # con una celda en el eje
     grid = Grid3D(nx, ny, ny, dx, 0.5 * dx - margin, *2 * (-(ny // 2) * dx,))
     background, layers, curved = BENCHMARKS[number]
-    labels = np.full(grid.shape, TISSUE_INDEX[fluid(background)], np.int16)
-    depth = grid.x[None, None, :]
-    if curved:
-        across = grid.z[:, None, None]**2 + grid.y[None, :, None]**2
-        center = 30e-3 + _OUTER_RADIUS
-        depth = center - np.sqrt(across + (depth - center)**2)
-    for name, start, end in layers:
-        labels[np.broadcast_to((depth > start) & (depth < end), grid.shape)] = TISSUE_INDEX[fluid(name)]
-    return Phantom3D(grid, labels)
+
+    def labels_at(grid: Grid3D) -> np.ndarray:
+        labels = np.full(grid.shape, TISSUE_INDEX[fluid(background)], np.int16)
+        depth = grid.x[None, None, :]
+        if curved:
+            across = grid.z[:, None, None]**2 + grid.y[None, :, None]**2
+            center = 30e-3 + _OUTER_RADIUS
+            depth = center - np.sqrt(across + (depth - center)**2)
+        for name, start, end in layers:
+            labels[np.broadcast_to((depth > start) & (depth < end), grid.shape)] = TISSUE_INDEX[fluid(name)]
+        return labels
+
+    labels = labels_at(grid)
+    return Phantom3D(grid, labels, cut=CutCells.find(grid, labels, labels_at) if curved else None)
 
 
 def skull(folder: Path, npml: int = 10) -> Phantom3D:
-    """BM7: el cráneo de los autores en agua. Los vóxeles, de 0.5 mm, son las celdas. Se prolonga en el margen."""
+    """BM7: el cráneo de los autores en agua. Los vóxeles, de 0.5 mm, son las celdas. Se prolonga en el margen.
+
+    La superficie es la que pasa entre los vóxeles, suavizada como los contornos del cuerpo entero.
+
+    En los campos publicados el hueso no está donde dice la máscara: la velocidad que se deduce de ellos en cada punto
+    (``-∇²p/p``) lo sitúa 1 mm más lejos del transductor y medio milímetro hacia +y y +z, igual en k-Wave, OptimUS y
+    Stride. Aquí se coloca donde lo calcularon.
+    """
     import h5py
 
     with h5py.File(folder / "skull_mask_bm7_dx_0.5mm.mat") as file:
         bone = np.pad(file["skull_mask"][()] > 0, npml + 4, mode="edge")  # [z, y, x]
+    bone = np.roll(bone, (1, 1, 2), axis=(0, 1, 2))
     grid = Grid3D(*bone.shape[::-1], 0.5e-3, -(npml + 4) * 0.5e-3, *2 * (-(bone.shape[0] // 2) * 0.5e-3,))
-    return Phantom3D(grid, np.where(bone, TISSUE_INDEX[fluid("cortical")], TISSUE_INDEX[fluid("water")])
-                     .astype(np.int16))
+    field = np.pad(_smooth(bone.astype(np.float32), 1.0), 1, mode="edge")
+
+    def labels_at(moved: Grid3D) -> np.ndarray:
+        value = field
+        for axis, shift in enumerate(((moved.z0 - grid.z0) / grid.dx, (moved.y0 - grid.y0) / grid.dx,
+                                      (moved.x0 - grid.x0) / grid.dx)):
+            value = (1 - abs(shift)) * value + abs(shift) * np.roll(value, -1 if shift > 0 else 1, axis)
+        return np.where(value[1:-1, 1:-1, 1:-1] > 0.5, TISSUE_INDEX[fluid("cortical")],
+                        TISSUE_INDEX[fluid("water")]).astype(np.int16)
+
+    labels = labels_at(grid)
+    return Phantom3D(grid, labels, cut=CutCells.find(grid, labels, labels_at))
 
 
 def simulate(medium: Phantom3D, source: int, progress=False) -> FocusedField:

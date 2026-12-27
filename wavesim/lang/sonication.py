@@ -12,6 +12,7 @@ from ..materials.acoustic import ACOUSTIC
 from ..materials.tissues import tissue_keys
 from ..particles.sources import gantry
 from ..phantoms import Phantom
+from ..phantoms.limb3d import CutCells
 from ..phantoms.organs import ORGAN_INDEX
 from ..ultrasound.focused import Transducer, settling_time, simulate_focused
 from .bodies import MM, outlines
@@ -184,6 +185,7 @@ class Sonication(Simulation3D):
 
     def compute(self, progress) -> dict:
         ph, _ = self.body.on_grid(self.grid, outside="water")
+        ph.cut = CutCells.find(self.grid, ph.labels, lambda moved: self.body.on_grid(moved, outside="water")[0].labels)
         g, normal = self.grid, self._plane()
         k, j, i = g.index_of(*self.focus)
         r = simulate_focused(ph, self.transducer, self.frequency, 1e3 * self.a["presion"],

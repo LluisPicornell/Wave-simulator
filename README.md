@@ -380,8 +380,8 @@ risks). Summary of what was measured:
 - **3D** ([elastico3d](docs/validacion/elastico3d.md)): velocities ≤ 0.4 %,
   equivalence with extruded 2D to ~1e-6 and oblique reflection within 0.8 %.
 - **Focused ultrasound** ([ultrasonido_focalizado](docs/validacion/ultrasonido_focalizado.md)):
-  focus in water within 0.9 % of the Rayleigh integral and, behind a bone
-  plate, within 0.5 % of the exact solution.
+  focus in water within 0.4 % of the Rayleigh integral and, behind a bone
+  plate, within 0.3 % of the exact solution.
 - **Radiation** ([particulas](docs/validacion/particulas.md)): total energy within 0.5 % of Geant4 for
   photons and electrons and within 1 % for protons; proton range within 0.3 mm.
 - **Whole body** ([cuerpo_entero](docs/validacion/cuerpo_entero.md)): 1.72 m and 70.7 kg against the 1.76 m and
@@ -415,8 +415,8 @@ risks). Summary of what was measured:
   values at 1 GHz (< 1 %); the X-ray decomposition reproduces the NIST muscle
   table (< 1.5 %).
 
-Besides the analytic solutions, every modality except MRI has been compared
-with at least one reference simulator (see the next section).
+Besides the analytic solutions, every modality has been compared with at
+least one reference simulator (see the next section).
 
 ## Comparison with other simulators
 
@@ -434,6 +434,7 @@ environment; they are not project dependencies; details in
 | Modality | Reference | Measured agreement |
 |---|---|---|
 | Ultrasound | k-Wave, Devito | waveform 0.6-1.7 % (delay removed); 2nd harmonic ≤ 1.5 %; R and T ≤ 0.28 %; attenuation ±1.1 %; water-bone \|R\| at 45° within 0.1-0.7 % of the analytic value |
+| 3D transcranial ultrasound | k-Wave, OptimUS (and 9 others) | [international benchmark](docs/validacion/cruzada_transcraneal.md): 1-3 % with flat layers, 7 % with curved layers, 17 % with a piece of real skull, where the others differ by 5-20 % among themselves |
 | Maxwell | gprMax | slab 0.013 dB; leg: field 0.04-0.6 %, SAR 0.13-1.2 % |
 | Light | MCML, MCX | totals ≤ 0.15 %; profiles ≤ 2.5 % |
 | X-rays | ASTRA, SpekPy, Geant4, XCIST | projector ≤ 0.4 %; HVL 0.4 % on average; scatter within 0.7-3.0 % of Geant4 (XCIST uses a generic kernel and does not agree) |
@@ -486,7 +487,8 @@ those tools, without needing to install them.
   absorption equal to attenuation; it tends to overestimate. No boiling or
   cavitation, and not checked against measurements or another program.
 - **Focused ultrasound**: linear and continuous-wave; the transducer does not reflect
-  and each kind of bone has a fixed speed. Not for treating anyone.
+  and each kind of bone has a fixed speed. Behind curved bone, at 6 cells per wavelength,
+  the pressure comes out 3-9 % high. Not for treating anyone.
 - **Radiation**: with protons, neutrons and nuclear gammas are not followed; no heavy
   ions, collimators or couch. It is physical dose, without biological
   effectiveness, and must not be used to plan a person's treatment.
@@ -512,8 +514,8 @@ those tools, without needing to install them.
   ~8 s with Numba and 4 threads (2 mechanisms); ~2 min with NumPy. At
   7-10 MHz the grid grows a lot (several minutes or more). 2D runs do not use the GPU.
 - **Partial cross-validation**: done with k-Wave, Devito, gprMax, MCML, MCX,
-  ASTRA, SpekPy, XCIST, pyEIT, Geant4 and MRzeroCore (see above); missing for
-  the 3D solver and against SimSonic or Field II. The X-ray scatter does
+  ASTRA, SpekPy, XCIST, pyEIT, Geant4 and MRzeroCore (see above), and with the eleven codes of the
+  transcranial benchmark; missing against SimSonic or Field II. The X-ray scatter does
   not agree with XCIST, which is not a physical reference; it does with Geant4, to 0.7-3.0 %. `ElasticSolver` used
   directly does not correct the numerical dispersion by default
   (`dispersion_correction=False`): its waveform differs by 6-8 % from k-Wave at the CFL

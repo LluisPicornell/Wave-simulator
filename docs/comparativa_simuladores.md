@@ -30,7 +30,7 @@ en §10.0); el modelo completo de electrodo de EIT y el calentamiento siguen sin
 | Ondas S, conversión de modo y ondas guiadas (U3-U5) | **Verificadas** frente a analítico, con excepciones | R(θ) ≤ 0.7 % hasta 22°, crítico P ±0.15°; Lamb S0/A0 ≤ 2 %. Fuera de tolerancia: \|R\| 4-5 % en bordes de zona y 9-17 % cerca de los críticos. [elastico](validacion/elastico.md) |
 | Cortical anisótropa (US) | **Cerrada, opcional** (`anisotropic_bone`, desactivada); c13 no verificado | qP/qSV vs Christoffel ≤ 0.1 %. [anisotropia](validacion/anisotropia.md) |
 | Inestabilidad de la CPML con ondas guiadas (US) | **Corregida** con M-PML automática | Sin crecimiento en 40 000 pasos; reflexión −28 dB (amplitud) en hueso, −53 dB en agua. [estabilidad](validacion/estabilidad.md) |
-| Sólo 2D (US) | **Parcialmente cerrada**: solver 3D de dominio pequeño | Velocidades ≤ 0.4 %; 2D extruido = 3D a ~1e-6; ~40 Mceldas·paso/s por hilo; M-PML opcional; sin speckle ni porosidad. Ultrasonido focalizado en 3D a través de la anatomía, en agua a ≤ 0.9 % de la integral de Rayleigh y tras una placa de hueso a ≤ 0.5 % de la solución exacta. [elastico3d](validacion/elastico3d.md), [ultrasonido_focalizado](validacion/ultrasonido_focalizado.md) |
+| Sólo 2D (US) | **Parcialmente cerrada**: solver 3D de dominio pequeño | Velocidades ≤ 0.4 %; 2D extruido = 3D a ~1e-6; ~40 Mceldas·paso/s por hilo; M-PML opcional; sin speckle ni porosidad. Ultrasonido focalizado en 3D a través de la anatomía, en agua a ≤ 0.4 % de la integral de Rayleigh, tras una placa de hueso a ≤ 0.3 % de la solución exacta y contrastado con los once programas del banco transcraneal. [elastico3d](validacion/elastico3d.md), [ultrasonido_focalizado](validacion/ultrasonido_focalizado.md) |
 | Sonda realista, STA, formadores de haz (US) | **Cerrada** en la cadena, con imagen armónica; sin sondas reales | Lateral ≤ 13 % de la teoría; **axial +6 a +13 % (cumple el 10 % sólo con onda plana)**; SNR de speckle 1.85 vs 1.91. [imagen_ultrasonido](validacion/imagen_ultrasonido.md) |
 | Maxwell de banda estrecha (EM) | **Cerrada**: Debye multipolo (ADE), banda ancha, Numba | Debye ≤ 0.7 %; β ≤ 0.23 %, α ≤ 1.6 %; losa ≤ 0.31 dB; Mie 1.7-3.3 %. Sigue 2D TM, sin antenas. [maxwell](validacion/maxwell.md) |
 | Monte Carlo óptico (óptica) | **Cerrada** (índice único por tejido) | van de Hulst ≤ 1.6 σ; Fresnel 1e-7; balístico ≤ 1.2 σ; la difusión da ×1.27 menos fluencia cerca de la piel. [optica](validacion/optica.md) |
@@ -43,7 +43,7 @@ en §10.0); el modelo completo de electrodo de EIT y el calentamiento siguen sin
 | Calentamiento por ultrasonido y microondas | **Cerrada en 2D y 3D**, sin contrastar con otro programa | Calor del ultrasonido a ≤ 1 % del flujo de energía, también en hueso con ondas S; Pennes a ≤ 0.3 % de soluciones exactas. [termico](validacion/termico.md) |
 | Terapia (cavitación, coagulación, planificación) | **Abierta** | Sin modelo de burbujas ni de cambios del tejido. |
 | Física completa de partículas (GATE, MC-GPU) | **Parcialmente cerrada** | Fotones, electrones, positrones y protones en 3D: energía total a ≤ 0.5 % de Geant4 (≤ 1 % con protones), alcance a ≤ 0.3 mm. Sin neutrones, fotones nucleares ni iones pesados. [particulas](validacion/particulas.md) |
-| Comparación cruzada directa | **Hecha en 7 modalidades** (k-Wave, Devito, gprMax, MCML, MCX, ASTRA, SpekPy, XCIST, pyEIT, Geant4, MRzeroCore, Sycomore); abierta en calentamiento, CEM de EIT, FBP de abanico y Field II/SimSonic | §10.0 y `validacion/cruzada_*.md`. |
+| Comparación cruzada directa | **Hecha en 7 modalidades** (k-Wave, Devito, gprMax, MCML, MCX, ASTRA, SpekPy, XCIST, pyEIT, Geant4, MRzeroCore, Sycomore y el banco transcraneal); abierta en calentamiento, CEM de EIT, FBP de abanico y Field II/SimSonic | §10.0 y `validacion/cruzada_*.md`. |
 | Validación externa revisada por pares | **Abierta** | Toda la validación es interna. |
 
 ## 0. Cómo leer este documento (y qué no se pudo verificar)
@@ -508,6 +508,7 @@ de referencia están guardados en `benchmarks/data/cross_*/` y los tests
 |---|---|---|---|
 | Ultrasonido, fluido | k-Wave (k-wave-python 0.6.2) | R y T de dos capas a ≤ 0.28 % entre códigos; α a ±1.1 % y c(f) a ≤ 0.22 % (el −7.7 % de §10.3 era la convención de `sound_speed` de k-Wave). Tejido heterogéneo: forma de onda (descontado el retardo) a 0.6-1.7 % con la CFL 0.9 por defecto y la corrección de la dispersión que usan `simulate_scan` y `acquire_fmc` (6-8 % sin ella; 0.3-0.9 % con CFL 0.3) | [cruzada_ultrasonido](validacion/cruzada_ultrasonido.md) |
 | Ultrasonido, elástico | Devito 4.8.23 (mismo esquema, orden 4) | Devito coincide a ≤ 0.01 % con wavesim *sin* la corrección de interfaz; con ella, \|R\| a 45° queda a 0.11-0.69 % de la analítica frente a 1.4-3.2 % de Devito. Lamb S0/A0 ≤ 0.47 %. k-wave-python no tiene solver elástico | ídem |
+| Ultrasonido, transcraneal 3D | k-Wave, OptimUS y otros nueve (Aubry y otros, 2022) | Media cuadrática frente a k-Wave: 1.2-3.2 % en agua y con capas planas, 6.7-6.9 % con capas curvas, 17 % con un trozo de cráneo. Los demás programas, frente a k-Wave: mediana de 1 a 14 % según el caso | [cruzada_transcraneal](validacion/cruzada_transcraneal.md) |
 | Maxwell | gprMax 4.0.1 (mismos polos de Debye) | Losa 0.5-6 GHz: 0.013 dB y 0.00°. Pierna a 0.5 mm, banda ancha: \|E\| 0.04 % y SAR 0.13 % de mediana; banda estrecha: 0.62 % y 1.24 %; pico de SAR en la misma celda (cociente 0.993-1.011). La banda estrecha se separa ~0.5 % sin causa identificada. Meep no instaló | [cruzada_maxwell](validacion/cruzada_maxwell.md) |
 | Óptica | MCML 1.2 y MCX (pmcxcl 0.8.1, CPU) | R, A y T totales a ≤ 0.0008 de MCML (≤ 0.15 % de R); perfiles R(x), T(x) y fluencia a ≤ 2.5 % (MCX frente a MCML: ≤ 4.8 %). La difusión se aparta hasta −25 % bajo la fuente. Un solo escenario (800 nm, g = 0.9) | [cruzada_optica](validacion/cruzada_optica.md) |
 | Rayos X, geometría | ASTRA 2.5.0 (CPU) | Proyector a 0.09-0.40 %; FBP paralela y SIRT a 1-4 % del error frente al objeto. Sin referencia para el abanico curvo ni su FBP (ASTRA sólo en GPU; TIGRE exige CUDA) | [cruzada_xray](validacion/cruzada_xray.md) |
@@ -526,7 +527,7 @@ espectro de rayos X fuera de 70-120 kVp y los ángulos de la dispersión coheren
 los rayos X, que aparecieron al comparar con Geant4. La comparación con pyEIT destapó un
 fallo (reconstrucción de un paso singular con una celda aislada), ya corregido.
 **Sin comparación cruzada todavía:** calentamiento, ultrasonido frente a
-SimSonic, Field II o k-Wave elástico de MATLAB, solver 3D, CEM de EIT.
+SimSonic, Field II o k-Wave elástico de MATLAB, CEM de EIT.
 
 ### 10.1 Entorno y método
 
@@ -698,7 +699,7 @@ hizo sin el simulador externo se indica.
 | U5 | Placa libre y sumergida (3 mm): Lamb S0/A0, 100-500 kHz | Rayleigh-Lamb (sin SimSonic ni COMSOL) | ≤ 2 % | **Hecho**: libre ≤ 1.3 % / 1.7 % con 30 celdas (con 20: S0 8.7 %); en agua ≤ 0.42 % / 0.39 % (S0 hasta 350 kHz) |
 | U6 | Transmisión axial con tejido blando: primer arribo, onda lateral | Bossy et al. 2004; Fotiadis et al. | Reproduce los intervalos publicados | **Parcial** ([elastico3d](validacion/elastico3d.md)): 3D a 0.5 MHz, FAS de 3518 m/s (tubo) frente a 3508 (placa); decae como d^−2.97 (3D) frente a d^−1.87 (2D). Sin comparar con Bossy (no verificado si afirman lo mismo); sin 1 MHz ni tubo anisótropo |
 | U7 | Fractura transversal con hueco w (0.1-2 mm), 200 kHz | Dodd, Humphrey, Li | Misma tendencia; < 3 dB | **Parcial**: una sola fractura de 1 mm a 0.5 MHz, −3 a −7 dB y +0.3 µs de retardo, tendencia coherente con la publicada (cifras en dB no verificadas); sin barrido de w ni razón S0/A0 |
-| U8 | Benchmark transcraneal BM1-BM2 | Aubry et al. 2022 | < 10 % y < 1 mm | **Parcial** ([ultrasonido_focalizado](validacion/ultrasonido_focalizado.md)): casos propios parecidos, en agua a ≤ 0.9 % de Rayleigh y tras una placa cortical a ≤ 0.5 % de la solución exacta. **Pendiente** ejecutar los casos del artículo |
+| U8 | Benchmark transcraneal BM1-BM7 | Aubry et al. 2022 | < 10 % y < 1 mm | **Hecho** ([cruzada_transcraneal](validacion/cruzada_transcraneal.md)): presión en el foco a ≤ 9.2 % y posición a ≤ 1 mm en los siete casos. Media cuadrática a ≤ 7.4 % en los seis primeros y a un 17 % en el trozo de cráneo. BM8 y BM9, sin hacer |
 | U9 | B-mode de dispersor puntual y de speckle | Field II y k-Wave | FWHM ≤ 10 %, SNR ≈ 1.91 | **Parcial** ([imagen_ultrasonido](validacion/imagen_ultrasonido.md)): FWHM lateral ≤ 13 % de la teoría; axial **+6 a +13 %** (con STA y focalizada no cumple; interfaz plana +0.7 %); SNR de speckle 1.85 ± 0.10 (Hann). Sin Field II: la referencia es la teoría de apertura |
 
 ### 11.2 Resto de modalidades
