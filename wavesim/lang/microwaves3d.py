@@ -7,7 +7,8 @@ from dataclasses import replace
 import numpy as np
 
 from ..core.grid3d import Grid3D
-from ..em.maxwell3d import C0, GAP, NPML, Dipole, ExposureField, Loop, MaxwellSolver3D, PlaneWave, spiral_wire
+from ..em.maxwell3d import (C0, GAP, NPML, Dipole, ExposureField, Loop, MaxwellSolver3D, Patch, PlaneWave,
+                            spiral_wire)
 from ..em.sar import LIMB_LIMIT, TRUNK_LIMIT, WHOLE_BODY_LIMIT, averaged_sar
 from ..materials import dielectric
 from ..materials.tissues import tissue_keys
@@ -34,16 +35,42 @@ _HALF_WAVE = 0.475  # un dipolo resuena un poco antes de medir media onda
 _SHOWN_DB = 40.0
 
 
-def _reach(source: Dipole | Loop) -> np.ndarray:
+def _patch_axes(source: Patch) -> tuple[int, int]:
+    """Los dos ejes del parche: primero por el que resuena y luego el otro."""
+    along = source.along if source.along is not None else next(m for m in range(3) if m != source.axis)
+    return along, next(m for m in range(3) if m not in (source.axis, along))
+
+
+def _patch_sides(wave: float, tall: float, length: float | None, wide: float | None) -> tuple[float, float]:
+    """Los lados del parche. El que resuena es media onda menos lo que se alarga por los bordes (Balanis, eps_r = 1).
+
+    Con los dos lados automáticos sale un parche cuadrado, y basta con repetir la cuenta un par de veces porque el
+    alargamiento de los bordes depende poco del lado de través.
+    """
+    side = length or 0.5 * wave
+    for _ in range(0 if length else 3):
+        ratio = (wide or side) / tall
+        side = 0.5 * wave - 2 * (0.412 * tall * 1.3 * (ratio + 0.264) / (0.742 * (ratio + 0.8)))
+    return side, wide or side
+
+
+def _reach(source: Dipole | Loop | Patch) -> np.ndarray:
     """Lo que ocupa la antena a cada lado de su centro, por eje (m)."""
+    if isinstance(source, Patch):
+        along, across = _patch_axes(source)
+        reach = np.zeros(3)
+        reach[along] = 0.5 * source.size[0] + source.margin
+        reach[across] = 0.5 * source.size[1] + source.margin
+        reach[source.axis] = abs(source.height)
+        return reach
     if isinstance(source, Loop):
         return source.radius * (1.0 - np.eye(3)[source.axis])
     return 0.5 * source.length * np.eye(3)[source.axis]
 
 
-@component("antena", "Equipo", "Antena cerca del cuerpo: un hilo de media onda con la fuente en el centro, o una "
+@component("antena", "Equipo", "Antena cerca del cuerpo: un hilo de media onda con la fuente en el centro, una "
            "espira cuadrada de una o varias vueltas, que es como son las bobinas de resonancia y los lectores sin "
-           "contacto.", [
+           "contacto, o un parche sobre un plano de masa, que es la antena del WiFi y la de dentro de los móviles.", [
     Param("punto", "punto_3d", "punto del cuerpo frente al que se pone", "mm",
           auto="el centro del cuerpo, de la fractura o de la primera lesión"),
     Param("angulo", "cantidad", "por qué lado: 0 es por delante, 90 por la izquierda del paciente, 180 por detrás",
@@ -52,8 +79,8 @@ def _reach(source: Dipole | Loop) -> np.ndarray:
           auto="la del ángulo"),
     Param("distancia", "cantidad", "del hilo a la piel, frente al punto", "mm", low=1.0, high=1000.0,
           auto="15 mm, o la menor con la que el hilo no toca el cuerpo"),
-    Param("tipo", "opcion", "hilo recto partido por el medio, o espira cuadrada", default="dipolo",
-          options=("dipolo", "espira")),
+    Param("tipo", "opcion", "hilo recto partido por el medio, espira cuadrada o parche sobre un plano de masa",
+          default="dipolo", options=("dipolo", "espira", "parche")),
     Param("eje", "opcion", "hacia dónde va el hilo; en una espira, por dónde sale su campo magnético: a lo largo del "
           "cuerpo (x), a lo ancho (y) o de delante atrás (z)", default="largo", options=tuple(_AXES)),
     Param("longitud", "cantidad", "la del hilo; en una espira, el lado del cuadrado", "mm", low=2.0, high=5000.0,
@@ -62,6 +89,14 @@ def _reach(source: Dipole | Loop) -> np.ndarray:
           default=1, low=1, high=20, advanced=True),
     Param("paso", "cantidad", "separación entre vueltas", "mm", low=0.5, high=200.0, auto="dos celdas",
           advanced=True),
+    Param("ancho", "cantidad", "en un parche, el lado que no resuena", "mm", low=2.0, high=5000.0,
+          auto="igual que la longitud", advanced=True),
+    Param("altura", "cantidad", "en un parche, lo que lo separa del plano de masa", "mm", low=0.5, high=500.0,
+          auto="una cincuentava parte de la longitud de onda", advanced=True),
+    Param("sonda", "cantidad", "en un parche, a cuánto del centro se pincha: cuanto más al borde, más impedancia",
+          "mm", low=0.0, high=2500.0, auto="tres décimas de la longitud", advanced=True),
+    Param("masa", "cantidad", "en un parche, cuánto sobresale el plano de masa por cada lado", "mm", low=0.0,
+          high=1000.0, auto="tres veces la altura", advanced=True),
     Param("potencia", "cantidad", "la que entrega la antena: lo que radia y lo que absorbe el cuerpo", "W",
           default=1.0, low=0.0, high=1e5),
 ], example="antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia: 0.25 W }",
@@ -106,7 +141,7 @@ class Microwaves3D(Simulation3D):
                                "polarizacion", "Elige otro eje.")
         return PlaneWave(tuple(way), tuple(along)), way
 
-    def _antenna(self, grid: Grid3D, solid: np.ndarray) -> tuple[Dipole | Loop, np.ndarray]:
+    def _antenna(self, grid: Grid3D, solid: np.ndarray) -> tuple[Dipole | Loop | Patch, np.ndarray]:
         a, body = self.antenna.args, self.body
         for name in ("angulo", "direccion", "polarizacion", "intensidad"):
             if self.args.given(name):
@@ -120,17 +155,30 @@ class Microwaves3D(Simulation3D):
         if skin is None:
             raise SceneError("la antena no apunta al cuerpo", self.antenna.span,
                              "Cambia «punto» o «angulo» para que apunte a él.")
-        loop = a["tipo"] == "espira"
-        if not loop:
-            for name in ("vueltas", "paso"):
-                if self.antenna.args.given(name):
-                    raise _param_error("eso es de una espira, no de un hilo recto", name,
-                                       "Quítalo, o pon «tipo: espira».")
+        loop, patch = a["tipo"] == "espira", a["tipo"] == "parche"
+        for kind, names in (("espira", ("vueltas", "paso")), ("parche", ("ancho", "altura", "sonda", "masa"))):
+            if a["tipo"] != kind:
+                for name in names:
+                    if self.antenna.args.given(name):
+                        raise _param_error(f"eso es de una {kind}" if kind == "espira" else f"eso es de un {kind}",
+                                           name, f"Quítalo, o pon «tipo: {kind}».")
         wave = C0 / self.f0
-        length = a["longitud"] * MM if a["longitud"] else (0.1 if loop else _HALF_WAVE) * wave
+        normal = int(np.argmax(np.abs(way)))
+        if patch and axis == normal:
+            raise _param_error("el parche resuena de través a la dirección en la que radia", "eje",
+                               "Elige otro eje, o cambia «angulo».")
+        tall = (a["altura"] * MM if a["altura"] else 0.02 * wave) * (-1.0 if way[normal] > 0 else 1.0)
+        length, across = _patch_sides(wave, abs(tall), a["longitud"] * MM if a["longitud"] else None,
+                                      a["ancho"] * MM if a["ancho"] else None)
+        if not patch:
+            length = a["longitud"] * MM if a["longitud"] else (0.1 if loop else _HALF_WAVE) * wave
 
-        def shape(center) -> Dipole | Loop:
+        def shape(center) -> Dipole | Loop | Patch:
             middle = tuple(float(v) for v in center)
+            if patch:
+                return Patch(middle, (length, across), tall, normal,
+                             a["sonda"] * MM if a["sonda"] is not None else 0.3 * length,
+                             a["masa"] * MM if a["masa"] is not None else 3 * abs(tall), axis)
             if not loop:
                 return Dipole(middle, length, axis)
             return Loop(middle, 0.5 * length, axis, a["vueltas"], a["paso"] * MM if a["paso"] else None)
@@ -148,6 +196,9 @@ class Microwaves3D(Simulation3D):
         if touches(self.distance, 0.0):
             raise SceneError("la antena se mete en el cuerpo", self.antenna.span,
                              f"Con «distancia: {free:.0f} mm» queda fuera." if free else "Cambia «eje» o «angulo».")
+        if patch and abs(tall) < 2 * self.dx:
+            self.warn(f"entre el parche y su plano de masa caben menos de dos celdas de {self.dx / MM:.2g} mm, y su "
+                      "impedancia saldrá aproximada. Baja «resolucion» o sube «altura»")
         if self.distance * MM < 2 * self.dx:
             self.warn(f"entre la antena y la piel caben menos de dos celdas de {self.dx / MM:.2g} mm, y lo que absorbe "
                       "la piel saldrá aproximado. Baja «resolucion»")
@@ -184,6 +235,18 @@ class Microwaves3D(Simulation3D):
     def _gear(self) -> tuple[Beamlines, ...]:
         if self.antenna:
             at, arm = np.array(self.source.center), _reach(self.source)
+            if isinstance(self.source, Patch):
+                along, across = _patch_axes(self.source)
+                ground = at - self.source.height * np.eye(3)[self.source.axis]
+                plates = []
+                for middle, grow in ((at, 0.0), (ground, self.source.margin)):
+                    u = (0.5 * self.source.size[0] + grow) * np.eye(3)[along]
+                    v = (0.5 * self.source.size[1] + grow) * np.eye(3)[across]
+                    plates.append(np.array([middle + u + v, middle - u + v, middle - u - v, middle + u - v,
+                                            middle + u + v]))
+                probe = self.source.feed * np.eye(3)[along]
+                plates.append(np.array([ground + probe, at + probe]))  # la sonda que lo alimenta
+                return (Beamlines("antena", lines_in_mm(plates)),)
             if isinstance(self.source, Loop):
                 step = self.source.pitch if self.source.pitch else 2 * self.dx
                 wire = spiral_wire(at, self.source.axis, self.source.radius, self.source.turns, step, step)
@@ -258,7 +321,9 @@ class Microwaves3D(Simulation3D):
 
     def _instant(self, r: ExposureField, power: float) -> np.ndarray:
         """La componente del campo a lo largo de la antena o de la polarización, en un instante."""
-        if isinstance(self.source, Loop):  # la espira no tiene una dirección de campo: su plano tiene dos
+        if isinstance(self.source, Patch):  # el campo del parche va a lo largo del lado que resuena
+            along = np.eye(3)[_patch_axes(self.source)[0]]
+        elif isinstance(self.source, Loop):  # la espira no tiene una dirección de campo: su plano tiene dos
             along = np.eye(3)[(self.source.axis + 1) % 3]
         else:
             along = np.eye(3)[self.source.axis] if self.antenna else np.array(self.source.polarization)

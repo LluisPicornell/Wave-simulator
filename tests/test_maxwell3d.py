@@ -9,8 +9,8 @@ import pytest
 
 from wavesim.core.grid3d import Grid3D
 from wavesim.em.analytic import mie_sphere
-from wavesim.em.maxwell3d import (C0, EPS0, HAS_NUMBA, Dipole, Loop, MaxwellSolver3D, PlaneWave, _wire_edges,
-                                  spiral_wire, tissue_permittivities)
+from wavesim.em.maxwell3d import (C0, EPS0, HAS_NUMBA, Dipole, Loop, MaxwellSolver3D, Patch, PlaneWave,
+                                  _wire_edges, spiral_wire, tissue_permittivities)
 from wavesim.em.sar import averaged_sar
 from wavesim.phantoms.limb3d import Phantom3D
 from wavesim.phantoms.phantom import TISSUE_INDEX
@@ -155,6 +155,31 @@ def test_la_bobina_da_la_inductancia_que_dicen_las_formulas():
     assert got[2] > 2 * got[1], "dos vueltas tienen que dar bastante más que el doble de camino"
 
 
+def _patch_resonance(length, width, height):
+    """La frecuencia a la que resuena un parche suspendido (Balanis, con la extensión de los bordes y eps_r = 1)."""
+    ratio = width / height
+    delta = 0.412 * height * 1.3 * (ratio + 0.264) / (0.742 * (ratio + 0.8))
+    return C0 / (2 * (length + 2 * delta))
+
+
+@needs_numba
+def test_el_parche_resuena_donde_dice_la_formula():
+    """En su frecuencia la resistencia es mucho mayor que fuera de ella, y la sonda del centro casi no la ve."""
+    g, labels = _cube(48, 0.002)
+    size, height = (0.025, 0.020), 0.004
+    res = _patch_resonance(*size, height)
+    assert 4.5e9 < res < 5.5e9  # un parche de 25 mm cae en la banda de 5 GHz
+    got = {}
+    for share, feed in ((1.0, 0.4 * size[0]), (0.75, 0.4 * size[0]), (1.0, 0.04 * size[0])):
+        r = MaxwellSolver3D(Phantom3D(g, labels), share * res).run(
+            Patch((0.0, 0.0, 0.0), size, height, axis=2, feed=feed, margin=0.006), tol=2e-3, max_periods=40)
+        got[(share, round(feed, 4))] = r.impedance
+        assert r.impedance.real > 0, "una antena pasiva no entrega energía"
+    on, off, middle = (got[k] for k in got)
+    assert on.real > 5 * off.real, "fuera de la resonancia tiene que acoplar mucho menos"
+    assert on.real > 5 * middle.real, "pinchada en el centro del parche casi no se ve el modo"
+
+
 @needs_numba
 def test_the_antenna_needs_room():
     g, labels = _cube(20, 0.005)
@@ -174,6 +199,14 @@ def test_the_antenna_needs_room():
         solver.run(Loop((0.0, 0.0, 0.0), 0.02, turns=0))
     with pytest.raises(ValueError, match="no caben tantas vueltas"):
         solver.run(Loop((0.0, 0.0, 0.0), 0.02, turns=4, pitch=0.005))
+    with pytest.raises(ValueError, match="lados mayores que cero"):
+        solver.run(Patch((0.0, 0.0, -0.02), (0.02, 0.02), 0.0))
+    with pytest.raises(ValueError, match="sonda se sale"):
+        solver.run(Patch((0.0, 0.0, -0.02), (0.02, 0.02), 0.004, feed=0.02))
+    with pytest.raises(ValueError, match="se sale de la malla"):
+        solver.run(Patch((0.0, 0.0, -0.02), (0.2, 0.2), 0.004))
+    with pytest.raises(ValueError, match="toca el cuerpo"):
+        solver.run(Patch((0.0, 0.0, 0.02), (0.02, 0.02), 0.004))
 
 
 @needs_numba

@@ -1,4 +1,4 @@
-"""FDTD de Maxwell en 3D, a una frecuencia: una onda plana, un dipolo o una espira cerca del cuerpo.
+"""FDTD de Maxwell en 3D, a una frecuencia: una onda plana, un dipolo, una bobina o un parche cerca del cuerpo.
 
     mu0 dH/dt = -rot(E),     eps0 eps' dE/dt + sigma E = rot(H) - J
 
@@ -121,6 +121,29 @@ def _wire_edges(points: list[tuple[float, float, float]]) -> list[tuple[int, tup
         node[along] = np.arange(lo, hi)
         edges.append((along, tuple(node)))
     return edges
+
+
+@dataclass(frozen=True)
+class Patch:
+    """Antena de parche sobre un plano de masa, como las de WiFi o las que llevan dentro los móviles.
+
+    ``center`` es el centro del parche y ``size`` sus dos lados: el primero es el que resuena, que mide cerca de media
+    longitud de onda y va a lo largo de ``along`` (el primero de los dos ejes del parche si no se dice). ``height`` lo
+    separa del plano de masa, que sobresale ``margin`` por cada lado. ``axis`` es la normal del parche, es decir, hacia
+    dónde radia. La sonda que lo alimenta va a ``feed`` del centro, a lo largo del lado que resuena: cuanto más cerca
+    del borde, mayor es la impedancia que ve.
+
+    Entre el parche y la masa está lo que haya en la malla, que es aire salvo que el cuerpo llegue hasta ahí; no hay
+    sustrato dieléctrico, así que la antena es un parche suspendido.
+    """
+
+    center: tuple[float, float, float]
+    size: tuple[float, float]
+    height: float
+    axis: int = 2
+    feed: float = 0.0
+    margin: float = 0.0
+    along: int | None = None
 
 
 @dataclass
@@ -314,6 +337,56 @@ class MaxwellSolver3D:
         current = np.array([-1.0 / (RESISTANCE * g.dx)], np.complex64)
         return _Drive(e=[(axis, cell, np.array([self.b[self._gap]]), current)])
 
+    def _patch(self, antenna: Patch) -> _Drive:
+        """Pone el parche y su plano de masa, y devuelve la fuente de la sonda: 1 V detrás de ``RESISTANCE``."""
+        g, axis = self.grid, antenna.axis
+        sizes = (g.nx, g.ny, g.nz)
+        across = [m for m in range(3) if m != axis]
+        if antenna.along is not None and antenna.along not in across:
+            raise ValueError("el lado que resuena no puede ir a lo largo de la normal del parche")
+        u = across[0] if antenna.along is None else antenna.along
+        v = next(m for m in across if m != u)
+        if min(antenna.size) <= 0 or antenna.height == 0:
+            raise ValueError("el parche necesita lados mayores que cero y una altura que no sea cero")
+        # La altura es con signo: dice de qué lado del parche queda el plano de masa
+        tall = int(round(antenna.height / g.dx)) or (1 if antenna.height > 0 else -1)
+        middle = [int(round((c - o) / g.dx + 0.5)) for c, o in zip(antenna.center, (g.x0, g.y0, g.z0))]
+        extra = max(int(round(antenna.margin / g.dx)), 0)
+        sides = {m: max(int(round(0.5 * s / g.dx)), 1) for m, s in zip((u, v), antenna.size)}
+        if abs(antenna.feed) > antenna.size[0] / 2:
+            raise ValueError("la sonda se sale del parche")
+        plates = []  # (plano, medio lado en u, medio lado en v)
+        for plane, grow in ((middle[axis], 0), (middle[axis] - tall, extra)):
+            plates.append((plane, sides[u] + grow, sides[v] + grow))
+        for plane, du, dv in plates:
+            corners = {u: (middle[u] - du, middle[u] + du), v: (middle[v] - dv, middle[v] + dv), axis: (plane, plane)}
+            if any(lo <= self.npml + 1 or hi >= n - self.npml - 2
+                   for (lo, hi), n in zip((corners[m] for m in range(3)), sizes)):
+                raise ValueError("la antena se sale de la malla: hay que ampliar la región")
+        vacuum = EPS0 / self.dt
+        for plane, du, dv in plates:  # el metal son las aristas de dentro de cada chapa, en sus dos direcciones
+            for along, reach in ((u, (du, dv)), (v, (dv, du))):
+                across = v if along == u else u
+                where = {along: slice(middle[along] - reach[0], middle[along] + reach[0]),
+                         across: slice(middle[across] - reach[1], middle[across] + reach[1] + 1),
+                         axis: slice(plane, plane + 1)}
+                box = (along, *(where[m] for m in (2, 1, 0)))
+                if not np.allclose(self.b[box] * vacuum * g.dx, 1.0, atol=1e-3):
+                    raise ValueError("la antena toca el cuerpo")
+                self.a[box] = self.b[box] = 0.0
+        low, high = sorted((middle[axis] - tall, middle[axis]))
+        probe = {u: middle[u] + int(round(antenna.feed / g.dx)), v: middle[v], axis: low}
+        stem = (axis, *(slice(low, high) if m == axis else slice(probe[m], probe[m] + 1) for m in (2, 1, 0)))
+        self.a[stem] = self.b[stem] = 0.0  # la sonda, de la masa al parche
+        at_ground = low if tall > 0 else high - 1  # la fuente va en la arista pegada a la masa
+        self._gap = (axis, *((at_ground if m == axis else probe[m]) for m in (2, 1, 0)))
+        lose = 0.5 / (RESISTANCE * g.dx)
+        self.a[self._gap] = (vacuum - lose) / (vacuum + lose)
+        self.b[self._gap] = 1.0 / ((vacuum + lose) * g.dx)
+        cell = np.array([np.ravel_multi_index(self._gap[1:], g.shape)])
+        current = np.array([-1.0 / (RESISTANCE * g.dx)], np.complex64)
+        return _Drive(e=[(axis, cell, np.array([self.b[self._gap]]), current)])
+
     def _loop(self, antenna: Loop) -> _Drive:
         """Pone el hilo de metal en la malla y devuelve la fuente de una de sus aristas: 1 V tras ``RESISTANCE``."""
         g, axis = self.grid, antenna.axis
@@ -376,13 +449,15 @@ class MaxwellSolver3D:
         across = np.linalg.norm(self.grid.shape) * g.dx
         return 2 + int(np.ceil(self.f / C0 * (across + depth * abs(slow))))
 
-    def run(self, source: PlaneWave | Dipole | Loop, tol: float = 2e-3, max_periods: int = 80,
+    def run(self, source: PlaneWave | Dipole | Loop | Patch, tol: float = 2e-3, max_periods: int = 80,
             progress: Progress = False) -> ExposureField:
         """Avanza hasta que la potencia cambia menos de ``tol`` de un periodo al siguiente, dos veces seguidas."""
         if isinstance(source, Dipole):
             drive = self._dipole(source)
         elif isinstance(source, Loop):
             drive = self._loop(source)
+        elif isinstance(source, Patch):
+            drive = self._patch(source)
         else:
             drive = self._plane_wave(source)
         g, n = self.phantom.grid, self.period_steps
@@ -414,5 +489,5 @@ class MaxwellSolver3D:
         return out
 
 
-__all__ = ["Dipole", "ExposureField", "Loop", "MaxwellSolver3D", "PlaneWave", "spiral_wire",
+__all__ = ["Dipole", "ExposureField", "Loop", "MaxwellSolver3D", "Patch", "PlaneWave", "spiral_wire",
            "tissue_permittivities"]

@@ -140,6 +140,29 @@ def test_la_espira_acopla_al_cuerpo_de_otra_manera(session):
     assert abs(out["espira"]["impedance"] - out["dipolo"]["impedance"]) > 50  # no son la misma antena
 
 
+def test_el_parche_se_dibuja_con_su_masa_y_su_sonda(session):
+    """Se ven las dos chapas, la de masa mayor que el parche, y el hilo que las une donde se pincha."""
+    scene = ("cuerpo_3d c { region: torax }\nmicroondas_3d m { cuerpo: c, frecuencia: 2.4 GHz, "
+             "antena { tipo: parche, eje: ancho, distancia: 30 mm } }")
+    view = session.preview(scene, "m")
+    (lines,) = [b.lines for b in view.beams if b.label == "antena"]
+    patch, ground, probe = (np.array(part) for part in lines)
+    assert [len(part) for part in lines] == [5, 5, 2]
+    span = [np.ptp(part, axis=0) for part in (patch, ground)]
+    assert np.all(span[1] >= span[0]) and np.any(span[1] > span[0])  # la masa sobresale
+    assert np.count_nonzero(probe[1] - probe[0]) == 1  # la sonda va de un plano al otro, de través
+
+
+@pytest.mark.parametrize("inside, message", [
+    ("antena { tipo: parche, eje: fondo }", "de través a la dirección"),
+    ("antena { ancho: 20 mm }", "eso es de un parche"),
+    ("antena { tipo: parche, eje: ancho, vueltas: 2 }", "eso es de una espira"),
+])
+def test_lo_que_no_cuadra_en_el_parche(session, inside, message):
+    with pytest.raises(SceneError, match=message):
+        session.run("cuerpo_3d c { region: torax }\nmicroondas_3d m { cuerpo: c, resolucion: 10 mm, " + inside + " }")
+
+
 def test_la_bobina_de_varias_vueltas_se_dibuja_en_espiral(session):
     """Con «vueltas» el dibujo es la espiral que se calcula, con su puente de vuelta, no un cuadrado suelto."""
     scene = ("cuerpo_3d c { region: torax }\nmicroondas_3d m { cuerpo: c, antena { tipo: espira, longitud: 60 mm, "

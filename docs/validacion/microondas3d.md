@@ -76,6 +76,42 @@ Con el hilo cerca de una longitud de onda la bobina deja de ser una bobina: a 30
 reactancia de 25 kΩ (antiresonancia) y la de tres, capacitiva. Es el comportamiento que toca, no un error del cálculo,
 pero conviene quedarse bastante por debajo de la autorresonancia si lo que se quiere es una bobina.
 
+## El parche
+
+El parche (`Patch`, y `tipo: parche` en el lenguaje) es una chapa sobre un plano de masa, con una sonda que las une;
+entre las dos está lo que haya en la malla, que es aire, así que es un parche suspendido. Un parche de 50 × 40 mm a
+6 mm de la masa, con celdas de 2 mm y la sonda a 15 mm del centro, barrido en frecuencia:
+
+| Frecuencia | R | X |
+|---|---|---|
+| 2200 MHz | 14.5 Ω | +101 Ω |
+| 2400 MHz | 81.1 Ω | +167 Ω |
+| 2475 MHz | 196 Ω | +149 Ω |
+| 2500 MHz | 232 Ω | +97 Ω |
+| 2525 MHz | 234 Ω | +29 Ω |
+| 2550 MHz | 202 Ω | −24 Ω |
+| 2600 MHz | 120 Ω | −55 Ω |
+| 2900 MHz | 16.7 Ω | +22 Ω |
+
+La resistencia hace su pico entre 2500 y 2525 MHz. La fórmula del parche con la extensión de los bordes
+([Balanis](https://www.wiley.com/en-us/Antenna+Theory%3A+Analysis+and+Design%2C+4th+Edition-p-9781118642061), *Antenna
+Theory*, cap. 14), que con εᵣ = 1 queda *f* = c/(2(L + 2ΔL)) con ΔL = 4.02 mm, da 2583 MHz: un **2.8 %** por encima de
+donde resuena aquí. La reactancia no pasa por cero justo en el pico porque la sonda añade su propia inductancia, como en
+una antena de verdad.
+
+Lo que hace la sonda, a 2500 MHz y con el mismo parche:
+
+| Sonda, desde el centro | R medida | R por cos²(π y/L) |
+|---|---|---|
+| 4 mm | 19.8 Ω | 23.1 Ω |
+| 10 mm | 104 Ω | 129 Ω |
+| 16 mm | 232 Ω | 267 Ω |
+| 22 mm | 362 Ω | 362 Ω (ajuste) |
+
+Es decir, la resistencia que ve la sonda sigue la ley del coseno al cuadrado del modo del parche, dentro de un 20 %,
+midiendo desde el borde que radia. Y el parche que no está en su frecuencia casi no acopla: a 2500 MHz, el de 50 mm
+presenta 232 Ω, el de 44 mm (que resonaría a 2880) 38 Ω y el de 56 mm (que resonaría a 2341) 14 Ω.
+
 ## Frente a gprMax
 
 Un dipolo de media onda delante de una cubeta plana con un líquido que imita a los tejidos de la cabeza, que es el montaje
@@ -114,8 +150,10 @@ menos.
 - **Un cuerpo pequeño en celdas absorbe de más.** Con un radio de 10 a 20 celdas, entre un 5 y un 17 %. La cabeza a
   900 MHz tiene unas 20; un dedo necesita `resolucion` más fina.
 - La SAR en 10 g usa cubos de unos 21 mm. Con celdas de más de 10 mm sólo es orientativa.
-- Las antenas son el dipolo recto y la espira cuadrada de una o varias vueltas, las dos alineadas con los ejes. No
-  hay cajas de móvil ni parches, y el metal es perfecto.
+- Las antenas son el dipolo recto, la espira cuadrada de una o varias vueltas y el parche sobre su plano de masa,
+  todas alineadas con los ejes. No hay cajas de móvil, y el metal es perfecto.
+- El parche no lleva sustrato dieléctrico: entre la chapa y la masa está lo que haya en la malla, que es aire. Un
+  parche con FR-4 o con cerámica resuena bastante más abajo, y eso no se puede reproducir poniendo sólo la altura.
 - La bobina de varias vueltas se compara con fórmulas, no con medidas, y las vueltas van en espiral en un plano: no hay
   solenoides ni jaulas de pájaro.
 - Una frecuencia en cada cálculo. En un corte, `microondas` sí tiene banda ancha.
