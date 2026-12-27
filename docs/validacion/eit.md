@@ -174,7 +174,7 @@ borrosa: la fractura de 4 mm sale como una mancha de unos 17 mm a media altura. 
 
 ## Limitaciones y pendientes
 
-- Sólo electrodos de contacto con ancho nominal y patrón adyacente; sin 3D ni FEM.
+- Sólo electrodos de contacto con ancho nominal y patrón adyacente, sin FEM. En volumen: [impedancia3d](impedancia3d.md).
 - El GN se probó con λ fijo (3e-2), 70 dB y un tamaño de inclusión; la elección automática del parámetro es la curva L y la
   discrepancia sólo aplica si el error de modelo es menor que el ruido.
 - Caso de la pierna: una realización de ruido y una fractura; no se repite con otras semillas.
