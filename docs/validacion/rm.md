@@ -71,7 +71,8 @@ La secuencia es una lista de eventos y la evolución entre ellos es exacta:
   desvío de cada isocromato (grasa, ΔB0, gradientes durante el pulso). Se
   comprueba con la fórmula de Rabi de un pulso rectangular fuera de
   resonancia (1e-12). La relajación y el desfase microscópico durante el
-  pulso se aplican medio antes y medio después (error `O((d/T2)²)`).
+  pulso se aplican medio antes y medio después (error proporcional a `d/T2`:
+  0.3 % con 3 ms y T2 = 50 ms, [cruzada_rm](cruzada_rm.md)).
 - **Precesión libre**: fase `Δω t + γ (A_x x + A_z z)` y dos exponenciales. Un
   lóbulo de gradiente sólo entra por su área: la rotación en z y la
   relajación conmutan, así que el estado final no depende de la forma del
@@ -469,11 +470,48 @@ exacta del tejido (`python benchmarks/mri_validation.py --only g`):
 Antebrazo, malla de 0.2 mm y vóxel de 0.4 mm, un hilo: cartesiana 0.4 s, radial 12 s
 (393 diámetros), espiral 18 s (16 de 19 ms), UTE radial 14 s (786 radios).
 
-## 4. Limitaciones y diferencias con KomaMRI y JEMRIS
+## 4. En tres dimensiones
 
-- **2D**: no hay perfil de corte ni selección de corte, ni flujo, movimiento o
-  difusión; el campo B0 supone el objeto infinito en la dirección
-  perpendicular al corte (§2.6, punto 6 de la lectura).
+`mri_volume` (`mri/volume.py`, y `resonancia_3d` en el lenguaje) da cortes en
+cualquiera de las tres orientaciones, o un volumen, de un `cuerpo_3d` o de un
+tramo de extremidad. Cada plano de celdas se calcula con el motor de los
+apartados anteriores y añade tres cosas:
+
+- **Selección de corte.** Los pulsos son sinc con ventana de Hamming (2.56 ms, 4
+  lóbulos) y se dan con el gradiente puesto. El perfil del corte, su grosor real
+  y el desplazamiento de la grasa salen de girar la magnetización de cada plano,
+  no de una fórmula. El pulso de eco selecciona un corte 2.5 veces más ancho.
+- **Volumen.** El pulso excita todo el cuerpo y la tercera dirección se codifica
+  en fase, como las otras dos.
+- **Campo.** El desvío de B0 se calcula con el núcleo dipolar en 3D y el campo a
+  lo largo del cuerpo.
+
+| Prueba | Resultado |
+|---|---|
+| Volumen de una extremidad igual en toda su longitud, frente a la imagen 2D (T1, T2, STIR, T2 con saturación grasa, DP y GRE) | iguales (diferencia por debajo de 0.001 %) |
+| Grosor a media altura de un corte de 5 mm | 5.02 mm con eco de espín; 5.44 mm con un pulso de 90° solo |
+| Señal que se pierde por no estar en fase a lo ancho del corte | menos del 3 % |
+| Corte frente a la imagen 2D, que supone un pulso perfecto | STIR −1.5 %, T2 −4 %, DP −4 %, T1 −10 %, GRE +25 % |
+| Grasa: corte desplazado con 5 mm y 1.5 T | 0.81 mm; sólo con el pulso de excitación serían 0.69 mm |
+| Campo de una esfera con B0 en un eje, a más de 2 celdas del borde | error de hasta un 5 % de Δχ/3 |
+
+Las diferencias entre un corte y la imagen 2D son reales. En los bordes del corte
+el ángulo es menor que el pedido. Con TR corto, en eco de espín esa zona se satura.
+En GRE da más señal que el centro, porque los 20° de la secuencia pasan del óptimo del
+músculo (14°), y el corte sale más ancho.
+
+La cabeza a 2 mm (1.2 millones de celdas) tarda con dos hilos unos 15 s en 48
+cortes y 5 s en volumen. Las pruebas están en `tests/test_mri_volume.py`.
+
+Falta la interferencia entre cortes vecinos: cada uno se calcula como si se
+adquiriera solo. La lectura es siempre por filas, así que UTE en 3D sólo se tiene
+con las ecuaciones de señal.
+
+## 5. Limitaciones y diferencias con KomaMRI y JEMRIS
+
+- **Sin flujo, movimiento ni difusión.** En 2D, además, no hay perfil de corte y el
+  campo B0 supone el objeto infinito en la dirección perpendicular (§2.6, punto 6
+  de la lectura); para eso está el apartado anterior.
 - **Spoiling ideal** (la hipótesis de las ecuaciones analíticas): no se simulan
   los gradientes de destrucción ni la fase de RF variable, ni por tanto los
   ecos estimulados residuales que dejan en un equipo real.
@@ -488,12 +526,11 @@ Antebrazo, malla de 0.2 mm y vóxel de 0.4 mm, un hilo: cartesiana 0.4 s, radial
   ≈ agua; corrección de Lorentz isótropa (discutible en tejidos anisótropos);
   error de discretización con B0 oblicuo a la malla (tabla (d)).
 - **Bobina**: modelo de la espira en su eje, no Biot-Savart.
-- **No se ha comparado numéricamente con KomaMRI ni JEMRIS** (Julia y C++ no
-  están en el entorno): la validación es frente a soluciones exactas. Un
-  siguiente paso sería exportar el fantoma y la secuencia a KomaMRI y comparar
-  la señal por vóxel, como propone el plan de `comparativa_simuladores.md`.
+- **No se ha comparado con KomaMRI ni JEMRIS**, que no se pueden instalar en el
+  entorno. Sí con MRzeroCore, a una parte por millón en la señal de seis
+  secuencias, y con Sycomore en un pulso con forma ([cruzada_rm](cruzada_rm.md)).
 
-## 5. Referencias y estado de verificación
+## 6. Referencias y estado de verificación
 
 - Schenck, Med Phys 23:815 (1996): χ del agua (-9.05 ppm) y del aire; la cifra
   del agua y el +0.358 ppm del aire se confirmaron en resúmenes del ISMRM que

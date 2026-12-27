@@ -108,6 +108,42 @@ def test_resampling_a_plane_keeps_it_in_place():
     assert np.array_equal(out[0, 0] == 3, new.x > 0.5 * (g.x[9] + g.x[10]))
 
 
+def test_refining_turns_stairs_into_a_slope():
+    """Piel, grasa y músculo con una pendiente de 1:6: en celdas de 2 mm son peldaños de 12 mm de largo."""
+    g = Grid3D(60, 10, 40, 2e-3)
+    skin_at = 10e-3 + g.x / 6
+    below = g.z[:, None, None] - np.broadcast_to(skin_at, (10, 60))
+    labels = np.select([below < 0, below < 2e-3, below < 14e-3], [ORGAN_INDEX[k] for k in ("outside", "skin", "fat")],
+                       ORGAN_INDEX["muscle"]).astype(np.uint8)
+    new = Grid3D(320, 1, 320, 0.25e-3, 20e-3, 9e-3, 0.0)  # lejos de los extremos
+    out = resample_labels(labels, g, new)[:, 0]
+    slope = 10e-3 + new.x / 6
+
+    def errors(organ):
+        first = new.z[0] + new.dx * ((out == ORGAN_INDEX[organ]).argmax(axis=0) - 0.5)
+        return first - slope
+
+    skin, fat, muscle = (errors(k) for k in ("skin", "fat", "muscle"))
+    assert max(skin.std(), fat.std()) < 0.25e-3 and muscle.std() < 0.45e-3  # la escalera sin suavizar: 0.58 mm
+    assert (fat - skin).mean() == pytest.approx(2e-3, abs=0.2e-3)
+    assert (muscle - fat).mean() == pytest.approx(12e-3, abs=0.1e-3)
+
+
+def test_refining_keeps_vessels_and_thin_walls():
+    """Lo que mide una o dos celdas no se puede suavizar sin borrarlo: un vaso en el músculo y la pared de la vejiga."""
+    g = Grid3D(40, 40, 40, 2e-3)
+    y, z, x = g.y[:, None] - 0.039, g.z[:, None, None] - 0.039, g.x - 0.039
+    labels = np.full(g.shape, ORGAN_INDEX["muscle"], np.uint8)
+    ball = np.sqrt(x ** 2 + y ** 2 + z ** 2)
+    labels[ball < 16e-3], labels[ball < 13e-3] = ORGAN_INDEX["bladder"], ORGAN_INDEX["urine"]
+    labels[4:6, 4:6] = ORGAN_INDEX["artery"]
+    new = Grid3D(160, 160, 160, 0.5e-3, -0.75e-3, -0.75e-3, -0.75e-3)
+    before, after = (np.bincount(a.ravel(), minlength=64) * h.dx ** 3
+                     for a, h in ((labels, g), (resample_labels(labels, g, new), new)))
+    for organ, change in (("bladder", 0.05), ("urine", 0.02), ("artery", 0.15)):
+        assert after[ORGAN_INDEX[organ]] == pytest.approx(before[ORGAN_INDEX[organ]], rel=change), organ
+
+
 @pytest.mark.parametrize("bone", LONG_BONES)
 def test_fractures_cut_the_bone(bone):
     region = {"femur": "muslo", "humero": "brazo", "radio": "antebrazo", "cubito": "antebrazo", "clavicula": "hombro"}

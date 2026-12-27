@@ -350,6 +350,9 @@ class Beamlines:
 
 
 PLANES = {"transversal": ("x", "y", "z", False), "sagital": ("y", "z", "x", True), "coronal": ("z", "y", "x", True)}
+#: Los de una sonda matricial, con la profundidad (z) hacia abajo y el último visto desde ella.
+PROBE_PLANES = {"plano A": ("y", "x", "z", False), "plano B": ("x", "y", "z", False), "plano C": ("z", "x", "y", False)}
+_PROBE_SIDES = {"x": ["−x", "+x"], "y": ["−y", "+y"], "z": ["sonda", "fondo"]}
 
 
 @dataclass
@@ -368,12 +371,13 @@ class VolumeView(View):
     at: tuple[float, float, float]
     patient: bool = False
     beams: tuple[Beamlines, ...] = ()
+    probe: bool = False
 
     kind = "volumen"
     #: Hueco entre los cortes y a los lados, y lo que se reserva para la leyenda (fracciones del ancho).
     GAP, ASIDE = 0.055, 0.16
     #: Partes del rango entre las que el mapa pasa de no verse sobre los tejidos (taparía la anatomía sin decir nada) a
-    #: verse del todo.
+    #: verse del todo. Se cuentan desde el valor más bajo o, en los mapas con signo, desde el cero.
     FLOOR, FULL = 0.03, 0.15
     COVER = 0.65  # lo que tapa el mapa a los tejidos
 
@@ -392,7 +396,7 @@ class VolumeView(View):
         middle = tuple(float(0.5 * (a[0] + a[-1])) for a in (g.x, g.y, g.z))
         vmin, vmax = vmin or 0.0, 1.0 if vmax is None else vmax
         return cls(v.name or v.label, g, v.tissues, data, label, v.cmap, vmin, vmax if vmax > vmin else vmin + 1.0,
-                   v.masks, v.at or middle, v.patient, v.beams)
+                   v.masks, v.at or middle, v.patient, v.beams, v.probe)
 
     def _legend(self) -> tuple[np.ndarray, list[dict]]:
         present, inverse = np.unique(self.tissues, return_inverse=True)
@@ -400,6 +404,11 @@ class VolumeView(View):
         legend = [{"name": TISSUES[keys[i]].name, "color": TISSUES[keys[i]].color, "layer": _layer(keys[i])}
                   for i in present]
         return inverse.reshape(self.tissues.shape).astype(np.uint8), legend
+
+    @property
+    def rest(self) -> float:
+        """Sitio del rango (de 0 a 1) desde el que se cuenta lo que se ve el mapa."""
+        return float(np.clip(-self.vmin / (self.vmax - self.vmin), 0.0, 0.5)) if self.cmap == "campo" else 0.0
 
     def payload(self) -> dict:
         g = self.grid
@@ -409,7 +418,8 @@ class VolumeView(View):
         thin = np.s_[::step, ::step, ::step]
         out = {"kind": self.kind, "title": self.title, "shape": [-(-n // step) for n in g.shape],
                "dx": 1e3 * step * g.dx, "origin": [1e3 * (v - 0.5 * g.dx) for v in (g.x0, g.y0, g.z0)],
-               "at": [1e3 * v for v in self.at], "sides": _SIDES if self.patient else None, "note": "",
+               "at": [1e3 * v for v in self.at], "probe": self.probe, "note": "",
+               "sides": _SIDES if self.patient else _PROBE_SIDES if self.probe else None,
                "beams": [{"label": b.label, "color": b.COLOR, "lines": b.lines} for b in self.beams],
                "tissues": None, "values": None, "masks": []}
         if self.tissues is not None:
@@ -420,24 +430,30 @@ class VolumeView(View):
             scaled = np.clip((self.data[thin] - self.vmin) / span, 0.0, 1.0)
             out["values"] = {"data": _b64(np.round(scaled * 65535.0), "<u2"), "vmin": self.vmin, "vmax": self.vmax,
                              "label": self.label, "lut": lut(self.cmap), "floor": self.FLOOR,
-                             "full": self.FULL}
+                             "full": self.FULL, "rest": self.rest}
         for name, mask in self.masks.items():
             label, color = MASK_COLORS.get(name, (name, "#257de0"))
             bits = np.packbits(mask[thin], bitorder="little")  # ocho veces menos: casi todo son ceros
             out["masks"].append({"label": label, "color": color, "bits": _b64(bits, "u1")})
         return out
 
+    @property
+    def planes(self) -> dict[str, tuple[str, str, str, bool]]:
+        return PROBE_PLANES if self.probe else PLANES
+
     def plane(self, a: np.ndarray, name: str) -> np.ndarray:
         """Corte de ``a`` por ``at``, con filas en el eje vertical del dibujo."""
-        k, j, i = self.grid.index_of(*self.at)
-        return {"transversal": a[:, :, i], "sagital": a[:, j].T, "coronal": a[k].T}[name]
+        fixed, across, up, _ = self.planes[name]
+        axis = "zyx".index(fixed)
+        cut = np.take(a, self.grid.index_of(*self.at)[axis], axis=axis)
+        return cut if "zyx".index(up) < "zyx".index(across) else cut.T
 
     def _layout(self) -> tuple[dict[str, float], float, float]:
         """Longitud de cada eje (m) y, con los tres cortes en fila, lo que ocupan a lo ancho y a lo alto."""
         g = self.grid
         length = {"x": g.nx * g.dx, "y": g.ny * g.dx, "z": g.nz * g.dx}
-        return (length, sum(length[h] for _, h, _, _ in PLANES.values()),
-                max(length[v] for _, _, v, _ in PLANES.values()))
+        return (length, sum(length[h] for _, h, _, _ in self.planes.values()),
+                max(length[v] for _, _, v, _ in self.planes.values()))
 
     @property
     def size(self) -> tuple[float, float]:  # type: ignore[override]
@@ -461,7 +477,7 @@ class VolumeView(View):
         if self.tissues is not None:
             index, legend = self._legend()
             colors = ListedColormap([t["color"] for t in legend])
-        for name, (fixed, across, up, grows) in PLANES.items():
+        for name, (fixed, across, up, grows) in self.planes.items():
             w, h = length[across] * scale / width, length[up] * scale / height
             sub = ax.inset_axes([left, 0.5 - 0.5 * h, w, h])
             left += w + gap
@@ -473,7 +489,7 @@ class VolumeView(View):
             if self.data is not None:
                 values, cover = self.plane(self.data, name), 1.0
                 if self.tissues is not None:
-                    part = (values - self.vmin) / (self.vmax - self.vmin)
+                    part = np.abs((values - self.vmin) / (self.vmax - self.vmin) - self.rest) / (1.0 - self.rest)
                     cover = self.COVER * np.clip((part - self.FLOOR) / (self.FULL - self.FLOOR), 0.0, 1.0)
                 painted = sub.imshow(values, cmap=colormap(self.cmap), vmin=self.vmin, vmax=self.vmax, extent=extent,
                                      origin="lower", interpolation="nearest", alpha=cover)

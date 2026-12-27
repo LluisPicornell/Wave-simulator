@@ -1,0 +1,18 @@
+# Ultrasonido en el cerebro
+# Un transductor enfoca a través del cráneo. El hueso desvía el haz; ajustar la fase de cada elemento lo devuelve a su sitio.
+
+cuerpo_3d cabeza { region: cabeza }
+
+onda_3d sin_corregir {
+  cuerpo: cabeza
+  transductor { foco: [1655, 30, 165] mm, angulo: 90 grados, frecuencia: 220 kHz, elementos: 128 }
+}
+onda_3d corregido = sin_corregir con { transductor { corregir: verdadero } }
+
+mostrar sin_corregir.presion, sin_corregir.resumen
+mostrar corregido.presion, corregido.resumen
+mostrar corregido.pelicula
+
+# Cuarenta segundos emitiendo el 10 % del tiempo
+calentamiento sesion { origen: corregido, duracion: 40 s, ciclo: 10 % }
+escribir "Lo que más se calienta sube {maximo(sesion.aumento)}"

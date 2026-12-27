@@ -730,11 +730,15 @@ class Segment(SceneObject):
 
     @cached_property
     def volume(self) -> Phantom3D:
+        return self.drawn(self.dx)
+
+    def drawn(self, dx: float, outside: str = "air") -> Phantom3D:
+        """El segmento en celdas de ``dx``, rodeado de aire o de agua."""
         a = self.args
         fracture = None
         if self.broken:
             fracture = TransverseFracture3D(a["hueco"] * MM, a["posicion"] * MM, a["arco"], a["giro"])
-        ph = leg_segment(self.spec, fracture, a["longitud"] * MM, self.dx)
+        ph = leg_segment(replace(self.spec, background=outside), fracture, a["longitud"] * MM, dx)
         # El origen de profundidades es el eje del hueso, como en los cuerpos de corte transversal
         grid = replace(ph.grid, z0=ph.grid.z0 - ph.meta["axis_depth"])
         return Phantom3D(grid, ph.labels, {"fracture": ph.fracture_mask}, ph.meta)

@@ -14,7 +14,8 @@ retroproyección cónica con peso ``sid²/U²``. Es exacta en el plano central y
 del eje. Fuera de ese plano una órbita circular no mide todo lo necesario: las caras perpendiculares al eje (una
 fractura transversal, por ejemplo) pierden contraste al alejarse del centro. Es un límite de la medida, no del método.
 
-No incluye radiación dispersa, que con haz cónico es mayor que en abanico, ni el desenfoque del detector.
+Con ``scatter`` se añade la radiación dispersa (``cone_scatter``), que con haz cónico es mucho mayor que en abanico, y
+``cbct_scan`` puede estimarla y quitarla. No incluye el desenfoque del detector.
 
 ``backend``: "numpy", "numba", "auto" (Numba si está) o "gpu" (``_opencl_cone``, pide ``wavesim[gpu]``).
 """
@@ -22,13 +23,15 @@ No incluye radiación dispersa, que con haz cónico es mayor que en abanico, ni 
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
 from ..core.grid3d import Grid3D
+from ..core.progress import Progress
 from ..materials import xray as xd
 from ..phantoms.limb3d import Phantom3D
+from .cone_scatter import ConeScatter, scatter_images, segment_volume
 from .fanbeam import FanGeometry, _filter_rows, parker_weights
 from .projection import _resolve_backend
 from .xray import CLINICAL_TUBE, XraySpectrum, basis_coefficients, transmission, tube_spectrum, water_linearize
@@ -83,13 +86,17 @@ class ConeGeometry:
 
 @dataclass
 class ConeProjections:
-    """Radiografías ``(n_ángulos, n_v, n_u)``: ``line_integrals`` es ``-ln(I/I0)`` medido, con ruido."""
+    """Radiografías ``(n_ángulos, n_v, n_u)``: ``line_integrals`` es ``-ln(I/I0)`` medido, con ruido.
+
+    ``scatter``: la parte de ``I/I0`` que es radiación dispersa, sin ruido; ``None`` si no se pidió.
+    """
 
     angles_deg: np.ndarray
     line_integrals: np.ndarray
     spectrum: XraySpectrum
     geometry: ConeGeometry
     axis: str
+    scatter: np.ndarray | None = None
 
 
 @dataclass
@@ -238,8 +245,12 @@ def fdk(projections: np.ndarray, angles_deg, geom: ConeGeometry, grid: Grid3D, a
 
 def acquire(phantom: Phantom3D, angles_deg, spectrum: XraySpectrum | None = None, photons: float | None = 1e4,
             geometry: ConeGeometry | None = None, axis: str | None = None,
-            rng: np.random.Generator | None = None, backend: str = "auto") -> ConeProjections:
-    """Radiografías de un volumen, una por ángulo. ``photons``: por píxel y vista sin objeto (None = sin ruido)."""
+            rng: np.random.Generator | None = None, backend: str = "auto", scatter: ConeScatter | None = None,
+            progress: Progress = False) -> ConeProjections:
+    """Radiografías de un volumen, una por ángulo. ``photons``: por píxel y vista sin objeto (None = sin ruido).
+
+    ``scatter`` suma la radiación dispersa antes del ruido; ``progress`` cuenta su cálculo, que es lo que más tarda.
+    """
     spectrum = spectrum or tube_spectrum(90.0, 2.5, **CLINICAL_TUBE)
     axis = axis or phantom.meta.get("bone_axis") or "x"
     geometry = geometry or ConeGeometry.covering(phantom.grid, axis=axis)
@@ -248,12 +259,18 @@ def acquire(phantom: Phantom3D, angles_deg, spectrum: XraySpectrum | None = None
     maps = np.stack([phantom.property_map(lambda k: coef[k][b]) for b in (0, 1)])
     angles = np.atleast_1d(np.asarray(angles_deg, float))
     out = np.empty((angles.size, geometry.n_v, geometry.n_u), np.float32)
+    dispersed = None
+    if scatter is not None:
+        image, dispersed = scatter_images(phantom, angles, spectrum, geometry, axis, scatter, progress), out.copy()
     for a, (water, bone) in enumerate(_views(maps, phantom.grid, geometry, angles, axis, None, backend)):
         intensity = transmission(water, bone, spectrum)
+        if scatter is not None:
+            dispersed[a] = image(a)
+            intensity = intensity + dispersed[a]
         if photons is not None:
             intensity = np.maximum(rng.poisson(intensity * photons), 1) / photons
         out[a] = -np.log(intensity)
-    return ConeProjections(angles, out, spectrum, geometry, axis)
+    return ConeProjections(angles, out, spectrum, geometry, axis, dispersed)
 
 
 def radiograph(phantom: Phantom3D, angle_deg: float = 0.0, spectrum: XraySpectrum | None = None,
@@ -265,19 +282,37 @@ def radiograph(phantom: Phantom3D, angle_deg: float = 0.0, spectrum: XraySpectru
 def cbct_scan(phantom: Phantom3D, n_angles: int = 360, spectrum: XraySpectrum | None = None,
               photons: float | None = 1e4, geometry: ConeGeometry | None = None, axis: str | None = None,
               short_scan: bool = False, beam_hardening_correction: bool = True, window: str = "shepp-logan",
-              rng: np.random.Generator | None = None, backend: str = "auto") -> CBCTImage:
+              rng: np.random.Generator | None = None, backend: str = "auto", scatter: ConeScatter | None = None,
+              scatter_correction: int = 0, progress: Progress = False) -> CBCTImage:
     """TAC de haz cónico: ``n_angles`` radiografías en 360° (o media vuelta más el abanico) y FDK.
 
-    ``beam_hardening_correction`` linealiza las proyecciones para agua, como en ``xray.ct_scan``.
+    ``beam_hardening_correction`` linealiza las proyecciones para agua, como en ``xray.ct_scan``. ``scatter`` añade la
+    radiación dispersa y ``scatter_correction`` es cuántas veces se estima y se quita: se separan los tejidos de la
+    imagen reconstruida, se calcula la que darían y se reconstruye otra vez sin ella.
     """
+    if scatter_correction and scatter is None:
+        raise ValueError("scatter_correction requiere scatter: la medida no tiene nada que corregir")
     axis = axis or phantom.meta.get("bone_axis") or "x"
     geometry = geometry or ConeGeometry.covering(phantom.grid, axis=axis)
     arc = geometry.central_fan.short_scan_deg if short_scan else 360.0
-    proj = acquire(phantom, np.arange(n_angles) * arc / n_angles, spectrum, photons, geometry, axis, rng, backend)
+    angles = np.arange(n_angles) * arc / n_angles
+    proj = acquire(phantom, angles, spectrum, photons, geometry, axis, rng, backend, scatter, progress)
     e_ref = float(np.clip(proj.spectrum.mean_energy, xd.ENERGIES_KEV[0], xd.ENERGIES_KEV[-1]))
     mu_water = float(xd.linear_attenuation("water", e_ref))
-    sino = proj.line_integrals
-    if beam_hardening_correction and proj.spectrum.energies_kev.size > 1:
-        sino = water_linearize(sino, proj.spectrum, mu_water).astype(np.float32)
-    mu = fdk(sino, proj.angles_deg, geometry, phantom.grid, axis, window, short_scan, backend)
+
+    def reconstruct(sino: np.ndarray) -> np.ndarray:
+        if beam_hardening_correction and proj.spectrum.energies_kev.size > 1:
+            sino = water_linearize(sino, proj.spectrum, mu_water).astype(np.float32)
+        return fdk(sino, angles, geometry, phantom.grid, axis, window, short_scan, backend)
+
+    mu = reconstruct(proj.line_integrals)
+    for n in range(scatter_correction):
+        # Otra semilla que la medida: el ruido Monte Carlo de la estimación es independiente
+        options = replace(scatter, seed=scatter.seed + 1000 * (n + 1))
+        model = acquire(segment_volume(mu, phantom, e_ref), angles, proj.spectrum, None, geometry, axis,
+                        backend=backend, scatter=options)
+        # Se quita la fracción dispersa y no la cantidad: la primera imagen parece menos densa de lo que es y deja
+        # pasar fotones de más. Restarlos tal cual se pasa de largo, sobre todo en un cuerpo grueso
+        fraction = model.scatter * np.exp(model.line_integrals)
+        mu = reconstruct(proj.line_integrals - np.log(np.maximum(1.0 - fraction, 1e-3)))
     return CBCTImage(mu, xd.hounsfield(mu, mu_water, 0.0), proj)

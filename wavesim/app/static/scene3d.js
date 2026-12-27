@@ -15,12 +15,13 @@ uniform sampler3D tissues;  // número de tejido, para la cara del corte
 uniform sampler2D colors;   // fila 0: tejidos (opacidad 0 en el aire); fila 1: escala de los valores
 uniform vec3 size, right, up, forward, cut;  // en mm y en el orden x, y, z; el origen es el centro
 uniform vec2 reach;         // media ventana, en mm
-uniform float cell, from, base;
+uniform float cell, from, base, rest;  // rest: el cero de los mapas con signo
 uniform bool hasTissues, hasValues, open;
 in vec2 screen;
 out vec4 color;
 
 vec3 at(vec3 p) { return p / size + 0.5; }
+float strength(float v) { return abs(v - rest) / (1.0 - rest); }
 vec3 scale(float v) { return texture(colors, vec2((v * 255.0 + 0.5) / 256.0, 0.75)).rgb; }
 
 // Hacia dónde crece la opacidad. Con ocho esquinas algo separadas no se notan los escalones de las celdas.
@@ -61,7 +62,7 @@ void main() {
       if (hasValues) {
         float v = texture(values, at(p)).r;
         if (!hasTissues) { face = scale(v); solid = step(0.02, v); }
-        else if (v > base) face = mix(face, scale(v), 0.65);
+        else if (strength(v) > base) face = mix(face, scale(v), 0.65);
       }
       if (solid > 0.5) { sum += seen * face; seen = 0.0; break; }
     }
@@ -81,8 +82,9 @@ void main() {
     }
     if (hasValues && hasTissues) {
       float v = texture(values, at(p)).r;
-      if (v > from) {
-        float alpha = 1.0 - pow(1.0 - 0.05 - 0.3 * (v - from) / (1.001 - from), pace / cell);
+      float much = min(strength(v), 1.0);
+      if (much > from) {
+        float alpha = 1.0 - pow(1.0 - 0.05 - 0.3 * (much - from) / (1.001 - from), pace / cell);
         sum += seen * alpha * scale(v);
         seen *= 1.0 - alpha;
       }
@@ -208,6 +210,7 @@ class Scene {
     gl.uniform1f(this.uniform("cell"), v.dx);
     gl.uniform1f(this.uniform("from"), from);
     gl.uniform1f(this.uniform("base"), v.floor ?? 0);
+    gl.uniform1f(this.uniform("rest"), v.rest ?? 0);
     gl.uniform1i(this.uniform("hasTissues"), v.tissues ? 1 : 0);
     gl.uniform1i(this.uniform("hasValues"), v.values ? 1 : 0);
     gl.uniform1i(this.uniform("open"), cut ? 1 : 0);

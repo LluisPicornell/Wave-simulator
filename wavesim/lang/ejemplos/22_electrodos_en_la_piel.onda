@@ -1,0 +1,39 @@
+# Electrodos en la piel
+# Ver un derrame dentro del tórax, estimular el cerebro y registrar el corazón: en los tres casos son corrientes
+# que cruzan el cuerpo entero.
+
+# Tomografía de impedancia: dos anillos de electrodos y una bolsa de sangre en el pulmón izquierdo
+cuerpo_3d sano { region: torax }
+cuerpo_3d herido = sano con {
+  esfera { centro: [1250, 80, 185] mm, radio: 30 mm, material: sangre }
+}
+impedancia_3d tomografia {
+  cuerpo: herido
+  referencia: sano
+  resolucion: 7 mm
+  cinturon { punto: [1250, 0, 130] mm, numero: 16, anillos: 2, separacion: 60 mm, diametro: 20 mm }
+}
+mostrar tomografia.reconstruccion
+
+# Estimulación con corriente continua: 2 mA entre la zona motora izquierda y la frente. Casi todo se va por la piel;
+# lo que llega al cerebro es menos de 1 V/m
+cuerpo_3d cabeza { region: cabeza }
+impedancia_3d estimulacion {
+  cuerpo: cabeza
+  frecuencia: 0.01 kHz
+  corriente: 2 mA
+  electrodo { punto: [1700, 45, 165] mm, angulo: 90 grados, diametro: 50 mm }
+  electrodo { punto: [1660, -30, 165] mm, angulo: 0 grados, diametro: 50 mm }
+}
+mostrar estimulacion.cerebro, estimulacion.tejidos
+
+# Electrocardiograma: el corazón en el pico del latido, como un dipolo, y los electrodos de las tres derivaciones
+impedancia_3d corazon {
+  cuerpo: sano
+  frecuencia: 0.05 kHz
+  electrodo { punto: [1390, -110, 120] mm }
+  electrodo { punto: [1390, 110, 120] mm }
+  electrodo { punto: [1160, 100, 120] mm }
+  dipolo { punto: [1260, 30, 110] mm, momento: [-5, 4, 0] mA·mm }
+}
+mostrar corazon.potencial, corazon.tensiones

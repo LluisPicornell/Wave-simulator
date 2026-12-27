@@ -2,7 +2,7 @@
 
 Código: `wavesim/em/quasistatic.py` (problema directo, CEM, jacobiano), `wavesim/em/eit.py`
 (soluciones analíticas del disco, `EITModel`, `gauss_newton`, regularizadores, curva L, discrepancia, GREIT y sus
-métricas). Tests rápidos: `tests/test_eit_cem.py`. Tablas: `python benchmarks/eit_validation.py [analytic|disc|leg|greit]`
+métricas). Tests rápidos: `tests/test_eit_cem.py`. En 3D: [impedancia3d](impedancia3d.md). Tablas: `python benchmarks/eit_validation.py [analytic|disc|leg|greit]`
 (5, 50, 40 y 10 s con Numba y un hilo; sin el multigrid de `wavesim/em/multigrid.py` el caso de la pierna tardaba ~30 min,
 porque la piel, con conductividad 10⁻³ veces la del músculo, empeora mucho el condicionamiento de COCG).
 

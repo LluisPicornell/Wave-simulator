@@ -11,13 +11,15 @@ señalaba, cada una con sus cifras medidas en [`validacion/`](validacion/).
 *de física y de método* (atenuación, interfaz fluido-sólido, ondas guiadas,
 Maxwell dispersivo, Monte Carlo óptico, scatter de rayos X, Bloch espacial,
 EIT con CEM y Gauss-Newton, ultrasonido 3D de dominio pequeño, no linealidad
-acústica, calentamiento). **No** se han
-cerrado las de escala y de validación externa: wavesim sigue sin GPU, sin 3D de
-cuerpo entero, sin física completa de partículas,
-y sin validación revisada por pares. La **comparación cruzada directa** sí se
-ha hecho ya en cinco modalidades, ejecutando aquí en CPU k-Wave, Devito,
-gprMax, MCML, MCX, ASTRA, SpekPy, XCIST y pyEIT (resumen en §10.0); la RM
-(KomaMRI, JEMRIS) y el modelo completo de electrodo de EIT siguen sin ella.
+acústica, calentamiento). Después se han añadido un cuerpo entero en 3D, el
+transporte de fotones, electrones y protones, ultrasonido focalizado y resonancia en 3D y un
+cálculo opcional en la tarjeta gráfica. **Siguen abiertas** la validación
+revisada por pares, la comparación con medidas y buena parte de la escala: la
+tarjeta sólo sirve para algunos cálculos y no se ha medido en una de verdad, y
+el cuerpo es el de una sola persona. La **comparación cruzada directa** se ha
+hecho en las siete modalidades, ejecutando aquí en CPU k-Wave, Devito, gprMax,
+MCML, MCX, ASTRA, SpekPy, XCIST, pyEIT, Geant4, MRzeroCore y Sycomore (resumen
+en §10.0); el modelo completo de electrodo de EIT y el calentamiento siguen sin ella.
 
 ## Resumen: brecha → estado → evidencia
 
@@ -28,20 +30,20 @@ gprMax, MCML, MCX, ASTRA, SpekPy, XCIST y pyEIT (resumen en §10.0); la RM
 | Ondas S, conversión de modo y ondas guiadas (U3-U5) | **Verificadas** frente a analítico, con excepciones | R(θ) ≤ 0.7 % hasta 22°, crítico P ±0.15°; Lamb S0/A0 ≤ 2 %. Fuera de tolerancia: \|R\| 4-5 % en bordes de zona y 9-17 % cerca de los críticos. [elastico](validacion/elastico.md) |
 | Cortical anisótropa (US) | **Cerrada, opcional** (`anisotropic_bone`, desactivada); c13 no verificado | qP/qSV vs Christoffel ≤ 0.1 %. [anisotropia](validacion/anisotropia.md) |
 | Inestabilidad de la CPML con ondas guiadas (US) | **Corregida** con M-PML automática | Sin crecimiento en 40 000 pasos; reflexión −28 dB (amplitud) en hueso, −53 dB en agua. [estabilidad](validacion/estabilidad.md) |
-| Sólo 2D (US) | **Parcialmente cerrada**: solver 3D de dominio pequeño | Velocidades ≤ 0.4 %; 2D extruido = 3D a ~1e-6; ~40 Mceldas·paso/s por hilo; M-PML opcional; sin speckle ni porosidad. [elastico3d](validacion/elastico3d.md) |
+| Sólo 2D (US) | **Parcialmente cerrada**: solver 3D de dominio pequeño | Velocidades ≤ 0.4 %; 2D extruido = 3D a ~1e-6; ~40 Mceldas·paso/s por hilo; M-PML opcional; sin porosidad. Ecografía en volumen con sonda matricial, contrastada con k-Wave (correlación 0.9956 en los canales) y con el moteado calibrado. Ultrasonido focalizado en 3D a través de la anatomía, en agua a ≤ 0.4 % de la integral de Rayleigh, tras una placa de hueso a ≤ 0.3 % de la solución exacta y contrastado con los once programas del banco transcraneal. [elastico3d](validacion/elastico3d.md), [ultrasonido_focalizado](validacion/ultrasonido_focalizado.md), [ecografia3d](validacion/ecografia3d.md) |
 | Sonda realista, STA, formadores de haz (US) | **Cerrada** en la cadena, con imagen armónica; sin sondas reales | Lateral ≤ 13 % de la teoría; **axial +6 a +13 % (cumple el 10 % sólo con onda plana)**; SNR de speckle 1.85 vs 1.91. [imagen_ultrasonido](validacion/imagen_ultrasonido.md) |
-| Maxwell de banda estrecha (EM) | **Cerrada**: Debye multipolo (ADE), banda ancha, Numba | Debye ≤ 0.7 %; β ≤ 0.23 %, α ≤ 1.6 %; losa ≤ 0.31 dB; Mie 1.7-3.3 %. Sigue 2D TM, sin antenas. [maxwell](validacion/maxwell.md) |
-| Monte Carlo óptico (óptica) | **Cerrada** (índice único por tejido) | van de Hulst ≤ 1.6 σ; Fresnel 1e-7; balístico ≤ 1.2 σ; la difusión da ×1.27 menos fluencia cerca de la piel. [optica](validacion/optica.md) |
-| Scatter, líneas K, abanico, haz cónico, iterativo, detector (rayos X) | **Parcialmente cerrada** | Abanico = paralelo; OS-SART −25-32 % de RMSE con 30-60 vistas; *short scan* con pesos de Parker; corrección de scatter por Monte Carlo sobre la imagen segmentada; HVL vs SpekPy 0.4 % de media (máx. 1.2 %) en 14 casos reservados; sin cono 3D. [rayos_x](validacion/rayos_x.md) |
-| RM: Bloch espacial y artefactos | **Cerrada** en 2D, con lecturas cartesiana, radial y espiral | Señal vs analítico 1e-11 o mejor; radial y espiral ≤ 1.5 %; desplazamiento químico exacto; cilindro de susceptibilidad ≤ 0.7 % (B0 alineado). Sin comparar con KomaMRI/JEMRIS. [rm](validacion/rm.md) |
-| EIT: CEM, Gauss-Newton, solver rápido | **Cerrada** en 2D; sin FEM ni 3D | CEM vs Fourier ≤ 1.5 %; GN-TV 0.08 mm en el disco; GREIT a 2.2 mm de la fractura con 20 ruidos; multigrid 922 → 13-16 iteraciones. [eit](validacion/eit.md), [rendimiento_em](validacion/rendimiento_em.md) |
-| GPU y escala | **Abierta** | Sólo CPU (Numba). |
-| 3D de cuerpo entero, fantomas segmentados | **Abierta** | Anatomía paramétrica 2D (+ tibia tubular 3D). |
+| Maxwell de banda estrecha (EM) | **Cerrada**: Debye multipolo (ADE), banda ancha, Numba | Debye ≤ 0.7 %; β ≤ 0.23 %, α ≤ 1.6 %; losa ≤ 0.31 dB; Mie 1.7-3.3 %. En 3D, a una frecuencia, con onda plana o dipolo sobre el cuerpo entero: gprMax ≤ 0.02 %, esfera de Mie +4.5-17 % según la malla. [maxwell](validacion/maxwell.md), [microondas3d](validacion/microondas3d.md) |
+| Monte Carlo óptico (óptica) | **Cerrada** (índice único por tejido) | van de Hulst ≤ 1.6 σ; Fresnel 1e-7; balístico ≤ 1.2 σ; la difusión da ×1.27 menos fluencia cerca de la piel. [optica](validacion/optica.md). En 3D, sobre el cuerpo entero, frente a MCX en un antebrazo: absorción por tejido a ≤ 0.0005 de la luz. [optica3d](validacion/optica3d.md) |
+| Scatter, líneas K, abanico, haz cónico, iterativo, detector (rayos X) | **Parcialmente cerrada** | Abanico = paralelo; OS-SART −25-32 % de RMSE con 30-60 vistas; *short scan* con pesos de Parker; corrección de scatter por Monte Carlo sobre la imagen segmentada; HVL vs SpekPy 0.4 % de media (máx. 1.2 %) en 14 casos reservados; haz cónico 3D con FDK y radiación dispersa a un 1.6-2.7 % de Geant4. Falta el modelo de detector en 3D. [rayos_x](validacion/rayos_x.md) |
+| RM: Bloch espacial y artefactos | **Cerrada** en 2D, con lecturas cartesiana, radial y espiral, y en 3D con lectura cartesiana | Señal vs analítico 1e-11 o mejor; radial y espiral ≤ 1.5 %; desplazamiento químico exacto; cilindro de susceptibilidad ≤ 0.7 % (B0 alineado); señal igual a la de MRzeroCore a 1e-6. [rm](validacion/rm.md), [cruzada_rm](validacion/cruzada_rm.md) |
+| EIT: CEM, Gauss-Newton, solver rápido | **Cerrada**; sin FEM | CEM vs Fourier ≤ 1.5 %; GN-TV 0.08 mm en el disco; GREIT a 2.2 mm de la fractura con 20 ruidos; multigrid 922 → 13-16 iteraciones. [eit](validacion/eit.md), [rendimiento_em](validacion/rendimiento_em.md). En 3D, sobre el cuerpo entero: bola y dipolo exactos a ≤ 2.6 % con celdas de 2 mm; campo en el cerebro frente a medidas en pacientes; mano-pie un 45-50 % alta. [impedancia3d](validacion/impedancia3d.md) |
+| GPU y escala | **Parcialmente cerrada** | OpenCL opcional (`wavesim[gpu]`) para el ultrasonido 3D, el haz cónico y la dosis: igual que la CPU a ≤ 2e-6, < 1e-5 y ≤ 1e-4. Sólo probado con OpenCL en el procesador; sin medir en una tarjeta. [gpu](validacion/gpu.md) |
+| 3D de cuerpo entero, fantomas segmentados | **Cerrada con una persona** | Cuerpo de un hombre con 2 mm de celda, segmentado de BodyParts3D (CC BY 4.0): 1.72 m y 70.7 kg. Sin mujer, niño ni otras complexiones; parte de los tejidos, deducidos. [cuerpo_entero](validacion/cuerpo_entero.md) |
 | No linealidad acústica (US) | **Cerrada en 2D** y tejidos blandos (Westervelt), con imagen armónica; sin choques ni 3D | 2.º armónico: Fubini ≤ 0.9 % (σ ≤ 0.6), con atenuación ≤ 0.7 % a 6 cm, k-Wave ≤ 1.5 % en un haz enfocado a través de capas. [no_lineal](validacion/no_lineal.md) |
-| Calentamiento por ultrasonido y microondas | **Cerrada en 2D**, sin contrastar con otro programa | Calor del ultrasonido a ≤ 1 % del flujo de energía, también en hueso con ondas S; Pennes a ≤ 0.3 % de soluciones exactas. [termico](validacion/termico.md) |
+| Calentamiento por ultrasonido y microondas | **Cerrada en 2D y 3D**, sin contrastar con otro programa | Calor del ultrasonido a ≤ 1 % del flujo de energía, también en hueso con ondas S; Pennes a ≤ 0.3 % de soluciones exactas. [termico](validacion/termico.md) |
 | Terapia (cavitación, coagulación, planificación) | **Abierta** | Sin modelo de burbujas ni de cambios del tejido. |
-| Física completa de partículas (GATE, MC-GPU) | **Abierta** | Scatter MC sin electrones ni fluorescencia. |
-| Comparación cruzada directa | **Hecha en 5 modalidades** (k-Wave, Devito, gprMax, MCML, MCX, ASTRA, SpekPy, XCIST, pyEIT); abierta en RM, CEM de EIT, FBP de abanico y Field II/SimSonic | §10.0 y `validacion/cruzada_*.md`. |
+| Física completa de partículas (GATE, MC-GPU) | **Parcialmente cerrada** | Fotones, electrones, positrones y protones en 3D: energía total a ≤ 0.5 % de Geant4 (≤ 1 % con protones), alcance a ≤ 0.3 mm. Sin neutrones, fotones nucleares ni iones pesados. [particulas](validacion/particulas.md) |
+| Comparación cruzada directa | **Hecha en 7 modalidades** (k-Wave, Devito, gprMax, MCML, MCX, ASTRA, SpekPy, XCIST, pyEIT, Geant4, MRzeroCore, Sycomore y el banco transcraneal); abierta en calentamiento, CEM de EIT, FBP de abanico y Field II/SimSonic | §10.0 y `validacion/cruzada_*.md`. |
 | Validación externa revisada por pares | **Abierta** | Toda la validación es interna. |
 
 ## 0. Cómo leer este documento (y qué no se pudo verificar)
@@ -72,24 +74,24 @@ gprMax, MCML, MCX, ASTRA, SpekPy, XCIST y pyEIT (resumen en §10.0); la RM
 
 ## 1. Qué es wavesim (resumen honesto)
 
-Paquete Python + NumPy (Numba opcional en CPU, sin GPU), casi todo 2D, con un
-solo conjunto de fantomas de extremidad con fractura compartido por todas las
-modalidades:
+Paquete Python + NumPy (Numba y OpenCL opcionales) con dos anatomías, una
+extremidad paramétrica con fractura y un cuerpo entero en 3D, compartidas por
+todas las modalidades. Las ondas se calculan casi siempre en 2D:
 
 | Modalidad | Qué resuelve realmente | Límites principales |
 |---|---|---|
 | Ultrasonido | FDTD elástico velocidad-tensión, 4.º orden en espacio, leapfrog; CPML con M-PML automática si una capa sólida la cruza; atenuación GSLS con un peso por mecanismo (2 mecanismos por defecto, error < 2 % frente a la ley α₀·f^y en la banda del pulso); corrección de la interfaz fluido-sólido; speckle por fluctuación de densidad, rugosidad de interfaces; cortical transversalmente isótropa opcional; sonda con respuesta de elemento, onda plana, focalizada y STA, DAS/CF/DMAS/SLSC | 2D, CPU, float32, no linealidad opcional sin choques, tejidos blandos como fluido (`mu = 0`), sonda ideal; FWHM axial de un dispersor puntual +6-13 % sobre la teoría; reflexión de la M-PML −28 dB en el hueso |
-| Ultrasonido 3D | `ElasticSolver3D` (9 campos, CPML, GSLS, cortical anisótropa opcional, corrección de interfaz) y tibia tubular | Dominios de pocos cm a ≲ 1 MHz (~40 Mceldas·paso/s por hilo); CPML clásica por defecto (cortical anisótropa sin atenuación inestable en la capa) o M-PML con `pml_ratio`; sin speckle ni porosidad |
-| Maxwell | FDTD de Yee 2D modo TM, CPML; banda estrecha o **banda ancha** con Debye multipolo (ADE), promedio sub-celda, Numba; SAR | 2D TM, sin antenas ni fuentes realistas; Debye sólo vale dentro de la banda ajustada |
+| Ultrasonido 3D | `ElasticSolver3D` (9 campos, CPML, GSLS, cortical anisótropa opcional, corrección de interfaz) y tibia tubular | Dominios de pocos cm a ≲ 1 MHz (~40 Mceldas·paso/s por hilo); CPML clásica por defecto (cortical anisótropa sin atenuación inestable en la capa) o M-PML con `pml_ratio`; sin porosidad. Ecografía en volumen (`matrix.py`) con ondas planas o divergentes a 1-2 MHz |
+| Maxwell | FDTD de Yee 2D modo TM, CPML; banda estrecha o **banda ancha** con Debye multipolo (ADE), promedio sub-celda, Numba; SAR. En 3D, una frecuencia, onda plana o dipolo, cuerpo entero y SAR en 10 g | 2D sólo TM; en 3D, dipolos rectos y superficies en escalera; Debye sólo vale dentro de la banda ajustada |
 | Óptica | Difusión estacionaria (FD + gradiente conjugado), atenuación balística y **Monte Carlo de fotones** (MCML/MCX en 2D extruido, Fresnel, resolución temporal, Numba) | n único por tejido y g = 0.9 para todos (no verificado); superficie curva en escalera; sin fluorescencia |
-| Rayos X/TAC | Beer-Lambert NIST/ICRU-44, espectro de tubo con líneas K, ánodo y filtros, haz paralelo, en abanico (FBP con *short scan*, OS-SART con TV) y cónico (FDK), scatter Monte Carlo y su corrección, detector (MTF, NPS) | 2D; scatter sin electrones ni fluorescencia; sin cono 3D |
-| RM | Ecuaciones de señal analíticas (rápidas, por defecto) o **Bloch espacial** (isocromatos, desplazamiento químico, B0 por susceptibilidad, T2*, bobina, ruido en k-space) | 2D, spoiling ideal, sin flujo ni movimiento, sin comparar con KomaMRI/JEMRIS |
-| EIT | Cuasi-estático div(σ*∇φ) = 0 con la admitividad de Gabriel, COCG con multigrid, electrodos ideales o **CEM**, matriz de sensibilidad, reconstrucción de un paso y **Gauss-Newton** (Tikhonov, Laplaciano, NOSER, TV), GREIT entrenado con cada cuerpo y sus métricas | 2D con diferencias finitas (sin FEM ni 3D); impedancia de contacto sin valor de referencia verificado |
+| Rayos X/TAC | Beer-Lambert NIST/ICRU-44, espectro de tubo con líneas K, ánodo y filtros, haz paralelo, en abanico (FBP con *short scan*, OS-SART con TV) y cónico (FDK), scatter Monte Carlo y su corrección, detector (MTF, NPS) | Sin modelo de detector en 3D; el scatter del corte, sin electrones ni fluorescencia |
+| RM | Ecuaciones de señal analíticas (rápidas, por defecto) o **Bloch espacial** (isocromatos, desplazamiento químico, B0 por susceptibilidad, T2*, bobina, ruido en k-space); en 3D, cortes con pulso selectivo o volumen | Spoiling ideal, sin flujo ni movimiento; en 3D, sin interferencia entre cortes |
+| EIT | Cuasi-estático div(σ*∇φ) = 0 con la admitividad de Gabriel, COCG con multigrid, electrodos ideales o **CEM**, matriz de sensibilidad, reconstrucción de un paso y **Gauss-Newton** (Tikhonov, Laplaciano, NOSER, TV), GREIT entrenado con cada cuerpo y sus métricas; en 2D y en 3D sobre el cuerpo entero, con dipolos para ECG y EEG | Diferencias finitas (sin FEM); impedancia de contacto sin valor de referencia verificado |
 
-Qué lo distingue: **una sola anatomía paramétrica 2D (tibia, antebrazo,
-muslo; cortes longitudinales y transversales), con máscara de verdad de
+Qué lo distingue: **una misma anatomía (la paramétrica 2D de tibia, antebrazo,
+muslo; o cortes del cuerpo entero), con máscara de verdad de
 terreno de la fractura, hematoma y edema, reproducible por semilla a
-cualquier resolución, vista por cinco físicas distintas, y un generador de
+cualquier resolución, vista por seis físicas distintas, y un generador de
 datasets etiquetados.** Ningún simulador de las tablas siguientes ofrece eso
 en un solo paquete (ver §9). No lo distingue la escala, la velocidad absoluta
 ni la validación externa, donde los demás están por delante.
@@ -143,11 +145,15 @@ Brechas de la primera redacción, con su estado actual:
   [anisotropia](validacion/anisotropia.md)). **Sigue por detrás de SimSonic,
   Sim4Life y COMSOL**: ~40 Mceldas·paso/s por hilo (dominios de pocos cm a
   ≲ 1 MHz), CPML clásica (una cortical anisótropa sin atenuación que entra en la
-  capa es inestable), sin speckle, porosidad ni rugosidad, y sólo a 0.5 MHz en
-  el caso de aplicación. Un B-mode 3D a 3 MHz necesitaría GPU. Los ejes de la
-  cortical siguen alineados con la malla (sin inclinación).
+  capa es inestable), sin porosidad ni rugosidad. La imagen en volumen
+  ([ecografia3d](validacion/ecografia3d.md)) resuelve la onda completa con hueso, a
+  1-2 MHz; a 3 MHz o más necesitaría GPU, y para ver moteado en tejido blando a esas
+  frecuencias Field II o SIMUS (dispersores puntuales, sin ecos múltiples ni hueso)
+  tardan mucho menos. Los ejes de la cortical siguen alineados con la malla (sin
+  inclinación).
 - **Rapidez y escala: abierta.** Sim4Life, k-Wave (CUDA), j-Wave, Stride y
-  Fullwave corren en GPU; wavesim sigue en CPU. Medido en esta revisión: una
+  Fullwave corren en GPU; en wavesim sólo lo hace el ultrasonido 3D (OpenCL), sin
+  medir en una tarjeta. En CPU, medido en esta revisión: una
   tibia de 24×22 mm a 3 MHz con 3 ángulos tarda 21 s con Numba y 4 hilos y
   2 mecanismos (16 s con 1; la primera incluye la compilación). A 7-10 MHz,
   minutos o más.
@@ -193,8 +199,8 @@ Brechas de la primera redacción, con su estado actual:
 - **No linealidad: cerrada en 2D.** Término de Westervelt en los tejidos blandos,
   contrastado con k-Wave ([no_lineal](validacion/no_lineal.md)); sin choques, sin
   hueso no lineal y sin 3D, que k-Wave sí tiene.
-- **Calentamiento: cerrada en 2D** ([termico](validacion/termico.md)). k-Wave lo
-  hace también en 3D, con el calor calculado como en una onda plana salvo que se
+- **Calentamiento: cerrada en 2D y 3D** ([termico](validacion/termico.md)). k-Wave
+  lo hace también, con el calor calculado como en una onda plana salvo que se
   programe otra cosa; aquí sale de la disipación del modelo, ondas S incluidas.
 - **Cavitación, planificación de terapias y transductores reales: abierta.**
 - **Hueso trabecular desde µCT** (SimSonic): abierta; wavesim lo trata como
@@ -225,7 +231,7 @@ Brechas de la primera redacción, con su estado actual:
 | Propagación fluida 2D/3D con atenuación de ley de potencia rápida y de referencia | k-Wave / k-wave-python |
 | Optimizar o invertir (FWI, tomografía ultrasónica, redes diferenciables) | j-Wave o Stride |
 | Diseño de sondas, PSF, B-mode de dispersores puntuales con rapidez extrema | Field II o FOCUS |
-| Cumplimiento regulatorio o dosimetría con fantomas humanos 3D | Sim4Life + Virtual Population |
+| Cumplimiento regulatorio con fantomas humanos 3D | Sim4Life + Virtual Population |
 
 ## 3. Electromagnetismo (RF, microondas, ondas milimétricas)
 
@@ -256,12 +262,12 @@ no figura en los fragmentos consultados.
   la serie de Mie 2D, 1.7-3.3 % con 15-20 puntos por longitud de onda y
   promedio sub-celda (sin él, 6-11 %). Kernels Numba 2-5 veces más rápidos que
   NumPy ([maxwell](validacion/maxwell.md),
-  [rendimiento_em](validacion/rendimiento_em.md)). Frente a gprMax/Meep esto
-  iguala el *método*, no la escala ni la verificación cruzada: no se ha
-  ejecutado ninguno de los dos.
-- **Abiertas:** 3D y modo TE; antenas reales, adaptación de impedancia y
-  arrays (openEMS, Meep, gprMax); mallas no uniformes; SAR en cuerpo entero con
-  fantomas 3D (Sim4Life); GPU. La fuente de onda plana de banda ancha debe estar
+  [rendimiento_em](validacion/rendimiento_em.md)). Coincide con
+  gprMax ([cruzada_maxwell](validacion/cruzada_maxwell.md)); no llega a su escala.
+- **3D: cerrada en lo básico.** `MaxwellSolver3D` calcula el cuerpo entero con una
+  onda plana o un dipolo, y la SAR en 10 g ([microondas3d](validacion/microondas3d.md)).
+- **Abiertas:** modo TE; otras antenas, adaptación de impedancia y
+  arrays (openEMS, Meep, gprMax); mallas no uniformes; banda ancha en 3D; GPU. La fuente de onda plana de banda ancha debe estar
   en una zona homogénea, y quedan ~0.8 % de error de campo fuera del cilindro
   de hueso sin origen identificado.
 
@@ -270,13 +276,13 @@ alimenta el Maxwell, con las propiedades de Gabriel del mismo diccionario de
 tejidos que usa el ultrasonido.
 
 **Cuándo recomendar otra:** antenas o arrays de microondas para imagen
-(openEMS, Meep, gprMax), SAR normativo (Sim4Life), 3D.
+(openEMS, Meep, gprMax), SAR normativo (Sim4Life).
 
 ## 4. Óptica (UV, visible, IR, THz)
 
 | Herramienta | Método | 2D/3D | GPU | Atenuación/dispersión | Validación publicada | Licencia | Lenguaje | Uso |
 |---|---|---|---|---|---|---|---|---|
-| **wavesim `em.optics`, `em.montecarlo`** | Difusión estacionaria (FD + CG), balístico y Monte Carlo de fotones (MCML/MCX, Numba) | 2D extruido (fotones en 3D) | No (Numba en CPU) | μa, μs' por tejido y longitud de onda (orden de magnitud en IR medio y UV); n = 1.4 y g = 0.9 únicos | MC frente a van de Hulst (R, T a ≤ 1.6 σ), Fresnel exacto (1e-7), balístico (≤ 1.2 σ) ([optica](validacion/optica.md)) | (ver arriba) | Python/NumPy (+ Numba) | Penetración de la luz en la extremidad |
+| **wavesim `em.optics`, `em.montecarlo`, `em.montecarlo3d`** | Difusión estacionaria (FD + CG), balístico y Monte Carlo de fotones (MCML/MCX, Numba) | 2D extruido (fotones en 3D) y 3D sobre el cuerpo entero | No (Numba en CPU) | μa, μs' por tejido y longitud de onda (orden de magnitud en IR medio y UV); n = 1.4 y g = 0.9 únicos | MC frente a van de Hulst (R, T a ≤ 1.6 σ), Fresnel exacto (1e-7), balístico (≤ 1.2 σ) ([optica](validacion/optica.md)) | (ver arriba) | Python/NumPy (+ Numba) | Penetración de la luz en la extremidad |
 | **MCX** | Monte Carlo de fotones en voxels 3D (Fang & Boas 2009) | 3D | Sí (CUDA); MCXCL para OpenCL | μa, μs, g, n por voxel | Fang & Boas, Opt. Express 17 (2009) 20178 | GPL v3 | C/CUDA; Python (`pmcx`), MATLAB | Estándar de facto para Monte Carlo GPU |
 | **MCML** | Monte Carlo en capas planas infinitas (Wang, Jacques & Zheng 1995) | Capas 1D (simetría cilíndrica) | No | μa, μs, g, n por capa | Wang et al., Comput. Methods Programs Biomed. 47 (1995) 131 [NV: cita] | [?] | C | Referencia histórica |
 | **NIRFAST** | FEM, difusión (Dehghani et al., 2009) | 2D/3D | [NV] | Múltiples longitudes de onda | Dehghani et al., Commun. Numer. Methods Eng. 25 (2009) 711 | [?] | MATLAB | Tomografía óptica difusa |
@@ -284,7 +290,7 @@ tejidos que usa el ultrasonido.
 
 **Qué hacen mejor ellos.** Brechas de la primera redacción:
 
-- **Monte Carlo: cerrada en 2D extruido.** wavesim tiene ahora un Monte Carlo
+- **Monte Carlo: cerrada, en 2D extruido y en 3D.** wavesim tiene ahora un Monte Carlo
   estilo MCML/MCX con Henyey-Greenstein, Fresnel, ruleta rusa y resolución
   temporal opcional, con 540 000 fotones/s en la losa (Numba, 1 hilo). Frente a
   la tabla 35 de van de Hulst, R = 0.09758 ± 0.00012 (0.09739) y T = 0.66084 ±
@@ -293,27 +299,29 @@ tejidos que usa el ultrasonido.
   piel iluminada es ×1.27 la de la difusión a 0.25 mm y la difusión sobreestima
   ~7 % en el interior de la grasa; lejos de las fronteras coinciden en μ_eff a
   ≤ 1.3 % ([optica](validacion/optica.md)).
-- **Abiertas:** MCX sigue siendo el estándar (3D, GPU, fluorescencia); el
-  fantoma de wavesim es 2D extruido y de superficie en escalera, con un índice de
-  refracción (1.4) y un g (0.9) únicos y **sin valores de g por tejido
-  verificados**. La transmisión de la pierna es ~10⁻⁸ en las columnas gruesas, al
-  límite de lo medible con 2·10⁶ fotones. No se ha comparado con MCX ni MCML
-  ejecutados. NIRFAST/Toast++ siguen aportando reconstrucción inversa y 3D.
+  En 3D (`em.montecarlo3d`) la fuente es un láser, un LED o una fibra, los detectores
+  van en la piel y la reflexión usa la normal del contorno suavizado, no la cara de la
+  celda ([optica3d](validacion/optica3d.md)).
+- **Abiertas:** MCX sigue por delante en velocidad (GPU) y en fluorescencia. wavesim
+  usa un índice de refracción (1.4) y un g (0.9) únicos, **sin valores de g por tejido
+  verificados**, y en 2D la superficie es una escalera. La transmisión de la pierna es
+  ~10⁻⁸ en las columnas gruesas, al límite de lo medible con 2·10⁶ fotones.
+  NIRFAST/Toast++ aportan reconstrucción inversa.
   En una extremidad de ~5 cm la señal es completamente difusa.
 
 **Qué aporta wavesim.** El mismo corte con fractura, en el mismo "paciente"
 que la ecografía, y la conclusión cuantitativa (pérdida en dB) de que la luz
 no forma imagen del hueso a través de la extremidad.
 
-**Cuándo recomendar otra:** cualquier estudio cuantitativo de fluencia en
-3D o con fuentes cercanas al tejido (MCX), tomografía óptica difusa con
+**Cuándo recomendar otra:** muchos fotones con tarjeta gráfica o fluorescencia
+(MCX), índices de refracción distintos en cada tejido (MCX), tomografía óptica difusa con
 inversión (NIRFAST o Toast++).
 
 ## 5. Rayos X y TAC
 
 | Herramienta | Método | 2D/3D | GPU | Física incluida | Validación publicada | Licencia | Lenguaje | Uso |
 |---|---|---|---|---|---|---|---|---|
-| **wavesim `em.xray`, `fanbeam`, `xray_scatter`, `xray_detector`** | Beer-Lambert polienergético (espectro con líneas K, ánodo, filtros), FBP paralelo y en abanico, OS-SART, scatter Monte Carlo, detector | 2D, paralelo o abanico | No (Numba en CPU) | Endurecimiento, ruido de Poisson, líneas K, Compton/Rayleigh en el scatter (sin electrones ni fluorescencia), MTF y NPS | Beer-Lambert y FBP exactos, HU, NIST < 1.5 %, abanico = paralelo, HVL frente a SpekPy ±5 % a 80-120 kVp ([rayos_x](validacion/rayos_x.md)) | (ver arriba) | Python/NumPy (+ Numba) | Radiografía y TAC del corte |
+| **wavesim `em.xray`, `fanbeam`, `conebeam`, `particles`** | Beer-Lambert polienergético (espectro con líneas K, ánodo, filtros), FBP paralelo y en abanico, OS-SART, FDK, scatter y dosis por Monte Carlo, detector | 2D y haz cónico 3D | Opcional (OpenCL): haz cónico y dosis | Endurecimiento, ruido de Poisson, líneas K, Compton, Rayleigh, fluorescencia, electrones y protones en 3D; MTF y NPS en el corte | Beer-Lambert y FBP exactos, HU, NIST < 1.5 %, abanico = paralelo, HVL frente a SpekPy ≤ 1.2 %, scatter a 0.7-3.0 % de Geant4 y dosis a ≤ 1 % ([rayos_x](validacion/rayos_x.md), [particulas](validacion/particulas.md)) | (ver arriba) | Python/NumPy (+ Numba) | Radiografía, TAC y dosis |
 | **GATE (Geant4)** | Monte Carlo de partículas | 3D | Variantes [NV] | Física completa de fotones y electrones | Jan et al., Phys. Med. Biol. 49 (2004) 4543 (PET/SPECT) y años de validaciones; nacido para TAC y PET/SPECT | LGPL en la versión pública inicial; términos actuales [?] | C++ con macros | PET, SPECT, TAC, radioterapia |
 | **TOPAS** | Envoltura de Geant4 (Perl et al., Med. Phys. 39, 2012) | 3D | No | Física completa, orientado a radioterapia/protones | Perl et al. 2012 | Gratis para investigación "en intención" según el artículo; términos exactos [?] | C++ con ficheros de parámetros | Radioterapia con protones |
 | **MC-GPU** | Monte Carlo de rayos X en GPU, voxels; secciones eficaces PENELOPE 2006 (sin transporte de electrones) | 3D | Sí (CUDA) | Dispersión Compton, Rayleigh, fotoeléctrico | Badal & Badano, Med. Phys. 36 (2009) 4878 [NV: cita]; 20-40 veces más rápido que 1 núcleo | [?] (distribuido por la FDA) | C/CUDA | Radiografía y TAC con dispersión realista |
@@ -323,13 +331,13 @@ inversión (NIRFAST o Toast++).
 
 **Qué hacen mejor ellos.** Brechas de la primera redacción:
 
-- **Scatter: parcialmente cerrada.** Monte Carlo de fotones con Klein-Nishina
+- **Scatter: cerrada, sin contrastar con medidas.** Monte Carlo de fotones con Klein-Nishina
   y función de dispersión incoherente, Rayleigh con factor de forma y
   fotoeléctrico por diferencia. En un cilindro de músculo de 18 cm a 100 kVp, el scatter
-  da *cupping* de +21 HU (corte de 1 cm) y +54 HU (4 cm) y baja el contraste
-  hueso-músculo un 8 % y un 26 %. La SPR en agua (0.78, 2.50, 5.43 a 10, 20, 30 cm)
-  es un 17-29 % menor que la de una cifra de la literatura que no se pudo
-  verificar: **no hay validación cuantitativa del scatter**. Sin fluorescencia,
+  da *cupping* de +21 HU (corte de 1 cm) y +56 HU (4 cm) y baja el contraste
+  hueso-músculo un 8 % y un 25 %. Frente a Geant4 queda a −0.7 % con un haz ancho y a
+  +3.0 % con uno fino; la comparación descubrió una tabla de Rayleigh corrida, que
+  daba un 10 % de más en haces finos y está corregida. El corte va sin fluorescencia,
   transporte de electrones ni Doppler; el scatter de un TAC se calcula en pocas
   vistas y se interpola. `ct_scan(scatter_correction=n)` lo corrige segmentando la
   imagen y repitiendo el Monte Carlo sobre ella.
@@ -343,25 +351,31 @@ inversión (NIRFAST o Toast++).
   paralelo) y OS-SART con TV: con 30-60 vistas el RMSE baja un 25-32 % respecto de
   FBP, pero con 180 vistas ya no gana. *Short scan* con pesos de Parker: el mismo
   RMSE que la vuelta completa. Haz cónico con FDK sobre segmentos 3D: igual al
-  abanico en objetos extruidos (1e-11) y HU exactas con una sola energía, pero
-  sin radiación dispersa ni comparación con ASTRA/TIGRE. **Siguen abiertos** los
+  abanico en objetos extruidos (1e-11) y HU exactas con una sola energía. Lleva
+  radiación dispersa por Monte Carlo, a un 1.6-2.7 % de Geant4, pero sin
+  comparación con ASTRA/TIGRE. **Siguen abiertos** los
   proyectores en GPU de esos dos.
 - **Detector y calidad de imagen: cerrada en lo básico.** MTF por el método
   del borde (error ≤ 0.027 hasta MTF ≈ 0.6) y NPS del TAC (Parseval al 0.3 %); no hay
   referencia cuantitativa verificada para la forma del NPS.
-- **Física completa de partículas y dosimetría: abierta.** GATE, MC-GPU y TOPAS.
+- **Partículas y dosimetría: parcialmente cerrada.** Fotones, electrones,
+  positrones y protones en 3D sobre la anatomía, con dosis, haces de acelerador y
+  radiofármacos: energía total a ≤ 0.5 % de Geant4 con fotones y electrones, a ≤ 1 %
+  con protones y su alcance a ≤ 0.3 mm ([particulas](validacion/particulas.md)). GATE y
+  TOPAS siguen por delante: neutrones, fotones nucleares, iones pesados, geometrías de
+  un equipo real y años de comparación con medidas.
 
 **Qué aporta wavesim.** TAC y radiografía del mismo corte que la ecografía y
 la RM, y rapidez (segundos para el TAC analítico).
 
-**Cuándo recomendar otra:** dosimetría o imagen con scatter fiable (MC-GPU,
-GATE), CBCT/geometrías reales en 3D (XCIST, TIGRE, ASTRA).
+**Cuándo recomendar otra:** dosimetría clínica, neutrones o iones (GATE, TOPAS),
+detectores y equipos reales en 3D (XCIST), reconstrucción rápida en GPU (TIGRE, ASTRA).
 
 ## 6. Resonancia magnética
 
 | Herramienta | Método | 2D/3D | GPU | Física | Validación publicada | Licencia | Lenguaje | Uso |
 |---|---|---|---|---|---|---|---|---|
-| **wavesim `mri`** | Dos motores: señal analítica por tejido (rápida, por defecto) y Bloch espacial de isocromatos con eventos y estados de desfase | 2D cartesiano | No | T1, T2, PD, T2', desplazamiento químico (1 o 6 picos), campo B0 por susceptibilidad, bobina de superficie, ruido en k-space; SE/IR/GRE | Bloch espacial = ecuaciones de señal a 1e-11; desplazamiento químico exacto; cilindro de susceptibilidad ≤ 0.7 % con B0 alineado ([rm](validacion/rm.md)); no comparado con KomaMRI/JEMRIS | (ver arriba) | Python/NumPy (+ Numba) | Contraste y artefactos de la fractura (edema, hematoma) |
+| **wavesim `mri`** | Dos motores: señal analítica por tejido (rápida, por defecto) y Bloch espacial de isocromatos con eventos y estados de desfase | 2D (cartesiana, radial, espiral) y 3D (multicorte y volumen, cartesiana) | No | T1, T2, PD, T2', desplazamiento químico (1 o 6 picos), campo B0 por susceptibilidad, bobina de superficie, ruido en k-space; SE/IR/GRE | Bloch espacial = ecuaciones de señal a 1e-11; desplazamiento químico exacto; cilindro de susceptibilidad ≤ 0.7 % con B0 alineado ([rm](validacion/rm.md)); señal igual a la de MRzeroCore a 1e-6 | (ver arriba) | Python/NumPy (+ Numba) | Contraste y artefactos de la fractura (edema, hematoma) |
 | **JEMRIS** | Bloch con sólo CPU multihilo; secuencias autocontenidas | 3D | No | Bloch completo con campos B0/B1/gradiente, pulsos reales | Stöcker et al., Magn. Reson. Med. 64 (2010) 186 | GPL-2.0 o posterior (catálogo Helmholtz) | C++ (MATLAB/Python) | Secuencias, artefactos |
 | **MRiLab** | Bloch en GPU, GUI | 3D | Sí | Bloch completo | Liu et al., Magn. Reson. Med. 2017 | [?] | MATLAB/C++/CUDA | Docencia, diseño de secuencias |
 | **KomaMRI.jl** | Bloch en CPU y GPU, secuencias Pulseq | 3D | Sí | Bloch completo, movimiento | Castillo-Passi et al., Magn. Reson. Med. (2023): error medio absoluto del 0.1 % frente a JEMRIS | MIT | Julia | Simulación general |
@@ -378,17 +392,21 @@ GATE), CBCT/geometrías reales en 3D (XCIST, TIGRE, ASTRA).
   y ~50 s línea a línea ([rm](validacion/rm.md)). Hay lecturas cartesiana,
   radial (también desde el centro, para el UTE) y espiral con los límites de
   gradiente de un equipo, con la amplitud correcta al 1.5 %.
-- **Abiertas:** 3D, perfil de corte y pulsos selectivos reales, flujo,
+- **3D: cerrada** en lo básico. `mri_volume` hace varios cortes con un pulso selectivo y su
+  gradiente (con su perfil y el desplazamiento de la grasa entre cortes) o un volumen con dos
+  codificaciones de fase, sobre el cuerpo entero y con el campo dipolar en 3D ([rm](validacion/rm.md)).
+- **Abiertas:** interferencia entre cortes, flujo,
   movimiento y difusión, spoiling con gradientes
-  reales y ecos estimulados residuales, secuencias Pulseq, GPU. **No se ha
-  comparado numéricamente con KomaMRI ni con JEMRIS** (la validación es frente a
-  soluciones exactas). La χ de los tejidos
+  reales y ecos estimulados residuales, secuencias Pulseq, GPU. La señal de seis
+  secuencias coincide con la de MRzeroCore a una parte por millón
+  ([cruzada_rm](validacion/cruzada_rm.md)); no se ha comparado con KomaMRI ni
+  con JEMRIS. La χ de los tejidos
   blandos se aproxima por la del agua y la del hueso viene de una costilla bovina.
 
 **Qué aporta wavesim.** Valores de T1/T2/PD de fractura (edema, hematoma)
 sobre la misma anatomía que el resto, a segundos por imagen.
 
-**Cuándo recomendar otra:** flujo, movimiento, 3D o secuencias arbitrarias
+**Cuándo recomendar otra:** flujo, movimiento o secuencias arbitrarias
 (KomaMRI, JEMRIS), diseño de secuencias o fantomas cardíacos (MRXCAT).
 
 ## 7. Impedancia eléctrica (EIT)
@@ -422,8 +440,13 @@ pierna el máximo cae a 2.2 mm de la fractura en las 20 realizaciones de ruido
 probadas (60-80 dB), incluso con datos CEM y modelo ideal, y en el disco es algo
 más nítido que el de pyEIT ([cruzada_eit](validacion/cruzada_eit.md)).
 
-**Siguen abiertos:** FEM (geometrías curvas), 3D, patrones
-de inyección no adyacentes y electrodos de forma arbitraria. El valor típico de
+En 3D el cálculo se hace sobre el cuerpo entero, con varios anillos de electrodos,
+fibras en el músculo y celdas que conservan las capas finas. También da el campo de
+la estimulación eléctrica y lo que captan los electrodos de un dipolo (ECG, EEG)
+([impedancia3d](validacion/impedancia3d.md)).
+
+**Siguen abiertos:** FEM (geometrías curvas), patrones
+de inyección no adyacentes en la tomografía y electrodos que no sean redondos. El valor típico de
 z_c de un electrodo real no se pudo verificar y, con la piel del fantoma, el
 contacto apenas cambia la imagen. EIDORS y pyEIT siguen siendo los estándares
 validados: para reconstrucción cuantitativa conviene exportar el fantoma y
@@ -434,20 +457,21 @@ medible las tensiones de borde.
 
 | Fantoma | Tipo | Dimensión | Contenido | Acceso/licencia |
 |---|---|---|---|---|
-| **wavesim `phantoms`** | Paramétrico, geométrico, por semilla; modo realista (hueso poroso, red trabecular, fascias) | 2D (+ tibia tubular 3D y fractura transversal 3D) | Tibia, antebrazo, muslo; fracturas (6 tipos) con máscara; hematoma, edema | Parte del paquete |
+| **wavesim `phantoms`** | Cuerpo entero segmentado (`body3d`); extremidad paramétrica por semilla, con modo realista (hueso poroso, red trabecular, fascias) | 3D y 2D | Un hombre adulto con sus órganos, huesos y vasos; tibia, antebrazo y muslo; fracturas con máscara; hematoma, edema | Parte del paquete; el cuerpo entero, CC BY 4.0 (BodyParts3D, © DBCLS) |
 | **XCAT (Segars et al.)** | Superficies NURBS 4D, cuerpo entero | 3D+t | Anatomía y fisiología (corazón, respiración); series por edad y tamaño | Distribuido por Duke; **términos [?]** |
 | **Virtual Population (IT'IS)** | Modelos voxelizados segmentados desde RM, computables y posables | 3D | Cuerpo entero, incluidas extremidades y huesos | Académica y comercial bajo acuerdos distintos; modelos computables de alta resolución integrados con Sim4Life; **precios [?]** |
 | **MIDA (Iacono et al. 2015)** | Segmentación multimodal 500 µm | 3D | **Sólo cabeza y cuello** (no sirve para extremidades) | Gratis (salvo gastos de gestión), DOI 10.13099/ViP-MIDA-V1.0 |
 
-**Qué hacen mejor ellos.** Anatomía real, 3D, variabilidad poblacional
-(XCAT, VP) y validación frente a pacientes. wavesim es una idealización
-paramétrica (capas y anillos con rugosidad), útil para datasets
-controlados pero no sustituye a un fantoma segmentado. **Qué aporta wavesim.**
-Fracturas con verdad de terreno píxel a píxel, que no traen ni XCAT ni VP
+**Qué hacen mejor ellos.** Más detalle, variabilidad poblacional, movimiento
+(XCAT, VP) y validación frente a pacientes. El cuerpo entero de wavesim es el de
+un solo hombre, con celdas de 2 mm y parte de los tejidos deducidos
+([cuerpo_entero](validacion/cuerpo_entero.md)); la extremidad paramétrica es una
+idealización, útil para datasets controlados. **Qué aporta wavesim.** El cuerpo
+entero viene con el paquete, sin contrato ni registro (CC BY 4.0). Fracturas con verdad de terreno píxel a píxel, que no traen ni XCAT ni VP
 [NV: comprobar si XCAT incluye lesiones óseas].
 
-**Cuándo recomendar otro:** cualquier estudio que necesite anatomía 3D real
-o variabilidad entre sujetos (VP, XCAT).
+**Cuándo recomendar otro:** cualquier estudio que necesite variabilidad entre
+sujetos, mujeres o niños, movimiento o detalle por debajo de 2 mm (VP, XCAT, MIDA).
 
 ## 9. Multimodalidad y datasets: qué aporta wavesim que no tienen los demás
 
@@ -497,22 +521,26 @@ de referencia están guardados en `benchmarks/data/cross_*/` y los tests
 |---|---|---|---|
 | Ultrasonido, fluido | k-Wave (k-wave-python 0.6.2) | R y T de dos capas a ≤ 0.28 % entre códigos; α a ±1.1 % y c(f) a ≤ 0.22 % (el −7.7 % de §10.3 era la convención de `sound_speed` de k-Wave). Tejido heterogéneo: forma de onda (descontado el retardo) a 0.6-1.7 % con la CFL 0.9 por defecto y la corrección de la dispersión que usan `simulate_scan` y `acquire_fmc` (6-8 % sin ella; 0.3-0.9 % con CFL 0.3) | [cruzada_ultrasonido](validacion/cruzada_ultrasonido.md) |
 | Ultrasonido, elástico | Devito 4.8.23 (mismo esquema, orden 4) | Devito coincide a ≤ 0.01 % con wavesim *sin* la corrección de interfaz; con ella, \|R\| a 45° queda a 0.11-0.69 % de la analítica frente a 1.4-3.2 % de Devito. Lamb S0/A0 ≤ 0.47 %. k-wave-python no tiene solver elástico | ídem |
-| Maxwell | gprMax 4.0.1 (mismos polos de Debye) | Losa 0.5-6 GHz: 0.013 dB y 0.00°. Pierna a 0.5 mm, banda ancha: \|E\| 0.04 % y SAR 0.13 % de mediana; banda estrecha: 0.62 % y 1.24 %; pico de SAR en la misma celda (cociente 0.993-1.011). La banda estrecha se separa ~0.5 % sin causa identificada. Meep no instaló | [cruzada_maxwell](validacion/cruzada_maxwell.md) |
-| Óptica | MCML 1.2 y MCX (pmcxcl 0.8.1, CPU) | R, A y T totales a ≤ 0.0008 de MCML (≤ 0.15 % de R); perfiles R(x), T(x) y fluencia a ≤ 2.5 % (MCX frente a MCML: ≤ 4.8 %). La difusión se aparta hasta −25 % bajo la fuente. Un solo escenario (800 nm, g = 0.9) | [cruzada_optica](validacion/cruzada_optica.md) |
+| Ultrasonido, transcraneal 3D | k-Wave, OptimUS y otros nueve (Aubry y otros, 2022) | Media cuadrática frente a k-Wave: 1.2-3.2 % en agua y con capas planas, 6.7-6.9 % con capas curvas, 17 % con un trozo de cráneo. Los demás programas, frente a k-Wave: mediana de 1 a 14 % según el caso | [cruzada_transcraneal](validacion/cruzada_transcraneal.md) |
+| Maxwell | gprMax 4.0.1 (mismos polos de Debye) | Losa 0.5-6 GHz: 0.013 dB y 0.00°. Pierna a 0.5 mm, banda ancha: \|E\| 0.04 % y SAR 0.13 % de mediana; banda estrecha: 0.62 % y 1.24 %; pico de SAR en la misma celda (cociente 0.993-1.011). La banda estrecha se separa ~0.5 % sin causa identificada. En 3D, dipolo delante de un maniquí plano a 900 y 2450 MHz: ≤ 0.02 %. Meep no instaló | [cruzada_maxwell](validacion/cruzada_maxwell.md), [microondas3d](validacion/microondas3d.md) |
+| Óptica | MCML 1.2 y MCX (pmcxcl 0.8.1, CPU) | R, A y T totales a ≤ 0.0008 de MCML (≤ 0.15 % de R); perfiles R(x), T(x) y fluencia a ≤ 2.5 % (MCX frente a MCML: ≤ 4.8 %). La difusión se aparta hasta −25 % bajo la fuente. En 3D, un antebrazo frente a MCX: absorción total a ≤ 0.0002 y perfiles de fluencia a ≤ 2 % ([optica3d](validacion/optica3d.md)). Sólo a 800 nm y con g = 0.9 | [cruzada_optica](validacion/cruzada_optica.md) |
 | Rayos X, geometría | ASTRA 2.5.0 (CPU) | Proyector a 0.09-0.40 %; FBP paralela y SIRT a 1-4 % del error frente al objeto. Sin referencia para el abanico curvo ni su FBP (ASTRA sólo en GPU; TIGRE exige CUDA) | [cruzada_xray](validacion/cruzada_xray.md) |
 | Rayos X, espectro | SpekPy 2.5.4, 14 casos fuera del ajuste | HVL: error medio 0.4 %, máx. 1.2 %; energía media ≤ 0.4 % | ídem |
-| Rayos X, scatter | XCIST 1.6.9 | **No concuerdan**: SPR wavesim/XCIST = 1.3 (10 cm), 3.0 (20 cm), 8.3 (35 cm). XCIST usa un núcleo de convolución calibrado, no un Monte Carlo: no decide cuál acierta | ídem |
+| Rayos X, scatter | XCIST 1.6.9 | **No concuerdan**: SPR wavesim/XCIST = 1.2 (10 cm), 3.0 (20 cm), 8.4 (35 cm). XCIST usa un núcleo de convolución calibrado, no un Monte Carlo: no decide cuál acierta | ídem |
+| Rayos X, scatter | Geant4 11.5, `G4EmStandardPhysics_option4` | Fotones dispersados que llegan al detector: haz cónico a −1.6…−2.7 %; el Monte Carlo del corte, a −0.7 % (haz ancho) y +3.0 % (haz fino) | [rayos_x](validacion/rayos_x.md) §6 |
+| Resonancia | MRzeroCore 1.6.1 y Sycomore 2.0.0 | Señal compleja de seis secuencias (espín-eco, inversión, eco de gradiente, radial y espiral), sin ajustar nada, a ≤ 1.1e-6; pulso con forma a 0.3 % con T2 = 50 ms | [cruzada_rm](validacion/cruzada_rm.md) |
+| Radiación, dosis | Geant4 11.5 | Energía total a −0.5…+0.4 % (fotones y electrones) y −0.1…−1.0 % (protones); alcance de los protones a ≤ 0.3 mm | [particulas](validacion/particulas.md) |
 | EIT | pyEIT 1.2.4 (FEM) | dV con inclusión a 0.5 % (dx = 0.25 mm); tensiones absolutas de wavesim a 1.3 % de la analítica puntual (electrodo de tamaño finito); posición reconstruida 0-0.9 mm en ambos. pyEIT no tiene CEM | [cruzada_eit](validacion/cruzada_eit.md) |
 
 Lectura: donde hay una referencia independiente del mismo tipo (k-Wave, gprMax,
-MCML/MCX, ASTRA, pyEIT), wavesim coincide con ella al nivel del error de malla
-o estadístico. La comparación dejó a la vista tres puntos débiles. Dos están
-corregidos: la dispersión numérica del ultrasonido con la CFL por defecto y el
-espectro de rayos X fuera de 70-120 kVp. Queda el scatter, sin una referencia física
-independiente (haría falta GATE o MC-GPU). La comparación con pyEIT destapó un
+MCML/MCX, ASTRA, pyEIT, Geant4, MRzeroCore), wavesim coincide con ella al nivel del error de malla
+o estadístico. La comparación dejó a la vista tres puntos débiles, los tres
+corregidos: la dispersión numérica del ultrasonido con la CFL por defecto, el
+espectro de rayos X fuera de 70-120 kVp y los ángulos de la dispersión coherente de
+los rayos X, que aparecieron al comparar con Geant4. La comparación con pyEIT destapó un
 fallo (reconstrucción de un paso singular con una celda aislada), ya corregido.
-**Sin comparación cruzada todavía:** RM (KomaMRI, JEMRIS), ultrasonido frente a
-SimSonic, Field II o k-Wave elástico de MATLAB, solver 3D, CEM de EIT.
+**Sin comparación cruzada todavía:** calentamiento, ultrasonido frente a
+SimSonic, Field II o k-Wave elástico de MATLAB, CEM de EIT.
 
 ### 10.1 Entorno y método
 
@@ -684,7 +712,7 @@ hizo sin el simulador externo se indica.
 | U5 | Placa libre y sumergida (3 mm): Lamb S0/A0, 100-500 kHz | Rayleigh-Lamb (sin SimSonic ni COMSOL) | ≤ 2 % | **Hecho**: libre ≤ 1.3 % / 1.7 % con 30 celdas (con 20: S0 8.7 %); en agua ≤ 0.42 % / 0.39 % (S0 hasta 350 kHz) |
 | U6 | Transmisión axial con tejido blando: primer arribo, onda lateral | Bossy et al. 2004; Fotiadis et al. | Reproduce los intervalos publicados | **Parcial** ([elastico3d](validacion/elastico3d.md)): 3D a 0.5 MHz, FAS de 3518 m/s (tubo) frente a 3508 (placa); decae como d^−2.97 (3D) frente a d^−1.87 (2D). Sin comparar con Bossy (no verificado si afirman lo mismo); sin 1 MHz ni tubo anisótropo |
 | U7 | Fractura transversal con hueco w (0.1-2 mm), 200 kHz | Dodd, Humphrey, Li | Misma tendencia; < 3 dB | **Parcial**: una sola fractura de 1 mm a 0.5 MHz, −3 a −7 dB y +0.3 µs de retardo, tendencia coherente con la publicada (cifras en dB no verificadas); sin barrido de w ni razón S0/A0 |
-| U8 | Benchmark transcraneal BM1-BM2 | Aubry et al. 2022 | < 10 % y < 1 mm | **Pendiente** |
+| U8 | Benchmark transcraneal BM1-BM7 | Aubry et al. 2022 | < 10 % y < 1 mm | **Hecho** ([cruzada_transcraneal](validacion/cruzada_transcraneal.md)): presión en el foco a ≤ 9.2 % y posición a ≤ 1 mm en los siete casos. Media cuadrática a ≤ 7.4 % en los seis primeros y a un 17 % en el trozo de cráneo. BM8 y BM9, sin hacer |
 | U9 | B-mode de dispersor puntual y de speckle | Field II y k-Wave | FWHM ≤ 10 %, SNR ≈ 1.91 | **Parcial** ([imagen_ultrasonido](validacion/imagen_ultrasonido.md)): FWHM lateral ≤ 13 % de la teoría; axial **+6 a +13 %** (con STA y focalizada no cumple; interfaz plana +0.7 %); SNR de speckle 1.85 ± 0.10 (Hann). Sin Field II: la referencia es la teoría de apertura |
 
 ### 11.2 Resto de modalidades
@@ -694,9 +722,9 @@ hizo sin el simulador externo se indica.
 | Maxwell | Losa multicapa (piel/grasa/músculo/hueso) a 128 MHz y 2.45 GHz | Matriz de transferencia; Meep y openEMS | **Hecho** frente a la matriz de transferencia ([maxwell](validacion/maxwell.md)): ≤ 0.11 dB y 0.9° (banda estrecha), ≤ 0.31 dB en 0.1-10 GHz (banda ancha, dx 0.125 mm). Frente a gprMax (§10.0), 0.013 dB en la losa y 0.04-0.6 % en la pierna. **Pendiente** Meep/openEMS |
 | Maxwell | Cilindro dieléctrico en onda plana | Mie 2D | **Hecho**: 1.7-3.3 % dentro del cilindro con 15-20 ppw y sub-celda (sin sub-celda 6-11 %); ~0.8 % fuera en el hueso sin explicar |
 | Óptica | Losa homogénea y de dos capas | MCX y MCML | **Parcial** ([optica](validacion/optica.md)): frente a van de Hulst (tabla 35), Fresnel exacto y balístico, y frente a MCML y MCX ejecutados aquí (§10.0): totales ≤ 0.15 %, perfiles ≤ 2.5 %; la losa dispersiva con n = 1.5 no tiene referencia verificada |
-| Rayos X | Cilindros agua/hueso/aire a 80 kVp | NIST XCOM, MC-GPU o GATE; ASTRA/TIGRE; MTF | **Parcial** ([rayos_x](validacion/rayos_x.md)): HU y NIST < 1.5 %, FBP exacta, abanico = paralelo, MTF y NPS; espectro frente a SpekPy (HVL a ≤ 1.2 % en los casos reservados). Proyector y FBP frente a ASTRA en §10.0. **Pendiente**: scatter frente a MC-GPU/GATE |
-| RM | T1/T2/PD con SE, IR, GRE | KomaMRI.jl y JEMRIS | **Parcial** ([rm](validacion/rm.md)): frente a las ecuaciones de señal (1e-11), al desplazamiento químico esperado y al cilindro de susceptibilidad exacto; **pendiente** KomaMRI/JEMRIS (Julia y C++ no disponibles) |
-| Fantomas | Espesores, fracciones y radios óseos | VP/XCAT o literatura | **Pendiente** |
+| Rayos X | Cilindros agua/hueso/aire a 80 kVp | NIST XCOM, MC-GPU o GATE; ASTRA/TIGRE; MTF | **Parcial** ([rayos_x](validacion/rayos_x.md)): HU y NIST < 1.5 %, FBP exacta, abanico = paralelo, MTF y NPS; espectro frente a SpekPy (HVL a ≤ 1.2 % en los casos reservados). Proyector y FBP frente a ASTRA y radiación dispersa frente a Geant4 en §10.0 |
+| RM | T1/T2/PD con SE, IR, GRE | KomaMRI.jl y JEMRIS | **Hecho** con MRzeroCore en su lugar ([cruzada_rm](validacion/cruzada_rm.md)), a 1e-6; y ([rm](validacion/rm.md)) frente a las ecuaciones de señal (1e-11), al desplazamiento químico esperado y al cilindro de susceptibilidad exacto |
+| Fantomas | Espesores, fracciones y radios óseos | VP/XCAT o literatura | **Parcial** ([cuerpo_entero](validacion/cuerpo_entero.md)): masas de los órganos frente a la ICRP 89 (valores recordados). **Pendiente** la extremidad paramétrica |
 | EIT | Disco homogéneo con inclusión | Analítico y EIDORS/pyEIT | **Parcial** ([eit](validacion/eit.md)): CEM frente a la serie de Fourier ≤ 1.5 % y electrodos puntuales ≤ 1.3 %; GN con métricas GREIT. Frente a pyEIT (§10.0), 0.5 %. **Pendiente** EIDORS y el CEM |
 
 ### 11.3 Orden de trabajo (actualizado)
@@ -706,9 +734,9 @@ hizo sin el simulador externo se indica.
    transferencia y Mie; óptica frente a van de Hulst; rayos X, RM y EIT frente a
    soluciones exactas o internas.
 2. **Hecho en parte:** la comparación señal a señal con otros simuladores (k-Wave,
-   también en no lineal, Devito, gprMax, MCML, MCX, ASTRA, SpekPy y pyEIT; §10.0).
+   también en no lineal, Devito, gprMax, MCML, MCX, ASTRA, SpekPy, pyEIT, Geant4 y MRzeroCore; §10.0).
    **Pendiente, lo que más falta:** SimSonic (U6-U7, fractura en hueso largo),
-   k-Wave elástico (MATLAB), Field II (U9), KomaMRI, EIDORS, y una validación con
+   k-Wave elástico (MATLAB), Field II (U9), EIDORS, y una validación con
    medidas o hecha por otros.
 3. Barrido de la anchura de la fractura (U7), 1 MHz y tubo anisótropo en U6,
    benchmark transcraneal U8 y fantomas frente a VP/XCAT.

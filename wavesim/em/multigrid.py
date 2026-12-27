@@ -20,6 +20,8 @@ Construcción (algebraica, sin hipótesis geométricas sobre los coeficientes):
   singular, con el vector constante en el núcleo).
 
 Necesita Numba (``wavesim[fast]``); ``QuasiStaticSolver`` y ``solve_diffusion`` usan Jacobi sin él.
+
+``Multigrid3D`` es lo mismo para operadores de 7 puntos, con agregados 2x2x2.
 """
 
 from __future__ import annotations
@@ -127,3 +129,71 @@ class Multigrid:
         out = np.empty_like(r)
         self._cycle(0, r, out)
         return out
+
+
+class Multigrid3D:
+    """``Multigrid`` para operadores de 7 puntos: ``fx``, ``fy`` y ``fz`` tienen la forma de ``diag``, con ceros en la
+    última celda de su eje. Los niveles van en precisión simple: es un precondicionador, y ocupa la mitad."""
+
+    def __init__(self, fx: np.ndarray, fy: np.ndarray, fz: np.ndarray, diag: np.ndarray, coarse_cells: int = 512,
+                 over: float = 1.8, n_smooth: int = 2, shift: float = 1e-6):
+        from . import _numba_mg
+
+        self._nk, self.over, self.n_smooth = _numba_mg, over, n_smooth
+        dtype = np.complex64 if np.iscomplexobj(diag) else np.float32
+        faces, d = [f.astype(dtype) for f in (fx, fy, fz)], (diag * (1.0 + shift)).astype(dtype)
+        self.levels = []
+        while True:
+            inverse = np.zeros_like(d)
+            np.divide(1.0, d, out=inverse, where=d != 0)
+            self.levels.append((*faces, d, inverse))
+            if d.size <= coarse_cells or max(d.shape) < 3:
+                break
+            faces, d = self._coarsen(faces, d)
+        *faces, d, _ = self.levels[-1]
+        index, strides = np.arange(d.size), (1, d.shape[2], d.shape[1] * d.shape[2])
+        matrix = np.diag(d.ravel()).astype(np.result_type(dtype, np.float64))
+        for f, step in zip(faces, strides):
+            here = index[f.ravel() != 0]
+            matrix[here, here + step] -= f.ravel()[here]
+            matrix[here + step, here] -= f.ravel()[here]
+        self._coarse_inverse = np.linalg.pinv(matrix).astype(dtype)
+
+    @staticmethod
+    def _coarsen(faces: list[np.ndarray], d: np.ndarray) -> tuple[list[np.ndarray], np.ndarray]:
+        half = [-(-n // 2) for n in d.shape]
+        pad = [(0, 2 * m - n) for m, n in zip(half, d.shape)]
+
+        def blocks(a: np.ndarray) -> np.ndarray:
+            return np.pad(a, pad).reshape(half[0], 2, half[1], 2, half[2], 2)
+
+        coarse, out = blocks(d).sum(axis=(1, 3, 5)), []
+        for f, axis in zip(faces, (5, 3, 1)):
+            inner, between = np.split(blocks(f), 2, axis)  # dentro de cada agregado, y con el siguiente
+            coarse -= 2.0 * inner.sum(axis=(1, 3, 5))
+            out.append(between.sum(axis=(1, 3, 5)))
+        return out, coarse
+
+    def _cycle(self, level: int, b: np.ndarray) -> np.ndarray:
+        nk, (fx, fy, fz, d, inverse) = self._nk, self.levels[level]
+        x = np.zeros_like(b)
+        if level == len(self.levels) - 1:
+            nk.dense_apply(x.reshape(-1), self._coarse_inverse, b.reshape(-1))
+            return x
+        for _ in range(self.n_smooth):
+            nk.gs_color3(x, b, fx, fy, fz, inverse, 0)
+            nk.gs_color3(x, b, fx, fy, fz, inverse, 1)
+        r = np.empty_like(x)
+        nk.residual3(r, b, x, fx, fy, fz, d)
+        rc = np.empty_like(self.levels[level + 1][3])
+        nk.restrict_sum3(rc, r)
+        nk.prolong_add3(x, self._cycle(level + 1, rc), self.over)
+        for _ in range(self.n_smooth):
+            nk.gs_color3(x, b, fx, fy, fz, inverse, 1)
+            nk.gs_color3(x, b, fx, fy, fz, inverse, 0)
+        return x
+
+    def apply(self, r: np.ndarray) -> np.ndarray:
+        """Aproximación de ``A^-1 r`` con un ciclo en V."""
+        scale = float(np.abs(r).max()) or 1.0  # en precisión simple, un residuo de 1e-12 perdería cifras
+        return self._cycle(0, np.ascontiguousarray(r / scale, self.levels[0][3].dtype)).astype(r.dtype) * scale

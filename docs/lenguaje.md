@@ -142,6 +142,9 @@ tac_3d escaner { cuerpo: vientre, proyecciones: 180, ventana: [40, 400] }
 mostrar vientre, vientre.organos, placa, escaner
 ```
 
+El cuerpo dispersa buena parte de los rayos X que no absorbe, y eso vela la placa. `dispersa: verdadero` lo añade, y
+entonces se puede poner una `rejilla` delante del detector o, en el TAC, pedir `corregir_dispersa: verdadero`.
+
 `seccion` saca un corte plano para las simulaciones en dos dimensiones: ecografía, onda, resonancia, microondas,
 impedancia, luz y TAC lo aceptan como si fuera un `cuerpo`. En el corte, `x = 0` es el centro de la ventana y `z` la
 profundidad desde la piel. `desde` dice qué lado queda arriba, que es donde se apoya la sonda.
@@ -222,16 +225,21 @@ Hay dos bibliotecas: `usar "implantes"` (titanio, acero, cemento óseo, PEEK, po
 | Componente | Qué calcula |
 |---|---|
 | `ecografia` | Imagen en modo B, con la propagación elástica completa (ondas longitudinales y transversales) |
+| `ecografia_3d` | Ecografía en volumen con una sonda matricial apoyada en el cuerpo |
 | `onda` | Propagación con los emisores y receptores que se quieran |
 | `microondas` | Onda electromagnética (Maxwell) y potencia absorbida |
-| `calentamiento` | Temperatura y dosis térmica que produce una `onda`, una `onda_3d` o unas `microondas` |
+| `microondas_3d` | Lo mismo en el cuerpo en tres dimensiones, con una onda que llega de lejos o una antena cercana |
+| `calentamiento` | Temperatura y dosis térmica que produce una `onda`, unas `microondas`, una `onda_3d`, una `luz_3d`, una `impedancia_3d` o unas `microondas_3d` |
 | `impedancia` | Corrientes de baja frecuencia entre electrodos y tomografía de impedancia |
+| `impedancia_3d` | Lo mismo sobre el cuerpo en tres dimensiones, estimulación eléctrica, ECG y EEG |
 | `luz` | Luz visible o infrarroja, por difusión o siguiendo fotones |
+| `luz_3d` | Láser, LED o fibra sobre el cuerpo en tres dimensiones, con detectores en la piel |
 | `onda_3d` | Ultrasonido focalizado en el cuerpo en tres dimensiones, con hueso y corrección de fases |
 | `radiografia`, `tac` | Rayos X con el espectro del tubo, ruido y radiación dispersa |
 | `radiografia_3d`, `tac_3d` | Placa y TAC de haz cónico del cuerpo o de un tramo de extremidad |
 | `dosis` | Dosis de un tratamiento de radioterapia, un radiofármaco o unas semillas, órgano por órgano |
 | `resonancia` | Imagen de resonancia magnética, por ecuaciones de señal o simulando los espines |
+| `resonancia_3d` | Cortes en cualquier orientación, o un volumen, del cuerpo |
 | `penetracion` | Pérdida al atravesar el cuerpo según la frecuencia |
 
 ```onda
@@ -315,8 +323,80 @@ escribir "Al foco llegan {maximo(foco.presion)}"
 Con `corregir: verdadero` cada elemento adelanta o retrasa su fase para compensar el hueso
 ([validación](validacion/ultrasonido_focalizado.md)).
 
-Las simulaciones en tres dimensiones aceptan `calculo: grafica` para usar la tarjeta gráfica, si se ha instalado con
-`pip install "wavesim[gpu]"` ([qué hace falta](validacion/gpu.md)).
+`resonancia_3d` da cortes transversales, coronales o sagitales, o un volumen entero. Con `motor: bloch` simula los
+espines: la grasa sale desplazada, el corte tiene su perfil y el aire deforma el campo a su alrededor
+([validación](validacion/rm.md)).
+
+```onda
+cuerpo_3d cabeza { region: cabeza }
+
+resonancia_3d cerebro { cuerpo: cabeza, secuencia: T2, orientacion: sagital }
+resonancia_3d eco { cuerpo: cabeza, secuencia: GRE, campo: 3 T, voxel: 2 mm, motor: bloch }
+mostrar cerebro.imagen, eco.campo
+```
+
+`luz_3d` sigue fotones por el cuerpo desde una `lampara`: un láser, un LED o la punta de una fibra. Cada `fotodetector`
+dice cuánta luz recoge, por qué tejidos ha pasado y cuánto ha tardado, y `calentamiento` puede partir de ella
+([validación](validacion/optica3d.md)).
+
+```onda
+cuerpo_3d cabeza { region: cabeza }
+
+luz_3d frente {
+  cuerpo: cabeza, longitud_onda: 800 nm, potencia: 50 mW
+  lampara { punto: [1650, 30, 165] mm, diametro: 3 mm }
+  fotodetector { separacion: 20 mm }
+}
+mostrar frente.fluencia, frente.detectores
+```
+
+`ecografia_3d` apoya una `sonda_matricial` en la piel que hay encima del punto al que `apunta` y da la imagen entera. Los
+ejes son los de la sonda: x e y a lo largo de sus lados y z en profundidad. El plano A y el B son los de una ecografía
+normal, y el C es paralelo a la sonda. `eco.tejidos` enseña qué hay de verdad en esos mismos ejes. El tiempo crece con la
+cuarta potencia de la frecuencia ([validación](validacion/ecografia3d.md)).
+
+```onda
+segmento_3d tramo { hueso: tibia, hueco: 3 mm, arco: 200 grados }
+ecografia_3d eco {
+  cuerpo: tramo, profundidad: 15 mm, rango: 40 dB
+  sonda_matricial { apunta: [0, 0, -11] mm, frecuencia: 1.2 MHz, elementos: [28, 24] }
+}
+mostrar eco.volumen, eco.tejidos
+```
+
+`microondas_3d` calcula cuánta potencia absorbe el cuerpo de una onda de radio o de microondas. Sin más, la onda llega de
+lejos: `angulo` dice por dónde, `polarizacion` hacia dónde apunta el campo eléctrico e `intensidad` cuánta potencia trae.
+Con una `antena` dentro, sale de un dipolo cercano a la piel. `sar_10g` y `exposicion` dan lo que limitan las normas
+([validación](validacion/microondas3d.md)).
+
+```onda
+cuerpo_3d cabeza { region: cabeza }
+microondas_3d movil {
+  cuerpo: cabeza, frecuencia: 900 MHz
+  antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia: 0.25 W }
+}
+mostrar movil.sar_10g, movil.exposicion
+```
+
+`impedancia_3d` reparte corriente entre electrodos puestos en la piel. Con un `cinturon` alrededor del tronco o de una
+extremidad, y un cuerpo sano como `referencia`, reconstruye dónde cambia la impedancia. Con `electrodo` sueltos da el campo
+que llega a cada tejido. Con un `dipolo` dentro, lo que captan los electrodos: un electrocardiograma o un
+electroencefalograma ([validación](validacion/impedancia3d.md)).
+
+```onda
+cuerpo_3d sano { region: torax }
+cuerpo_3d herido = sano con {
+  esfera { centro: [1250, 80, 185] mm, radio: 30 mm, material: sangre }
+}
+impedancia_3d tomografia {
+  cuerpo: herido, referencia: sano
+  cinturon { punto: [1250, 0, 130] mm, anillos: 2, separacion: 60 mm, diametro: 20 mm }
+}
+mostrar tomografia.reconstruccion
+```
+
+`onda_3d`, `radiografia_3d`, `tac_3d` y `dosis` aceptan `calculo: grafica` para usar la tarjeta gráfica, si se ha
+instalado con `pip install "wavesim[gpu]"` ([qué hace falta](validacion/gpu.md)).
 
 La resolución se elige sola a partir de la frecuencia. Se puede fijar con `resolucion`, y si es demasiado gruesa
 aparece un aviso.
@@ -411,10 +491,12 @@ la ayuda, el autocompletado, los formularios, la referencia y el asistente.
 
 ## Límites
 
-- Todo son cortes de **dos dimensiones**. El haz no se abre fuera del plano, y una radiografía es una línea.
+- Lo que no lleva `_3d` en el nombre es un corte de **dos dimensiones**. El haz no se abre fuera del plano, y una
+  radiografía es una línea.
 - La propagación mecánica es lineal salvo que se pida lo contrario con `no_lineal` en una `onda` o `armonico` en una
   `ecografia`. Entonces los tejidos blandos generan armónicos ([validación](validacion/no_lineal.md)); el hueso no.
-- El calentamiento es bidimensional y con riego constante, así que tiende a salir mayor que el real.
+- El calentamiento lleva riego constante, y en dos dimensiones el calor no escapa del plano: tiende a salir mayor que
+  el real.
 - La comparación con el mismo cuerpo sano es ideal: en la práctica no se tiene. `visibilidad` mide cuánta señal deja la
   lesión, no si un médico la vería.
 - Es una herramienta para aprender e investigar, no un producto sanitario.

@@ -1,0 +1,28 @@
+# Un móvil y una emisora
+# Cuánta potencia absorbe el cuerpo de una antena pegada a la oreja y de una onda que llega de lejos, y qué parte es
+# de lo que permiten las normas.
+
+# Un móvil: una antena de 900 MHz a 2 cm de la oreja izquierda, con un cuarto de vatio
+cuerpo_3d cabeza { region: cabeza }
+microondas_3d movil {
+  cuerpo: cabeza
+  frecuencia: 900 MHz
+  antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia: 0.25 W }
+}
+mostrar movil.onda, movil.sar_10g, movil.exposicion, movil.tejidos
+
+# Media hora de llamada: la sangre se lleva el calor y la temperatura apenas sube dos décimas
+calentamiento llamada { origen: movil, duracion: 1800 s }
+mostrar llamada.aumento, llamada.curva
+
+# Una emisora: a 70 MHz el cuerpo entero hace de antena, y es cuando más absorbe. La onda llega de frente con el campo
+# eléctrico a lo largo del cuerpo
+cuerpo_3d persona { region: cuerpo }
+microondas_3d emisora {
+  cuerpo: persona
+  frecuencia: 70 MHz
+  intensidad: 1 W/m2
+  resolucion: 16 mm
+}
+microondas_3d tumbada = emisora con { polarizacion: ancho }
+mostrar emisora.campo, emisora.exposicion, tumbada.exposicion

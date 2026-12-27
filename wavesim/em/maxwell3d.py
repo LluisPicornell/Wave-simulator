@@ -1,0 +1,315 @@
+"""FDTD de Maxwell en 3D, a una frecuencia: una onda plana o una antena cerca del cuerpo.
+
+    mu0 dH/dt = -rot(E),     eps0 eps' dE/dt + sigma E = rot(H) - J
+
+En la malla de Yee cada componente de E está en una arista de la celda y cada una de H en una cara. La permitividad de
+una arista es la media de las cuatro celdas que la comparten, y la potencia que se pierde en ella se reparte igual entre
+las cuatro, así que no se pierde ni sobra nada. Los tejidos llevan su ``eps'`` y ``sigma`` a la frecuencia de trabajo
+(Gabriel). Alrededor hay una CPML.
+
+La onda plana entra por las caras de una caja que rodea al cuerpo: dentro está el campo total y fuera sólo el que el
+cuerpo dispersa. Se inyecta la que cumple las ecuaciones de la malla, no las del continuo; así no se escapa nada por las
+caras.
+
+Se calcula hasta el régimen estacionario, y la amplitud sale del último periodo. Validación en
+``docs/validacion/microondas3d.md``.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from ..core.grid3d import Grid3D
+from ..core.pml import cpml_coefficients
+from ..core.progress import Progress, report
+from ..materials.acoustic import ACOUSTIC
+from ..materials.dielectric import C0, EPS0, MU0, complex_permittivity
+from ..materials.tissues import tissue_keys
+from ..particles._transport import HAS_NUMBA
+from ..phantoms.limb3d import Phantom3D
+from ..phantoms.phantom import TISSUE_INDEX
+
+#: Capa absorbente y aire entre ella y el cuerpo (celdas). La caja de la onda plana va por el medio de ese aire.
+NPML, GAP = 10, 8
+#: Resistencia interna de la fuente de la antena (ohm).
+RESISTANCE = 50.0
+
+
+def tissue_permittivities(f: float) -> np.ndarray:
+    """Permitividad compleja de cada etiqueta de ``TISSUE_INDEX``."""
+    return np.array([complex(complex_permittivity(k, f)) for k in tissue_keys()])
+
+
+@dataclass(frozen=True)
+class PlaneWave:
+    """Onda plana de 1 V/m de amplitud. ``direction``: hacia dónde va. ``polarization``: hacia dónde apunta E."""
+
+    direction: tuple[float, float, float]
+    polarization: tuple[float, float, float]
+
+
+@dataclass(frozen=True)
+class Dipole:
+    """Hilo de metal partido por el medio, con una fuente en el hueco. ``axis``: 0 = x, 1 = y, 2 = z."""
+
+    center: tuple[float, float, float]
+    length: float
+    axis: int = 0
+
+
+@dataclass
+class ExposureField:
+    """Campo y potencia absorbida en cada celda del fantoma.
+
+    Para la onda plana son los de 1 V/m de amplitud; para la antena, los de 1 V en la fuente, que entrega
+    ``input_power`` y ve la impedancia ``impedance``.
+    """
+
+    grid: Grid3D
+    frequency: float
+    edges: np.ndarray  # (3, nz+1, ny+1, nx+1), compleja: Ex, Ey, Ez (V/m) en la arista que sale de cada vértice
+    sigma: np.ndarray  # S/m, por celda
+    density: np.ndarray  # kg/m³, por celda
+    periods: int
+    settled: float  # lo que cambió la potencia en el último periodo
+    input_power: float = 0.0
+    impedance: complex = 0j
+
+    def _over_edges(self, axis: int, power: bool) -> np.ndarray:
+        """Media en cada celda de sus cuatro aristas a lo largo de ``axis`` (0 = x): de E, o de ``|E|²``."""
+        out = self.edges[axis]
+        if power:
+            out = out.real**2 + out.imag**2
+        for other in (0, 1, 2):
+            here, there = [slice(None)] * 3, [slice(None)] * 3
+            here[other], there[other] = slice(None, -1), slice(1, None)
+            out = out[tuple(here)] if other == 2 - axis else 0.5 * (out[tuple(here)] + out[tuple(there)])
+        return out
+
+    @property
+    def amplitude(self) -> np.ndarray:
+        """|E| en cada celda (V/m, amplitud)."""
+        return np.sqrt(sum(self._over_edges(m, True) for m in range(3)))
+
+    @property
+    def center(self) -> np.ndarray:
+        """``(3, nz, ny, nx)``: E en el centro de cada celda."""
+        return np.stack([self._over_edges(m, False) for m in range(3)])
+
+    @property
+    def heat(self) -> np.ndarray:
+        """Potencia media absorbida (W/m³)."""
+        return 0.5 * self.sigma * sum(self._over_edges(m, True) for m in range(3))
+
+    @property
+    def absorbed_power(self) -> float:
+        """W."""
+        return float(self.heat.sum(dtype=float) * self.grid.dx**3)
+
+
+@dataclass
+class _Drive:
+    """Lo que la fuente suma en cada paso: ``(componente, celdas, coeficiente, amplitud)`` para E y para H."""
+
+    e: list = field(default_factory=list)
+    h: list = field(default_factory=list)
+
+
+class MaxwellSolver3D:
+    """Yee en 3D con los tejidos de ``phantom`` a la frecuencia ``f`` (Hz).
+
+    La malla del cálculo es la del fantoma más ``gap + npml`` celdas de aire por cada lado: un cuerpo cortado en el
+    borde del fantoma acaba ahí. ``permittivity``: la compleja de cada etiqueta; por defecto, ``tissue_permittivities``.
+    """
+
+    def __init__(self, phantom: Phantom3D, f: float, permittivity: np.ndarray | None = None, npml: int = NPML,
+                 gap: int = GAP):
+        if not HAS_NUMBA:
+            raise RuntimeError("las microondas en 3D necesitan Numba: pip install \"wavesim[fast]\"")
+        g, self.pad = phantom.grid, npml + gap
+        self.phantom, self.f, self.npml, self.gap = phantom, float(f), npml, gap
+        n = [m + 2 * self.pad + 1 for m in g.shape]  # una de más: los vértices del último lado
+        self.grid = Grid3D(n[2], n[1], n[0], g.dx, *(o - self.pad * g.dx for o in (g.x0, g.y0, g.z0)))
+        self.permittivity = np.asarray(tissue_permittivities(f) if permittivity is None else permittivity, complex)
+        # Pasos por periodo: múltiplo de cuatro, para leer la amplitud en cuatro instantes repartidos
+        limit = 0.99 * g.dx / (C0 * np.sqrt(3.0))
+        self.period_steps = 4 * int(np.ceil(1.0 / (f * limit) / 4))
+        self.dt = 1.0 / (f * self.period_steps)
+        self.e = np.zeros((3, *self.grid.shape), np.float32)
+        self.h = np.zeros_like(self.e)
+        self.ch = np.float32(self.dt / (MU0 * g.dx))
+        self._gap = None
+        self._material()
+        self._layers()
+
+    @property
+    def conductivity(self) -> np.ndarray:
+        """S/m de cada etiqueta, con las pérdidas dieléctricas."""
+        return -2.0 * np.pi * self.f * EPS0 * self.permittivity.imag
+
+    def _material(self) -> None:
+        labels = np.pad(self.phantom.labels, [(self.pad, self.pad + 1)] * 3, constant_values=TISSUE_INDEX["air"])
+        self.a, self.b = np.empty_like(self.e), np.empty_like(self.e)
+        store_all, lose_all = (t[labels].astype(np.float32) for t in (EPS0 / self.dt * self.permittivity.real,
+                                                                      0.5 * self.conductivity))
+        for axis in range(3):
+            store, lose = store_all, lose_all
+            for other in (0, 1, 2):
+                if other != 2 - axis:
+                    store, lose = (0.5 * (v + np.roll(v, 1, axis=other)) for v in (store, lose))
+            self.a[axis] = (store - lose) / (store + lose)
+            self.b[axis] = 1.0 / ((store + lose) * self.grid.dx)
+
+    def _layers(self) -> None:
+        """Memoria y coeficientes de la CPML: por cada eje y cada lado, dos derivadas de E y dos de H."""
+        self._pml = {"h": [], "e": []}
+        for axis in range(3):
+            n, along = self.grid.shape[axis], 2 - axis
+            one, two = (along + 1) % 3, (along + 2) % 3
+            for kind, shift in (("h", 0.5), ("e", 0.0)):
+                a, b = cpml_coefficients(np.arange(n) + shift, n, self.npml, self.grid.dx, self.dt, C0, self.f, order=3)
+                for first, last in ((0, self.npml + 1), (n - self.npml - 1, n)):
+                    shape = list(self.grid.shape)
+                    shape[axis] = last - first
+                    here = [np.ascontiguousarray(v[first:last], np.float32) for v in (a, b)]
+                    for target, source, sign in ((two, one, 1.0), (one, two, -1.0)):
+                        weight = np.float32(sign if kind == "e" else -self.ch * sign)
+                        memory = np.zeros(shape, np.float32)
+                        self._pml[kind].append((target, weight, source, memory, *here, axis, first))
+
+    # --- fuentes -------------------------------------------------------------------------------------------------
+    def _plane_wave(self, wave: PlaneWave) -> _Drive:
+        """Lo que hay que corregir en las celdas pegadas a la caja, con vecinas al otro lado."""
+        g, dx = self.grid, self.grid.dx
+        way = np.asarray(wave.direction, float) / np.linalg.norm(wave.direction)
+        omega = 2.0 / self.dt * np.sin(np.pi * self.f * self.dt)
+        k = 2.0 * np.pi * self.f / C0
+        for _ in range(20):  # Newton: el número de onda que tiene en la malla la onda que va en esa dirección
+            s, c = np.sin(0.5 * k * way * dx), np.cos(0.5 * k * way * dx)
+            k -= (np.sum(s**2) - (0.5 * dx * omega / C0) ** 2) / (dx * np.sum(way * s * c))
+        kd = 2.0 / dx * np.sin(0.5 * k * way * dx)
+        e0 = np.asarray(wave.polarization, float)
+        e0 = e0 / np.linalg.norm(e0)
+        e0 = e0 - (e0 @ kd) / (kd @ kd) * kd
+        if np.linalg.norm(e0) < 1e-3:
+            raise ValueError("el campo eléctrico no puede ir en la dirección de la onda")
+        e0 = e0 / np.linalg.norm(e0)
+        h0 = np.cross(kd, e0) / (MU0 * omega)
+        sizes, wall = (g.nx, g.ny, g.nz), self.npml + self.gap // 2
+        turns = [[np.exp(-1j * k * w * dx * (np.arange(n) + half - 0.5 * (n - 1))).astype(np.complex64)
+                  for half in (0.0, 0.5)] for w, n in zip(way, sizes)]
+        inside = [[(np.arange(n) >= wall) & (np.arange(n) < n - wall - half) for half in (0, 1)] for n in sizes]
+
+        def wave_at(axis: int, electric: bool) -> tuple[np.ndarray, np.ndarray]:
+            """La componente ``axis`` de la onda en toda la malla, y dónde guarda la malla el campo total."""
+            half = [int((m == axis) == electric) for m in range(3)]
+            x, y, z = (turns[m][h] for m, h in enumerate(half))
+            mx, my, mz = (inside[m][h] for m, h in enumerate(half))
+            value = np.complex64((e0 if electric else h0)[axis])
+            return value * z[:, None, None] * (y[:, None] * x), mz[:, None, None] & (my[:, None] & mx)
+
+        out = _Drive()
+        for kind, cells_of in (("e", out.e), ("h", out.h)):
+            for axis in range(3):
+                total = wave_at(axis, kind == "e")[1]
+                wrong = np.zeros(g.shape, np.complex64)
+                for source, along, sign in (((axis + 2) % 3, (axis + 1) % 3, 1), ((axis + 1) % 3, (axis + 2) % 3, -1)):
+                    value, theirs = wave_at(source, kind == "h")
+                    # La derivada de H mira a la celda de detrás, y la de E a la de delante
+                    for shift, weight in (((0, sign), (1, -sign)) if kind == "e" else ((0, -sign), (-1, sign))):
+                        v, t = (np.roll(q, shift, axis=2 - along) for q in (value, theirs))
+                        wrong += weight * v * (total.astype(np.int8) - t)
+                cells = np.flatnonzero(wrong)
+                coef = self.b[axis].ravel()[cells] if kind == "e" else np.full(cells.size, -self.ch, np.float32)
+                cells_of.append((axis, cells, coef, wrong.ravel()[cells]))
+        return out
+
+    def _dipole(self, antenna: Dipole) -> _Drive:
+        """Pone el metal en la malla y devuelve la fuente del hueco: 1 V detrás de ``RESISTANCE``."""
+        g, axis = self.grid, antenna.axis
+        sizes = (g.nx, g.ny, g.nz)
+        # El vértice i está en x0 + (i - 1/2) dx, y la arista i, en x0 + i dx
+        at = [int(round((c - o) / g.dx + (0.0 if m == axis else 0.5)))
+              for m, (c, o) in enumerate(zip(antenna.center, (g.x0, g.y0, g.z0)))]
+        arm = max(int(round(0.5 * (antenna.length / g.dx - 1.0))), 1)
+        ends = [(v - arm, v + arm) if m == axis else (v, v) for m, v in enumerate(at)]
+        if any(lo <= self.npml + 1 or hi >= n - self.npml - 2 for (lo, hi), n in zip(ends, sizes)):
+            raise ValueError("la antena se sale de la malla: hay que ampliar la región")
+        line = (axis, *(slice(lo, hi + 1) for lo, hi in ends[::-1]))
+        vacuum = EPS0 / self.dt
+        if not np.allclose(self.b[line] * vacuum * g.dx, 1.0, atol=1e-3):
+            raise ValueError("la antena toca el cuerpo")
+        self.a[line] = self.b[line] = 0.0
+        self._gap = (axis, *at[::-1])
+        lose = 0.5 / (RESISTANCE * g.dx)  # la resistencia de la fuente, como conductividad de esa arista
+        self.a[self._gap] = (vacuum - lose) / (vacuum + lose)
+        self.b[self._gap] = 1.0 / ((vacuum + lose) * g.dx)
+        cell = np.array([np.ravel_multi_index(self._gap[1:], g.shape)])
+        current = np.array([-1.0 / (RESISTANCE * g.dx)], np.complex64)
+        return _Drive(e=[(axis, cell, np.array([self.b[self._gap]]), current)])
+
+    # --- marcha --------------------------------------------------------------------------------------------------
+    def _advance(self, step: int, drive: _Drive) -> None:
+        """De ``E(step)`` y ``H(step - 1/2)`` al paso siguiente."""
+        from . import _numba_maxwell3d as nk
+
+        def turn(t: float) -> complex:
+            rise = 0.5 * (1.0 - np.cos(np.pi * min(0.5 * t / self.period_steps, 1.0)))  # en dos periodos
+            return complex(rise * np.exp(2j * np.pi * t / self.period_steps))
+
+        nk.step_h(*self.e, *self.h, self.ch)
+        for target, weight, source, *layer in self._pml["h"]:
+            nk.absorb_h(self.h[target], weight, self.e[source], *layer)
+        for axis, cells, coef, amplitude in drive.h:
+            nk.drive(self.h[axis], cells, coef, amplitude, turn(step))
+        nk.step_e(*self.e, *self.h, *self.a, *self.b)
+        for target, weight, source, *layer in self._pml["e"]:
+            nk.absorb_e(self.e[target], weight, self.b[target], self.h[source], *layer)
+        for axis, cells, coef, amplitude in drive.e:
+            nk.drive(self.e[axis], cells, coef, amplitude, turn(step + 0.5))
+
+    def periods_to_cross(self) -> int:
+        """Los que hacen falta como poco: dos de arranque, y lo que tarda la onda en llenar la malla y el cuerpo."""
+        g = self.phantom.grid
+        present = self.permittivity[np.unique(self.phantom.labels)]
+        slow = np.sqrt(present[np.argmax(np.abs(present))])
+        depth = min(min(g.shape) * g.dx, 6.0 / max(-slow.imag * 2.0 * np.pi * self.f / C0, 1e-3))
+        across = np.linalg.norm(self.grid.shape) * g.dx
+        return 2 + int(np.ceil(self.f / C0 * (across + depth * abs(slow))))
+
+    def run(self, source: PlaneWave | Dipole, tol: float = 2e-3, max_periods: int = 80,
+            progress: Progress = False) -> ExposureField:
+        """Avanza hasta que la potencia cambia menos de ``tol`` de un periodo al siguiente, dos veces seguidas."""
+        drive = self._dipole(source) if isinstance(source, Dipole) else self._plane_wave(source)
+        g, n = self.phantom.grid, self.period_steps
+        window = (slice(None), *(slice(self.pad, self.pad + m + 1) for m in g.shape))
+        density = self.phantom.property_map(lambda k: ACOUSTIC[k].density)
+        out = ExposureField(g, self.f, np.zeros((3, *(m + 1 for m in g.shape)), np.complex64),
+                            self.conductivity[self.phantom.labels].astype(np.float32), density, 0, np.inf)
+        least, last, calm = self.periods_to_cross(), 0.0, 0
+        while out.periods < max_periods and (calm < 2 or out.periods < least):
+            across_gap = 0j
+            out.edges[:] = 0.0
+            for quarter, turn in enumerate((-1j, -1.0, 1j, 1.0)):  # E = Re(fasor · e^{jwt})
+                for m in range(n // 4):
+                    self._advance(out.periods * n + quarter * n // 4 + m, drive)
+                part = out.edges.imag if quarter % 2 == 0 else out.edges.real
+                part += np.float32(0.5 * (turn.imag if quarter % 2 == 0 else turn)) * self.e[window]
+                if self._gap is not None:
+                    across_gap += 0.5 * turn * float(self.e[self._gap])
+            out.periods += 1
+            if self._gap is not None:
+                # La resistencia ve la media de E entre dos pasos; importa si la antena está muy desadaptada
+                volts = -across_gap * g.dx * np.cos(np.pi * self.f * self.dt)
+                current = (1.0 - volts) / RESISTANCE
+                out.impedance, out.input_power = volts / current, 0.5 * (volts * np.conj(current)).real
+            power = out.absorbed_power + out.input_power
+            out.settled = abs(power - last) / max(power, 1e-300)
+            calm, last = calm + 1 if out.settled < tol else 0, power
+            report(progress, min(out.periods, least + 3), least + 4)
+        return out
+
+
+__all__ = ["Dipole", "ExposureField", "MaxwellSolver3D", "PlaneWave", "tissue_permittivities"]

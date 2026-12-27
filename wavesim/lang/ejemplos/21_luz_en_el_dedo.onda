@@ -1,0 +1,31 @@
+# Luz a través del dedo y de la frente
+# Un oxímetro de pinza, y hasta dónde llega la luz de los detectores que se ponen en la cabeza.
+
+cuerpo_3d mano { region: mano }
+
+# La pinza cruza el dedo corazón de la uña a la yema, con luz roja e infrarroja
+para color en [660, 940] nm {
+  luz_3d pinza[color] {
+    cuerpo: mano
+    longitud_onda: color
+    potencia: 5 mW
+    fotones: 400000
+    margen: 15 mm
+    lampara { punto: [750, 274, 73] mm, direccion: [-0.75, 0, 0.65], diametro: 2 mm, apertura: 120 grados }
+    fotodetector { direccion: [0.75, 0, -0.65], diametro: 5 mm }
+  }
+}
+mostrar pinza[660 nm].fluencia, pinza[660 nm].detectores, pinza[940 nm].detectores
+
+# En la frente, cuanto más lejos está el detector más hondo ha pasado la luz que recoge, y menos queda
+cuerpo_3d cabeza { region: cabeza }
+luz_3d frente {
+  cuerpo: cabeza
+  longitud_onda: 800 nm
+  margen: 25 mm
+  lampara { punto: [1650, 30, 165] mm, diametro: 3 mm }
+  fotodetector { separacion: 10 mm }
+  fotodetector { separacion: 20 mm, diametro: 6 mm }
+  fotodetector { separacion: 30 mm, diametro: 8 mm }
+}
+mostrar frente.fluencia, frente.detectores, frente.reparto

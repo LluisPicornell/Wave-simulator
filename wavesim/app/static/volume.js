@@ -12,6 +12,12 @@ const PLANES = [
   { name: "coronal", fixed: 2, across: 1, up: 0, down: false },
   { name: "sagital", fixed: 1, across: 2, up: 0, down: false },
 ];
+// Los de una sonda matricial: la profundidad va hacia abajo y el plano C se ve desde ella.
+const PROBE_PLANES = [
+  { name: "plano A", fixed: 1, across: 0, up: 2, down: true },
+  { name: "plano B", fixed: 0, across: 1, up: 2, down: true },
+  { name: "plano C", fixed: 2, across: 0, up: 1, down: true },
+];
 const AIR = [11, 13, 16];
 const COVER = 0.65;  // opacidad del mapa de valores sobre los tejidos
 const GAP = 8, SLIDER = 24, BAR = 92;
@@ -38,8 +44,8 @@ class Volume {
     this.legend = data.tissues?.legend;
     this.masks = data.masks.map((m) => ({ ...m, mask: unpack(m.bits, count) }));
     if (!data.values) return;
-    const { vmin, vmax, floor, full, label } = data.values;
-    Object.assign(this, { values: decode(data.values.data, "<u2"), table: decode(data.values.lut, "u1"), vmin, vmax, floor, full, label });
+    const { vmin, vmax, floor, full, rest, label } = data.values;
+    Object.assign(this, { values: decode(data.values.data, "<u2"), table: decode(data.values.lut, "u1"), vmin, vmax, floor, full, rest, label });
   }
 
   cell(axis, mm) { return clamp(Math.floor((mm - this.origin[axis]) / this.dx), 0, this.size[axis] - 1); }
@@ -65,9 +71,10 @@ class Volume {
     const image = pixels([nz, nx], (n, out, p) => {
       const k = order[n];
       let color = colors ? colors[this.tissues[k]] : [0, 0, 0];
-      const v = this.values ? this.values[k] / 65535 : -1;
-      if (this.values && (!colors || v > this.floor)) {
-        const c = 3 * Math.round(255 * v), part = colors ? COVER * Math.min((v - this.floor) / (this.full - this.floor), 1) : 1;
+      const v = this.values ? this.values[k] / 65535 : 0;
+      const far = Math.abs(v - this.rest) / (1 - this.rest); // en los mapas con signo, lo que se aparta del cero
+      if (this.values && (!colors || far > this.floor)) {
+        const c = 3 * Math.round(255 * v), part = colors ? COVER * Math.min((far - this.floor) / (this.full - this.floor), 1) : 1;
         color = color.map((x, a) => x + part * (this.table[c + a] - x));
       }
       [out[p], out[p + 1], out[p + 2]] = color;
@@ -246,7 +253,10 @@ class Solid {
 
   axes() {
     const { turn, tilt } = this.viewer.state, c = Math.cos(turn), s = Math.sin(turn), d = Math.cos(tilt), e = Math.sin(tilt);
-    return { right: [0, c, s], up: [d, -s * e, c * e], forward: [-e, -s * d, c * d] };
+    const out = { right: [0, c, s], up: [d, -s * e, c * e], forward: [-e, -s * d, c * d] };
+    if (!this.viewer.data.probe) return out;
+    // de pie: lo que en un cuerpo va de los pies a la cabeza va aquí del fondo a la sonda
+    return Object.fromEntries(Object.entries(out).map(([k, [a, b, f]]) => [k, [b, -f, -a]]));
   }
 
   draw() {
@@ -261,7 +271,8 @@ class Solid {
     const axes = this.axes(), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     const half = v.size.map((n) => 0.5 * n * v.dx);
     // que quepa entero de frente, y al girarlo no cambie de tamaño
-    const wide = Math.hypot(half[1], half[2]), scale = state.zoom * 0.94 * Math.min(0.5 * width / wide, 0.5 * height / half[0]);
+    const [tall, ...flank] = data.probe ? half.toReversed() : half;
+    const scale = state.zoom * 0.94 * Math.min(0.5 * width / Math.hypot(...flank), 0.5 * height / tall);
     const density = window.devicePixelRatio || 1;
     const picture = scene.draw(v, {
       width: width * density, height: height * density, axes, reach: [0.5 * width / scale, 0.5 * height / scale],
@@ -303,7 +314,7 @@ class Viewer {
     const grid = h("div", { class: "volume" });
     host.append(h("div", { class: "volume-row" }, grid, bar ? this.scale(2 * (tall + SLIDER) + GAP) : null));
     this.tip = new Tip(host);
-    this.slices = PLANES.map((plane) => new Slice(this, plane, wide, tall));
+    this.slices = (data.probe ? PROBE_PLANES : PLANES).map((plane) => new Slice(this, plane, wide, tall));
     this.solid = new Solid(this, wide, tall);
     grid.append(this.slices[0].box, this.solid.box, this.slices[1].box, this.slices[2].box);
     this.draw();

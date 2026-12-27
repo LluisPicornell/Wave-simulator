@@ -7,8 +7,8 @@ Todas las instrucciones, con sus parámetros, unidades y valores por defecto. Pa
 - [Sentencias](#sentencias)
 - [Anatomía](#anatomía): [`material`](#material), [`fractura`](#fractura), [`cuerpo`](#cuerpo), [`segmento_3d`](#segmento_3d), [`fractura_3d`](#fractura_3d), [`cuerpo_3d`](#cuerpo_3d), [`seccion`](#seccion)
 - [Formas](#formas): [`circulo`](#circulo), [`elipse`](#elipse), [`rectangulo`](#rectangulo), [`poligono`](#poligono), [`linea`](#linea), [`capa`](#capa), [`anillo`](#anillo), [`esfera`](#esfera), [`cilindro`](#cilindro)
-- [Equipo](#equipo): [`sonda`](#sonda), [`emisor`](#emisor), [`receptor`](#receptor), [`tubo`](#tubo), [`electrodos`](#electrodos), [`haz`](#haz), [`fuente`](#fuente), [`transductor`](#transductor)
-- [Simulaciones](#simulaciones): [`ecografia`](#ecografia), [`onda`](#onda), [`microondas`](#microondas), [`impedancia`](#impedancia), [`luz`](#luz), [`radiografia`](#radiografia), [`tac`](#tac), [`radiografia_3d`](#radiografia_3d), [`tac_3d`](#tac_3d), [`resonancia`](#resonancia), [`calentamiento`](#calentamiento), [`penetracion`](#penetracion), [`dosis`](#dosis), [`onda_3d`](#onda_3d)
+- [Equipo](#equipo): [`sonda`](#sonda), [`emisor`](#emisor), [`receptor`](#receptor), [`tubo`](#tubo), [`electrodos`](#electrodos), [`lampara`](#lampara), [`fotodetector`](#fotodetector), [`sonda_matricial`](#sonda_matricial), [`electrodo`](#electrodo), [`cinturon`](#cinturon), [`dipolo`](#dipolo), [`antena`](#antena), [`haz`](#haz), [`fuente`](#fuente), [`transductor`](#transductor)
+- [Simulaciones](#simulaciones): [`ecografia`](#ecografia), [`onda`](#onda), [`microondas`](#microondas), [`impedancia`](#impedancia), [`luz`](#luz), [`radiografia`](#radiografia), [`tac`](#tac), [`radiografia_3d`](#radiografia_3d), [`tac_3d`](#tac_3d), [`resonancia`](#resonancia), [`calentamiento`](#calentamiento), [`penetracion`](#penetracion), [`luz_3d`](#luz_3d), [`ecografia_3d`](#ecografia_3d), [`impedancia_3d`](#impedancia_3d), [`microondas_3d`](#microondas_3d), [`dosis`](#dosis), [`onda_3d`](#onda_3d), [`resonancia_3d`](#resonancia_3d)
 - [Resultados](#resultados): [`grafica`](#grafica), [`tabla`](#tabla), [`comparacion`](#comparacion)
 - [Funciones](#funciones)
 - [Materiales](#materiales)
@@ -496,6 +496,139 @@ electrodos corona { numero: 32, ancho: 5 mm }
 | `corriente` | mA | 1 mA | Corriente inyectada por metro de extremidad (mínimo 0). |
 | `contacto` | ohm·m2 | contacto ideal | Impedancia de contacto con la piel (mínimo 0, máximo 10). |
 
+### `lampara`
+
+Luz que entra en el cuerpo: un láser, un LED o la punta de una fibra.
+
+```onda
+lampara { punto: [1655, 30, 165] mm, angulo: 90 grados, diametro: 5 mm }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `punto` | [x, y, z] en mm | el centro del cuerpo, de la fractura o de la primera lesión | Punto al que apunta; con «forma: fibra», donde está la punta. |
+| `angulo` | grados | 0 | Desde dónde: 0 es por delante, 90 por la izquierda del paciente, 180 por detrás (mínimo -360, máximo 360). |
+| `direccion` | lista de: número | la del ángulo | Hacia dónde va, como vector [x, y, z]; sustituye a «angulo». [-1, 0, 0] es desde lo alto de la cabeza. |
+| `forma` | haz · fibra | haz | «haz», desde fuera, o «fibra»: un punto dentro del tejido que brilla hacia todas partes. |
+| `diametro` | mm | 5 mm | El del haz (mínimo 0.01, máximo 500). |
+| `apertura` | grados | 0 grados | Ángulo entero en el que se abre: 0 en un láser, unos 120 grados en un LED (mínimo 0, máximo 180). |
+| `perfil` | uniforme · gaussiano | uniforme | Reparto de la luz en el haz; en el gaussiano, «diametro» es el ancho a 1/e². |
+| `distancia` | mm | apoyada | Hueco entre la lámpara y la piel (mínimo 0, máximo 2000). |
+
+Va dentro de «luz_3d».
+
+### `fotodetector`
+
+Detector sobre la piel que recoge la luz que sale por ella.
+
+```onda
+fotodetector { separacion: 30 mm }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `separacion` | mm | la que salga de «punto» y «angulo» | Distancia en línea recta a la lámpara, por la piel y a lo largo del cuerpo; positiva, hacia la cabeza (mínimo -500, máximo 500). |
+| `punto` | [x, y, z] en mm | el de la lámpara | Punto al que mira. |
+| `angulo` | grados | el mismo que la lámpara | Por qué lado se apoya, como en «lampara»; 180 más que ella es justo enfrente (mínimo -360, máximo 360). |
+| `direccion` | lista de: número | la del ángulo | Hacia dónde mira, como vector; sustituye a «angulo». |
+| `diametro` | mm | 4 mm | El de la superficie que recoge (mínimo 0.1, máximo 100). |
+
+Va dentro de «luz_3d».
+
+### `sonda_matricial`
+
+Sonda de ecografía con los elementos en cuadrícula, para ver en volumen.
+
+```onda
+sonda_matricial { apunta: [1080, -60, 110] mm, frecuencia: 1.5 MHz, elementos: [32, 32] }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `apunta` | [x, y, z] en mm | el centro del cuerpo, de la fractura o de la primera lesión | Punto del cuerpo al que mira su centro. |
+| `angulo` | grados | 0 | Por qué lado se apoya: 0 es por delante, 90 por la izquierda del paciente, 180 por detrás (mínimo -360, máximo 360). |
+| `direccion` | lista de: número | la del ángulo | Hacia dónde mira, como vector [x, y, z]; sustituye a «angulo». [-1, 0, 0] es desde lo alto de la cabeza. |
+| `giro` | grados | 0 grados | La gira sobre sí misma; con 0, su primer lado va a lo largo del cuerpo (mínimo -360, máximo 360). |
+| `frecuencia` | MHz | 1.5 MHz | Frecuencia central; el tiempo de cálculo crece con su cuarta potencia (mínimo 0.05, máximo 10). |
+| `elementos` | lista de: entero | [32, 32] | Cuántos tiene en cada lado: uno o dos números (mínimo 2, máximo 256). |
+| `paso` | mm | media longitud de onda | Distancia entre elementos (mínimo 0.01, máximo 10). |
+| `ancho_banda` | % | 60 % | Ancho de banda a -6 dB respecto a la frecuencia central (mínimo 5, máximo 150). |
+
+Va dentro de «ecografia_3d».
+
+### `electrodo`
+
+Un electrodo redondo sobre la piel.
+
+```onda
+electrodo { punto: [1700, 60, 160] mm, angulo: 90 grados, diametro: 35 mm }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `punto` | [x, y, z] en mm | el centro del cuerpo, de la fractura o de la primera lesión | Punto del cuerpo sobre el que se pone. |
+| `angulo` | grados | 0 | Por qué lado se apoya: 0 es por delante, 90 por la izquierda del paciente, 180 por detrás (mínimo -360, máximo 360). |
+| `direccion` | lista de: número | la del ángulo | Hacia dónde aprieta, como vector [x, y, z]; sustituye a «angulo». [-1, 0, 0] es desde lo alto de la cabeza. |
+| `diametro` | mm | 20 mm | El del metal (mínimo 1, máximo 200). |
+| `corriente` | mA | entra por el primero y sale por el segundo; los demás sólo miden | La que entra por él; negativa, la que sale. Entre todos tienen que sumar cero (mínimo -100000, máximo 100000). |
+| `contacto` | ohm·m2 | 0.01 ohm·m2 | Impedancia de contacto; 0 es un metal pegado a la piel (mínimo 0, máximo 10). |
+
+Va dentro de «impedancia_3d».
+
+### `cinturon`
+
+Electrodos repartidos alrededor de una extremidad o del tronco.
+
+```onda
+cinturon { numero: 16, anillos: 2 }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `punto` | [x, y, z] en mm | el centro del cuerpo, de la fractura o de la primera lesión | Punto del cuerpo a cuya altura va. |
+| `numero` | entero | 16 | Electrodos de cada anillo (mínimo 4, máximo 64). |
+| `anillos` | entero | 1 | Cuántos anillos; con dos o más se sabe también a qué altura está cada cosa (mínimo 1, máximo 4). |
+| `separacion` | mm | 40 mm | Distancia entre anillos (mínimo 2, máximo 300). |
+| `diametro` | mm | 10 mm | El de cada electrodo (mínimo 1, máximo 100). |
+| `contacto` | ohm·m2 | 0.01 ohm·m2 | Impedancia de contacto; 0 es un metal pegado a la piel (mínimo 0, máximo 10). |
+
+Va dentro de «impedancia_3d».
+
+### `dipolo`
+
+Corriente que nace dentro del cuerpo: el corazón al latir o una zona de la corteza.
+
+```onda
+dipolo { punto: [1260, 30, 100] mm, momento: [-5, 4, 0] mA·mm }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `punto` | [x, y, z] en mm | obligatorio | Dónde está. |
+| `momento` | lista de: mA·mm | obligatorio | Corriente por distancia, como vector [x, y, z]: hacia la cabeza, hacia la izquierda y hacia atrás. |
+
+Va dentro de «impedancia_3d». En este cuerpo, una derivación II de 1 mV corresponde a unos 6 mA·mm en el corazón. En la corteza, 0.01 mA·mm (10 nA·m) dejan alrededor de 1 µV en la piel.
+
+### `antena`
+
+Antena de dipolo cerca del cuerpo: un hilo de media onda con la fuente en el centro.
+
+```onda
+antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia: 0.25 W }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `punto` | [x, y, z] en mm | el centro del cuerpo, de la fractura o de la primera lesión | Punto del cuerpo frente al que se pone. |
+| `angulo` | grados | 0 | Por qué lado: 0 es por delante, 90 por la izquierda del paciente, 180 por detrás (mínimo -360, máximo 360). |
+| `direccion` | lista de: número | la del ángulo | Hacia dónde mira, como vector [x, y, z]; sustituye a «angulo». |
+| `distancia` | mm | 15 mm | Del hilo a la piel (mínimo 1, máximo 1000). |
+| `eje` | largo · ancho · fondo | largo | Hacia dónde va el hilo: a lo largo del cuerpo (x), a lo ancho (y) o de delante atrás (z). |
+| `longitud` | mm | media longitud de onda | La del hilo (mínimo 2, máximo 5000). |
+| `potencia` | W | 1 W | La que entrega la antena: lo que radia y lo que absorbe el cuerpo (mínimo 0, máximo 100000). |
+
+Va dentro de «microondas_3d».
+
 ### `haz`
 
 Haz de radioterapia: fotones, electrones o protones que entran en el cuerpo.
@@ -781,6 +914,8 @@ radiografia_3d de_lado { cuerpo: tramo, angulo: 90 grados }
 | `tubo` | tubo | el habitual en clínica | El tubo de rayos X. |
 | `angulo` | grados | 0 grados | Dirección del haz: 0 entra por delante; 90, de lado. |
 | `fotones` | número | 100000 | Fotones por elemento de detector; menos es menos dosis y más ruido (mínimo 1, máximo 1e+12). |
+| `dispersa` | verdadero o falso | falso | Añade la radiación dispersa, calculada por Monte Carlo. |
+| `rejilla` | número | sin rejilla | Rejilla antidifusora ideal delante del detector: altura de sus láminas entre su separación, de 8 a 12 en un equipo real (mínimo 1, máximo 30). |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
 | `calculo` | procesador · grafica | procesador | En el procesador o en la tarjeta gráfica, que pide «pip install wavesim[gpu]». |
 
@@ -788,7 +923,7 @@ radiografia_3d de_lado { cuerpo: tramo, angulo: 90 grados }
 |---|---|
 | `.imagen` | Atenuación en el detector, con el hueso en claro; las medidas son las del plano del centro del cuerpo |
 
-Sin radiación dispersa. En el tronco y la cabeza el tubo es de 90 kV si no se dice otra cosa. Para la radiografía de un «cuerpo», que es un corte, está «radiografia».
+Sin «dispersa», la placa es la de un detector que sólo viera los rayos directos. En el tronco y la cabeza el tubo es de 90 kV si no se dice otra cosa. Para la radiografía de un «cuerpo», que es un corte, está «radiografia».
 
 ### `tac_3d`
 
@@ -807,6 +942,9 @@ tac_3d volumen { cuerpo: tramo, proyecciones: 200 }
 | `fotones` | número | 10000 | Fotones por píxel y radiografía; menos es menos dosis y más ruido (mínimo 1, máximo 1e+12). |
 | `corte` | mm | el centro, o la fractura | Coordenada x del corte transversal. |
 | `ventana` | lista de: número | [800, 3000] | [centro, ancho] de la escala de grises, en HU. |
+| `dispersa` | verdadero o falso | falso | Añade la radiación dispersa, calculada por Monte Carlo. |
+| `rejilla` | número | sin rejilla | Rejilla antidifusora ideal delante del detector: altura de sus láminas entre su separación, de 8 a 12 en un equipo real (mínimo 1, máximo 30). |
+| `corregir_dispersa` | verdadero o falso | falso | Estima la radiación dispersa y la resta. |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
 | `calculo` | procesador · grafica | procesador | En el procesador o en la tarjeta gráfica, que pide «pip install wavesim[gpu]». |
 
@@ -817,7 +955,7 @@ tac_3d volumen { cuerpo: tramo, proyecciones: 200 }
 | `.longitudinal` | Corte a lo largo, visto de lado |
 | `.frontal` | Corte a lo largo, visto de frente |
 
-Sin radiación dispersa. Una fractura transversal pierde contraste al alejarse del centro: es un límite de girar en círculo.
+Una fractura transversal pierde contraste al alejarse del centro: es un límite de girar en círculo.
 
 ### `resonancia`
 
@@ -847,7 +985,7 @@ resonancia edema { cuerpo: pierna, secuencia: STIR, campo: 3 T }
 
 ### `calentamiento`
 
-Cuánto calienta los tejidos una onda mecánica o de microondas.
+Cuánto calienta los tejidos una onda mecánica, de microondas o de luz, o una corriente.
 
 ```onda
 calentamiento fisioterapia {
@@ -858,14 +996,14 @@ calentamiento fisioterapia {
 
 | Parámetro | Qué se escribe | Por defecto | Qué es |
 |---|---|---|---|
-| `origen` | onda, onda_3d o microondas | obligatorio | La simulación que pone el calor. |
+| `origen` | onda, onda_3d, microondas, luz_3d, impedancia_3d o microondas_3d | obligatorio | La simulación que pone el calor. |
 | `duracion` | s | 60 s | Tiempo de exposición (mínimo 0.001, máximo 86400). |
 | `enfriamiento` | s | 0 s | Tiempo que se sigue mirando después (mínimo 0, máximo 86400). |
 | `repeticion` | kHz | 1 kHz | Pulsos por segundo, si la onda es de pulsos (mínimo 1e-06). |
 | `ciclo` | % | 100 % | Parte del tiempo que está encendido lo que emite sin parar (mínimo 0, máximo 100). |
 | `densidad` | W/m2 | 10 W/m2 | Densidad de potencia de las microondas (mínimo 0). |
 | `conveccion` | W/m2/K | 10 W/m2/K | Calor que se lleva el aire de la piel (mínimo 0.1). |
-| `resolucion` | mm | 0.25 mm; en tres dimensiones, un sexto de la longitud de onda y como mucho 1 mm | Tamaño de celda, que nunca es menor que el de la onda (mínimo 0.02, máximo 5). |
+| `resolucion` | mm | 0.25 mm; con «onda_3d», un sexto de la longitud de onda y como mucho 1 mm | Tamaño de celda, que nunca es menor que el de la onda (mínimo 0.02, máximo 5). |
 
 | Propiedad | Qué da |
 |---|---|
@@ -874,7 +1012,7 @@ calentamiento fisioterapia {
 | `.dosis` | Minutos equivalentes a 43 °C; se suele tomar como indicio de daño irreversible 240 en el músculo y 16 en el hueso |
 | `.curva` | Temperatura del punto más caliente en el tiempo |
 
-Ecuación de Pennes: conducción más el calor que se lleva la sangre. Con una «onda_3d» el resultado es un volumen. En dos dimensiones el calor no escapa hacia los lados del plano, así que en exposiciones largas sale algo más de lo real.
+Ecuación de Pennes: conducción más el calor que se lleva la sangre. Con un origen en 3D el resultado es un volumen. En dos dimensiones el calor no escapa hacia los lados del plano, así que en exposiciones largas sale algo más de lo real.
 
 ### `penetracion`
 
@@ -897,6 +1035,164 @@ penetracion p { cuerpo: pierna, onda: electromagnetica, desde: 100 MHz, hasta: 1
 | Propiedad | Qué da |
 |---|---|
 | `.perdida` | Pérdida en dB para cada frecuencia |
+
+### `luz_3d`
+
+Luz visible o infrarroja en el cuerpo, fotón a fotón: láser, LED o fibra, con detectores en la piel.
+
+```onda
+luz_3d frente {
+  cuerpo: cabeza
+  longitud_onda: 800 nm
+  lampara { punto: [1650, 30, 165] mm, diametro: 3 mm }
+  fotodetector { separacion: 20 mm }
+}
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `cuerpo` | cuerpo_3d o segmento_3d | obligatorio | Lo que se examina. |
+| `longitud_onda` | nm | 800 nm | Longitud de onda (mínimo 450, máximo 1100). |
+| `potencia` | W | 1 W | La que da la lámpara (mínimo 0, máximo 10000). |
+| `fotones` | entero | 1e6 | Cuántos se siguen; con el cuádruple, la mitad de ruido (mínimo 100, máximo 1e+10). |
+| `margen` | mm | 40 mm | Lo que se simula alrededor de la lámpara y de los detectores (mínimo 2, máximo 500). |
+| `resolucion` | mm | 1 mm; en un «segmento_3d», la suya | Tamaño de celda del cálculo (mínimo 0.002, máximo 20). |
+| `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
+
+Dentro lleva: `lampara`, de dónde sale la luz; `fotodetector`, dónde se mide (uno o varios).
+
+| Propiedad | Qué da |
+|---|---|
+| `.fluencia` | La luz que hay en cada punto, en dB sobre 1 mW/cm² |
+| `.reparto` | Cuánta se absorbe y dónde, cuánta vuelve a salir y cuánta rebota |
+| `.detectores` | Lo que recoge cada uno, con el camino que ha hecho esa luz |
+| `.profundidad` | Fluencia en el eje de la lámpara, desde la piel |
+| `.absorcion` | Potencia que se queda en los tejidos (W/m³); es lo que usa «calentamiento» |
+
+El aire y el agua se atraviesan sin perder luz, y la que llega al borde de lo simulado se da por salida. El índice de refracción es el mismo, 1.4, en todos los tejidos.
+
+### `ecografia_3d`
+
+Ecografía en volumen con una sonda matricial.
+
+```onda
+ecografia_3d eco {
+  cuerpo: tramo
+  sonda_matricial { frecuencia: 1 MHz, elementos: [24, 24] }
+}
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `cuerpo` | cuerpo_3d o segmento_3d | obligatorio | Lo que se examina. |
+| `emision` | plana · divergente | plana | «plana» ilumina lo que queda justo debajo de la sonda, y «divergente», una pirámide que se abre con la profundidad. |
+| `angulos` | lista de: grados | [0] grados | Inclinaciones de las ondas planas que se suman; cada una se emite dos veces, inclinada hacia cada lado de la sonda (mínimo -45, máximo 45). |
+| `campo` | grados | 40 grados | Ángulo entero de la pirámide, con «emision: divergente» (mínimo 5, máximo 100). |
+| `profundidad` | mm | 10 mm más allá del punto al que apunta, sin pasar de 40 | Hasta dónde se ve, desde la sonda (mínimo 3, máximo 300). |
+| `formador` | das · cf · dmas | das | Cómo se combinan los canales: das (retardar y sumar), cf (coherencia) o dmas (retardar, multiplicar y sumar). |
+| `rango` | dB | 60 dB | Rango dinámico de la imagen (mínimo 10, máximo 120). |
+| `ganancia` | dB/cm | 0.5 dB/cm por MHz | Compensación de la atenuación con la profundidad (mínimo 0, máximo 20). |
+| `ruido` | dB | sin ruido | Ruido electrónico de cada canal respecto a la presión emitida (mínimo -200, máximo 0). |
+| `semilla` | entero | 0 | Otra semilla cambia el grano de la imagen (mínimo 0, máximo 2.14748e+09). |
+| `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
+| `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
+| `calculo` | procesador · grafica | procesador | En el procesador o en la tarjeta gráfica, que pide «pip install wavesim[gpu]». |
+
+Dentro lleva: `sonda_matricial`, la sonda.
+
+| Propiedad | Qué da |
+|---|---|
+| `.volumen` | La imagen entera (dB), para recorrerla |
+| `.imagen` | Corte por el centro, a lo largo del primer lado |
+| `.transversal` | Corte por el centro, a lo largo del segundo lado |
+| `.amplitud` | Amplitud del eco sin comprimir |
+| `.tejidos` | Qué hay de verdad bajo la sonda, en los mismos ejes que la imagen |
+| `.pelicula` | El pulso propagándose (primera emisión) |
+| `.senales` | Lo que oye la fila central de elementos |
+
+Los ejes de la imagen son los de la sonda: x e y a lo largo de sus lados y z en profundidad, con el cero en el centro de su cara. Cada emisión ilumina todo el volumen, y entre emisión y emisión el tiempo se suma: tres ángulos son cinco simulaciones. La propagación es lineal.
+
+### `impedancia_3d`
+
+Corrientes de baja frecuencia entre electrodos: tomografía de impedancia, estimulación eléctrica, ECG y EEG.
+
+```onda
+impedancia_3d corriente_continua {
+  cuerpo: cabeza
+  frecuencia: 0.01 kHz
+  corriente: 2 mA
+  electrodo { punto: [1700, 45, 165] mm, angulo: 90 grados, diametro: 35 mm }
+  electrodo { punto: [1680, -30, 165] mm, angulo: 0 grados, diametro: 35 mm }
+}
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `cuerpo` | cuerpo_3d o segmento_3d | obligatorio | Lo que se examina. |
+| `frecuencia` | kHz | 50 kHz | Frecuencia de la corriente (mínimo 0.01, máximo 1000). |
+| `corriente` | mA | 1 mA | La que entra por un electrodo y sale por otro (amplitud) (mínimo 0, máximo 100000). |
+| `referencia` | cuerpo_3d o segmento_3d | sin comparar | Cuerpo sano con el que comparar: se reconstruye dónde cambia la impedancia. |
+| `piel` | hidratada · seca | hidratada | «hidratada», con gel bajo los electrodos, o «seca», que deja pasar mucha menos corriente. |
+| `fibras` | verdadero o falso | verdadero | El músculo de brazos y piernas conduce mejor a lo largo. |
+| `margen` | mm | lo que se separan entre ellos, y 50 mm como poco | Lo que se simula a lo largo del cuerpo más allá de los electrodos (mínimo 0, máximo 2000). |
+| `inyeccion` | entero | 1 | En un cinturón, electrodo desde el que se enseña la corriente (mínimo 1, máximo 256). |
+| `metodo` | greit · noser | greit | Cómo se reconstruye la tomografía, como en «impedancia». |
+| `suavizado` | número | 0.01 | Regularización de «noser»: más alto, más borroso y más estable (mínimo 1e-08, máximo 100). |
+| `cifra_ruido` | número | 1, o el doble del mínimo que admita el cuerpo | Cuánto ruido deja pasar «greit»: más alta, más nitidez y más ruido (mínimo 0.001, máximo 100). |
+| `resolucion` | mm | entre 2 y 10 mm, según el tamaño y el número de electrodos; en un «segmento_3d», la suya | Tamaño de celda del cálculo (mínimo 0.002, máximo 20). |
+
+Dentro lleva: `electrodo`, electrodos sueltos (uno o varios); `cinturon`, electrodos alrededor del cuerpo, para la tomografía; `dipolo`, corriente que nace dentro: ECG y EEG (uno o varios).
+
+| Propiedad | Qué da |
+|---|---|
+| `.corriente` | Densidad de corriente (amplitud) |
+| `.campo` | Campo eléctrico (amplitud) |
+| `.cerebro` | El campo sólo en el cerebro, que es lo que cuenta para la estimulación |
+| `.potencial` | Potencial eléctrico |
+| `.calor` | Potencia media que se queda en los tejidos (W/m³); es lo que usa «calentamiento» |
+| `.tejidos` | Campo y corriente en cada tejido |
+| `.tensiones` | La de cada electrodo, respecto a la media de todos; en un cinturón, la de cada par de vecinos |
+| `.impedancia` | La que hay entre los electrodos de la corriente, y entre cada dos de los que sólo miden |
+| `.cambio` | Cambio de las tensiones respecto a la referencia |
+| `.reconstruccion` | Imagen del cambio de admitancia (necesita «referencia» y un «cinturon») |
+
+En un cinturón la corriente entra y sale por electrodos vecinos y se mide entre los demás pares de vecinos. Con un cinturón alrededor del tronco los brazos se apartan. En la cabeza y por debajo de 1 kHz se usan las conductividades de McCann et al. (2019). Necesita Numba.
+
+### `microondas_3d`
+
+Microondas y ondas de radio en el cuerpo (Maxwell completo): una onda que llega de lejos o una antena cercana, y cuánta potencia absorbe cada tejido.
+
+```onda
+microondas_3d movil {
+  cuerpo: cabeza
+  frecuencia: 900 MHz
+  antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia: 0.25 W }
+}
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `cuerpo` | cuerpo_3d o segmento_3d | obligatorio | Lo que se examina. |
+| `frecuencia` | GHz | 0.9 GHz | Frecuencia (mínimo 0.03, máximo 10). |
+| `intensidad` | W/m2 | 10 W/m2 | Densidad de potencia de la onda que llega de lejos (mínimo 0, máximo 1e+07). |
+| `angulo` | grados | 0 | Desde dónde llega: 0 es por delante, 90 por la izquierda del paciente, 180 por detrás (mínimo -360, máximo 360). |
+| `direccion` | lista de: número | la del ángulo | Hacia dónde va, como vector [x, y, z]; sustituye a «angulo». |
+| `polarizacion` | largo · ancho · fondo | largo | Hacia dónde apunta el campo eléctrico: a lo largo del cuerpo (x), a lo ancho (y) o de delante atrás (z). |
+| `resolucion` | mm | un octavo de la onda más corta dentro del cuerpo, entre 0.5 y 8 mm; en un «segmento_3d», la suya | Tamaño de celda del cálculo (mínimo 0.002, máximo 20). |
+
+Dentro lleva: `antena`, de dónde sale la onda; sin ella llega de lejos.
+
+| Propiedad | Qué da |
+|---|---|
+| `.sar` | Potencia absorbida por kilo en cada punto |
+| `.sar_10g` | La misma, media en cubos de 10 gramos: la que limitan las normas |
+| `.exposicion` | Potencia absorbida, SAR media y máxima, y qué parte del límite de la ICNIRP es |
+| `.tejidos` | Qué absorbe cada tejido |
+| `.campo` | Valor eficaz del campo eléctrico, en dB sobre 1 V/m |
+| `.onda` | El campo en un instante, con su signo |
+| `.absorcion` | Potencia que se queda en los tejidos (W/m³); es lo que usa «calentamiento» |
+
+Los límites son los de la ICNIRP (2020) para el público, hasta 6 GHz. Una parte del cuerpo se calcula sola en el aire, como si estuviera cortada: para la SAR media usa «region: cuerpo». Un cubo de 10 g mide 21 mm: con celdas de más de 10 mm su SAR sólo es orientativa. Necesita Numba.
 
 ### `dosis`
 
@@ -956,7 +1252,7 @@ onda_3d foco {
 |---|---|---|---|
 | `cuerpo` | cuerpo_3d | obligatorio | Lo que se examina. |
 | `margen` | mm | 20 mm | Lo que se simula alrededor del foco y más allá de él (mínimo 5, máximo 200). |
-| `duracion` | us | lo que tarda en cruzarlo todo, y un tercio más | Lo que se deja propagar la onda antes de medir (mínimo 1). |
+| `duracion` | us | el doble de lo que tarda en cruzarlo todo | Lo que se deja propagar la onda antes de medir (mínimo 1). |
 | `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 20). |
 | `calculo` | procesador · grafica | procesador | En el procesador o en la tarjeta gráfica, que pide «pip install wavesim[gpu]». |
 
@@ -974,6 +1270,39 @@ Dentro lleva: `transductor`, la fuente.
 | `.foco` | Punto [x, y, z] del tejido blando con más presión |
 
 Onda continua, con el cuerpo rodeado de agua como en una bolsa de acoplamiento. El hueso lleva sus ondas transversales. El modelo es lineal: por encima de unos megapascales en el foco la onda real tiene armónicos que aquí no salen. Es una herramienta para aprender e investigar, no para tratar a nadie.
+
+### `resonancia_3d`
+
+Resonancia magnética del cuerpo: cortes en cualquier orientación o un volumen.
+
+```onda
+resonancia_3d craneo { cuerpo: cabeza, secuencia: T2, orientacion: sagital }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `cuerpo` | cuerpo_3d o segmento_3d | obligatorio | Lo que se examina. |
+| `secuencia` | T1 · T2 · PD · PD_FS · T2_FS · STIR · GRE · UTE | T1 | Contraste, como en «resonancia». |
+| `campo` | T | 1.5 T | Campo magnético, de los pies a la cabeza (mínimo 0.05, máximo 10). |
+| `orientacion` | transversal · coronal · sagital | transversal | La de los cortes. |
+| `modo` | cortes · volumen | cortes | «cortes», uno a uno, o «volumen», todo a la vez y con vóxeles más finos. |
+| `voxel` | mm | 1 mm, o la celda del cuerpo | Lado del píxel (mínimo 0.05, máximo 20). |
+| `grosor` | mm | 5 mm, y en un volumen, el píxel | Grosor del corte (mínimo 0.1, máximo 100). |
+| `separacion` | mm | 0 mm | Hueco entre un corte y el siguiente (mínimo 0, máximo 100). |
+| `corte` | mm | el centro, o la fractura | Coordenada del corte que enseña «imagen»: x en los transversales, y en los sagitales, z en los coronales. |
+| `senal_ruido` | número | 40 | Relación señal a ruido en el músculo; 0 = sin ruido (mínimo 0, máximo 1e+06). |
+| `motor` | ecuacion · bloch | ecuacion | «ecuacion» usa la señal de cada tejido; «bloch» simula los espines, con el perfil del corte, la grasa desplazada y el campo que deforman los tejidos y el aire. |
+| `ancho_banda` | Hz | 130 Hz, o lo que quepa en el eco | Velocidad de lectura por píxel: más alta, menos desplazamiento de la grasa (mínimo 1, máximo 100000). |
+| `susceptibilidad` | verdadero o falso | sí, con «bloch» | Si los tejidos y el aire deforman el campo. |
+| `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
+
+| Propiedad | Qué da |
+|---|---|
+| `.volumen` | El volumen entero, para recorrerlo |
+| `.imagen` | El corte más cercano a «corte» |
+| `.campo` | Cuánto se desvía el campo en cada punto (con «bloch») |
+
+Cada corte se calcula como si se adquiriera solo: los pulsos de uno no saturan a sus vecinos.
 
 
 ## Resultados

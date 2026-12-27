@@ -279,6 +279,7 @@ class Volume:
     at: tuple[float, float, float] | None = None  # punto (m) por el que se corta al enseñarlo
     patient: bool = False  # si los ejes son los del cuerpo entero: pies a cabeza, izquierda y hacia atrás
     beams: tuple = ()  # aparatos que se dibujan encima (``views.Beamlines``)
+    probe: bool = False  # si los ejes son los de una sonda: sus dos lados y la profundidad
 
     def data_bytes(self) -> bytes:
         return b"" if self.data is None else np.ascontiguousarray(self.data).tobytes()

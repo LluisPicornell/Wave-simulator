@@ -113,11 +113,12 @@ class RF:
     ``duration > 0`` es un pulso de duración finita con forma ``shape``
     (muestras complejas equiespaciadas de B1, en unidades arbitrarias; por
     defecto rectangular), escalado para girar ``flip`` en resonancia; ``gx``,
-    ``gz`` (T/m) son gradientes durante el pulso. Cada
+    ``gz``, ``gy`` (T/m) son gradientes durante el pulso. Cada
     tramo se aplica como rotación exacta alrededor de su campo efectivo
     (incluido el desvío de frecuencia de cada isocromato); la relajación y el
     desfase lorentziano microscópico se aplican medio antes y medio después
-    del pulso (error ``O((duración/T2)^2)``).
+    del pulso, con un error proporcional a ``duración/T2``: un 0.3 % en un
+    pulso de 90° de 3 ms con T2 = 50 ms, y un 1.2 % con T2 = 10 ms.
     """
 
     flip: float
@@ -126,6 +127,7 @@ class RF:
     shape: np.ndarray | None = field(default=None, compare=False)
     gx: float = 0.0
     gz: float = 0.0
+    gy: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -144,11 +146,12 @@ class SpectralSat:
 
 @dataclass(frozen=True)
 class Free:
-    """Precesión libre durante ``duration`` (s) con un momento de gradiente ``(area_x, area_z)`` (T·s/m)."""
+    """Precesión libre durante ``duration`` (s) con un momento de gradiente ``(area_x, area_z, area_y)`` (T·s/m)."""
 
     duration: float
     area_x: float = 0.0
     area_z: float = 0.0
+    area_y: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -178,6 +181,15 @@ class Spoil:
     """
 
 
+@dataclass(frozen=True)
+class EchoOnly:
+    """Detrás de un pulso de 180°: deja sólo la magnetización que ese pulso reenfoca.
+
+    Es lo que hacen los dos desfasadores que lo rodean. Un pulso con forma no gira 180° en los bordes del corte, y sin
+    ellos la magnetización que no invierte, y la que tumba él mismo, se sumarían al eco.
+    """
+
+
 # --------------------------------------------------------------------------
 # Isocromatos
 # --------------------------------------------------------------------------
@@ -185,7 +197,7 @@ class Spoil:
 class Isochromats:
     """Conjunto de ``N`` isocromatos (todos los campos se convierten a vectores de longitud ``N``).
 
-    - ``x``, ``z``: posición (m); ``m0``: magnetización de equilibrio (puede
+    - ``x``, ``z``, ``y``: posición (m); ``m0``: magnetización de equilibrio (puede
       ser negativa: los pesos de la mezcla porosa lineal lo son a veces);
     - ``t1``, ``t2`` (s); ``r2p = 1/T2'`` (1/s) del desfase lorentziano
       microscópico (0 = sin desfase);
@@ -206,6 +218,7 @@ class Isochromats:
     sel_dw: np.ndarray | float | None = None
     coil: np.ndarray | complex = 1.0
     b1: np.ndarray | float = 1.0
+    y: np.ndarray | float = 0.0
 
     def __post_init__(self):
         self.x = np.ascontiguousarray(np.asarray(self.x, dtype=float).ravel())
@@ -217,7 +230,7 @@ class Isochromats:
             return np.array(np.broadcast_to(v.ravel() if v.ndim else v, (n,)), dtype=dtype)
 
         self.z, self.m0, self.t1, self.t2 = (vec(v) for v in (self.z, self.m0, self.t1, self.t2))
-        self.r2p, self.dw, self.b1 = vec(self.r2p), vec(self.dw), vec(self.b1)
+        self.r2p, self.dw, self.b1, self.y = vec(self.r2p), vec(self.dw), vec(self.b1), vec(self.y)
         self.sel_dw = self.dw.copy() if self.sel_dw is None else vec(self.sel_dw)
         self.coil = vec(self.coil, complex)
 
@@ -327,16 +340,28 @@ def _hard_coefficients(iso: Isochromats, flip: float, phase: float):
 
 
 def _shaped_coefficients(iso: Isochromats, ev: RF):
+    """Rotación de un pulso con forma: depende sólo de la frecuencia (y de B1), así que con muchos isocromatos y B1
+    uniforme se tabula cada 0.01 rad de fase y se interpola (error de 1e-5)."""
+    wz = iso.dw + GAMMA * (ev.gx * iso.x + ev.gz * iso.z + ev.gy * iso.y)
+    if iso.uniform_b1 and iso.n:
+        low, high = float(wz.min()), float(wz.max())
+        n = int((high - low) * ev.duration / 0.01) + 2
+        if n < iso.n:
+            at = np.linspace(low, high, n)
+            return [np.interp(wz, at, c) for c in _pulse_rotation(ev, at, 1.0)]
+    return _pulse_rotation(ev, wz, iso.b1)
+
+
+def _pulse_rotation(ev: RF, wz: np.ndarray, b1: np.ndarray | float):
     shape = np.asarray(ev.shape if ev.shape is not None else [1.0], dtype=complex).ravel()
     dt = ev.duration / shape.size
     area = shape.sum()
     if abs(area) == 0:
         raise ValueError("la forma del pulso tiene área nula: no se puede escalar a un ángulo")
     w1 = ev.flip * shape / (dt * abs(area)) * np.exp(1j * ev.phase) * (np.conj(area) / abs(area))
-    wz = iso.dw + GAMMA * (ev.gx * iso.x + ev.gz * iso.z)
-    r = np.broadcast_to(np.eye(3), (iso.n, 3, 3)).copy()
+    r = np.broadcast_to(np.eye(3), (wz.size, 3, 3)).copy()
     for w in w1:
-        bx, by = w.real * iso.b1, w.imag * iso.b1
+        bx, by = w.real * b1, w.imag * b1
         norm = np.sqrt(bx * bx + by * by + wz * wz)
         safe = np.where(norm > 0, norm, 1.0)
         rm = _rotation(bx / safe, by / safe, np.where(norm > 0, wz / safe, 1.0), norm * dt)
@@ -345,15 +370,15 @@ def _shaped_coefficients(iso: Isochromats, ev: RF):
 
 
 def _free(st: _State, iso: Isochromats, duration: float, area_x: float = 0.0, area_z: float = 0.0,
-          precess: bool = True) -> None:
+          area_y: float = 0.0, precess: bool = True) -> None:
     """Precesión libre exacta: fase ``dw·t + γ (A_x x + A_z z)``, relajación T2 y recuperación T1."""
     if duration < 0:
         raise ValueError(f"duración negativa en la secuencia ({duration * 1e3:.3f} ms)")
     if st.f.shape[0]:
         if precess:
             phase = iso.dw * duration
-            if area_x or area_z:
-                phase = phase + GAMMA * (area_x * iso.x + area_z * iso.z)
+            if area_x or area_z or area_y:
+                phase = phase + GAMMA * (area_x * iso.x + area_z * iso.z + area_y * iso.y)
             st.f *= np.exp(-1j * phase - duration / iso.t2)
         elif duration:
             st.f *= np.exp(-duration / iso.t2)
@@ -423,7 +448,7 @@ def _tolerance(iso: Isochromats) -> float:
 def _apply(st: _State, iso: Isochromats, ev, tol: float, cache: dict) -> None:
     """Aplica un evento que no es una lectura (las lecturas las gestiona quien llama)."""
     if isinstance(ev, Free):
-        _free(st, iso, ev.duration, ev.area_x, ev.area_z)
+        _free(st, iso, ev.duration, ev.area_x, ev.area_z, ev.area_y)
     elif isinstance(ev, RF):
         if ev.duration > 0:
             coefs = cache.get(id(ev))
@@ -441,6 +466,9 @@ def _apply(st: _State, iso: Isochromats, ev, tol: float, cache: dict) -> None:
         _apply_rotation(st, (a, b, g, d, r22), tol)
     elif isinstance(ev, Spoil):
         _spoil(st)
+    elif isinstance(ev, EchoOnly):
+        echo = _key(st.tf) < 0
+        st.tf, st.f = st.tf[echo], st.f[echo]
     elif isinstance(ev, ADC):
         _free(st, iso, ev.duration, ev.gx * ev.duration, ev.gz * ev.duration)
     else:
@@ -536,10 +564,33 @@ class CartesianSequence:
         return [*self.pre, self.pe_event(line), self.adc, *self.post]
 
 
-def preparation(seq: Sequence, b0: float) -> tuple[list, float, float]:
+@dataclass(frozen=True)
+class SliceSelection:
+    """Pulsos que sólo excitan un corte de ``thickness`` m centrado en ``y = 0``: un seno cardinal con ventana de
+    Hamming y un gradiente a la vez.
+
+    ``duration``: del pulso (s). ``lobes``: su duración por su ancho de banda; con más, los bordes son más nítidos.
+    ``refocusing``: cuánto más ancho es el corte del pulso de 180°. Con el mismo ancho, el eco saldría de un corte un
+    30 % más fino que el pedido; con 2.5 veces, del pedido (5.02 mm con 5).
+    """
+
+    thickness: float
+    duration: float = 2.56e-3
+    lobes: float = 4.0
+    refocusing: float = 2.5
+
+    def pulse(self, flip: float, phase: float = 0.0, wider: float = 1.0) -> RF:
+        t = (np.arange(64) + 0.5) / 64 - 0.5
+        shape = np.sinc(self.lobes * t) * (0.54 + 0.46 * np.cos(2 * np.pi * t))
+        gradient = self.lobes / (GAMMA_BAR * self.duration * self.thickness * wider)
+        return RF(flip, phase, self.duration, shape, gy=gradient)
+
+
+def preparation(seq: Sequence, b0: float, selection: SliceSelection | None = None) -> tuple[list, float, float]:
     """Parte del TR común a todas las lecturas: ``(eventos hasta el último pulso, tiempo de ahí a TE, inversión)``.
 
-    La inversión es el tiempo entre el principio del TR y la excitación (TI, o 0), en s.
+    La inversión es el tiempo entre el principio del TR y la excitación (TI, o 0), en s. Los tiempos se cuentan desde
+    el centro de los pulsos: con ``selection`` se añade medio pulso.
 
     - SE: 90°x - TE/2 - 180°y.
     - IR: 180° - spoil - TI - SE como arriba (la inversión en t = 0).
@@ -548,6 +599,8 @@ def preparation(seq: Sequence, b0: float) -> tuple[list, float, float]:
     Con ``fat_sat``, un pulso espectral ideal (``SpectralSat``) en la banda
     ``FAT_SAT_BAND_PPM`` con ``cos(flip) = fat_sat_residual`` y spoil, justo
     antes de la excitación: reproduce el residuo de ``tissue_signal``.
+
+    Con ``selection``, los pulsos de excitación y de eco seleccionan un corte; los de inversión y saturación, no.
     """
     te, exc = seq.te * 1e-3, np.radians(seq.flip_deg)
     pre: list = []
@@ -555,19 +608,25 @@ def preparation(seq: Sequence, b0: float) -> tuple[list, float, float]:
         f0 = GAMMA_BAR * b0 * 1e-6
         pre += [SpectralSat(float(np.arccos(seq.fat_sat_residual)), FAT_SAT_BAND_PPM[0] * f0,
                             FAT_SAT_BAND_PPM[1] * f0), Spoil()]
-    echo = [RF(exc), Free(te / 2), RF(np.pi, np.pi / 2)]
+    excitation, echo, half = [RF(exc)], [Free(te / 2), RF(np.pi, np.pi / 2)], 0.0
+    if selection is not None:
+        pulse, half = selection.pulse(exc), 0.5 * selection.duration
+        # el gradiente también gira lo ya excitado en la segunda mitad del pulso: hay que deshacerlo
+        excitation = [pulse, Free(0.0, area_y=-pulse.gy * half)]
+        echo = [Free(te / 2 - 2 * half), selection.pulse(np.pi, np.pi / 2, selection.refocusing), EchoOnly()]
     if seq.kind == "GRE":
-        return [*pre, RF(exc)], te, 0.0
+        return [*pre, *excitation], te - half, half
     if seq.kind == "SE":
-        return [*pre, *echo], te / 2, 0.0
+        return [*pre, *excitation, *echo], te / 2 - half, half
     if seq.kind == "IR":
         ti = seq.ti * 1e-3
-        return [*pre, RF(np.pi), Spoil(), Free(ti), *echo], te / 2, ti
+        return [*pre, RF(np.pi), Spoil(), Free(ti - half), *excitation, *echo], te / 2 - half, ti
     raise ValueError(f"tipo de secuencia desconocido: {seq.kind}")
 
 
 def cartesian_sequence(sequence: Sequence | str, b0: float, shape: tuple[int, int], fov: tuple[float, float],
-                       bandwidth: float = 130.0, readout: str = "x") -> CartesianSequence:
+                       bandwidth: float = 130.0, readout: str = "x",
+                       selection: SliceSelection | None = None) -> CartesianSequence:
     """Construye el TR de una secuencia ``"SE"``, ``"IR"`` o ``"GRE"`` de ``sequences.SEQUENCES``.
 
     ``bandwidth``: ancho de banda de lectura por píxel (Hz/píxel). Fija el
@@ -589,13 +648,13 @@ def cartesian_sequence(sequence: Sequence | str, b0: float, shape: tuple[int, in
     prephase = -g_read * (n_read // 2) * dwell
     tr, te = seq.tr * 1e-3, seq.te * 1e-3
     adc = ADC(n_read, dwell, g_read if readout == "x" else 0.0, g_read if readout == "z" else 0.0)
-    pre, gap, before = preparation(seq, b0)
+    pre, gap, before = preparation(seq, b0, selection)
     pe_delay, t_end = gap - t_acq / 2, before + te + t_acq / 2
     if pe_delay < 0:
-        need = 1.0 / (2 * te) if seq.kind == "GRE" else 1.0 / te
         raise ValueError(
             f"{seq.name}: la lectura ({t_acq * 1e3:.2f} ms a {bandwidth:g} Hz/píxel) no cabe con TE = {seq.te:g} ms; "
-            f"sube el ancho de banda por encima de {need:.0f} Hz/píxel"
+            + (f"sube el ancho de banda por encima de {1 / (2 * gap):.0f} Hz/píxel" if gap > 0 else
+               "el pulso que selecciona el corte dura demasiado")
             + (" (el UTE necesita lectura radial: trajectory='radial')" if seq.te < 1 else "")
         )
     if tr < t_end:

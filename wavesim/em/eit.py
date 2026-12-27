@@ -20,6 +20,7 @@ finitas, CEM y jacobiano):
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import product
 
 import numpy as np
 
@@ -27,6 +28,7 @@ from ..phantoms.phantom import Phantom
 from .quasistatic import (
     Electrodes, QuasiStaticSolver, Sensitivity, sensitivity_matrix, simulate_eit,
 )
+from .quasistatic3d import Sensitivity3D
 
 
 # --------------------------------------------------------------------------
@@ -416,22 +418,34 @@ def gauss_newton(model: EITModel, data: np.ndarray, reg: str = "noser", lam: flo
 # --------------------------------------------------------------------------
 # Reconstrucción lineal entrenada (GREIT, Adler et al. 2009, Physiol. Meas. 30 S35)
 # --------------------------------------------------------------------------
-def _discs(sens: Sensitivity, centers: np.ndarray, radius: float, edge: float) -> np.ndarray:
-    """Fracción de cada celda gruesa activa que cubre un disco de borde suave: (n_parametros, n_centros).
+def _smooth_ball(offsets: np.ndarray, radius: float, edge: float, points: int) -> np.ndarray:
+    """Fracción de una celda que cubre un disco o una bola de borde suave, según lo que se aparta de su centro.
 
-    Todo en unidades de celda gruesa. Cada celda se muestrea en 6 x 6 puntos porque los discos pueden ser menores.
+    ``offsets``: ``(..., dimensiones)``, en celdas. Cada celda se muestrea en ``points`` puntos por eje, porque los
+    discos pueden ser menores que ella.
     """
-    sub = (np.arange(6) + 0.5) / 6 - 0.5
-    iz, ix = np.nonzero(sens.active)
-    out = np.zeros((iz.size, len(centers)))
-    for oz in sub:
-        for ox in sub:
-            d = np.hypot(iz[:, None] + oz - centers[:, 0], ix[:, None] + ox - centers[:, 1])
-            out += 0.5 * (1.0 - np.tanh((d - radius) / (2 * edge)))
-    return out / sub.size**2
+    n = offsets.shape[-1]
+    out = np.zeros(offsets.shape[:-1])
+    for shift in product((np.arange(points) + 0.5) / points - 0.5, repeat=n):
+        d = np.sqrt(sum((offsets[..., m] + shift[m]) ** 2 for m in range(n)))
+        out += 0.5 * (1.0 - np.tanh((d - radius) / (2 * edge)))
+    return out / points**n
 
 
-def greit_matrix(sens: Sensitivity, noise_figure: float | None = None, target: float = 0.05,
+def _targets(cells: np.ndarray, radius: float, edge: float) -> np.ndarray:
+    """Lo que cubre de cada celda gruesa cada objetivo de entrenamiento: ``(n_parametros, n_objetivos)``.
+
+    En 2D hay cuatro objetivos por celda. En 3D, uno en su centro: ya son miles, y lo que cubre sólo depende de cuántas
+    celdas los separan, así que se calcula una vez para cada separación.
+    """
+    if cells.shape[1] == 2:
+        centers = (cells[:, None] + np.array(list(product((-0.25, 0.25), repeat=2)))).reshape(-1, 2)
+        return _smooth_ball(cells[:, None] - centers, radius, edge, 6)
+    away = np.stack(np.indices(np.ptp(cells, axis=0) + 1), axis=-1).astype(float)
+    return _smooth_ball(away, radius, edge, 6)[tuple(np.abs(c[:, None] - c) for c in cells.T)]
+
+
+def greit_matrix(sens: Sensitivity | Sensitivity3D, noise_figure: float | None = None, target: float = 0.05,
                  resolution: float = 0.2) -> np.ndarray:
     """Matriz ``R`` de GREIT: ``R @ [Re dV, Im dV]`` es el cambio relativo de admitividad por celda gruesa activa.
 
@@ -442,7 +456,7 @@ def greit_matrix(sens: Sensitivity, noise_figure: float | None = None, target: f
     los tejidos de cada cuerpo) y ``D`` las imágenes deseadas.
 
     - ``target`` y ``resolution``: radio de los objetivos y de los discos deseados, relativos al del cuerpo (el del
-      círculo de igual área).
+      círculo de igual área). En 3D son bolas, y el cuerpo, el mayor de sus cortes transversales.
     - ``noise_figure``: fija ``λ``. Es la relación señal a ruido de los datos dividida por la de la imagen, con un
       objetivo en el centro; cada una es la media del valor absoluto entre la desviación típica del ruido, igual en
       todas las medidas. Más alta da más nitidez y más ruido. Cada cuerpo tiene un mínimo, de 0.4 en un disco con 16
@@ -455,13 +469,11 @@ def greit_matrix(sens: Sensitivity, noise_figure: float | None = None, target: f
     """
     if (noise_figure is not None and noise_figure <= 0) or target <= 0 or resolution <= 0:
         raise ValueError("noise_figure, target y resolution tienen que ser positivos")
-    iz, ix = np.nonzero(sens.active)
-    half = np.array([-0.25, 0.25])
-    centers = np.stack([(iz[:, None, None] + half[:, None]).repeat(2, 2).ravel(),
-                        (ix[:, None, None] + half).repeat(2, 1).ravel()], axis=1)
-    body = np.sqrt(iz.size / np.pi)
-    small = _discs(sens, centers, target * body, 0.02)
-    want = _discs(sens, centers, resolution * body, 0.15 * resolution * body)
+    cells = np.argwhere(sens.active)
+    section = len(cells) if cells.shape[1] == 2 else int(sens.active.sum(axis=(0, 1)).max())
+    body = np.sqrt(section / np.pi)
+    small = _targets(cells, target * body, 0.02)
+    want = _targets(cells, resolution * body, 0.15 * resolution * body)
     amount = small.sum(0)
     want *= amount / want.sum(0)
     data = np.vstack([sens.matrix.real, sens.matrix.imag]) @ small
@@ -469,7 +481,8 @@ def greit_matrix(sens: Sensitivity, noise_figure: float | None = None, target: f
     s, u = np.linalg.eigh(data @ data.T)
     s = np.maximum(s, 0.0)
     a = want @ data.T @ u
-    middle = int(np.argmin(np.hypot(*(centers - [iz.mean(), ix.mean()]).T)))
+    # el objetivo más centrado: el primero de los de la celda más cercana al centro
+    middle = int(np.argmin(((cells - cells.mean(axis=0)) ** 2).sum(axis=1))) * (small.shape[1] // len(cells))
     y0 = data[:, middle]
     signal = np.abs(y0[:y0.size // 2] + 1j * y0[y0.size // 2:]).mean()
     spread, proj = (a**2).mean(0), u.T @ y0
@@ -491,7 +504,7 @@ def greit_matrix(sens: Sensitivity, noise_figure: float | None = None, target: f
     return r * (amount.sum() / (r @ data).sum())
 
 
-def reconstruct_greit(sens: Sensitivity, delta_v: np.ndarray, **options) -> np.ndarray:
+def reconstruct_greit(sens: Sensitivity | Sensitivity3D, delta_v: np.ndarray, **options) -> np.ndarray:
     """Cambio relativo de admitividad con GREIT; ``options`` son las de ``greit_matrix``.
 
     Devuelve lo mismo que ``reconstruct_difference``. Para muchas medidas del mismo cuerpo, calcula la matriz una vez.

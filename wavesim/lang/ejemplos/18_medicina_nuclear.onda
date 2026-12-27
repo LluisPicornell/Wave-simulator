@@ -1,0 +1,18 @@
+# Medicina nuclear
+# Cuánta dosis deja el yodo radiactivo con el que se trata el tiroides, dentro de él y alrededor.
+
+cuerpo_3d cuello { region: cuello }
+
+dosis tratamiento {
+  cuerpo: cuello
+  fuente { nucleido: I131, organos: tiroides, actividad: 400 MBq, captacion: 30 % }
+}
+mostrar tratamiento
+escribir "El tiroides recibe {tratamiento.tiroides}, y la médula espinal, {tratamiento.medula_espinal}"
+
+# El tecnecio de una gammagrafía casi no deja dosis: sus rayos gamma salen del cuerpo, que es lo que ve la cámara
+dosis gammagrafia {
+  cuerpo: cuello
+  fuente { nucleido: Tc99m, organos: tiroides, actividad: 80 MBq, captacion: 2 % }
+}
+escribir "Con la gammagrafía recibe {gammagrafia.tiroides}"

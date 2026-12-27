@@ -86,6 +86,30 @@ def thickest_point(region: str, side: str, organ: str) -> tuple[float, float, fl
     return tuple(round(float(v), 6) for v in (grid.x[i], grid.y[j], grid.z[k]))
 
 
+def skin_point(grid: Grid3D, solid: np.ndarray, point: np.ndarray, direction: np.ndarray) -> np.ndarray | None:
+    """Punto en el que entra en ``solid`` la recta que pasa por ``point`` con esa dirección, si es que entra."""
+    reach = float(np.linalg.norm([grid.nx, grid.ny, grid.nz])) * grid.dx
+    s = np.arange(-reach, reach, 0.25 * grid.dx)
+    at = point + s[:, None] * direction
+    index = np.rint((at - [grid.x0, grid.y0, grid.z0]) / grid.dx).astype(int)
+    inside = np.all((index >= 0) & (index < [grid.nx, grid.ny, grid.nz]), axis=1)
+    index, at = index[inside], at[inside]
+    there = solid[index[:, 2], index[:, 1], index[:, 0]]
+    return at[np.argmax(there)] if there.any() else None
+
+
+def circle(center: np.ndarray, way: np.ndarray, radius: float) -> np.ndarray:
+    """Contorno (33 puntos) de un disco perpendicular a ``way``."""
+    side = np.cross(way, np.eye(3)[np.argmin(np.abs(way))])
+    side /= np.linalg.norm(side)
+    turn = np.linspace(0, 2 * np.pi, 33)[:, None]
+    return center + radius * (np.cos(turn) * side + np.sin(turn) * np.cross(way, side))
+
+
+def lines_in_mm(lines: list[np.ndarray]) -> list[list[tuple[float, ...]]]:
+    return [[tuple(round(float(1e3 * v), 2) for v in p) for p in line] for line in lines]
+
+
 # --------------------------------------------------------------------------
 # Lo que se añade al cuerpo
 # --------------------------------------------------------------------------

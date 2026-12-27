@@ -100,10 +100,10 @@ class Transducer:
                 nearest = np.minimum(nearest, d)
         return where, element, self.area / n
 
-    def source_cells(self, grid: Grid3D) -> tuple[np.ndarray, ...]:
+    def source_cells(self, grid: Grid3D, frequency: float) -> tuple[np.ndarray, ...]:
         """Celdas ``(k, j, i)`` que emiten, el elemento de cada una y su peso, para ``Source3D``.
 
-        Cada punto de la superficie se reparte entre 4 x 4 x 4 celdas con pesos cúbicos: marcar las celdas que toca
+        Cada punto de la superficie se reparte entre 4 x 4 x 4 celdas (``tone_weights``): marcar las celdas que toca
         dejaría una superficie escalonada que emite un campo distinto.
         """
         where, element, area = self.points(0.5 * grid.dx)
@@ -111,9 +111,7 @@ class Transducer:
         if np.any(at < 1) or np.any(at > np.array([grid.nx, grid.ny, grid.nz]) - 3):
             raise ValueError("el transductor se sale de la malla")
         base = np.floor(at).astype(int) - 1
-        t = (at - base - 1)[:, None, :]
-        weights = np.concatenate([-t * (t - 1) * (t - 2) / 6, (t + 1) * (t - 1) * (t - 2) / 2,
-                                  -(t + 1) * t * (t - 2) / 2, (t + 1) * t * (t - 1) / 6], axis=1)
+        weights = tone_weights(at - base - 1, _WATER.c_p / (frequency * grid.dx))
         parts = []
         for e in range(self.elements):
             own = element == e
@@ -188,7 +186,7 @@ def simulate_focused(
     wait = settling_time(phantom.grid, transducer) if duration is None else duration
     first = int(np.ceil((wait + _RAMP / frequency) / solver.dt))
     nt = first + periods * solver.period_steps
-    cells = transducer.source_cells(phantom.grid)
+    cells = transducer.source_cells(phantom.grid, frequency)
     k, j, i, element, weight = cells
     phases = np.zeros(transducer.elements)
     half = progress
@@ -210,12 +208,28 @@ def simulate_focused(
                         res.snapshots, res.snapshot_times)
 
 
+def tone_weights(t: np.ndarray, points_per_wavelength: float) -> np.ndarray:
+    """Pesos de cuatro celdas, en -1, 0, 1 y 2, para un punto que está en ``t`` (entre 0 y 1): ``(puntos, 4, ejes)``.
+
+    Son los que mejor reproducen, por mínimos cuadrados, todas las ondas hasta la longitud de onda dada. Con ondas muy
+    largas son los de la interpolación cúbica, que con 6 celdas por longitud de onda se deja hasta un 2.6 %; éstos, un
+    0.7 %.
+    """
+    q = 2.0 / min(points_per_wavelength, 40.0)  # con ondas más largas el sistema se vuelve singular
+    cells = np.arange(-1.0, 3.0)
+    gram = np.sinc(q * (cells[:, None] - cells))
+    return np.einsum("ab,pbx->pax", np.linalg.inv(gram), np.sinc(q * (cells[None, :, None] - t[:, None, :])))
+
+
 def settling_time(grid: Grid3D, transducer: Transducer) -> float:
-    """Lo que tarda la onda en llegar a la esquina más lejana de la malla, y un tercio más para los ecos."""
+    """El doble de lo que tarda la onda en llegar a la esquina más lejana de la malla: el resto es para los ecos.
+
+    Dentro del cráneo, donde más ecos hay, la presión queda a menos de un 2 % de la definitiva.
+    """
     corners = np.stack(np.meshgrid(*((a[0], a[-1]) for a in (grid.x, grid.y, grid.z))), axis=-1).reshape(-1, 3)
     where = transducer.points(0.1 * transducer.diameter)[0]
     far = max(float(np.linalg.norm(where - c, axis=1).min()) for c in corners)
-    return 1.33 * far / _WATER.c_p
+    return 2.0 * far / _WATER.c_p
 
 
 def _tone(solver: ElasticSolver3D, nt: int, frequency: float, phases: np.ndarray) -> np.ndarray:
@@ -230,4 +244,4 @@ def _shifted(progress: Callable[[float], None], start: float) -> Callable[[float
     return lambda done: progress(start + 0.5 * done)
 
 
-__all__ = ["FocusedField", "Transducer", "settling_time", "simulate_focused"]
+__all__ = ["FocusedField", "Transducer", "settling_time", "simulate_focused", "tone_weights"]

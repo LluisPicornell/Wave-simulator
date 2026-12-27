@@ -1,12 +1,13 @@
 """El cuerpo en tres dimensiones, sus cortes y la dosis, desde el lenguaje de escenas."""
 
 import base64
+from importlib.util import find_spec
 
 import numpy as np
 import pytest
 
 from wavesim.core.grid3d import Grid3D
-from wavesim.lang import SceneError, Session
+from wavesim.lang import SceneError, Session, simulations
 from wavesim.lang.values import Family, Image, Volume
 from wavesim.lang.views import save_views
 from wavesim.lang.volumes import ORGAN_NAMES
@@ -223,6 +224,57 @@ def test_radiograph_stands_upright_and_tomography_sees_the_lesion(session):
     assert abs(value(session, "valor(t, [1080, 0, 190] mm)")) < 400
     vol = session.names["t"].prop_volumen()
     assert isinstance(vol, Volume) and vol.data.dtype == np.int16
+
+
+@pytest.mark.skipif(not find_spec("numba"), reason="sin Numba tarda minutos")
+def test_plate_ends_where_the_body_is_cut(session):
+    """Por el cuello la malla corta el cuerpo y la placa acaba ahí; por encima de la cabeza sólo hay aire."""
+    session.run("cuerpo_3d craneo { region: cabeza, resolucion: 6 mm }\nradiografia_3d placa { cuerpo: craneo }")
+    image, grid = session.names["placa"].prop_imagen(), session.names["craneo"].volume.grid
+    half = grid.nx * grid.dx / 2
+    assert half - 2 * grid.dx < image.z.max() <= half  # z crece hacia los pies
+    assert image.z.min() < -half - 2 * grid.dx
+
+
+def test_scatter_fogs_the_plate_and_the_grid_clears_it(session):
+    session.run("""
+    cuerpo_3d vientre { region: abdomen, resolucion: 8 mm }
+    radiografia_3d ideal { cuerpo: vientre, fotones: 1e9 }
+    radiografia_3d velada = ideal con { dispersa: verdadero }
+    radiografia_3d con_rejilla = velada con { rejilla: 10 }
+    """)
+    ideal, fogged, grid = (session.names[n] for n in ("ideal", "velada", "con_rejilla"))
+    j, i = (n // 2 for n in ideal.prop_imagen().data.shape)
+    center = np.s_[j - 5:j + 5, i - 5:i + 5]
+    a, b, c = (p.prop_imagen().data[center].mean() for p in (ideal, fogged, grid))
+    assert b < a - 0.4 and a - 0.35 < c < a  # más luz de la que toca: la atenuación parece menor
+    assert fogged.estimate().seconds > ideal.estimate().seconds
+    assert "para la dispersa" in fogged.estimate().detail
+
+
+@pytest.mark.skipif(not find_spec("numba"), reason="sin Numba tarda minutos")
+def test_scatter_correction_in_a_tomography(session, monkeypatch):
+    monkeypatch.setattr(simulations, "_SCAN_PHOTONS", 5e5)  # menos precisión de la que se da, para tardar menos
+    session.run("""
+    cuerpo_3d vientre { region: abdomen, resolucion: 10 mm }
+    tac_3d limpio { cuerpo: vientre, proyecciones: 36, fotones: 1e8 }
+    tac_3d velado = limpio con { dispersa: verdadero }
+    tac_3d corregido = velado con { corregir_dispersa: verdadero }
+    """)
+    clean, fogged, fixed = (session.names[n].prop_transversal().data for n in ("limpio", "velado", "corregido"))
+    inside = np.s_[clean.shape[0] // 2 - 3:clean.shape[0] // 2 + 3, clean.shape[1] // 2 - 5:clean.shape[1] // 2 + 5]
+    assert np.abs(fixed - clean)[inside].mean() < 0.4 * np.abs(fogged - clean)[inside].mean()
+
+
+@pytest.mark.parametrize("code, param", [
+    ("radiografia_3d r { cuerpo: brazo, rejilla: 10 }", "rejilla"),
+    ("tac_3d t { cuerpo: brazo, rejilla: 10 }", "rejilla"),
+    ("tac_3d t { cuerpo: brazo, corregir_dispersa: verdadero }", "corregir_dispersa"),
+])
+def test_scatter_options_need_scatter(session, code, param):
+    with pytest.raises(SceneError, match="dispersa") as error:
+        session.run(ARM + code)
+    assert error.value.param == param
 
 
 def test_big_results_are_thinned(session):

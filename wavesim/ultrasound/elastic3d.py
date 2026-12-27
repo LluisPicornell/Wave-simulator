@@ -58,7 +58,8 @@ import numpy as np
 from ..core.progress import Progress, report
 from ..core.pml import cpml_coefficients, cpml_profiles, recursion_coefficients
 from ..materials.acoustic import ACOUSTIC, CORTICAL_STIFFNESS
-from ..phantoms.limb3d import Phantom3D
+from ..materials.tissues import tissue_keys
+from ..phantoms.limb3d import CutCells, Phantom3D
 from ..phantoms.phantom import TISSUE_INDEX
 from . import attenuation as att
 from ._meters3d import HeatMeter3D, PhasorMeter
@@ -88,6 +89,20 @@ SHEAR = (("sxy", "exy_a", "exy_b", (1, 2)), ("sxz", "exz_a", "exz_b", (0, 2)), (
 # Medio
 # ----------------------------------------------------------------------------
 @dataclass
+class MixedCells:
+    """Celdas con dos tejidos, por su índice plano ``where``, en lo que no se comportan como un medio uniforme.
+
+    ``cs``, ``tau_s``: su cizalla; la ``cs`` del medio sólo cuenta en ellas para las tensiones normales. ``ahead``: lo
+    que la densidad de la mitad que mira a +x, +y y +z (eje 0) pasa de la de la celda.
+    """
+
+    where: np.ndarray
+    cs: np.ndarray
+    tau_s: np.ndarray
+    ahead: np.ndarray
+
+
+@dataclass
 class ElasticMedium3D:
     """Propiedades por celda ``(nz, ny, nx)`` (float32) para ``ElasticSolver3D``.
 
@@ -101,6 +116,8 @@ class ElasticMedium3D:
     C_TA``, ``C23 = C_T - 2 G_T``, ``C55 = C66 = G_A`` (planos que contienen el
     eje) y ``C44 = G_T`` (plano transversal). En una celda isótropa vale
     ``(cp², cp², cp² - 2cs², cs², cs²)``. ``None`` = isótropo.
+
+    ``mixed`` (opcional): lo que las celdas cortadas por un borde tienen de particular (``MixedCells``).
     """
 
     rho: np.ndarray
@@ -111,6 +128,7 @@ class ElasticMedium3D:
     tau_sigma: np.ndarray
     f0: float
     stiffness: np.ndarray | None = None
+    mixed: MixedCells | None = None
 
     def weights(self, wave: str) -> np.ndarray:
         """Pesos ``(L, nz, ny, nx)`` de los mecanismos para la onda ``"p"`` o ``"s"``."""
@@ -147,7 +165,8 @@ def elastic_medium_3d(phantom: Phantom3D, f0: float, n_mechanisms: int = 2, atte
     atenuación (Q) es la de la tabla en todas las direcciones.
 
     ``continuous``: sólo va a haber ondas de frecuencia ``f0``. Un mecanismo basta para que su atenuación sea exacta;
-    ajustado a toda la banda de un pulso fallaría un 8 % en ella.
+    ajustado a toda la banda de un pulso fallaría un 8 % en ella. Además, las celdas que corta un borde
+    (``phantom.cut``) llevan la mezcla de los dos lados: sin ella, el borde es una escalera.
     """
     n_mech = 0 if not attenuation else 1 if continuous else n_mechanisms
     tau_sigma = att.relaxation_times(f0, n_mech)
@@ -179,7 +198,59 @@ def elastic_medium_3d(phantom: Phantom3D, f0: float, n_mechanisms: int = 2, atte
             # cp y cs (los de la tabla isótropa) siguen normalizando las fuentes, como en 2D
             stiffness = iso.astype(dtype)
             stiffness[:, cells] = aniso[:, None]
-    return ElasticMedium3D(rho, cp, cs, tau_p, tau_s, tau_sigma, f0, stiffness)
+    medium = ElasticMedium3D(rho, cp, cs, tau_p, tau_s, tau_sigma, f0, stiffness)
+    if continuous and phantom.cut is not None and stiffness is None:
+        _mix_cut_cells(medium, phantom.cut)
+    return medium
+
+
+def _mix_cut_cells(medium: ElasticMedium3D, cut: CutCells) -> None:
+    """Pone en las celdas cortadas por un borde las propiedades de la mezcla, a la frecuencia ``medium.f0``.
+
+    La celda se comprime como dos capas en serie: se suman las compresibilidades, cada una por su parte del volumen, y
+    la densidad es la media; en las caras, donde está la velocidad, la de media celda a cada lado. Es exacto para una
+    onda larga que llega de frente. ``cs`` se elige para que el cociente entre la tensión lateral y la axial sea también
+    el de las capas.
+
+    La cizalla no se mezcla: un fluido desliza sobre el sólido sin arrastrarlo. La celda se cizalla como el sólido si
+    éste ocupa al menos la mitad, y nada si no.
+    """
+    w = 2.0 * np.pi * medium.f0
+    tissues = [ACOUSTIC[tissue_keys()[n]] for n in cut.labels]
+    density = np.array([t.density for t in tissues])
+    axial = density * np.array([_squared_speed(t.c_p, t.alpha_np_per_m(medium.f0), w) for t in tissues])
+    lateral = density * np.array([_squared_speed(t.c_s, t.alpha_np_per_m(medium.f0, shear=True), w) for t in tissues],
+                                  dtype=complex)
+
+    rho = cut.parts @ density
+    mixed = 1.0 / (cut.parts @ (1.0 / axial))
+    solid = cut.parts * (lateral.real > 0)
+    amount = solid.sum(axis=1)
+    whole = np.where(amount >= 0.5, solid @ lateral / np.maximum(amount, 0.5), 0.0)
+
+    def put(values, speeds, weights, where):
+        """Velocidad de fase y peso del mecanismo de cada módulo complejo."""
+        slowness = np.zeros(values.shape, complex)
+        np.sqrt(rho / np.where(values == 0, 1.0, values), out=slowness, where=values != 0)
+        speeds[where] = np.divide(1.0, slowness.real, out=np.zeros(rho.size), where=values != 0)
+        if len(weights):
+            loss = np.divide(-slowness.imag, slowness.real, out=np.zeros(rho.size), where=values != 0) * w
+            table = np.linspace(0.0, loss.max() + 1e-9, 400)
+            fitted = att.mechanism_weights(table[:, None], 1.0, np.array([medium.f0]), medium.tau_sigma, medium.f0)
+            weights[0][where] = np.interp(loss, table, fitted[:, 0])
+
+    medium.rho.reshape(-1)[cut.where] = rho
+    put(mixed, medium.cp.reshape(-1), [a.reshape(-1) for a in medium.tau_p], cut.where)
+    put(mixed * (cut.parts @ (lateral / axial)), medium.cs.reshape(-1), [a.reshape(-1) for a in medium.tau_s],
+        cut.where)
+    speeds, weights = np.zeros(rho.size), np.zeros((medium.tau_sigma.size, rho.size))
+    put(whole, speeds, weights, slice(None))
+    medium.mixed = MixedCells(cut.where, speeds, weights, cut.ahead @ density)
+
+
+def _squared_speed(speed: float, loss: float, w: float) -> complex:
+    """``(w/k)²`` con ``k = w/c - i alfa``; cero si no hay onda."""
+    return (w / (w / speed - 1j * loss)) ** 2 if speed > 0 else 0.0
 
 
 # ----------------------------------------------------------------------------
@@ -391,7 +462,8 @@ class ElasticSolver3D:
       - ``track_peak`` de ``run`` está desactivado por defecto: el mapa de
         presión máxima ocupa un array 3D más.
       - ``period``: periodo de una onda continua. El paso se acorta lo justo para que en él quepa un múltiplo de
-        cuatro pasos, que es lo que necesita ``track_amplitude``.
+        cuatro pasos, que es lo que necesita ``track_amplitude``, y las derivadas se ajustan a esa frecuencia
+        (``tone_stencil``).
     """
 
     def __init__(
@@ -452,6 +524,7 @@ class ElasticSolver3D:
             p11, pt, p12 = ca * fp, ct * fp, (cta + 2 * ga) * fp
             mua_r, mut_r = ga * fs, gt * fs
             mua_u, mut_u = mua_r * relax_s, mut_r * relax_s
+            node_w = w_s
             c11_u, ct_u = p11 * relax_p, pt * relax_p
             c12_u, c23_u = p12 * relax_p - 2 * mua_u, pt * relax_p - 2 * mut_u
             v2_max = _max_stability_modulus(c11_u, ct_u, c12_u, c23_u, mua_u, mut_u, rho)
@@ -463,26 +536,48 @@ class ElasticSolver3D:
             mu_r = rho * m.cs.astype(np.float64) ** 2 * fs
             pi_u, mu_u = pi_r * relax_p, mu_r * relax_s
             v2_max = float(np.max(pi_u / rho))
-            shear_u = dict.fromkeys(("sxy", "sxz", "syz"), mu_u)
-            shear_r = dict.fromkeys(("sxy", "sxz", "syz"), mu_r)
-            solid = mu_u > 0
+            node_r, node_u, node_w = mu_r, mu_u, w_s
+            if m.mixed is not None:
+                where, speed, weight = m.mixed.where, m.mixed.cs, m.mixed.tau_s
+                node_r, node_w = mu_r.copy(), np.array(w_s)
+                for own, new in zip(node_w, weight):
+                    own.reshape(-1)[where] = new
+                node_r.reshape(-1)[where] = rho.reshape(-1)[where] * speed**2 * (
+                    att.relaxed_modulus_factor(weight, m.tau_sigma, f0) if L else 1.0)
+                node_u = node_r * (1.0 + node_w.sum(axis=0, dtype=np.float64))
+            shear_u = dict.fromkeys(("sxy", "sxz", "syz"), node_u)
+            shear_r = dict.fromkeys(("sxy", "sxz", "syz"), node_r)
+            solid = node_u > 0
         self.c_max = cp_u_max = float(np.sqrt(v2_max))
+        self._check_sampling(dx)
+        c1, c2 = (C1, C2) if period is None else tone_stencil(self.points_per_wavelength)
         # El peor número de onda del esquema escalonado es el de Nyquist en las tres direcciones
-        dt_limit = dx / (cp_u_max * np.sqrt(3.0) * (C1 + abs(C2)))
+        dt_limit = dx / (cp_u_max * np.sqrt(3.0) * (c1 + abs(c2)))
         if dt is not None and dt > dt_limit * (1 + 1e-9):
             raise ValueError(f"dt = {dt:.3e} s supera el límite de estabilidad 3D ({dt_limit:.3e} s)")
         self.dt = float(dt) if dt is not None else cfl * dt_limit
         self.period_steps = None
+        self._time_factor = 1.0
         if period is not None:
             if dt is not None:
                 raise ValueError("Con «period» el paso de tiempo se elige solo: no se puede dar además dt")
             self.period_steps = 4 * int(np.ceil(period / (4 * self.dt)))
             self.dt = period / self.period_steps
+            # Una diferencia en el tiempo da la derivada de un seno por sin(w dt/2) / (w dt/2). Con el mismo factor en
+            # las del espacio y en las fuentes, el paso de tiempo no cambia la velocidad de la onda
+            self._time_factor = float(np.sinc(1.0 / self.period_steps))
+        self.stencil = (c1 * self._time_factor, c2 * self._time_factor)
         dt = self.dt
-        self._check_sampling(dx)
 
         # --- coeficientes ya multiplicados por dt
-        self.dtb = {c: f(dt * 2.0 / (rho + _shift(rho, ax))) for c, ax in (("vx", 2), ("vy", 1), ("vz", 0))}
+        self.dtb = {}
+        for n, (c, ax) in enumerate((("vx", 2), ("vy", 1), ("vz", 0))):
+            twice = rho + _shift(rho, ax)
+            if m.mixed is not None:
+                extra = np.zeros(rho.shape)
+                extra.reshape(-1)[m.mixed.where] = m.mixed.ahead[n]
+                twice += extra - _shift(extra, ax)
+            self.dtb[c] = f(dt * 2.0 / twice)
         self.dt_mu = {s: f(dt * _harmonic(shear_u[s], axes)) for s, _, _, axes in SHEAR}
         self.has_shear = bool(solid.any())
         if self.anisotropic:
@@ -499,7 +594,7 @@ class ElasticSolver3D:
                 self.dt_c23_t = f(dt * (pt * w_p - 2 * mut_r * w_s))
             else:
                 self.dt_pi_t, self.dt_mu2_t = f(dt * pi_r * w_p), f(dt * 2 * mu_r * w_s)
-            self.dt_mu_t = {s: f(np.stack([dt * _harmonic(shear_r[s] * w, axes) for w in w_s]))
+            self.dt_mu_t = {s: f(np.stack([dt * _harmonic(shear_r[s] * w, axes) for w in node_w]))
                             for s, _, _, axes in SHEAR}
         else:
             self.mem_a = self.mem_b = np.zeros(0)
@@ -529,7 +624,7 @@ class ElasticSolver3D:
         self._slip = {}
         if interface_correction and self.has_shear:
             nodes = {s: self.dt_mu[s] > 0 for s, _, _, _ in SHEAR}
-            self._slip = {k: (t, S, (W * self.inv_dx).astype(dtype))
+            self._slip = {k: (t, S, (W * self.stencil[1] * self.inv_dx).astype(dtype))
                           for k, (t, S, W) in _slip_terms(solid, nodes, self.npml).items()}
         self.sources: list[tuple[Source3D, np.ndarray]] = []
         self.receivers: dict[str, Receiver3D] = {}
@@ -548,6 +643,8 @@ class ElasticSolver3D:
         m = self.medium
         # En el aire casi no entra sonido: que su onda quede mal muestreada no cambia lo demás
         dense = m.rho > 100.0
+        if m.mixed is not None:  # la mezcla de una celda suelta no es un medio por el que viaje una onda
+            dense.reshape(-1)[m.mixed.where] = False
         if not dense.any():
             dense = np.ones_like(dense)
         speeds = [m.cp[dense], m.cs[dense & (m.cs > 0)]]
@@ -573,7 +670,7 @@ class ElasticSolver3D:
 
         self._nk = nk
         f32 = np.float32
-        self._nb_c = (f32(C1 * self.inv_dx), f32(C2 * self.inv_dx))
+        self._nb_c = tuple(f32(c * self.inv_dx) for c in self.stencil)
         self._nb_pml = {k: v.pack() for k, v in self.pml.items()}
         flat, stack = np.zeros((1, 1, 1), self.dtype), np.zeros((1, 1, 1, 1), self.dtype)
         mem_t = (self.dt_mu_t["sxy"], self.dt_mu_t["sxz"], self.dt_mu_t["syz"]) if self.n_mech else (stack,) * 3
@@ -599,6 +696,7 @@ class ElasticSolver3D:
             raise ValueError(f"Tipo de fuente desconocido '{source.kind}'")
         # Escala 2 cp dt / dx de cada celda (ver ``Source3D``)
         scale = 2.0 * self.medium.cp[source.k, source.j, source.i].astype(np.float64) * self.dt * self.inv_dx
+        scale *= self._time_factor
         if source.weight is not None:
             scale *= source.weight
         self.sources.append((source, scale))
@@ -633,7 +731,7 @@ class ElasticSolver3D:
 
     # ------------------------------------------------------------------
     def _derivative(self, name: str, f: np.ndarray, out: np.ndarray, axis: int, forward: bool) -> np.ndarray:
-        _stencil(f, axis, forward, out, C1 * self.inv_dx, C2 * self.inv_dx, self._tmp)
+        _stencil(f, axis, forward, out, *(c * self.inv_dx for c in self.stencil), self._tmp)
         self.pml[name].apply(out)
         if name in self._slip:
             t, S, W = self._slip[name]
@@ -991,6 +1089,20 @@ def _max_stability_modulus(c11, ct, c12, c23, mua, mut, rho) -> float:
     return best
 
 
+def tone_stencil(points_per_wavelength: float) -> tuple[float, float]:
+    """Pesos de la derivada escalonada para una sola frecuencia, en vez de los de 4.º orden (9/8 y -1/24).
+
+    Los de 4.º orden son exactos para ondas muy largas y fallan más cuanto más corta es la onda. En onda continua el
+    número de onda a lo largo de un eje está entre 0 y el de la onda más corta, y estos dos pesos reparten el error por
+    igual en ese intervalo (el criterio de Holberg, Geophys. Prospect. 35:629, 1987). Queda ocho veces menor.
+    """
+    q = 2.0 * np.pi / max(points_per_wavelength, 4.0) * np.sqrt([1e-9, 0.5, 1.0])  # rad por celda
+    near, far = (2.0 * np.sin(m * q / 2.0) / q for m in (1, 3))
+    ripple = np.array([1.0, -1.0, 1.0])
+    c1, c2, _ = np.linalg.solve(np.stack([near, far, -ripple], axis=1), np.ones(3))
+    return float(c1), float(c2)
+
+
 def _slip_terms(solid: np.ndarray, shear: dict[str, np.ndarray],
                 npml: tuple[int, int, int]) -> dict[str, tuple[np.ndarray, ...]]:
     """Términos que corrigen las derivadas de cizalla junto a una interfaz fluido-sólido (versión 3D).
@@ -1016,7 +1128,7 @@ def _slip_terms(solid: np.ndarray, shear: dict[str, np.ndarray],
     CPML sólo hace falta si es el del estencil. Así, en un medio extruido en y
     sin CPML en y, los términos de cada plano y son los del 2D y el resultado
     coincide con el del solver 2D corregido. Devuelve, por derivada, ``(t, S,
-    W)`` en índices planos: ``deriv.flat[t] += sum(W * f.flat[S], axis=1) /
+    W)`` en índices planos: ``deriv.flat[t] += C2 sum(W * f.flat[S], axis=1) /
     dx``, con cada destino una sola vez (relleno con peso 0).
     """
     shape = solid.shape
@@ -1051,7 +1163,7 @@ def _slip_terms(solid: np.ndarray, shear: dict[str, np.ndarray],
                 e = np.ravel_multi_index(tuple(ext[:, sel]), shape)
                 n_ = np.ravel_multi_index(tuple(inn), shape)
                 # -C2 f[s-1] -> -C2 f[s] ;  +C2 f[s+2] -> +C2 f[s+1]
-                w = np.full(t.size, C2 if o < 0 else -C2)
+                w = np.full(t.size, 1.0 if o < 0 else -1.0)
                 terms.setdefault(strain, []).extend([(t, e, w), (t, n_, -w)])
                 terms.setdefault(momentum, []).extend([(e, t, -w), (n_, t, w)])
     out = {}

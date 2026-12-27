@@ -20,8 +20,10 @@ SAMPLING = ENERGY[::4]
 
 #: Lo que recibe el núcleo. Las dos primeras dimensiones de los arrays de electrones son (material, carga), con 0 para
 #: electrones y 1 para positrones; la última, la energía. Los de protones empiezan por ``p_``.
+PhotonTables = namedtuple("PhotonTables", ["density", "majorant", "mu", "share", "x2", "form2", "x_log", "scatter",
+                                           "fluor", "fluor_line"])
 Tables = namedtuple("Tables", [
-    "density", "majorant", "mu", "share", "x2", "form2", "x_log", "scatter", "fluor", "fluor_line",
+    *PhotonTables._fields,
     "loss", "spread", "hard", "hard_brem", "hard_ann", "transport", "range", "step", "angle_scale", "angle", "brem",
     "p_loss", "p_hard", "p_spread", "p_transport", "p_range", "p_step", "p_scale", "p_angle", "p_nuclear", "p_elastic",
     "p_mass", "p_number", "p_local", "p_share", "p_forward"])
@@ -271,6 +273,16 @@ def _step(precision: Precision) -> np.ndarray:
     loss = st.collision_stopping(water, SAMPLING, cut=precision.electron_cut)
     transport = st.scattering_power(water, SAMPLING, cut=precision.electron_cut)[0]
     return np.minimum(precision.max_deflection, precision.max_loss * SAMPLING * transport / loss)
+
+
+def photon_tables(keys: list[str]) -> PhotonTables:
+    """Lo que necesita un cálculo sólo de fotones: se construye en centésimas de segundo y no en segundos."""
+    parts = [_photon_tables(compound(k), ENERGY) for k in keys]
+    joined = {name: np.array([part[name] for part in parts]) for name in parts[0]}
+    rho = np.array([compound(k).density for k in keys])
+    joined.update(density=rho, majorant=(joined["mu"] * rho[:, None]).max(axis=0), x2=parts[0]["x2"],
+                  x_log=parts[0]["x_log"])
+    return PhotonTables(**joined)
 
 
 def build_tables(keys: list[str], density: np.ndarray | None = None, precision: Precision = Precision()) -> Tables:

@@ -299,9 +299,11 @@ def combine_channels(C: np.ndarray, W: np.ndarray, method: str = "das", cf_power
       elementos activos del píxel (``W > 0``); vale 1 con canales en fase y ~1/N
       con ruido incoherente.
     - ``dmas``: con ``ŝ = W·C/√|C|`` (conserva la fase), ``Σ_{i<j} ŝ_i ŝ_j =
-      ((Σ ŝ)² − Σ ŝ²)/2``, normalizado por el número de pares. Sobre señal analítica la
-      fase se duplica (banda a 2·f0). No es el DMAS de Matrone sobre RF real con
-      signo, sino su análogo complejo.
+      ((Σ ŝ)² − Σ ŝ²)/2``, dividido por los pesos de esas parejas ``Σ_{i<j} W_i W_j``: con
+      canales en fase da su amplitud. Por el número de parejas no vale, porque cada
+      elemento que entra en la apertura con peso casi nulo haría saltar la imagen.
+      Sobre señal analítica la fase se duplica (banda a 2·f0). No es el DMAS de Matrone
+      sobre RF real con signo, sino su análogo complejo.
     - ``slsc``: ``Σ_{m=1..max_lag} R(m)``, con ``R(m)`` la correlación normalizada entre
       canales a ``m`` elementos de distancia, dentro de una ventana axial de
       ``kernel_px`` píxeles. Devuelve valores en [-max_lag, max_lag]; no es una amplitud.
@@ -318,8 +320,8 @@ def combine_channels(C: np.ndarray, W: np.ndarray, method: str = "das", cf_power
         return das * (coh / np.maximum(tot, 1e-30)) ** cf_power
     if method == "dmas":
         s_hat = W * C / np.sqrt(np.maximum(np.abs(C), 1e-30))
-        pairs = np.maximum(n_act * (n_act - 1) / 2.0, 1.0)
-        return (s_hat.sum(0) ** 2 - (s_hat ** 2).sum(0)) / 2.0 / pairs
+        pairs = W.sum(0) ** 2 - (W ** 2).sum(0)
+        return (s_hat.sum(0) ** 2 - (s_hat ** 2).sum(0)) / np.maximum(pairs, 1e-12)
     if method == "slsc":
         return _slsc(C, active, max_lag or max(C.shape[0] // 5, 1), kernel_px)
     raise ValueError(f"Formador de haz desconocido: {method!r} (opciones: {', '.join(BEAMFORMERS)})")
