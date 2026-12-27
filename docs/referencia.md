@@ -781,6 +781,8 @@ radiografia_3d de_lado { cuerpo: tramo, angulo: 90 grados }
 | `tubo` | tubo | el habitual en clínica | El tubo de rayos X. |
 | `angulo` | grados | 0 grados | Dirección del haz: 0 entra por delante; 90, de lado. |
 | `fotones` | número | 100000 | Fotones por elemento de detector; menos es menos dosis y más ruido (mínimo 1, máximo 1e+12). |
+| `dispersa` | verdadero o falso | falso | Añade la radiación dispersa, calculada por Monte Carlo. |
+| `rejilla` | número | sin rejilla | Rejilla antidifusora ideal delante del detector: altura de sus láminas entre su separación, de 8 a 12 en un equipo real (mínimo 1, máximo 30). |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
 | `calculo` | procesador · grafica | procesador | En el procesador o en la tarjeta gráfica, que pide «pip install wavesim[gpu]». |
 
@@ -788,7 +790,7 @@ radiografia_3d de_lado { cuerpo: tramo, angulo: 90 grados }
 |---|---|
 | `.imagen` | Atenuación en el detector, con el hueso en claro; las medidas son las del plano del centro del cuerpo |
 
-Sin radiación dispersa. En el tronco y la cabeza el tubo es de 90 kV si no se dice otra cosa. Para la radiografía de un «cuerpo», que es un corte, está «radiografia».
+Sin «dispersa», la placa es la de un detector que sólo viera los rayos directos. En el tronco y la cabeza el tubo es de 90 kV si no se dice otra cosa. Para la radiografía de un «cuerpo», que es un corte, está «radiografia».
 
 ### `tac_3d`
 
@@ -807,6 +809,9 @@ tac_3d volumen { cuerpo: tramo, proyecciones: 200 }
 | `fotones` | número | 10000 | Fotones por píxel y radiografía; menos es menos dosis y más ruido (mínimo 1, máximo 1e+12). |
 | `corte` | mm | el centro, o la fractura | Coordenada x del corte transversal. |
 | `ventana` | lista de: número | [800, 3000] | [centro, ancho] de la escala de grises, en HU. |
+| `dispersa` | verdadero o falso | falso | Añade la radiación dispersa, calculada por Monte Carlo. |
+| `rejilla` | número | sin rejilla | Rejilla antidifusora ideal delante del detector: altura de sus láminas entre su separación, de 8 a 12 en un equipo real (mínimo 1, máximo 30). |
+| `corregir_dispersa` | verdadero o falso | falso | Estima la radiación dispersa y la resta. |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
 | `calculo` | procesador · grafica | procesador | En el procesador o en la tarjeta gráfica, que pide «pip install wavesim[gpu]». |
 
@@ -817,7 +822,7 @@ tac_3d volumen { cuerpo: tramo, proyecciones: 200 }
 | `.longitudinal` | Corte a lo largo, visto de lado |
 | `.frontal` | Corte a lo largo, visto de frente |
 
-Sin radiación dispersa. Una fractura transversal pierde contraste al alejarse del centro: es un límite de girar en círculo.
+Una fractura transversal pierde contraste al alejarse del centro: es un límite de girar en círculo.
 
 ### `resonancia`
 

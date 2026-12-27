@@ -1,0 +1,30 @@
+# El cuerpo entero
+# Un hombre adulto con sus órganos: la placa del tórax, un TAC del abdomen y una ecografía con una piedra en la vesícula.
+
+cuerpo_3d persona { }
+mostrar persona
+
+# Como en el hospital: el haz entra por la espalda y una rejilla quita la radiación que el cuerpo dispersa
+cuerpo_3d torax { region: torax }
+radiografia_3d placa { cuerpo: torax, angulo: 180 grados, dispersa: verdadero, rejilla: 10 }
+mostrar placa
+
+# Una piedra de 10 mm en el fondo de la vesícula biliar
+cuerpo_3d vientre {
+  region: abdomen
+  esfera piedra { centro: [1144, -52, 103] mm, radio: 5 mm, material: hueso_cortical }
+}
+mostrar vientre.organos
+
+# Un corte del cuerpo vale para cualquier simulación en dos dimensiones
+seccion corte { cuerpo: vientre, en: 1144 mm }
+tac abdomen { cuerpo: corte, fotones: 1e6, ventana: [40, 400] }
+mostrar abdomen
+
+# En la ecografía la bilis es negra y la piedra se ve por su borde, que devuelve casi todo el sonido
+seccion costado = corte con { centro: -52 mm, ancho: 64 mm, profundidad: 90 mm }
+ecografia vesicula {
+  cuerpo: costado, frecuencia: 2 MHz, sonda { ancho_banda: 70 % }
+  angulos: [-6, 0, 6] grados, formador: cf, ganancia: 2 dB/cm, rango: 75 dB
+}
+mostrar vesicula

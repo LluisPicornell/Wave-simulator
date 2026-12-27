@@ -120,6 +120,9 @@ una lista o un intervalo vale para todos: `[0, 12] mm`, `-10..10 paso 5 grados`.
 - Los puntos son `[x, z]`: x lateral con el cero en el centro, z profundidad hacia abajo. En corte longitudinal z = \
 0 es la superficie donde se apoya la sonda; en transversal (`anatomia: pierna` o `corte: transversal`) el origen es \
 el centro de la extremidad y la superficie de arriba tiene z negativa.
+- En `cuerpo_3d` los puntos son `[x, y, z]`: x va de los pies (0) a la cabeza (1720 mm), y hacia la izquierda del \
+paciente con el cero en el centro, z de delante hacia atrás. El centro de un órgano es `cabeza.cerebelo`; la lista, \
+`cabeza.organos`. Una `seccion` da el corte plano que piden las simulaciones en dos dimensiones.
 - Lo que se usa tiene que estar definido antes. `b = a con { … }` copia `a` cambiando lo que se diga, también dentro \
 de sus componentes: `rota con { fractura { semanas: 6 semanas } }`, `rota con { fractura: ninguna }`.
 - `rota.intacto` es el mismo cuerpo sin la fractura. Los resultados se leen con punto: `eco.imagen`.

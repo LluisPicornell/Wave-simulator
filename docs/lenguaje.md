@@ -142,6 +142,9 @@ tac_3d escaner { cuerpo: vientre, proyecciones: 180, ventana: [40, 400] }
 mostrar vientre, vientre.organos, placa, escaner
 ```
 
+El cuerpo dispersa buena parte de los rayos X que no absorbe, y eso vela la placa. `dispersa: verdadero` lo añade, y
+entonces se puede poner una `rejilla` delante del detector o, en el TAC, pedir `corregir_dispersa: verdadero`.
+
 `seccion` saca un corte plano para las simulaciones en dos dimensiones: ecografía, onda, resonancia, microondas,
 impedancia, luz y TAC lo aceptan como si fuera un `cuerpo`. En el corte, `x = 0` es el centro de la ventana y `z` la
 profundidad desde la piel. `desde` dice qué lado queda arriba, que es donde se apoya la sonda.

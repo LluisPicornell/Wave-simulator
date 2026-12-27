@@ -1,0 +1,35 @@
+# Fotones o protones
+# El mismo tumor de páncreas tratado con tres haces de fotones y con dos de protones: qué dosis se llevan los demás órganos.
+
+cuerpo_3d vientre {
+  region: abdomen
+  esfera tumor { centro: [1120, -18, 120] mm, radio: 15 mm, material: glandula }
+}
+
+dosis fotones {
+  cuerpo: vientre
+  prescrita: 2 Gy
+  particulas: 4e6
+  para giro en [0, 120, 240] grados { haz { energia: 10 MeV, angulo: giro, campo: 40 mm } }
+}
+
+# La energía se elige para que los protones se paren justo detrás del tumor, y «meseta» reparte la dosis en su grosor
+dosis protones {
+  cuerpo: vientre
+  prescrita: 2 Gy
+  haz { particula: protones, energia: 115 MeV, meseta: 40 mm, angulo: 0 grados, campo: 40 mm }
+  haz { particula: protones, energia: 140 MeV, meseta: 40 mm, angulo: 270 grados, campo: 40 mm }
+}
+
+mostrar fotones, protones
+mostrar fotones.profundidad, protones.profundidad
+
+tabla reparto {
+  columnas: ["", "fotones", "protones"]
+  fila: ["tumor", fotones.tumor, protones.tumor]
+  fila: ["hígado", fotones.higado, protones.higado]
+  fila: ["riñones", fotones.rinon, protones.rinon]
+  fila: ["médula espinal", fotones.medula_espinal, protones.medula_espinal]
+  fila: ["todo el abdomen", fotones.media, protones.media]
+}
+mostrar reparto
