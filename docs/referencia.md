@@ -890,7 +890,7 @@ dosis tratamiento {
 | Parámetro | Qué se escribe | Por defecto | Qué es |
 |---|---|---|---|
 | `cuerpo` | cuerpo_3d o segmento_3d | obligatorio | Lo que se examina. |
-| `particulas` | número | 1.00000e+06 | Cuántas se siguen; con cuatro veces más, la mitad de ruido (mínimo 100, máximo 1e+11). |
+| `particulas` | número | 1e6 | Cuántas se siguen; con cuatro veces más, la mitad de ruido (mínimo 100, máximo 1e+11). |
 | `prescrita` | Gy | dosis en % de la máxima; con una fuente, la de su actividad | Dosis que tiene que recibir el punto elegido; las demás van en proporción (mínimo 0). |
 | `punto` | [x, y, z] en mm | el centro del primer haz | Dónde se da la dosis prescrita. |
 | `particulas_reales` | número | se usa la dosis prescrita | Partículas que salen de los haces, en lugar de la dosis prescrita (mínimo 1). |

@@ -150,3 +150,9 @@ def test_display_units_can_be_written_back(dim, names):
     factors = [units.parse_unit(name) for name in names]
     assert all(d == dim for _, d in factors)
     assert [f for f, _ in factors] == sorted(f for f, _ in factors)
+
+
+@pytest.mark.parametrize("value, text", [(1e6, "1e6"), (-2.5e7, "-2.5e7"), (3.14159e-6, "3.142e-6"), (12.5, "12.5"),
+                                         (200000, "200000"), (0, "0")])
+def test_numbers_are_written_plainly(value, text):
+    assert units.format_number(value) == text

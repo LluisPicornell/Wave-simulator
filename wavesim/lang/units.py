@@ -296,7 +296,8 @@ def format_number(v: float, digits: int = 4) -> str:
     if v == 0 or not math.isfinite(v):
         return "0" if v == 0 else "∞" if v == math.inf else "-∞" if v == -math.inf else "sin dato"
     if abs(v) >= 1e6 or abs(v) < 1e-4:
-        return f"{v:.{digits - 1}e}"
+        mantissa, exponent = f"{v:.{digits - 1}e}".split("e")
+        return f"{mantissa.rstrip('0').rstrip('.')}e{int(exponent)}"  # 1e6, y no 1.000e+06
     if v == int(v):
         return str(int(v))
     decimals = max(digits - 1 - math.floor(math.log10(abs(v))), 0)
