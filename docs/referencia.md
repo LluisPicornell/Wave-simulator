@@ -223,6 +223,9 @@ cuerpo_3d vientre {
 | `region` | cuerpo · cabeza · cuello · tronco · torax · abdomen · pelvis · hombro · brazo · codo · antebrazo · mano · muslo · rodilla · pierna · tobillo · pie | cuerpo | Qué parte del cuerpo. |
 | `lado` | izquierda · derecha | izquierda | El lado, en las regiones que están repetidas. |
 | `resolucion` | mm | 2 mm, o la que deje unos 4 millones de celdas | Tamaño de celda; por debajo de 2 mm los contornos se suavizan, pero no hay más detalle (mínimo 0.2, máximo 10). |
+| `estatura` | mm | 1720 mm, la del atlas | Lo que mide de pies a cabeza; estira el cuerpo entero, huesos incluidos, manteniendo las proporciones (mínimo 860, máximo 3440). |
+| `anchura` | % | 100 % | Ancho y espesor, en parte de los del atlas; la masa va con el cuadrado (mínimo 50, máximo 200). |
+| `grasa` | mm | 0 mm | Grasa que se añade debajo de la piel, o se quita si es negativa; sólo donde el atlas ya tiene grasa, así que no engorda la cara ni los dedos (mínimo -100, máximo 100). |
 
 Dentro lleva: `fractura_3d`, fractura de un hueso largo; `esfera`, lesión o implante, en el orden en que se pintan (uno o varios); `cilindro`, lesión o implante, en el orden en que se pintan (uno o varios).
 

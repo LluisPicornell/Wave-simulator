@@ -132,6 +132,14 @@ sobrecarga (`estres`) y contusiones que sólo se ven en resonancia (`contusion_o
 **y** hacia la izquierda del paciente, con el cero en el centro, y **z** de delante hacia atrás. Dentro se pueden poner
 lesiones e implantes (`esfera`, `cilindro`) y una `fractura_3d`.
 
+La complexión se cambia con `estatura` (estira el cuerpo entero manteniendo las proporciones), `anchura` (ancho y
+espesor, en tanto por ciento) y `grasa` (milímetros que se añaden o se quitan debajo de la piel, sin tocar el músculo
+ni el hueso):
+
+```
+cuerpo_3d paciente { region: abdomen, estatura: 1600 mm, anchura: 106 %, grasa: 12 mm }
+```
+
 ```onda
 cuerpo_3d vientre {
   region: abdomen

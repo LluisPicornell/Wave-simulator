@@ -484,8 +484,10 @@ esas herramientas, sin necesidad de instalarlas.
   varían un 5 % en velocidad del sonido y hasta un 50 % en atenuación.
 - **Cuerpo entero**: la anatomía es la de [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/)
   (© The Database Center for Life Science, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), en celdas
-  de 2 mm: un hombre adulto, sin variantes. Los músculos, el tiroides y el pulmón
-  no venían completos y se dedujeron.
+  de 2 mm: un hombre adulto de 1.72 m y 70.7 kg. Se le puede cambiar la talla y la
+  grasa de debajo de la piel («estatura», «anchura», «grasa»: de 63 a 87 kg sin
+  tocar músculo ni hueso), pero no hay anatomía de mujer ni proporciones de niño.
+  Los músculos, el tiroides y el pulmón no venían completos y se dedujeron.
 - **Atenuación**: con 2 mecanismos (por defecto) el error es < 2 % en la banda
   del pulso (±0.5-1.8 f₀); en pulsos de banda muy ancha usar `n_mechanisms=3`.
   Con 1 mecanismo, el valor anterior, llega a ~14 %. Con `y = 2` y pérdidas muy
@@ -539,7 +541,8 @@ esas herramientas, sin necesidad de instalarlas.
   columnas gruesas, al límite de lo medible.
 - **Rayos X**: la radiación dispersa del corte extruye el objeto a lo largo del eje, y sin
   «largo» lo toma infinito, con lo que sale alta en un cuerpo corto (+9 % con 16 cm, +79 %
-  con 8); sin fluorescencia ni Doppler, y la del haz cónico acaba en el borde de la malla; su
+  con 8); da la fluorescencia por absorbida en el sitio, que con estos tejidos cuesta un 1 % de la
+  energía en el peor caso, y no tiene ensanchamiento Doppler; la del haz cónico acaba en el borde de la malla; su
   corrección en el TAC usa el mismo Monte Carlo que la genera, así que es más
   favorable que con datos reales; el espectro está ajustado a SpekPy, no a medidas.
 - **RM**: la sangre lleva la misma velocidad en todo el vaso y el movimiento durante un mismo TR no cuenta; sin

@@ -486,8 +486,10 @@ those tools, without needing to install them.
   speed varies by 5 % and attenuation by up to 50 %.
 - **Whole body**: the anatomy is [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/)
   (© The Database Center for Life Science, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) in 2 mm
-  cells: one adult man, no variants. Muscles, thyroid and lung were incomplete and
-  had to be inferred.
+  cells: one adult man of 1.72 m and 70.7 kg. His size and the fat under his skin
+  can be changed (`estatura`, `anchura`, `grasa`: 63 to 87 kg without touching
+  muscle or bone), but there is no female anatomy or child proportions. Muscles,
+  thyroid and lung were incomplete and had to be inferred.
 - **Attenuation**: with 2 mechanisms (default) the error is < 2 % in the pulse
   band (±0.5-1.8 f₀); for very broadband pulses use `n_mechanisms=3`. With
   1 mechanism, the previous default, it reaches ~14 %. With `y = 2` and very
@@ -540,7 +542,8 @@ those tools, without needing to install them.
   at the limit of what can be measured.
 - **X-rays**: the scatter of the 2D slice extrudes the object along the axis, and without
   `largo` it takes it as infinite, which overestimates the scatter of a short body (+9 % at
-  16 cm, +79 % at 8); no fluorescence or Doppler, and the cone-beam scatter stops at the edge
+  16 cm, +79 % at 8); fluorescence is taken as absorbed on the spot, which with these tissues
+  costs 1 % of the energy at worst, and there is no Doppler broadening; the cone-beam scatter stops at the edge
   of the grid; its CT correction uses the same Monte Carlo that generates it, which is more
   favourable than real data; the spectrum is fitted to SpekPy, not to measurements.
 - **MRI**: blood has the same speed across the whole vessel, and motion within a single TR is not included; no

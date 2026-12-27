@@ -71,10 +71,38 @@ reproducen: la 89 en la tabla 2 de PMC3859249 y la 133 en la tabla 6 de PMC94184
 `tests/test_body3d.py` comprueba estas masas, que la piel envuelva todo el cuerpo, que cada órgano esté en su lado y a su
 altura, que la médula vaya por dentro del canal y que las fracturas corten el hueso que toca.
 
+## Complexiones
+
+El atlas es un hombre de 1.72 m y 70.7 kg. Con `Build` (`estatura`, `anchura` y `grasa` en `cuerpo_3d`) se le cambia
+la talla y el grosor de la grasa, sin otro atlas:
+
+- La talla estira el cuerpo entero, huesos y vísceras incluidos: son las mismas proporciones a otro tamaño. La masa
+  va como `estatura · anchura²`.
+- La grasa se añade o se quita debajo de la piel, y sólo donde el atlas ya tiene grasa subcutánea, así que no engorda
+  la cara ni los dedos. El músculo, el hueso y las vísceras se quedan exactamente como estaban.
+
+Medido en el cuerpo entero a 4 mm (kg):
+
+| complexión | total | grasa | músculo | piel | cortical |
+|---|---|---|---|---|---|
+| atlas | 70.7 | 19.0 | 29.0 | 3.74 | 4.47 |
+| estatura 1.60 m | 65.6 | 17.7 | 27.0 | 3.48 | 4.14 |
+| estatura 1.85 m | 75.9 | 20.5 | 31.2 | 4.00 | 4.80 |
+| anchura 108 % | 82.4 | 22.2 | 33.9 | 4.40 | 5.11 |
+| grasa +10 mm | 87.4 | 35.2 | 29.0 | 4.42 | 4.40 |
+| grasa −6 mm | 63.4 | 12.2 | 28.8 | 3.67 | 4.43 |
+
+La piel sigue siendo una capa de una celda y su masa cambia sólo con la superficie. La grasa se calcula siempre en la
+malla del atlas, antes de pasar a la celda que se pida, para que la capa que se mueve mida lo que mide de verdad; en
+el cuerpo entero eso cuesta unos 8 segundos. Con la grasa la malla crece, así que la cortical, que es de una o dos
+celdas, cae en otro sitio y su masa medida se mueve hasta un 3 % aunque el hueso sea el mismo. `tests/test_complexion.py`
+comprueba las masas, que lo de dentro nunca quede al aire y que el músculo y el hueso no cambien con la grasa.
+
 ## Límites
 
-- Es **una persona**: un hombre joven y delgado. No hay mujer, niño ni otras complexiones, y los riñones, el páncreas y
-  la pared del corazón son más pequeños que los de referencia.
+- Es **una persona**: un hombre joven y delgado, al que se le puede cambiar la talla y la grasa (ver arriba). No hay
+  anatomía de mujer (pelvis, mamas, útero), ni las proporciones de un niño, ni el reparto de grasa propio de cada sexo;
+  los riñones, el páncreas y la pared del corazón son más pequeños que los de referencia.
 - El pulmón pesa de más porque se le da la densidad media de IT'IS (0.39 g/cm³). La referencia, muy inspirado, es 0.26.
 - El líquido cefalorraquídeo ocupa 0.8 l y un adulto tiene unos 0.15. El encéfalo de BodyParts3D es menor que su cráneo
   y el hueco se ha repartido entre la corteza y el líquido.
