@@ -75,10 +75,16 @@ class DoseResult:
             raise ValueError(f"el punto {position} está fuera del fantoma o no recibe dosis")
         return self.scaled(gray / reference)
 
+    def in_tissue(self) -> np.ndarray:
+        """Dosis sin las celdas de aire: pesan tan poco que la suya es casi todo ruido."""
+        if "air" not in self.phantom.present_tissues():
+            return self.dose
+        return np.where(self.phantom.mask("air"), 0.0, self.dose)
+
     def uncertainty(self) -> float:
-        """Error relativo medio de las celdas con más de la mitad de la dosis máxima."""
-        high = self.dose > 0.5 * self.dose.max()
-        return float(self.error[high].mean())
+        """Error relativo medio de las celdas de tejido con más de la mitad de la dosis máxima."""
+        dose = self.in_tissue()
+        return float(self.error[dose > 0.5 * dose.max()].mean())
 
     def volume_histogram(self, key: str, bins: int = 200) -> tuple[np.ndarray, np.ndarray]:
         """``(dosis, fracción del volumen que recibe al menos esa dosis)`` del órgano o tejido ``key``."""

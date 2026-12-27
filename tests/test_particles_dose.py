@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 
 from wavesim.core.grid3d import Grid3D
-from wavesim.particles import (Beam, EnergySpectrum, OrganSource, PointSource, Precision, _transport as tr, decays,
-                               from_tube, linac_spectrum, precision_for, simulate_dose)
+from wavesim.particles import (Beam, EnergySpectrum, MultiBeam, OrganSource, PointSource, Precision, _transport as tr,
+                               decays, from_tube, gantry, linac_spectrum, precision_for, simulate_dose)
 from wavesim.particles.atoms import ENERGY, MEC2, compound, photon_coefficients
 from wavesim.particles.tables import build_tables
 from wavesim.phantoms import TISSUE_INDEX
@@ -107,6 +107,19 @@ def test_beam_covers_its_field_and_comes_from_its_focus():
     assert np.allclose(parallel[:, 5:8], [0.0, 0.0, 1.0])
 
 
+def test_gantry_and_several_beams():
+    assert gantry(0) == pytest.approx((0.0, 0.0, 1.0))
+    assert gantry(90) == pytest.approx((0.0, -1.0, 0.0))  # viene de la izquierda (y > 0)
+    phantom = block((20, 20, 20), 0.01)
+    beams = tuple(Beam(1.0, (0.0, 0.0, 0.1), gantry(a), distance=0.5) for a in (0, 90))
+    p = MultiBeam(beams, (3.0, 1.0)).sample(8000, np.random.default_rng(0), phantom)
+    assert len(p) == 8000
+    assert np.mean(p[:, 7] > 0.9) == pytest.approx(0.75, abs=0.03)
+    for bad in ((), (1.0,), (0.0, 0.0)):
+        with pytest.raises(ValueError):
+            MultiBeam(beams, bad)
+
+
 def test_soft_losses_keep_their_mean_and_variance():
     state = np.zeros(2, np.uint64)
     with np.errstate(over="ignore"):
@@ -157,6 +170,15 @@ def test_result_does_not_depend_on_the_threads():
     finally:
         numba.set_num_threads(before)
     assert np.array_equal(many.dose, one.dose) and many.regions == one.regions
+
+
+def test_uncertainty_ignores_the_noise_of_air():
+    pytest.importorskip("numba")
+    phantom = block((16, 11, 11), 5e-3)
+    phantom.labels[12:] = TISSUE_INDEX["air"]
+    out = simulate_dose(phantom, Beam(2.0, (0.0, 0.0, 0.0), field=0.03), 4e5)
+    assert np.all(out.in_tissue()[12:] == 0) and np.array_equal(out.in_tissue()[:12], out.dose[:12])
+    assert 0.0 < out.uncertainty() < 0.1
 
 
 def test_error_is_the_real_spread():

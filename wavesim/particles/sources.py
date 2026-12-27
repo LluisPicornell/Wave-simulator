@@ -151,6 +151,34 @@ class Beam:
         return _rows(PARTICLES[self.particle], energy, origin, going, 1.0, phantom)
 
 
+def gantry(angle: float) -> tuple[float, float, float]:
+    """Dirección del haz con el brazo a ``angle`` grados: 0 entra por delante, 90 por la izquierda del paciente."""
+    a = np.deg2rad(angle)
+    return 0.0, float(-np.sin(a)), float(np.cos(a))
+
+
+@dataclass(frozen=True)
+class MultiBeam:
+    """Varios haces a la vez. ``weights``: qué parte de las partículas sale de cada uno; por defecto, la misma."""
+
+    beams: tuple[Beam, ...]
+    weights: tuple[float, ...] | None = None
+
+    per = "partícula"
+
+    def __post_init__(self):
+        if not self.beams:
+            raise ValueError("hace falta al menos un haz")
+        w = self.weights
+        if w is not None and (len(w) != len(self.beams) or min(w) < 0 or not any(w)):
+            raise ValueError("weights necesita un número no negativo por haz, y alguno mayor que cero")
+
+    def sample(self, n: int, rng: np.random.Generator, phantom: Phantom3D) -> np.ndarray:
+        weights = np.ones(len(self.beams)) if self.weights is None else np.asarray(self.weights, float)
+        counts = rng.multinomial(n, weights / weights.sum())
+        return np.concatenate([beam.sample(k, rng, phantom) for beam, k in zip(self.beams, counts)])
+
+
 def _emissions(nuclide: Radionuclide, n: int, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray, float]:
     """``(tipo, energía, peso)`` de ``n`` partículas al azar. El peso es cuántas salen por desintegración."""
     lines = [(PHOTON, e, i) for e, i in nuclide.photons]
@@ -240,7 +268,7 @@ class OrganSource:
         return _rows(kind, energy, where, _isotropic(n, rng), weight, phantom)
 
 
-Source = Beam | PointSource | OrganSource
+Source = Beam | MultiBeam | PointSource | OrganSource
 
 
 def region_mask(phantom: Phantom3D, keys: tuple[str, ...]) -> np.ndarray:
