@@ -205,12 +205,12 @@ _NOISE_SEED = Param("semilla_ruido", "entero", "otra semilla da otra realizació
                     advanced=True)
 
 
-def _elastic_dt(dx: float, keys: list[str], f_nonlinear: float | None = None) -> float:
+def _elastic_dt(dx: float, keys: list[str], f_nonlinear: float | None = None, dims: int = 2) -> float:
     """Paso temporal aproximado del solver elástico (el exacto depende del medio).
 
     ``f_nonlinear``: frecuencia emitida si la propagación es no lineal, que pide pasos más cortos.
     """
-    dt = 0.9 * dx / (1.03 * max(ACOUSTIC[k].c_p for k in keys) * np.sqrt(2.0) * (9 / 8 + 1 / 24))
+    dt = 0.9 * dx / (1.03 * max(ACOUSTIC[k].c_p for k in keys) * np.sqrt(dims) * (9 / 8 + 1 / 24))
     return min(dt, max(1.5 * np.pi * f_nonlinear * (dx / 1540.0) ** 2, dt / 3)) if f_nonlinear else dt
 
 

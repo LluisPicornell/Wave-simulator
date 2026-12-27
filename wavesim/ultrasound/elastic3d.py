@@ -64,8 +64,8 @@ from ..phantoms.phantom import TISSUE_INDEX
 from . import attenuation as att
 from ._meters3d import HeatMeter3D, PhasorMeter
 from .dispersion import correct, predistorted
-from .elastic_fdtd import C1, C2, ElasticSolver
-from .medium import MIN_SHEAR_PPW, christoffel_speeds
+from .elastic_fdtd import C1, C2, ElasticSolver, _matched_step
+from .medium import MIN_SHEAR_PPW, christoffel_speeds, default_mechanisms
 
 #: Derivadas de la etapa de velocidades: nombre -> (campo, eje, hacia delante, componente que actualiza).
 #: Ejes de los arrays: 0 = z, 1 = y, 2 = x.
@@ -118,6 +118,8 @@ class ElasticMedium3D:
     ``(cp², cp², cp² - 2cs², cs², cs²)``. ``None`` = isótropo.
 
     ``mixed`` (opcional): lo que las celdas cortadas por un borde tienen de particular (``MixedCells``).
+
+    ``beta`` (opcional): coeficiente de no linealidad ``1 + B/2A``, como en 2D. Sólo cuenta en los fluidos.
     """
 
     rho: np.ndarray
@@ -129,6 +131,7 @@ class ElasticMedium3D:
     f0: float
     stiffness: np.ndarray | None = None
     mixed: MixedCells | None = None
+    beta: np.ndarray | None = None
 
     def weights(self, wave: str) -> np.ndarray:
         """Pesos ``(L, nz, ny, nx)`` de los mecanismos para la onda ``"p"`` o ``"s"``."""
@@ -139,8 +142,7 @@ class ElasticMedium3D:
 
     def nbytes(self) -> int:
         arrays = [self.rho, self.cp, self.cs, self.tau_p, self.tau_s]
-        if self.stiffness is not None:
-            arrays.append(self.stiffness)
+        arrays += [a for a in (self.stiffness, self.beta) if a is not None]
         return int(sum(a.nbytes for a in arrays))
 
 
@@ -151,7 +153,8 @@ def isotropic_stiffness_3d(cp, cs) -> np.ndarray:
 
 
 def elastic_medium_3d(phantom: Phantom3D, f0: float, n_mechanisms: int = 2, attenuation: bool = True,
-                      anisotropic_bone: bool = False, dtype=np.float32, continuous: bool = False) -> ElasticMedium3D:
+                      anisotropic_bone: bool = False, dtype=np.float32, continuous: bool = False,
+                      nonlinear: bool = False) -> ElasticMedium3D:
     """Medio del solver 3D a partir de un ``Phantom3D`` (tablas de ``materials.acoustic``).
 
     Los pesos GSLS se ajustan por tejido exactamente como en
@@ -167,6 +170,8 @@ def elastic_medium_3d(phantom: Phantom3D, f0: float, n_mechanisms: int = 2, atte
     ``continuous``: sólo va a haber ondas de frecuencia ``f0``. Un mecanismo basta para que su atenuación sea exacta;
     ajustado a toda la banda de un pulso fallaría un 8 % en ella. Además, las celdas que corta un borde
     (``phantom.cut``) llevan la mezcla de los dos lados: sin ella, el borde es una escalera.
+
+    ``nonlinear``: añade el coeficiente de no linealidad de cada tejido (``beta``).
     """
     n_mech = 0 if not attenuation else 1 if continuous else n_mechanisms
     tau_sigma = att.relaxation_times(f0, n_mech)
@@ -198,7 +203,8 @@ def elastic_medium_3d(phantom: Phantom3D, f0: float, n_mechanisms: int = 2, atte
             # cp y cs (los de la tabla isótropa) siguen normalizando las fuentes, como en 2D
             stiffness = iso.astype(dtype)
             stiffness[:, cells] = aniso[:, None]
-    medium = ElasticMedium3D(rho, cp, cs, tau_p, tau_s, tau_sigma, f0, stiffness)
+    beta = phantom.property_map(lambda k: ACOUSTIC[k].beta, dtype) if nonlinear else None
+    medium = ElasticMedium3D(rho, cp, cs, tau_p, tau_s, tau_sigma, f0, stiffness, beta=beta)
     if continuous and phantom.cut is not None and stiffness is None:
         _mix_cut_cells(medium, phantom.cut)
     return medium
@@ -464,6 +470,8 @@ class ElasticSolver3D:
       - ``period``: periodo de una onda continua. El paso se acorta lo justo para que en él quepa un múltiplo de
         cuatro pasos, que es lo que necesita ``track_amplitude``, y las derivadas se ajustan a esa frecuencia
         (``tone_stencil``).
+      - ``nonlinear``: propagación no lineal en los fluidos, igual que en 2D (``elastic_fdtd``), con su paso de tiempo y
+        sus tres mecanismos de atenuación por defecto. Es para pulsos: con ``period`` sólo hay una frecuencia.
     """
 
     def __init__(
@@ -471,9 +479,9 @@ class ElasticSolver3D:
         phantom: Phantom3D,
         f0: float,
         npml: int | tuple[int, int, int] = 10,
-        n_mechanisms: int = 2,
+        n_mechanisms: int | None = None,
         attenuation: bool = True,
-        cfl: float = 0.9,
+        cfl: float | None = None,
         medium: ElasticMedium3D | None = None,
         dtype=np.float32,
         backend: str = "auto",
@@ -484,7 +492,12 @@ class ElasticSolver3D:
         reference_speed: float | None = None,
         pml_ratio: float = 0.0,
         period: float | None = None,
+        nonlinear: bool = False,
     ):
+        if nonlinear and period is not None:
+            raise ValueError("Una onda continua («period») sólo tiene una frecuencia: no admite nonlinear=True")
+        self.nonlinear = nonlinear
+        n_mechanisms = default_mechanisms(nonlinear) if n_mechanisms is None else n_mechanisms
         if backend == "gpu" and np.dtype(dtype) != np.float32:
             raise ValueError("El backend 'gpu' sólo admite dtype=np.float32")
         self.backend = "gpu" if backend == "gpu" else ElasticSolver._resolve_backend(backend, dtype)
@@ -496,7 +509,9 @@ class ElasticSolver3D:
         self.f0 = f0
         self.dtype = dtype
         self.medium = m = medium or elastic_medium_3d(phantom, f0, n_mechanisms, attenuation, anisotropic_bone,
-                                                      continuous=period is not None)
+                                                      continuous=period is not None, nonlinear=nonlinear)
+        if nonlinear and m.beta is None:
+            raise ValueError("nonlinear=True necesita el coeficiente de no linealidad del medio (medium.beta)")
         if m.rho.shape != g.shape:
             raise ValueError(f"El medio tiene forma {m.rho.shape} y la malla {g.shape}")
         dx = g.dx
@@ -555,7 +570,9 @@ class ElasticSolver3D:
         dt_limit = dx / (cp_u_max * np.sqrt(3.0) * (c1 + abs(c2)))
         if dt is not None and dt > dt_limit * (1 + 1e-9):
             raise ValueError(f"dt = {dt:.3e} s supera el límite de estabilidad 3D ({dt_limit:.3e} s)")
-        self.dt = float(dt) if dt is not None else cfl * dt_limit
+        self.dt = float(dt) if dt is not None else (cfl or 0.9) * dt_limit
+        if nonlinear and dt is None and cfl is None:
+            self.dt = min(self.dt, max(_matched_step(m, f0, dx), self.dt / 3))  # como en 2D
         self.period_steps = None
         self._time_factor = 1.0
         if period is not None:
@@ -628,6 +645,10 @@ class ElasticSolver3D:
                           for k, (t, S, W) in _slip_terms(solid, nodes, self.npml).items()}
         self.sources: list[tuple[Source3D, np.ndarray]] = []
         self.receivers: dict[str, Receiver3D] = {}
+        if nonlinear:
+            # p² = (sxx + syy + szz)²/9: el 1/9 va en el coeficiente. En los sólidos, nulo
+            self._nl_coef = f(np.where(solid, 0.0, m.beta / (9.0 * m.rho * m.cp**2)))
+            self._nl_old = z()
         if self.backend == "gpu":
             from ._opencl_elastic3d import OpenCLStepper
 
@@ -658,9 +679,10 @@ class ElasticSolver3D:
                     speeds += list(christoffel_speeds(plane, theta))
                 speeds.append(np.sqrt(np.unique(st[4])))
         c_min = float(np.concatenate([np.atleast_1d(s) for s in speeds]).min())
-        self.points_per_wavelength = ppw = c_min / (self.f0 * dx)
+        f_max, name = (2 * self.f0, "2 f0 (2.º armónico)") if self.nonlinear else (self.f0, "f0")
+        self.points_per_wavelength = ppw = c_min / (f_max * dx)
         if ppw < MIN_SHEAR_PPW:
-            warnings.warn(f"Sólo {ppw:.1f} puntos por longitud de onda a f0 (c_min = {c_min:.0f} m/s). "
+            warnings.warn(f"Sólo {ppw:.1f} puntos por longitud de onda a {name} (c_min = {c_min:.0f} m/s). "
                           "Habrá dispersión numérica: reduce dx o la frecuencia.", stacklevel=3)
 
     def _init_numba(self) -> None:
@@ -783,6 +805,9 @@ class ElasticSolver3D:
             v += acc
         self._apply_sources(n, pressure=False)
 
+        if self.nonlinear:
+            self._pressure_square(self._nl_old)
+
         # --- deformaciones normales y tensiones normales (parte no relajada)
         e1 = self._derivative("exx", self.vx, b["e1"], 2, False)
         e2 = self._derivative("eyy", self.vy, b["e2"], 1, False)
@@ -837,7 +862,19 @@ class ElasticSolver3D:
                 for m in range(self.n_mech):
                     np.multiply(self.dt_mu_t[st][m], exy, out=fo)
                     self._memory(stress, self.mem[st][m], fo, m, a2)
+        if self.nonlinear:
+            self._pressure_square(d)
+            d -= self._nl_old
+            for stress in (self.sxx, self.syy, self.szz):
+                stress -= d
         self._apply_sources(n, pressure=True)
+
+    def _pressure_square(self, out: np.ndarray) -> None:
+        """``out = (beta/K) p²``, el término cuya variación en el paso se suma a la presión."""
+        np.add(self.sxx, self.syy, out=out)
+        out += self.szz
+        out *= out
+        out *= self._nl_coef
 
     def _aniso_rows(self, mech: int | None = None):
         """Tensiones normales y sus coeficientes de (exx, eyy, ezz); con ``mech``, los de esa memoria."""
@@ -873,6 +910,8 @@ class ElasticSolver3D:
                     nk.slip_velocity(_flat(getattr(self, comp)), _flat(self.dtb[comp]), _flat(getattr(self, src)),
                                      t, S, W)
         self._apply_sources(n, pressure=False)
+        if self.nonlinear:
+            nk.pressure_square(*stresses[:3], self._nl_coef, self._nl_old)
         m = self.mem
         nk.stress_kernel(
             self.vx, self.vy, self.vz, *stresses,
@@ -890,6 +929,8 @@ class ElasticSolver3D:
                         t, S, W = self._slip[name]
                         nk.slip_stress(_flat(getattr(self, st)), _flat(self.dt_mu[st]), coef_t, r, self.mem_b,
                                        _flat(getattr(self, STRESS_DERIVS[name][0])), t, S, W)
+        if self.nonlinear:
+            nk.add_nonlinear(*stresses[:3], self._nl_coef, self._nl_old)
         self._apply_sources(n, pressure=True)
 
     # ------------------------------------------------------------------

@@ -8,11 +8,15 @@ import numpy as np
 import pytest
 
 from wavesim.core.grid import Grid2D
+from wavesim.core.grid3d import Grid3D
 from wavesim.lang import Session
 from wavesim.materials import register_material
 from wavesim.materials.acoustic import ACOUSTIC
+from wavesim.phantoms.limb3d import Phantom3D
 from wavesim.phantoms.phantom import TISSUE_INDEX, Phantom
 from wavesim.ultrasound import ElasticMedium, ElasticSolver, LinearArray, Receiver, Source, simulate_scan
+from wavesim.ultrasound.elastic3d import ElasticSolver3D, Receiver3D, Source3D, elastic_medium_3d
+from wavesim.ultrasound.matrix import MatrixArray, simulate_volume
 from wavesim.ultrasound.medium import elastic_medium
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -119,6 +123,89 @@ def test_avisos_y_errores_del_modo_no_lineal():
     bare = ElasticMedium(m.rho, m.cp, m.cs, m.tau_p, m.tau_s, m.tau_sigma, m.f0)
     with pytest.raises(ValueError, match="beta"):
         ElasticSolver(ph, 1e6, medium=bare, nonlinear=True)
+
+
+# --------------------------------------------------------------------------
+# En volumen
+# --------------------------------------------------------------------------
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_onda_plana_en_3d_sigue_la_solucion_de_fubini(axis, backend):
+    p0 = 5e6
+    x_s = nv.shock_distance(p0, nv.F0, 1000.0, 1500.0, 3.5)
+    sim, x = nv.plane_wave_harmonics_3d(axis, np.array([0.2, 0.4]) * x_s, p0, 24, backend=backend)
+    exact = np.array([[nv.fubini(n, s) for n in range(1, 4)] for s in x / x_s])
+    error = np.abs(sim[:, :3] / exact - 1)
+    assert error[:, 0].max() < 0.001
+    assert error[:, 1].max() < 0.006
+    assert error[:, 2].max() < 0.02
+
+
+def _block(top: str, bottom: str) -> Phantom3D:
+    g = Grid3D(28, 30, 60, 0.12e-3)
+    labels = np.full(g.shape, TISSUE_INDEX[top], np.int16)
+    labels[34:] = TISSUE_INDEX[bottom]
+    return Phantom3D(g, labels)
+
+
+def _pulse_3d(amplitude: float, top="muscle", bottom="fat", **kw) -> np.ndarray:
+    s = ElasticSolver3D(_block(top, bottom), 0.8e6, npml=8, **{"n_mechanisms": 2, "cfl": 0.5, **kw})
+    t = s.time_axis(420)
+    j, i = (a.ravel() for a in np.mgrid[10:20, 9:19])
+    s.add_source(Source3D(np.full(j.size, 12), j, i, np.zeros(j.size, int),
+                          amplitude * np.sin(2 * np.pi * 0.8e6 * t)[None] * (t < 2.5e-6)))
+    s.add_receiver("r", Receiver3D(np.array([12, 44]), np.array([15, 15]), np.array([14, 14]), np.array([0, 1]), 2))
+    return s.run(420).traces["r"] / amplitude
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_en_3d_a_poca_presion_o_en_un_solido_es_lineal(backend):
+    kw = dict(backend=backend)
+    linear = _pulse_3d(1.0, **kw)
+    np.testing.assert_allclose(_pulse_3d(1.0, nonlinear=True, **kw), linear, atol=1e-5)
+    assert np.abs(_pulse_3d(1e7, nonlinear=True, **kw) - linear).max() > 0.01
+    bone = dict(top="cortical_bone", bottom="trabecular_bone", **kw)
+    np.testing.assert_array_equal(_pulse_3d(1e7, nonlinear=True, **bone), _pulse_3d(1e7, **bone))
+
+
+def test_numba_y_numpy_coinciden_en_3d():
+    pytest.importorskip("numba")
+    a, b = (_pulse_3d(3e6, bottom="cortical_bone", nonlinear=True, backend=k) for k in ("numpy", "numba"))
+    np.testing.assert_allclose(a, b, atol=2e-5 * np.abs(a).max())
+
+
+def test_opciones_del_modo_no_lineal_en_3d():
+    ph = _block("muscle", "fat")
+    linear, matched = (ElasticSolver3D(ph, 0.8e6, npml=8, nonlinear=on) for on in (False, True))
+    assert matched.n_mech == linear.n_mech + 1  # la banda que hay que atenuar bien llega al 2.º armónico
+    assert 0.4 * linear.dt < matched.dt < 0.9 * linear.dt
+    assert ElasticSolver3D(ph, 0.8e6, npml=8, nonlinear=True, cfl=0.9).dt == pytest.approx(linear.dt, rel=0.02)
+    with pytest.raises(ValueError, match="beta"):
+        ElasticSolver3D(ph, 0.8e6, npml=8, medium=elastic_medium_3d(ph, 0.8e6), nonlinear=True)
+    with pytest.raises(ValueError, match="continua"):
+        ElasticSolver3D(ph, 0.8e6, npml=8, period=1 / 0.8e6, nonlinear=True)
+    with pytest.warns(UserWarning, match="2.º armónico"):
+        ElasticSolver3D(ph, 1.6e6, npml=8, nonlinear=True)
+
+
+def test_imagen_armonica_en_volumen():
+    f0, dx = 1e6, 1540.0 / 2e6 / 7
+    side, up = 58, 14
+    g = Grid3D(side, side, up + 76, dx, -0.5 * (side - 1) * dx, -0.5 * (side - 1) * dx, -up * dx)
+    labels = np.full(g.shape, TISSUE_INDEX["muscle"], np.int16)
+    labels[g.z >= 6e-3] = TISSUE_INDEX["fat"]
+    low, high = (simulate_volume(Phantom3D(g, labels), MatrixArray((8, 8), 4 * dx, f0=f0, pressure=p), npml=12,
+                                 scattering=0.0, harmonic=True) for p in (1e5, 4e5))
+    rf = high.rf[0].reshape(64, -1)
+    spectrum = np.abs(np.fft.rfft(rf, 4 * rf.shape[1])).mean(axis=0)
+    peak = np.fft.rfftfreq(4 * rf.shape[1], high.t[1] - high.t[0])[spectrum.argmax()]
+    assert len(high.rf) == 1 and peak == pytest.approx(2 * f0, rel=0.1)  # se escucha al doble de lo emitido
+    # y el eco crece con el cuadrado de la presión
+    assert np.abs(rf).max() / np.abs(low.rf[0]).max() == pytest.approx(16, rel=0.05)
+    # los vóxeles son los de la frecuencia que se escucha, y la interfaz sale en su sitio
+    assert high.grid.dx == pytest.approx(1540.0 / (2 * f0) / 4)
+    line = high.envelope[:, high.grid.ny // 2, high.grid.nx // 2]
+    assert high.grid.z[line.argmax()] == pytest.approx(6e-3, abs=0.3e-3)
 
 
 def test_parametro_de_no_linealidad_de_los_materiales():

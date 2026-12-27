@@ -359,7 +359,7 @@ docs/           guías, referencia del lenguaje, comparativa y resultados de val
 
 ## Validación
 
-`pytest` (1438 tests) compara cada solver con
+`pytest` (1459 tests) compara cada solver con
 soluciones analíticas y comprueba los fantomas y los datasets. Los benchmarks
 de `benchmarks/` repiten las comparaciones con más resolución y escriben sus
 tablas en [`docs/validacion/`](docs/validacion/) (un documento por tema, con
@@ -378,7 +378,9 @@ riesgos). Resumen de lo medido:
 - **No linealidad** ([no_lineal](docs/validacion/no_lineal.md)): 2.º armónico a
   ≤ 0.9 % de Fubini hasta el 60 % de la distancia de choque y a ≤ 0.7 % de la
   solución con atenuación hasta 6 cm; haz enfocado de 1 MPa a través de capas a
-  ≤ 5 % de k-Wave con 15 celdas por longitud de onda y ≤ 1.5 % con 30.
+  ≤ 5 % de k-Wave con 15 celdas por longitud de onda y ≤ 1.5 % con 30. En 3D con
+  16 celdas, 2.º armónico a ≤ 1.5 % desde el foco y a ≤ 7 % cerca del emisor, donde
+  aún es débil.
 - **Calentamiento** ([termico](docs/validacion/termico.md)): calor del ultrasonido
   a ≤ 1 % del flujo neto de energía (también en hueso, con ondas S); ecuación de
   Pennes a ≤ 0.3 % de tres soluciones exactas y, en 3D, a ≤ 1 %.
@@ -497,7 +499,7 @@ esas herramientas, sin necesidad de instalarlas.
   es el TAC. Para una radiografía de verdad está el haz cónico (`radiografia_3d` en
   el lenguaje, `conebeam.radiograph` en Python).
 - **Ultrasonido**: tejidos blandos como fluido; la no linealidad es opcional,
-  sólo en 2D y en los tejidos blandos, y no resuelve choques; sonda ideal salvo
+  sólo para pulsos y en los tejidos blandos, y no resuelve choques; sonda ideal salvo
   la respuesta de elemento. La ecografía en volumen sólo usa ondas planas o divergentes, a
   1-2 MHz porque el tiempo crece con la cuarta potencia de la frecuencia, y su moteado va con f⁴,
   más deprisa que el tejido real. En 2D, la FWHM axial de un

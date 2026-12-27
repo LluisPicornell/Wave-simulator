@@ -164,6 +164,20 @@ __kernel void slip_stress(grid s, table mu, table mu_t, grid r, table f, __globa
     s[c] = value;
 }
 
+// No linealidad: (beta/K) p² antes del paso, y lo que ha variado en él se suma a la presión
+__kernel void pressure_square(grid sxx, grid syy, grid szz, table coef, grid old) {
+    const ulong q = get_global_id(0);
+    const float s = sxx[q] + syy[q] + szz[q];
+    old[q] = (s * s) * coef[q];
+}
+__kernel void add_nonlinear(grid sxx, grid syy, grid szz, table coef, grid old) {
+    const ulong q = get_global_id(0);
+    const float s = sxx[q] + syy[q] + szz[q], more = (s * s) * coef[q] - old[q];
+    sxx[q] -= more;
+    syy[q] -= more;
+    szz[q] -= more;
+}
+
 __kernel void inject(grid f, __global const long *cells, __global const int *channel, table scale, table signals,
                      int steps, int step) {
     const int n = get_global_id(0);
@@ -288,6 +302,10 @@ class OpenCLStepper:
         self._set("velocity", *f.values(), *self.dtb.values(), self.ab, psi["velocity"], where)
         self._set("stress", *f.values(), *self.memories.values(), *normal, *late, *self.mu.values(),
                   *self.mu_t.values(), self.ab, psi["stress"], where)
+        if solver.nonlinear:
+            both = f["sxx"], f["syy"], f["szz"], up(solver._nl_coef), g.zeros(self.cells)
+            self._set("pressure_square", *both)
+            self._set("add_nonlinear", *both)
         self._prepare_slip(VELOCITY_DERIVS, STRESS_DERIVS)
         self.sources, self.receivers, self.traces, self.peak = [], [], {}, None
         self._late = late[:2]
@@ -374,9 +392,13 @@ class OpenCLStepper:
         for size, args in self.slip_velocity:
             self._run("slip_velocity", size, *args)
         self._inject(n, False)
+        if self.solver.nonlinear:
+            self._run("pressure_square", self.cells)
         self._run("stress", (nx, ny, nz))
         for size, args in self.slip_stress:
             self._run("slip_stress", size, *args)
+        if self.solver.nonlinear:
+            self._run("add_nonlinear", self.cells)
         self._inject(n, True)
         if n % 50 == 49:  # que la cola no crezca sin límite
             self.gpu.queue.finish()

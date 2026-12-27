@@ -29,7 +29,8 @@ from ..materials.acoustic import ACOUSTIC
 from ..phantoms.limb3d import Phantom3D
 from .elastic3d import ElasticMedium3D, ElasticSolver3D, Receiver3D, Source3D, elastic_medium_3d
 from .fmc import band_noise
-from .medium import DX_REF, SCATTER_STRENGTH
+from .medium import DX_REF, SCATTER_STRENGTH, default_mechanisms
+from .scan import receive_band
 from .transducer import window_function
 
 #: Formadores de haz que se pueden calcular vóxel a vóxel sin guardar todos los canales.
@@ -49,7 +50,7 @@ class MatrixArray:
     width: float | None = None  # lado de cada elemento; por defecto, el 85 % del paso
     f0: float = 1.5e6
     bandwidth: float = 0.6
-    pressure: float = 1e5  # Pa en su superficie; la propagación es lineal y sólo es una escala
+    pressure: float = 1e5  # Pa en su superficie; si la propagación es lineal, sólo es una escala
 
     @property
     def x(self) -> np.ndarray:
@@ -130,16 +131,17 @@ class VolumeScan:
 # Moteado
 # ----------------------------------------------------------------------------
 def speckle_density(phantom: Phantom3D, medium: ElasticMedium3D, scattering: float = 1.0,
-                    rng: np.random.Generator | None = None) -> ElasticMedium3D:
+                    rng: np.random.Generator | None = None, heard: float | None = None) -> ElasticMedium3D:
     """El medio con la densidad de cada celda movida al azar según ``SCATTER_STRENGTH``.
 
     En 3D la potencia dispersada va con el cuadrado de la fluctuación por el volumen de la celda: para que el nivel no
     dependa de la malla, la fluctuación se reparte como ``dx^-3/2`` (en 2D es ``dx^-1``). Una celda dispersa además algo
-    menos que un punto, porque la densidad se promedia entre vecinas para mover el tejido: se compensa a ``f0``.
+    menos que un punto, porque la densidad se promedia entre vecinas para mover el tejido: se compensa a la frecuencia
+    que se escucha (``heard``; por defecto, la del medio).
     """
     rng = rng or np.random.default_rng(0)
     dx = phantom.grid.dx
-    seen = 0.5 * (1.0 + np.cos(2 * np.pi * medium.f0 / 1540.0 * dx))
+    seen = 0.5 * (1.0 + np.cos(2 * np.pi * (heard or medium.f0) / 1540.0 * dx))
     strength = phantom.property_map(lambda k: SCATTER_STRENGTH.get(k, 0.0)) * np.float32(
         scattering * (DX_REF / dx) ** 1.5 / seen)
     noise = np.clip(rng.standard_normal(phantom.grid.shape, dtype=np.float32), -3.0, 3.0)
@@ -254,64 +256,86 @@ def absorbing_ratio(medium: ElasticMedium3D, duration: float) -> float:
 
 
 def simulate_volume(phantom: Phantom3D, array: MatrixArray, emissions: Sequence[Emission] = (Emission(),),
-                    image: Grid3D | None = None, c0: float = 1540.0, npml: int = 16, n_mechanisms: int = 2,
+                    image: Grid3D | None = None, c0: float = 1540.0, npml: int = 16, n_mechanisms: int | None = None,
                     scattering: float = 1.0, medium: ElasticMedium3D | None = None, f_number: float = 1.5,
                     window: str = "hann", beamformer: str = "das", tgc_db_per_cm: float | None = None,
                     noise_db: float | None = None, rng: np.random.Generator | None = None, backend: str = "auto",
-                    snapshot_every: int | None = None, progress: Progress = False) -> VolumeScan:
+                    snapshot_every: int | None = None, progress: Progress = False,
+                    harmonic: bool = False) -> VolumeScan:
     """Simula una ecografía en volumen y reconstruye la imagen.
 
     ``phantom``: en los ejes de la sonda, con al menos ``npml + 2`` celdas por encima de z = 0. ``image``: vóxeles de la
     imagen; por defecto, los que quedan justo debajo de la sonda, cada cuarto de onda. ``medium``: el medio, si no es
     el del fantoma con su moteado (``speckle_density``). ``noise_db``: ruido de cada canal, respecto a la presión que
     emite la sonda. ``tgc_db_per_cm``: por defecto 0.5 dB/cm y MHz, ida y vuelta.
+    ``harmonic``: imagen armónica por inversión de pulso, como en ``scan.simulate_scan``. La propagación es no lineal:
+    importa ``array.pressure``, la malla tiene que resolver ``2 f0`` y cada emisión se simula dos veces.
     """
     g, f0 = phantom.grid, array.f0
+    order = 2 if harmonic else 1  # armónico que se escucha
     if g.z0 > -(npml + 2) * g.dx:
         raise ValueError(f"hacen falta {npml + 2} celdas por encima de la sonda, que está en z = 0")
     rng = rng or np.random.default_rng(0)
     if medium is None:
-        medium = speckle_density(phantom, elastic_medium_3d(phantom, f0, n_mechanisms), scattering, rng)
+        n_mechanisms = default_mechanisms(harmonic) if n_mechanisms is None else n_mechanisms
+        medium = speckle_density(phantom, elastic_medium_3d(phantom, f0, n_mechanisms, nonlinear=harmonic), scattering,
+                                 rng, order * f0)
     if image is None:
-        image = image_grid(array, g.z0 + (g.nz - 1 - npml) * g.dx, c0)
+        image = image_grid(array, g.z0 + (g.nz - 1 - npml) * g.dx, c0, f=order * f0)
     duration = scan_duration(array, emissions, float(image.z[-1]), f_number)
     k, j, i, element = array.cells(g)
     rows, columns = array.elements[::-1]
     lead = 0.5 * g.dx  # la fuerza se aplica entre dos celdas, y la presión se mide en su centro
     impedance = float(medium.rho[k, j, i].mean() * medium.cp[k, j, i].mean())
     scan = VolumeScan(np.empty(0), np.empty(0), image, np.empty(0), [], array, tuple(emissions))
-    for n, em in enumerate(emissions):
+    signs = (1.0, -1.0) if harmonic else (1.0,)  # inversión de pulso
+    shots, heard = [(em, sign) for em in emissions for sign in signs], 0.0
+    for n, (em, sign) in enumerate(shots):
         solver = ElasticSolver3D(phantom, f0, npml=npml, medium=medium, backend=backend, dispersion_correction=True,
-                                 reference_speed=c0, pml_ratio=absorbing_ratio(medium, duration))
+                                 reference_speed=c0, pml_ratio=absorbing_ratio(medium, duration),
+                                 nonlinear=harmonic)
         steps = int(np.ceil(duration / solver.dt))
         t = solver.time_axis(steps)
         late = em.path(array.x, array.y[:, None], lead)
         late = ((late - late.min()) / c0).ravel()
-        signals = array.pressure / impedance * gaussian_pulse(t - late[:, None], f0, array.bandwidth)
+        signals = sign * array.pressure / impedance * gaussian_pulse(t - late[:, None], f0, array.bandwidth)
         solver.add_source(Source3D(k, j, i, element, signals, "force_z"))
         solver.add_receiver("rf", Receiver3D(k, j, i, element, rows * columns))
-        part = (lambda done, n=n: progress((n + done) / len(emissions))) if callable(progress) else progress
+        part = (lambda done, n=n: progress((n + done) / len(shots))) if callable(progress) else progress
         r = solver.run(steps, snapshot_every=snapshot_every if n == 0 else None,
                        snapshot_plane=("y", g.index_of(0.0, 0.0, 0.0)[1]), progress=part)
         scan.elapsed_s += r.elapsed_s
+        dt = solver.dt
+        del solver  # si no, el de la emisión siguiente se monta con éste aún en la memoria
         if n == 0:
             scan.t, scan.snapshots, scan.snapshot_times = t, r.snapshots, r.snapshot_times
         rf = r.traces["rf"]
         if noise_db is not None:
             scan.noise_rms = array.pressure * 10.0 ** (noise_db / 20.0)
-            rf = rf + scan.noise_rms * band_noise(rf.shape, solver.dt, f0, array.bandwidth, rng)
+            rf = rf + scan.noise_rms * band_noise(rf.shape, dt, order * f0, array.bandwidth, rng)
+        heard = heard + rf / len(signs)
+        if sign != signs[-1]:
+            continue
+        rf, heard = heard, 0.0
+        if harmonic:
+            rf = receive_band(rf, dt, order * f0, array.bandwidth)
         # Mientras un elemento emite no escucha
         rf[t < late[:, None] + array_peak(array) + 0.6 * pulse_duration(f0, array.bandwidth)] = 0.0
         scan.rf.append(rf.reshape(rows, columns, steps))
     scan.iq = beamform(scan.rf, scan.t, array, emissions, image, c0, f_number, window, beamformer, lead)
-    tgc = 0.5 * f0 / 1e6 if tgc_db_per_cm is None else tgc_db_per_cm
+    # La ida va a f0 y la vuelta a la frecuencia que se escucha
+    tgc = 0.25 * (1 + order) * f0 / 1e6 if tgc_db_per_cm is None else tgc_db_per_cm
     scan.envelope = np.abs(scan.iq) * (10 ** (tgc * 100 * image.z / 20)).astype(np.float32)[:, None, None]
     return scan
 
 
-def image_grid(array: MatrixArray, depth: float, c0: float = 1540.0, half: tuple[float, float] | None = None) -> Grid3D:
-    """Vóxeles de un cuarto de onda hasta ``depth`` y a ``half`` (m) del eje en x e y (los que cubre la sonda)."""
-    px = c0 / array.f0 / 4.0
+def image_grid(array: MatrixArray, depth: float, c0: float = 1540.0, half: tuple[float, float] | None = None,
+               f: float | None = None) -> Grid3D:
+    """Vóxeles hasta ``depth`` y a ``half`` (m) del eje en x e y (los que cubre la sonda).
+
+    Miden un cuarto de onda a la frecuencia que se escucha, ``f`` (por defecto, la que se emite).
+    """
+    px = c0 / (f or array.f0) / 4.0
     half = half or tuple(0.5 * (s - array.pitch) for s in array.size)
     nx, ny = (2 * int(h / px + 1e-6) + 1 for h in half)
     nz = int((depth - 2 * px) / px + 1e-6) + 1

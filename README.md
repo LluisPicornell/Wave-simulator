@@ -359,7 +359,7 @@ docs/           guides, language reference, comparison and validation results
 
 ## Validation
 
-`pytest` (1438 tests) compares each solver
+`pytest` (1459 tests) compares each solver
 with analytic solutions and checks the phantoms and datasets. The scripts in
 `benchmarks/` repeat the comparisons at higher resolution and write their
 tables to [`docs/validacion/`](docs/validacion/) (one document per topic, with
@@ -381,7 +381,9 @@ risks). Summary of what was measured:
 - **Nonlinearity** ([no_lineal](docs/validacion/no_lineal.md)): 2nd harmonic
   within 0.9 % of Fubini up to 60 % of the shock distance and within 0.7 % of
   the solution with attenuation up to 6 cm; 1 MPa focused beam through layers
-  within 5 % of k-Wave with 15 cells per wavelength and 1.5 % with 30.
+  within 5 % of k-Wave with 15 cells per wavelength and 1.5 % with 30. In 3D with
+  16 cells, 2nd harmonic within 1.5 % from the focus on and within 7 % near the
+  emitter, where it is still weak.
 - **Heating** ([termico](docs/validacion/termico.md)): ultrasound heat within 1 %
   of the net energy flux (in bone too, with S waves); Pennes equation within
   0.3 % of three exact solutions and, in 3D, within 1 %.
@@ -497,8 +499,8 @@ those tools, without needing to install them.
   "radiograph" of a 2D slice is a 1D profile; the useful 2D X-ray image is CT.
   For a real radiograph use the cone beam (`radiografia_3d` in the language,
   `conebeam.radiograph` in Python).
-- **Ultrasound**: soft tissue as a fluid; nonlinearity is optional, 2D only and
-  in soft tissue only, and does not resolve shocks; ideal probe except for the
+- **Ultrasound**: soft tissue as a fluid; nonlinearity is optional, for pulses in
+  soft tissue only, and does not resolve shocks; ideal probe except for the
   element response. Volume scans use plane or diverging waves only, at 1-2 MHz because the time
   grows with the fourth power of the frequency, and their speckle follows f⁴, faster than real tissue. In 2D, the
   axial FWHM of a point

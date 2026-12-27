@@ -39,7 +39,7 @@ en §10.0); el modelo completo de electrodo de EIT y el calentamiento siguen sin
 | EIT: CEM, Gauss-Newton, solver rápido | **Cerrada**; sin FEM | CEM vs Fourier ≤ 1.5 %; GN-TV 0.08 mm en el disco; GREIT a 2.2 mm de la fractura con 20 ruidos; multigrid 922 → 13-16 iteraciones. [eit](validacion/eit.md), [rendimiento_em](validacion/rendimiento_em.md). En 3D, sobre el cuerpo entero: bola y dipolo exactos a ≤ 2.6 % con celdas de 2 mm; campo en el cerebro frente a medidas en pacientes; mano-pie un 45-50 % alta. [impedancia3d](validacion/impedancia3d.md) |
 | GPU y escala | **Parcialmente cerrada** | OpenCL opcional (`wavesim[gpu]`) para el ultrasonido 3D, el haz cónico y la dosis: igual que la CPU a ≤ 2e-6, < 1e-5 y ≤ 1e-4. Sólo probado con OpenCL en el procesador; sin medir en una tarjeta. [gpu](validacion/gpu.md) |
 | 3D de cuerpo entero, fantomas segmentados | **Cerrada con una persona** | Cuerpo de un hombre con 2 mm de celda, segmentado de BodyParts3D (CC BY 4.0): 1.72 m y 70.7 kg. Sin mujer, niño ni otras complexiones; parte de los tejidos, deducidos. [cuerpo_entero](validacion/cuerpo_entero.md) |
-| No linealidad acústica (US) | **Cerrada en 2D** y tejidos blandos (Westervelt), con imagen armónica; sin choques ni 3D | 2.º armónico: Fubini ≤ 0.9 % (σ ≤ 0.6), con atenuación ≤ 0.7 % a 6 cm, k-Wave ≤ 1.5 % en un haz enfocado a través de capas. [no_lineal](validacion/no_lineal.md) |
+| No linealidad acústica (US) | **Cerrada en 2D y 3D** para pulsos y tejidos blandos (Westervelt), con imagen armónica; sin choques | 2.º armónico: Fubini ≤ 0.9 % (σ ≤ 0.6), con atenuación ≤ 0.7 % a 6 cm, k-Wave ≤ 1.5 % en un haz enfocado a través de capas (en 3D, desde el foco; hasta un 7 % junto al emisor). [no_lineal](validacion/no_lineal.md) |
 | Calentamiento por ultrasonido y microondas | **Cerrada en 2D y 3D**, sin contrastar con otro programa | Calor del ultrasonido a ≤ 1 % del flujo de energía, también en hueso con ondas S; Pennes a ≤ 0.3 % de soluciones exactas. [termico](validacion/termico.md) |
 | Terapia (cavitación, coagulación, planificación) | **Abierta** | Sin modelo de burbujas ni de cambios del tejido. |
 | Física completa de partículas (GATE, MC-GPU) | **Parcialmente cerrada** | Fotones, electrones, positrones y protones en 3D: energía total a ≤ 0.5 % de Geant4 (≤ 1 % con protones), alcance a ≤ 0.3 mm. Sin neutrones, fotones nucleares ni iones pesados. [particulas](validacion/particulas.md) |
@@ -196,9 +196,9 @@ Brechas de la primera redacción, con su estado actual:
   electrónico ni observador, ninguna variante mejora de forma clara la visibilidad
   de la fisura de 0.15 mm. No hay sondas reales (curvadas, matriciales,
   geometría de un fabricante) ni Field II.
-- **No linealidad: cerrada en 2D.** Término de Westervelt en los tejidos blandos,
-  contrastado con k-Wave ([no_lineal](validacion/no_lineal.md)); sin choques, sin
-  hueso no lineal y sin 3D, que k-Wave sí tiene.
+- **No linealidad: cerrada en 2D y 3D para pulsos.** Término de Westervelt en los
+  tejidos blandos, contrastado con k-Wave ([no_lineal](validacion/no_lineal.md)); sin
+  choques, sin hueso no lineal y sin onda continua no lineal, que k-Wave sí tiene.
 - **Calentamiento: cerrada en 2D y 3D** ([termico](validacion/termico.md)). k-Wave
   lo hace también, con el calor calculado como en una onda plana salvo que se
   programe otra cosa; aquí sale de la disipación del modelo, ondas S incluidas.

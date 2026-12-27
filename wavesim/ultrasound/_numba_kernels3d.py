@@ -341,6 +341,33 @@ def slip_stress(stress, coef, coef_t, r, mem_b, src, t, S, W):
 
 
 @njit(parallel=True, cache=True)
+def pressure_square(sxx, syy, szz, coef, out):
+    """``out = (beta/K) p²``; ``coef`` lleva el 1/9 de ``p = -(sxx + syy + szz)/3``."""
+    nz, ny, nx = sxx.shape
+    for k in prange(nz):
+        for j in range(ny):
+            sx, sy, sz, c, o = sxx[k, j], syy[k, j], szz[k, j], coef[k, j], out[k, j]
+            for i in range(nx):
+                s = sx[i] + sy[i] + sz[i]
+                o[i] = (s * s) * c[i]
+
+
+@njit(parallel=True, cache=True)
+def add_nonlinear(sxx, syy, szz, coef, old):
+    """Suma a la presión lo que ha variado ``(beta/K) p²`` en el paso (``old``: su valor anterior)."""
+    nz, ny, nx = sxx.shape
+    for k in prange(nz):
+        for j in range(ny):
+            sx, sy, sz, c, o = sxx[k, j], syy[k, j], szz[k, j], coef[k, j], old[k, j]
+            for i in range(nx):
+                s = sx[i] + sy[i] + sz[i]
+                q = (s * s) * c[i] - o[i]
+                sx[i] -= q
+                sy[i] -= q
+                sz[i] -= q
+
+
+@njit(parallel=True, cache=True)
 def add_phasor(sxx, syy, szz, a, b, real, imag):
     """Suma la presión por ``a`` y por ``b``; ver ``_meters3d.PhasorMeter``."""
     for k in prange(sxx.shape[0]):

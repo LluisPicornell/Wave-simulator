@@ -81,6 +81,17 @@ ya detrás del hueso, donde el eco medio es de −24 dB. La capa clásica con hu
 ha visto en 6000 pasos (130 µs), pero sí en otros casos hacia los 300 µs. Por eso, si hay hueso y se escucha más de 100 µs
 (unos 7 cm), se cambia a la M-PML, que refleja hasta 11 dB más.
 
+## Imagen armónica
+
+Con `armonico`, la sonda emite a su frecuencia y escucha al doble, donde sólo está lo que genera el propio tejido. Cada
+emisión se simula dos veces, con el pulso y con su inverso, y al sumar los ecos se va la fundamental. En un bloque de
+músculo sobre grasa, `tests/test_nonlinear.py` comprueba que el eco está centrado en el doble de la frecuencia emitida, que
+crece con el cuadrado de la presión y que la interfaz sale a su profundidad. La propagación no lineal está contrastada con
+k-Wave en un haz ([no_lineal](no_lineal.md)); la imagen armónica entera no se ha comparado con otro programa.
+
+La malla resuelve la frecuencia que se escucha. En el cuello, hasta 25 mm y con 16 × 16 elementos, emitir a 0.75 MHz tarda
+dos minutos y medio.
+
 ## Coste
 
 Con 4 núcleos, una emisión de 32 × 40 elementos a 1.5 MHz hasta 32 mm, en el cuello, tarda 2 minutos y gasta unos 2 GB. La
@@ -93,7 +104,7 @@ mitad. El tiempo crece con la cuarta potencia de la frecuencia. El procesador y 
 - **La frecuencia.** Las sondas de verdad trabajan a varios megahercios. A 1.5 MHz la mancha mide 2-3 mm: se ven el hueso,
   las capas y una rotura de milímetros, no una fisura.
 - El moteado tiene la ley de frecuencia que se dice arriba.
-- La propagación es lineal: no hay imagen armónica en volumen.
+- La no linealidad, con `armonico`, es la de los tejidos blandos y no resuelve choques ([no_lineal](no_lineal.md)).
 - Sólo ondas planas y divergentes. El barrido con foco línea a línea y la apertura sintética piden una simulación por
   emisión, y serían cientos.
 - La cortical es isótropa. En el tronco no hay respiración ni latido.

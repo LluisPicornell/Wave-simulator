@@ -1,8 +1,9 @@
-"""Validación de la no linealidad acústica (``ElasticSolver(nonlinear=True)``).
+"""Validación de la no linealidad acústica (``nonlinear=True`` en ``ElasticSolver`` y ``ElasticSolver3D``).
 
     PYTHONPATH=. python benchmarks/nonlinear_validation.py                     # casos A y B, ~1 min
     PYTHONPATH=. python benchmarks/nonlinear_validation.py --case kwave        # caso C, ~1 min, con datos guardados
     PYTHONPATH=. venv_kwave/bin/python benchmarks/nonlinear_validation.py --case kwave --save    # los rehace, ~7 min
+    PYTHONPATH=. python benchmarks/nonlinear_validation.py --case 3d           # caso D, ~3 min; también con --save
 
 Sólo ``--save`` necesita k-Wave (que no es una dependencia de wavesim; instalación en ``kwave_comparison.py``).
 
@@ -11,6 +12,7 @@ A) ``fubini``: onda plana continua sin pérdidas. Antes de la distancia de choqu
 B) ``losses``: 2.º armónico de una onda débil en un tejido con atenuación, frente a la solución cuasilineal.
 C) ``kwave``: haz enfocado de 1 MPa a través de agua, grasa y músculo (B/A distinto en cada uno), frente a k-Wave.
    Los armónicos pares se separan con dos emisiones de signo contrario (inversión de pulso).
+D) ``3d``: lo mismo en volumen, con un emisor cuadrado, y la serie de Fubini a lo largo de los tres ejes.
 
 Resultados en ``docs/validacion/no_lineal.md``.
 """
@@ -29,10 +31,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from wavesim.core.grid import Grid2D  # noqa: E402
+from wavesim.core.grid3d import Grid3D  # noqa: E402
 from wavesim.core.signals import analytic_signal, gaussian_pulse, ramped_sine  # noqa: E402
 from wavesim.materials.acoustic import ACOUSTIC  # noqa: E402
+from wavesim.phantoms.limb3d import homogeneous_phantom  # noqa: E402
 from wavesim.phantoms.phantom import TISSUE_INDEX, Phantom  # noqa: E402
 from wavesim.ultrasound import attenuation as att  # noqa: E402
+from wavesim.ultrasound.elastic3d import ElasticMedium3D, ElasticSolver3D, Receiver3D, Source3D  # noqa: E402
 from wavesim.ultrasound.elastic_fdtd import ElasticSolver, Receiver, Source  # noqa: E402
 from wavesim.ultrasound.medium import ElasticMedium  # noqa: E402
 
@@ -85,14 +90,18 @@ def plane_wave_harmonics(distances, p0, ppw, rho=1000.0, c=1500.0, beta=3.5, alp
     solver.add_source(Source(np.full(nx, js), np.arange(nx), np.zeros(nx, int), p0 * ramped_sine(t, F0)[None, :]))
     solver.add_receiver("r", Receiver(js + cells, np.full(cells.size, nx // 2), np.arange(cells.size), cells.size))
     traces = solver.run(nt, track_peak=False).traces["r"]
+    return harmonic_amplitudes(t, traces, t_end, n_harmonics) / p0, cells * dx
+
+
+def harmonic_amplitudes(t, traces, t_end, n_harmonics=4):
+    """Amplitud de los primeros armónicos de cada señal en los últimos ciclos antes de ``t_end``."""
     window = (t >= t_end - 6 / F0) & (t < t_end - 1 / F0)
     phase = 2 * np.pi * F0 * t[window]
     # Los armónicos altos se incluyen en el ajuste para que no contaminen a los que se miden
     basis = np.column_stack([np.ones(phase.size)] + [f(n * phase) for n in range(1, n_harmonics + 4)
                                                      for f in (np.cos, np.sin)])
     coef = np.linalg.lstsq(basis, traces[:, window].T, rcond=None)[0]
-    amplitude = np.hypot(coef[1::2], coef[2::2]).T / p0
-    return amplitude[:, :n_harmonics], cells * dx
+    return np.hypot(coef[1::2], coef[2::2]).T[:, :n_harmonics]
 
 
 def tissue_weights(alpha_db, y, c):
@@ -268,9 +277,147 @@ def print_beam(runs, ref, rec_mm):
           + " ".join(f"{z:.0f} mm {100 * a / f:.1f}" for z, f, a in zip(rec_mm[:n_axis, 0], ref[2], ref[3])))
 
 
+# ----------------------------------------------------------------------------
+# D) en volumen
+# ----------------------------------------------------------------------------
+def plane_wave_harmonics_3d(axis, distances, p0, ppw, rho=1000.0, c=1500.0, beta=3.5, backend="auto", cycles=8):
+    """Como ``plane_wave_harmonics``, en 3D y con la onda a lo largo del eje ``axis`` (0 = z, 1 = y, 2 = x)."""
+    dx, first, wide = c / F0 / ppw, NPML + 6, 6
+    cells = np.round(np.asarray(distances) / dx).astype(int)
+    shape, npml = [wide] * 3, [0] * 3
+    shape[axis], npml[axis] = first + cells[-1] + NPML + 8, NPML
+    grid = Grid3D(*shape[::-1], dx)
+    one, none = np.ones(shape, np.float32), np.zeros((0, *shape), np.float32)
+    medium = ElasticMedium3D(rho * one, c * one, 0 * one, none, none, np.zeros(0), F0, beta=beta * one)
+    solver = ElasticSolver3D(homogeneous_phantom(grid), F0, npml=tuple(npml), medium=medium, backend=backend,
+                             nonlinear=True)
+    t_end = cells[-1] * dx / c + (cycles + 4) / F0
+    nt = int(t_end / solver.dt)
+    t = solver.time_axis(nt)
+    sheet = np.meshgrid(*[[first] if a == axis else np.arange(wide) for a in range(3)], indexing="ij")
+    solver.add_source(Source3D(*(a.ravel() for a in sheet), np.zeros(wide**2, int), p0 * ramped_sine(t, F0)[None],
+                               "pressure"))
+    at = [first + cells if a == axis else np.full(cells.size, wide // 2) for a in range(3)]
+    solver.add_receiver("r", Receiver3D(*at, np.arange(cells.size), cells.size))
+    return harmonic_amplitudes(t, solver.run(nt).traces["r"], t_end) / p0, cells * dx
+
+
+#: Emisor cuadrado enfocado en su eje; longitudes en celdas de k-Wave, de un octavo de onda
+DX3 = 1500.0 / F0 / 8
+BEAM3 = dict(shape=(118, 72, 72), z_src=4, half=24, focus=80, z_fat=20, z_muscle=52, p0=1e6, t_end=24e-6)
+
+
+def beam3_scene(fine):
+    """Mapas y nodos del caso D con ``fine`` celdas por cada una de k-Wave.
+
+    El nodo ``n`` de k-Wave es el ``fine n`` de la malla fina, así que emisor, bordes y receptores caen en el mismo
+    sitio. Las celdas de los bordes del emisor cuentan la mitad: con cualquier ``fine`` mide lo mismo.
+    """
+    b = BEAM3
+    shape = tuple(fine * (n - 1) + 1 for n in b["shape"])
+    z = np.arange(shape[0]) / fine
+    layer = (z >= b["z_fat"] - 1e-9).astype(int) + (z >= b["z_muscle"] - 1e-9)
+    maps = {k: np.broadcast_to(np.choose(layer, [getattr(ACOUSTIC[t], a) for t in KEYS])[:, None, None], shape)
+            for k, a in (("rho", "density"), ("c", "c_p"), ("ba", "b_over_a"))}
+    middle, half = fine * (b["shape"][1] // 2), fine * b["half"]
+    along = np.arange(-half, half + 1)
+    edge = np.where(np.abs(along) == half, 0.5, 1.0)
+    j, i = np.meshgrid(along, along, indexing="ij")
+    weight = np.outer(edge, edge).ravel()
+    far = np.sqrt((j / fine) ** 2 + (i / fine) ** 2 + (b["focus"] - b["z_src"]) ** 2).ravel() * DX3
+    rings, ring = np.unique(np.round(far, 9), return_inverse=True)  # el retardo sólo depende de la distancia al foco
+    source = (np.full(j.size, fine * b["z_src"]), middle + j.ravel(), middle + i.ravel(), weight, ring)
+    # Receptores: en el eje, y a lo ancho del foco por un lado y por la diagonal
+    rec = [(n, 0, 0) for n in range(12, 113, 4)]
+    rec += [(b["focus"], 0, n) for n in range(1, 21)] + [(b["focus"], n, n) for n in range(1, 15)]
+    rec = fine * np.array(rec).T + np.array([0, middle, middle])[:, None]
+    return maps, source, (rings.max() - rings) / 1500.0, rec
+
+
+def beam3_wavesim(sign, fine=2):
+    maps, (k, j, i, weight, ring), delays, rec = beam3_scene(fine)
+    rho, c, ba = (np.pad(maps[k], NPML, mode="edge").astype(np.float32) for k in ("rho", "c", "ba"))
+    none = np.zeros((0, *rho.shape), np.float32)
+    medium = ElasticMedium3D(rho, c, np.zeros_like(rho), none, none, np.zeros(0), F0, beta=1 + ba / 2)
+    solver = ElasticSolver3D(homogeneous_phantom(Grid3D(*rho.shape[::-1], DX3 / fine)), F0, npml=NPML, medium=medium,
+                             nonlinear=True)
+    nt = int(np.ceil(BEAM3["t_end"] / solver.dt))
+    t = solver.time_axis(nt)
+    solver.add_source(Source3D(k + NPML, j + NPML, i + NPML, ring, beam3_signals(t, delays, sign), "pressure", weight))
+    solver.add_receiver("r", Receiver3D(*(rec + NPML), np.arange(rec.shape[1]), rec.shape[1]))
+    res = solver.run(nt)
+    return t, res.traces["r"], res.elapsed_s
+
+
+def beam3_signals(t, delays, sign):
+    return sign * BEAM3["p0"] * np.stack([gaussian_pulse(t - d, F0, 0.6) for d in delays])
+
+
+def beam3_kwave(sign):
+    from kwave.data import Vector
+    from kwave.kgrid import kWaveGrid
+    from kwave.kmedium import kWaveMedium
+    from kwave.ksensor import kSensor
+    from kwave.ksource import kSource
+    from kwave.kspaceFirstOrder import kspaceFirstOrder
+
+    maps, (k, j, i, weight, ring), delays, rec = beam3_scene(1)
+    rho, c, ba = (np.array(maps[key], float) for key in ("rho", "c", "ba"))
+    grid = kWaveGrid(Vector(list(rho.shape)), Vector([DX3] * 3))
+    dt = 0.15 * DX3 / c.max()
+    nt = int(np.ceil(BEAM3["t_end"] / dt))
+    grid.setTime(nt, dt)
+    t = np.arange(nt) * dt
+    source, points = kSource(), np.zeros(rho.shape, bool)
+    source.p_mask = np.zeros(rho.shape, bool)
+    source.p_mask[k, j, i] = True  # ``beam3_scene`` da las celdas en el orden del mapa, que es el de k-Wave
+    source.p = weight[:, None] * beam3_signals(t, delays, sign)[ring]
+    points[tuple(rec)] = True
+    t0 = time.time()
+    out = kspaceFirstOrder(grid, kWaveMedium(sound_speed=c, density=rho, BonA=ba), source, kSensor(mask=points),
+                           pml_size=12, pml_inside=False, backend="python", device="cpu", quiet=True, smooth_p0=False,
+                           dtype=np.float32)
+    where = {cell: n for n, cell in enumerate(sorted(zip(*rec.tolist())))}
+    return t, np.asarray(out["p"], float)[[where[cell] for cell in zip(*rec.tolist())]], time.time() - t0
+
+
+def case_3d(save):
+    x_s = shock_distance(5e6, F0, 1000.0, 1500.0, 3.5)
+    print("D) Fubini en 3D: agua, 5 MPa, 24 celdas por λ")
+    for axis, name in enumerate("zyx"):
+        sim, x = plane_wave_harmonics_3d(axis, np.array([0.2, 0.4, 0.6, 0.8]) * x_s, 5e6, 24)
+        err = 100 * (sim / [[fubini(n, s) for n in range(1, 5)] for s in x / x_s] - 1)
+        print(f"  a lo largo de {name}, a 0.2, 0.4, 0.6 y 0.8 de la distancia de choque: "
+              + "; ".join(" ".join(f"{e:+.1f}" for e in row) for row in err) + " % (armónicos 1 a 4)")
+    if save:
+        ref = beam3_run("k-Wave", beam3_kwave)
+        DATA.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(DATA / "haz3d_kwave.npz", components=ref.astype(np.float32))
+    ref = np.load(DATA / "haz3d_kwave.npz")["components"]
+    sim = beam3_run("wavesim", beam3_wavesim)
+    n_axis = 26
+    z = np.arange(12, 113, 4) * DX3 * 1e3
+    print(f"  emisor de {2e3 * BEAM3['half'] * DX3:.0f} mm de lado enfocado a "
+          f"{1e3 * (BEAM3['focus'] - BEAM3['z_src']) * DX3:.1f} mm; en el eje, de {z[0]:.0f} a {z[-1]:.0f} mm:")
+    for k, label in enumerate(("pico +", "pico -", "fundamental", "2.º armónico")):
+        err = 100 * (sim[k] / ref[k] - 1)[:n_axis]
+        side = 100 * np.abs(sim[k] - ref[k])[n_axis:].max() / ref[k, n_axis:].max()
+        print(f"    {label:13s} k-Wave hasta {ref[k].max() / 1e6:.2f} MPa; en el eje, de {err.min():+.1f} a "
+              f"{err.max():+.1f} %; a lo ancho del foco, {side:.1f} % del máximo")
+    ratio = ref[3, :n_axis] / ref[2, :n_axis]
+    print(f"    2.º armónico respecto a la fundamental: hasta el {100 * ratio.max():.0f} %")
+
+
+def beam3_run(name, code):
+    t, plus, el1 = code(1.0)
+    _, minus, el2 = code(-1.0)
+    print(f"  {name}: {el1 + el2:.0f} s", flush=True)
+    return beam_components(t, plus, minus)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--case", choices=("fubini", "losses", "kwave"))
+    ap.add_argument("--case", choices=("fubini", "losses", "kwave", "3d"))
     ap.add_argument("--save", action="store_true", help="ejecuta k-Wave y guarda sus datos")
     args = ap.parse_args()
     if args.case in (None, "fubini"):
@@ -279,6 +426,8 @@ def main():
         case_losses()
     if args.case == "kwave":
         case_kwave(args.save)
+    if args.case == "3d":
+        case_3d(args.save)
 
 
 if __name__ == "__main__":

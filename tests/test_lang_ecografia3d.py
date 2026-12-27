@@ -112,7 +112,30 @@ def test_emissions_and_estimate(session):
     assert s.array.pitch / s.dx == pytest.approx(round(s.array.pitch / s.dx))  # elementos de celdas enteras
 
 
+def test_harmonic_image(session):
+    """Emite a una frecuencia y escucha al doble: malla, sonda e imagen son las de la que se escucha."""
+    block = "cuerpo_3d muslo { region: muslo }\n"
+    text = _scan("muslo", "frecuencia: {}, elementos: 8", "  profundidad: 9 mm, resolucion: 0.35 mm{}")
+    plain, harmonic = (_prepared(session, block + text.replace("{}", f, 1).replace("{}", more)) for f, more in (
+        ("600 kHz", ""), ("300 kHz", ", armonico: verdadero, presion: 800 kPa")))
+    assert harmonic.dx == plain.dx and harmonic.array.pitch == plain.array.pitch
+    assert harmonic.array.pressure == 8e5
+    assert "2 emisión" in harmonic.estimate().detail and harmonic.estimate().seconds > 2 * plain.estimate().seconds
+    pytest.importorskip("numba")
+    s = harmonic
+    s.data = s.compute(None)
+    whole = s.prop_volumen()
+    assert "armónica" in whole.name and whole.data.max() == 0
+    assert whole.grid.dx == pytest.approx(1540 / 600e3 / 4)
+
+
+def test_harmonic_image_warns_of_shocks(session):
+    result = session.check(NECK + _scan("cuello", "frecuencia: 1.5 MHz", "  armonico: verdadero, presion: 5 MPa"))
+    assert result.ok and any("choque" in w[0] for w in result.warnings)
+
+
 @pytest.mark.parametrize("scene, words", [
+    (_scan("tramo", options="  presion: 500 kPa"), "imagen armónica"),
     ("ecografia_3d eco { cuerpo: tramo }", "necesita una sonda"),
     (_scan("tramo", "elementos: [8, 8, 8]"), "uno o dos números"),
     (_scan("tramo", "apunta: [0, 80, 0] mm"), "no apunta al cuerpo"),

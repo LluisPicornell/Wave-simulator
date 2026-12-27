@@ -1093,6 +1093,8 @@ ecografia_3d eco {
 | `rango` | dB | 60 dB | Rango dinámico de la imagen (mínimo 10, máximo 120). |
 | `ganancia` | dB/cm | 0.5 dB/cm por MHz | Compensación de la atenuación con la profundidad (mínimo 0, máximo 20). |
 | `ruido` | dB | sin ruido | Ruido electrónico de cada canal respecto a la presión emitida (mínimo -200, máximo 0). |
+| `armonico` | verdadero o falso | falso | Imagen armónica: se emite a la frecuencia de la sonda y se escucha al doble, donde sólo está lo que genera el propio tejido (cuesta unas 30 veces más). |
+| `presion` | kPa | 1000 kPa | Presión que emite cada elemento, para la imagen armónica (mínimo 1, máximo 5000). |
 | `semilla` | entero | 0 | Otra semilla cambia el grano de la imagen (mínimo 0, máximo 2.14748e+09). |
 | `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
@@ -1110,7 +1112,7 @@ Dentro lleva: `sonda_matricial`, la sonda.
 | `.pelicula` | El pulso propagándose (primera emisión) |
 | `.senales` | Lo que oye la fila central de elementos |
 
-Los ejes de la imagen son los de la sonda: x e y a lo largo de sus lados y z en profundidad, con el cero en el centro de su cara. Cada emisión ilumina todo el volumen, y entre emisión y emisión el tiempo se suma: tres ángulos son cinco simulaciones. La propagación es lineal.
+Los ejes de la imagen son los de la sonda: x e y a lo largo de sus lados y z en profundidad, con el cero en el centro de su cara. Cada emisión ilumina todo el volumen, y entre emisión y emisión el tiempo se suma: tres ángulos son cinco simulaciones. Con «armonico» la propagación es no lineal: cada emisión se repite con el pulso invertido y al sumar los ecos se anula la frecuencia emitida.
 
 ### `impedancia_3d`
 

@@ -353,7 +353,8 @@ mostrar frente.fluencia, frente.detectores
 `ecografia_3d` apoya una `sonda_matricial` en la piel que hay encima del punto al que `apunta` y da la imagen entera. Los
 ejes son los de la sonda: x e y a lo largo de sus lados y z en profundidad. El plano A y el B son los de una ecografía
 normal, y el C es paralelo a la sonda. `eco.tejidos` enseña qué hay de verdad en esos mismos ejes. El tiempo crece con la
-cuarta potencia de la frecuencia ([validación](validacion/ecografia3d.md)).
+cuarta potencia de la frecuencia ([validación](validacion/ecografia3d.md)). Con `armonico: verdadero` se escucha al doble
+de la frecuencia emitida, y tarda unas 30 veces más: conviene emitir a menos de 1 MHz.
 
 ```onda
 segmento_3d tramo { hueso: tibia, hueco: 3 mm, arco: 200 grados }
@@ -494,7 +495,8 @@ la ayuda, el autocompletado, los formularios, la referencia y el asistente.
 - Lo que no lleva `_3d` en el nombre es un corte de **dos dimensiones**. El haz no se abre fuera del plano, y una
   radiografía es una línea.
 - La propagación mecánica es lineal salvo que se pida lo contrario con `no_lineal` en una `onda` o `armonico` en una
-  `ecografia`. Entonces los tejidos blandos generan armónicos ([validación](validacion/no_lineal.md)); el hueso no.
+  `ecografia` o una `ecografia_3d`. Entonces los tejidos blandos generan armónicos
+  ([validación](validacion/no_lineal.md)); el hueso no.
 - El calentamiento lleva riego constante, y en dos dimensiones el calor no escapa del plano: tiende a salir mayor que
   el real.
 - La comparación con el mismo cuerpo sano es ideal: en la práctica no se tiene. `visibilidad` mide cuánta señal deja la
