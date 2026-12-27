@@ -10,6 +10,9 @@ import pytest
 from wavesim.core import gpu
 from wavesim.core.grid3d import Grid3D
 from wavesim.em import conebeam as cb
+from wavesim.particles import Beam, Precision, simulate_dose
+from wavesim.particles import _transport as tr
+from wavesim.particles.tables import build_tables
 from wavesim.phantoms import TISSUE_INDEX
 from wavesim.phantoms.limb3d import Phantom3D
 from wavesim.ultrasound.elastic3d import ElasticSolver3D, Receiver3D, Source3D
@@ -116,3 +119,63 @@ def test_the_whole_scan_can_run_on_the_card():
     here, there = (cb.cbct_scan(phantom, 60, backend=k) for k in ("auto", "gpu"))
     # el ruido sale de las mismas intensidades, pero un fotón de más o de menos por redondeo cambia un píxel
     assert np.abs(there.hu - here.hu).mean() < 1.0
+
+
+# --------------------------------------------------------------------------
+# Partículas
+# --------------------------------------------------------------------------
+def _block(kind, energy, count, **options):
+    """``(Numba, tarjeta)``: MeV por celda que deja un haz fino en agua, hueso y pulmón."""
+    from wavesim.particles._opencl_transport import Transport
+
+    precision = Precision(electron_cut=0.1)
+    tables = build_tables(["water", "cortical_bone", "lung"], precision=precision)
+    cells = np.zeros((20, 9, 9), np.uint8)
+    cells[6:9], cells[9:14] = 1, 2
+    h = np.array([1.0, 1.0, 0.8])
+    size, cuts = h * [9, 9, 20], np.array([precision.photon_cut, precision.electron_cut])
+    particles = np.tile([kind, energy, 4.51, 4.52, -3.0, 0.0, 0.0, 1.0, 1.0], (count, 1))
+    here = np.zeros(cells.shape)
+    tr.run_batch(particles, 7, 50, tables, cells, size, h, here, cuts)
+    return here, Transport(tables, cells, size, h, cuts, **options).run(particles, 7, 50)
+
+
+BEAMS = [(tr.PHOTON, 0.06), (tr.PHOTON, 6.0), (tr.ELECTRON, 12.0), (tr.POSITRON, 5.0), (tr.PROTON, 150.0)]
+
+
+@needs_gpu
+@pytest.mark.parametrize("kind, energy", BEAMS)
+def test_every_history_is_the_same_in_double_precision(kind, energy):
+    pytest.importorskip("numba")
+    if not gpu.gpu().doubles:
+        pytest.skip("la tarjeta no calcula en doble precisión")
+    here, there = _block(kind, energy, 1500, doubles=True)
+    assert np.abs(there - here).max() < 1e-6 * here.max()
+
+
+@needs_gpu
+@pytest.mark.parametrize("kind, energy", BEAMS)
+def test_single_precision_changes_less_than_the_noise(kind, energy):
+    pytest.importorskip("numba")
+    here, there = _block(kind, energy, 20000)
+    assert there.sum() == pytest.approx(here.sum(), rel=1e-3)
+    # las historias son casi las mismas: sin eso, el ruido de una celda sería diez veces mayor
+    assert np.abs(there - here).max() < 0.01 * here.max()
+
+
+@needs_gpu
+def test_particles_that_do_not_fit_in_the_stack_are_not_lost():
+    pytest.importorskip("numba")
+    here, there = _block(tr.ELECTRON, 30.0, 20000, depth=1)
+    assert there.sum() == pytest.approx(here.sum(), rel=0.01)
+
+
+@needs_gpu
+def test_dose_on_the_card():
+    pytest.importorskip("numba")
+    phantom = _tube(30, 30, 30, 1e-3)
+    beam = Beam(1.0, (0.0135, 0.0, 0.0), field=0.01)
+    here, there = (simulate_dose(phantom, beam, 2e5, backend=k) for k in ("auto", "gpu"))
+    assert there.deposited == pytest.approx(here.deposited, rel=2e-3)
+    for tissue, (dose, error) in here.regions.items():
+        assert there.regions[tissue][0] == pytest.approx(dose, rel=2 * error), tissue

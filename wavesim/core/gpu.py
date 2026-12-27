@@ -69,13 +69,13 @@ class Gpu:
     def name(self) -> str:
         return self.device.name.strip()
 
-    def build(self, source: str, **constants) -> "cl.Program":
+    def build(self, source: str, options: tuple[str, ...] = (), **constants) -> "cl.Program":
         """Compila ``source`` con esas constantes como macros.
 
         Se prohíbe juntar productos y sumas en una sola operación para que el redondeo sea el de la versión de CPU.
         """
         head = "".join(f"#define {name} {value}\n" for name, value in constants.items())
-        return cl.Program(self.context, f"#pragma OPENCL FP_CONTRACT OFF\n{head}{source}").build()
+        return cl.Program(self.context, f"#pragma OPENCL FP_CONTRACT OFF\n{head}{source}").build(list(options))
 
     def upload(self, array: np.ndarray) -> "cl.Buffer":
         """Copia un array al dispositivo. Uno vacío ocupa un elemento: OpenCL no admite tamaño cero."""

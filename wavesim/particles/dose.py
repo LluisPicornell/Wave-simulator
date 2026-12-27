@@ -115,17 +115,23 @@ def _cells(phantom: Phantom3D) -> tuple[np.ndarray, list[str]]:
 
 
 def simulate_dose(phantom: Phantom3D, source: Source, histories: float = 1e6, *, precision: Precision | None = None,
-                  seed: int = 0, batches: int = 16, progress: Progress = False) -> DoseResult:
+                  seed: int = 0, batches: int = 16, progress: Progress = False, backend: str = "auto") -> DoseResult:
     """Sigue ``histories`` partículas de ``source`` por el fantoma.
 
     El error sale de comparar ``batches`` lotes independientes y baja con la raíz de ``histories``. ``precision``: los
     cortes y la longitud de los pasos; por defecto, los de ``precision_for``. El resultado es el mismo con cualquier
     número de hilos. Los neutrones no se siguen: importan poco dentro del haz de protones y son casi toda la dosis lejos
     de él.
+
+    ``backend``: "auto" (Numba, o Python si no está) o "gpu", la tarjeta gráfica (pide ``wavesim[gpu]``). La tarjeta
+    calcula en float32: las mismas historias, con una diferencia mucho menor que el error estadístico.
     """
     if batches < 2:
         raise ValueError("hacen falta al menos 2 lotes para estimar el error")
-    if not tr.HAS_NUMBA:
+    if backend not in ("auto", "gpu"):
+        raise ValueError(f"backend desconocido '{backend}' (use 'auto' o 'gpu')")
+    on_card = backend == "gpu"
+    if not on_card and not tr.HAS_NUMBA:
         warnings.warn("sin Numba el transporte de partículas va cientos de veces más despacio: `pip install "
                       "wavesim[fast]`", RuntimeWarning, stacklevel=2)
     start = time.perf_counter()
@@ -139,22 +145,29 @@ def simulate_dose(phantom: Phantom3D, source: Source, histories: float = 1e6, *,
     each = max(int(np.ceil(histories / batches)), 1)
     labels, names = _regions(phantom)
     labels = labels.ravel()
+    if on_card:
+        from ._opencl_transport import Transport
+
+        card = Transport(tables, cells, size, h, cuts)
 
     def run(batch: int) -> tuple[np.ndarray, float]:
         particles = np.ascontiguousarray(source.sample(each, np.random.default_rng([seed, batch]), phantom))
-        energy = np.zeros(cells.shape)
-        with np.errstate(over="ignore"):  # sin Numba, el generador de azar desborda a propósito
-            tr.run_batch(particles, seed, batch * each, tables, cells, size, h, energy, cuts)
+        if on_card:
+            energy = card.run(particles, seed, batch * each)
+        else:
+            energy = np.zeros(cells.shape)
+            with np.errstate(over="ignore"):  # sin Numba, el generador de azar desborda a propósito
+                tr.run_batch(particles, seed, batch * each, tables, cells, size, h, energy, cuts)
         given = particles[:, 1] + 2.0 * MEC2 * (particles[:, 0] == tr.POSITRON)  # al pararse, el positrón se aniquila
         return energy / each, float((given * particles[:, 8]).sum()) / each
 
     first, second = np.zeros(cells.shape), np.zeros(cells.shape)
     by_region, emitted = [], 0.0
-    together = _threads()
+    together = 1 if on_card else _threads()
     for begin in range(0, batches, together):
         report(progress, begin, batches)
         items = range(begin, min(begin + together, batches))
-        for energy, given in (map_threads(run, items) if tr.HAS_NUMBA else map(run, items)):
+        for energy, given in (map_threads(run, items) if together > 1 else map(run, items)):
             first += energy
             second += energy ** 2
             by_region.append(np.bincount(labels, weights=energy.ravel(), minlength=len(names)))
