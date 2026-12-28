@@ -12,7 +12,7 @@ Código: `wavesim/ultrasound/{transducer,beamforming,scan,quality}.py`. Tests r�
 - Ruido electrónico por canal (`simulate_scan(noise_db=...)`), en dB respecto al pulso emitido que registra la sonda.
 - Corrección de la dispersión numérica del FDTD, activada por defecto (`dispersion_correction`).
 - Métricas (`quality.py`): FWHM, teoría de apertura y de pulso, SNR de speckle, grano, CNR, contraste, gCNR.
-- Referencias (Mallart-Fink 1994, Matrone 2015, Lediju 2011, Rodriguez-Molares 2020) citadas de memoria, **no verificadas en línea**.
+- Referencias: Mallart y Fink (JASA 96:3721, 1994), Matrone et al. (IEEE TMI 34:940, 2015), Lediju et al. (IEEE TUFFC 58:1377, 2011; [PMC3172134](https://pmc.ncbi.nlm.nih.gov/articles/PMC3172134/)) y Rodriguez-Molares et al. (IEEE TUFFC 67:745, 2020; [PMC8354776](https://pmc.ncbi.nlm.nih.gov/articles/PMC8354776/)).
 
 ## Método
 
@@ -20,6 +20,11 @@ Agua (c = 1500), 2 MHz, 10 puntos/λ, 24×30 mm, 46 elementos a λ/2, pulso de 2
 Dispersor puntual = una celda con densidad ×4; speckle = ruido de densidad (σ = 5 %) por celda.
 Teoría lateral: diagrama monocromático de la apertura dinámica (rect → 1.206·λ·F#; ida y vuelta en STA y focalizada).
 Teoría axial: envolvente del pulso de ida y vuelta (h∗h).
+
+En los cuerpos, el speckle tiene desde entonces la ley de frecuencia de cada tejido ([ecografia3d](ecografia3d.md)), con el nivel de
+siempre a 3 MHz. Ese nivel se ajustó a la vista: la retrodispersión que se mide en el laboratorio es de un volumen, y un corte 2D
+no tiene una equivalente. Frente a una interfaz plana, el fondo sale unos 15 dB más claro de lo que daría la medida en 3D; se
+puede bajar con `scattering`, o con la `ecogenicidad` de un material.
 
 ## PSF (FWHM a -6 dB de amplitud, mm)
 

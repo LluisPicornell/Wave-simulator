@@ -11,11 +11,13 @@ import pytest
 
 from wavesim.core.grid3d import Grid3D
 from wavesim.core.signals import gaussian_pulse
+from wavesim.materials.acoustic import ACOUSTIC
 from wavesim.phantoms.limb3d import homogeneous_phantom
 from wavesim.ultrasound.elastic3d import ElasticSolver3D, Receiver3D, Source3D, elastic_medium_3d
-from wavesim.ultrasound.matrix import (METHODS, Emission, MatrixArray, absorbing_ratio, array_peak,
+from wavesim.ultrasound.matrix import (METHODS, Emission, MatrixArray, array_peak,
                                        backscatter_coefficient, beamform, image_grid, scan_duration, simulate_volume,
                                        speckle_density)
+from wavesim.ultrasound.medium import SCATTER_EXPONENT
 
 F0, C0 = 1.5e6, 1500.0
 ARRAY = MatrixArray((12, 8), 0.5e-3, f0=F0)
@@ -24,13 +26,15 @@ POINT = np.array([0.7e-3, -0.4e-3, 8e-3])
 
 def _echo(emission: Emission, t: np.ndarray) -> np.ndarray:
     """Lo que oye cada elemento de un punto que devuelve el pulso tal cual."""
-    first = emission.path(ARRAY.x, ARRAY.y[:, None], 0.0).min()
-    out = emission.path(*POINT) - first
+    x, y = np.meshgrid(ARRAY.x, ARRAY.y)
+    first = emission.path(x, y, 0.0)[emission.active(x, y)].min()
+    out = emission.path(*POINT, ARRAY) - first
     back = np.sqrt((ARRAY.x - POINT[0]) ** 2 + (ARRAY.y[:, None] - POINT[1]) ** 2 + POINT[2] ** 2)
     return gaussian_pulse(t - (out + back)[..., None] / C0, F0)
 
 
-EMISSIONS = (Emission((8.0, -5.0)), Emission(source=10e-3))
+EMISSIONS = (Emission((8.0, -5.0)), Emission(source=10e-3), Emission(focus=tuple(POINT + [0, 0, 1e-3])),
+             Emission(source=0.25e-3, center=(-1.5e-3, 1e-3), aperture=0.5e-3))
 T = np.arange(700) * 3e-8
 
 
@@ -69,12 +73,46 @@ def test_emissions_start_at_the_probe_and_last_long_enough():
     assert scan_duration(ARRAY, (tilted,), 20e-3) > scan_duration(ARRAY, (Emission(),), 20e-3) > 2 * 20e-3 / 1500
 
 
-def test_long_scans_of_bone_change_the_absorbing_layer():
-    """La clásica refleja menos, pero con hueso dentro y a la larga amplifica la onda."""
-    grid = Grid3D(8, 8, 8, 2e-4)
-    bone, soft = (elastic_medium_3d(homogeneous_phantom(grid, t), F0, 0, False) for t in ("cortical_bone", "muscle"))
-    assert absorbing_ratio(bone, 60e-6) == 0 == absorbing_ratio(soft, 400e-6)
-    assert absorbing_ratio(bone, 200e-6) > 0
+def test_a_focused_beam_gathers_and_opens_again():
+    focus = (0.5e-3, -1e-3, 9e-3)
+    beam, x, y = Emission(focus=focus), *np.meshgrid(ARRAY.x, ARRAY.y)
+    away = np.sqrt((x - focus[0]) ** 2 + (y - focus[1]) ** 2 + focus[2] ** 2)
+    np.testing.assert_allclose(beam.start(ARRAY) + away, away.max())  # los pulsos llegan a la vez
+    line = np.array(focus) / focus[2]
+    assert beam.path(*(2 * focus[2] * line)) == pytest.approx(-beam.path(0.0, 0.0, 0.0))
+    # Ilumina un doble cono: lo que mide la sonda en su cara, casi nada en el foco y otra vez todo al doble de hondo
+    half = 0.5 * ARRAY.size[0]
+    for depth, inside, outside in ((0.0, 0.95, 1.05), (0.5, 0.45, 0.55), (1.0, 0.0, 0.3), (2.0, 0.95, 1.05)):
+        z = depth * focus[2]
+        assert beam.reaches(line[0] * z + inside * half, line[1] * z, z, ARRAY)
+        assert not beam.reaches(line[0] * z + outside * half, line[1] * z, z, ARRAY)
+    for wrong in ({"source": 1e-3}, {"center": (1e-3, 0.0)}, {"aperture": 1e-3}):
+        with pytest.raises(ValueError, match="foco"):
+            Emission(focus=focus, **wrong)
+
+
+def test_what_a_beam_does_not_reach_is_empty():
+    """Fuera del doble cono no hay imagen, y dentro la suma de varios haces no depende de cuántos llegan."""
+    grid = Grid3D(41, 1, 1, 0.1e-3, -2e-3, 0.0, 8e-3)
+    beams = tuple(Emission(focus=(x, 0.0, 8e-3)) for x in (-1e-3, 1e-3))
+    rf = [np.broadcast_to(gaussian_pulse(T - 9e-6, F0), (8, 12, T.size))] * 2
+    reached = [b.reaches(grid.x, 0.0, 8e-3, ARRAY) for b in beams]
+    both = np.abs(beamform(rf, T, ARRAY, beams, grid, C0)).ravel()
+    assert not both[~(reached[0] | reached[1])].any() and both[reached[0] ^ reached[1]].all()
+    alone = np.abs(beamform(rf[:1], T, ARRAY, beams[:1], grid, C0)).ravel()
+    only = reached[0] & ~reached[1]
+    np.testing.assert_allclose(both[only], 2 * alone[only], rtol=1e-5)
+
+
+def test_part_of_the_probe_can_emit():
+    one = Emission(source=0.25e-3, center=(-1.5e-3, 1e-3), aperture=0.5e-3)
+    x, y = np.meshgrid(ARRAY.x, ARRAY.y)
+    on = np.isfinite(one.start(ARRAY))
+    assert on.sum() == 4 and np.mean(x[on]) == pytest.approx(-1.5e-3) and np.mean(y[on]) == pytest.approx(1e-3)
+    middle = replace(one, center=(0.0, 0.0))  # desde una esquina, el eco de la opuesta tarda más
+    assert scan_duration(ARRAY, (one,), 6e-3) > scan_duration(ARRAY, (middle,), 6e-3)
+    with pytest.raises(ValueError, match="ningún elemento"):
+        Emission(center=(0.1, 0.0), aperture=0.5e-3).start(ARRAY)
 
 
 def test_elements_cover_their_cells():
@@ -90,14 +128,23 @@ def test_elements_cover_their_cells():
 
 
 def test_speckle_level_does_not_depend_on_the_mesh():
-    spread = []
+    """Lo que devuelve un volumen es la densidad espectral de la densidad en ``2k``: la misma con cualquier celda."""
+    f, density = np.array([1e6, 2e6]), []
     for dx in (0.2e-3, 0.1e-3):
-        ph = homogeneous_phantom(Grid3D(40, 40, 40, dx), "liver")
+        ph = homogeneous_phantom(Grid3D(72, 72, 72, dx), "liver")
         base = elastic_medium_3d(ph, F0, 0, False)
         rho = speckle_density(ph, base, rng=np.random.default_rng(1)).rho / base.rho - 1
         seen = 0.5 * (1 + np.cos(2 * np.pi * F0 / 1540 * dx))  # lo que dispersa una celda respecto a un punto
-        spread.append(rho.std() * seen * dx**1.5)
-    assert spread[0] == pytest.approx(spread[1], rel=0.01)
+        power = np.abs(np.fft.fftn(rho * seen)) ** 2 * dx**3 / rho.size
+        freq = np.fft.fftfreq(72, dx)
+        wave = np.sqrt(freq[:, None, None] ** 2 + freq[:, None] ** 2 + freq**2)
+        density.append([power[np.abs(wave - 2 * v / ACOUSTIC["liver"].c_p) < 150].mean() for v in f])
+    np.testing.assert_allclose(density[0], density[1], rtol=0.1)
+    # Lo devuelto es ``k⁴ S(2k) / 4π²``, y crece con el exponente publicado para el hígado
+    k = 2 * np.pi * f / ACOUSTIC["liver"].c_p
+    back = k**4 * np.mean(density, axis=0) / (4 * np.pi**2)
+    np.testing.assert_allclose(back, [backscatter_coefficient("liver", v) for v in f], rtol=0.1)
+    assert np.log2(back[1] / back[0]) == pytest.approx(SCATTER_EXPONENT["liver"], abs=0.15)
     water = homogeneous_phantom(Grid3D(8, 8, 8, 1e-4))
     medium = elastic_medium_3d(water, F0, 0, False)
     assert np.array_equal(speckle_density(water, medium).rho, medium.rho)

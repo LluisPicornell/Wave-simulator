@@ -236,6 +236,7 @@ def test_plate_ends_where_the_body_is_cut(session):
     assert image.z.min() < -half - 2 * grid.dx
 
 
+@pytest.mark.skipif(not find_spec("numba"), reason="sin Numba tarda minutos")
 def test_scatter_fogs_the_plate_and_the_grid_clears_it(session):
     session.run("""
     cuerpo_3d vientre { region: abdomen, resolucion: 8 mm }

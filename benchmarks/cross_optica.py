@@ -82,9 +82,9 @@ CASES: dict[str, tuple[list[tuple[str, float]], float, str]] = {
 
 
 def tissue_props(key: str, lam_nm: float = LAMBDA_NM) -> tuple[float, float, float]:
-    """``(mu_a, mu_s, g)`` en SI (1/m) de ``materials.optical`` a ``lam_nm``."""
+    """``(mu_a, mu_s, g)`` en SI (1/m) de ``materials.optical`` a ``lam_nm``, con la misma ``g`` en todos."""
     from wavesim.materials import optical
-    g = optical.OPTICAL[key].anisotropy
+    g = 0.9
     return (float(optical.mu_a(key, lam_nm)), float(optical.mu_s_reduced(key, lam_nm)) / (1.0 - g), g)
 
 

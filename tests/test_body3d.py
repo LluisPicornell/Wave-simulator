@@ -4,15 +4,17 @@ import numpy as np
 import pytest
 
 from wavesim.core.grid3d import Grid3D
+from wavesim.core.morphology import distance_inside
 from wavesim.datasets.bodyparts3d import save_atlas
 from wavesim.materials import TISSUES
 from wavesim.phantoms import TISSUE_INDEX
-from wavesim.phantoms.body3d import (LONG_BONES, REGIONS, BodyFracture, body_phantom, coronal_slice, load_atlas,
-                                     resample_labels)
+from wavesim.phantoms.body3d import (LONG_BONES, REGIONS, BodyFracture, body_phantom, coronal_slice, limb_cells,
+                                     load_atlas, resample_labels)
 from wavesim.phantoms.organs import ORGAN_INDEX, ORGANS
 
-#: Hombre de referencia de la ICRP (publicación 89): masa en kg y margen que se acepta aquí. Los órganos de una persona
-#: concreta se apartan con facilidad un 30 %; las paredes del tubo digestivo y el páncreas de BodyParts3D son pequeños.
+#: Hombre de referencia de la ICRP (publicación 89, sin la sangre de los órganos): masa en kg y margen que se acepta
+#: aquí. Los órganos de una persona concreta se apartan con facilidad un 30 %; las paredes del tubo digestivo y el
+#: páncreas de BodyParts3D son pequeños.
 REFERENCE = {"skin": (3.3, 0.2), "fat": (18.2, 0.2), "muscle": (29.0, 0.15), "liver": (1.8, 0.2), "lung": (1.2, 0.5),
              "spleen": (0.15, 0.3), "kidney": (0.31, 0.4), "heart": (0.33, 0.4), "stomach": (0.15, 0.2),
              "thyroid": (0.02, 0.2), "adrenal": (0.014, 0.3), "prostate": (0.017, 0.3)}
@@ -39,6 +41,17 @@ def test_height_and_mass_are_those_of_an_adult(body):
 def test_organ_mass_against_the_reference_man(body, organ):
     mass, margin = REFERENCE[organ]
     assert body.organ_masses()[organ] == pytest.approx(mass, rel=margin)
+
+
+def test_limb_muscle_starts_under_the_skin_and_its_fat(body):
+    """A 8-10 mm de la superficie (2 de piel y 6 de grasa, lo medido en hombres) ya manda el músculo."""
+    inside = ~body.organ_mask("outside")
+    limbs, depth = limb_cells(body.grid, inside), distance_inside(inside, 8)
+    for name, (low, high) in {"antebrazo": (0.95, 1.10), "brazo": (1.18, 1.30), "muslo": (0.50, 0.75),
+                              "pierna": (0.20, 0.38)}.items():
+        part = limbs & (body.grid.x > low) & (body.grid.x < high)
+        muscle = [np.mean(body.organs[part & (depth == n)] == ORGAN_INDEX["muscle"]) for n in (2, 5)]
+        assert muscle[0] < 0.2 and muscle[1] > 0.5, name
 
 
 def test_brain_mass(body):

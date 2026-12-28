@@ -27,7 +27,7 @@ def test_lineas_k_solo_sobre_el_borde():
     assert bajo.energies_kev.size == xray.tube_spectrum(65.0, 0.0).energies_kev.size
     sp = xray.tube_spectrum(100.0, 1.0, characteristic=True)
     base = xray.tube_spectrum(100.0, 1.0)
-    assert sp.energies_kev.size == base.energies_kev.size + 4
+    assert sp.energies_kev.size == base.energies_kev.size + len(xray.W_K_LINES)
     for e, _ in xray.W_K_LINES:
         i = int(np.argmin(abs(sp.energies_kev - e)))
         assert sp.energies_kev[i] == pytest.approx(e)

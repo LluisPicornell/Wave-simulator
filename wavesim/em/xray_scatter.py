@@ -1,10 +1,12 @@
 """Radiación dispersa en rayos X por Monte Carlo de fotones (fotoeléctrico, Compton y Rayleigh).
 
-Los fotones se mueven en 3D por un objeto que es el corte 2D de la malla **extruido sin límite en y**
-(un cilindro infinito para un fantoma circular). La fuente se colima a un grosor de corte
+Los fotones se mueven en 3D por un objeto que es el corte 2D de la malla extruido en y: sin límite
+(un cilindro infinito para un fantoma circular) o con la longitud ``object_length``, que es lo que
+mide el cuerpo de verdad a lo largo del eje del escáner. La fuente se colima a un grosor de corte
 ``slice_thickness`` en el isocentro y el detector tiene una altura ``det_height`` (por defecto la del
-haz colimado proyectada); los fotones dispersados fuera de esa altura no se cuentan. Como el objeto es
-infinito en y, el scatter es mayor que el de un objeto finito del mismo diámetro.
+haz colimado proyectada); los fotones dispersados fuera de esa altura no se cuentan. Con el objeto
+infinito el scatter sale mayor que el de un objeto finito del mismo diámetro, porque nada de lo que
+se dispersa a lo largo del eje se escapa.
 
 Procesos (``materials.xray_processes`` documenta de dónde sale cada sección eficaz):
 
@@ -146,7 +148,8 @@ def prepare(phantom: Phantom, spectrum) -> _Prepared:
 
 
 def _geometry_vector(grid: Grid2D, theta_deg: float, geometry: FanGeometry | None, det: np.ndarray | None,
-                     slice_thickness: float, det_height: float | None, grid_acceptance_deg: float | None):
+                     slice_thickness: float, det_height: float | None, grid_acceptance_deg: float | None,
+                     object_length: float | None = None):
     th = np.radians(theta_deg)
     d = (np.sin(th), np.cos(th))
     n = (np.cos(th), -np.sin(th))
@@ -160,7 +163,8 @@ def _geometry_vector(grid: Grid2D, theta_deg: float, geometry: FanGeometry | Non
         sid, sdd = geometry.sid, geometry.sdd
         half_h = 0.5 * (det_height or slice_thickness * sdd / sid)
     cos_acc = np.cos(np.radians(grid_acceptance_deg)) if grid_acceptance_deg else 0.0
-    gf = np.array([d[0], d[1], n[0], n[1], sid, sdd, spacing, 0.5 * slice_thickness, half_h, cos_acc, rad])
+    half_y = 0.5 * object_length if object_length else 1e30  # sin longitud, el objeto es infinito en y
+    gf = np.array([d[0], d[1], n[0], n[1], sid, sdd, spacing, 0.5 * slice_thickness, half_h, cos_acc, rad, half_y])
     c = (grid.x0 + (grid.nx - 1) * grid.dx / 2, grid.z0 + (grid.nz - 1) * grid.dx / 2)
     return gf, np.array([grid.x0, grid.z0, grid.dx, c[0], c[1]]), kind, n_det
 
@@ -168,12 +172,14 @@ def _geometry_vector(grid: Grid2D, theta_deg: float, geometry: FanGeometry | Non
 def simulate_scatter(phantom: Phantom, theta_deg: float, spectrum, geometry: FanGeometry | None = None,
                      det: np.ndarray | None = None, n_photons: int = 1_000_000, slice_thickness: float = 0.01,
                      det_height: float | None = None, grid_acceptance_deg: float | None = None,
-                     backend: str = "auto", seed: int = 0, prepared: _Prepared | None = None) -> ScatterResult:
+                     backend: str = "auto", seed: int = 0, prepared: _Prepared | None = None,
+                     object_length: float | None = None) -> ScatterResult:
     """Una vista: transporta ``n_photons`` fotones y devuelve primarios y dispersados por elemento.
 
     ``geometry=None`` es haz paralelo con el detector ``det`` (por defecto ``detector_axis(grid)``).
     ``grid_acceptance_deg``: semiángulo de aceptación de una rejilla antidispersora enfocada
     (los dispersados que llegan con más desviación respecto al rayo fuente-elemento se descartan).
+    ``object_length`` (m): lo que mide el objeto a lo largo del eje del escáner; sin ella es infinito.
     """
     be = _resolve_backend(backend)
     grid = phantom.grid
@@ -181,7 +187,7 @@ def simulate_scatter(phantom: Phantom, theta_deg: float, spectrum, geometry: Fan
         det = detector_axis(grid)
     prep = prepared or prepare(phantom, spectrum)
     gf, grid_f, kind, n_det = _geometry_vector(grid, theta_deg, geometry, det, slice_thickness, det_height,
-                                               grid_acceptance_deg)
+                                               grid_acceptance_deg, object_length)
     outs = [np.zeros(n_det) for _ in range(6)]
     acc = np.zeros(len(ACC_NAMES))
     tb = prep.tables
@@ -222,20 +228,21 @@ def _rotate(u: np.ndarray, cost: np.ndarray, phi: np.ndarray) -> np.ndarray:
     return np.array([nx / n, ny / n, nz / n])
 
 
-def _exit_t(x, z, ux, uz, box):
-    bx0, bx1, bz0, bz1 = box
+def _exit_t(x, y, z, ux, uy, uz, box):
+    bx0, bx1, bz0, bz1, half_y = box
     with np.errstate(divide="ignore", invalid="ignore"):
         tx = np.where(ux > 1e-14, (bx1 - x) / ux, np.where(ux < -1e-14, (bx0 - x) / ux, np.inf))
+        ty = np.where(uy > 1e-14, (half_y - y) / uy, np.where(uy < -1e-14, (-half_y - y) / uy, np.inf))
         tz = np.where(uz > 1e-14, (bz1 - z) / uz, np.where(uz < -1e-14, (bz0 - z) / uz, np.inf))
-    return np.minimum(tx, tz)
+    return np.minimum(np.minimum(tx, ty), tz)
 
 
 def _run_numpy(rng, nphot, prep, grid_f, gf, kind, n_det, outs, acc, batch=40000):
     tb = prep.tables
     nz, nx = prep.mat.shape
     x0, z0, dx, cx, cz = grid_f
-    box = (x0 - 0.5 * dx, x0 + (nx - 0.5) * dx, z0 - 0.5 * dx, z0 + (nz - 0.5) * dx)
-    dxr, dzr, nxr, nzr, sid, sdd, spacing, half_t, half_h, cos_acc, rad = gf
+    dxr, dzr, nxr, nzr, sid, sdd, spacing, half_t, half_h, cos_acc, rad, half_y = gf
+    box = (x0 - 0.5 * dx, x0 + (nx - 0.5) * dx, z0 - 0.5 * dx, z0 + (nz - 0.5) * dx, half_y)
     if kind == 2:
         sx, sz, sdd_eff = cx - rad * dxr, cz - rad * dzr, 2 * rad
     else:
@@ -264,14 +271,17 @@ def _run_numpy(rng, nphot, prep, grid_f, gf, kind, n_det, outs, acc, batch=40000
         n_int = np.zeros(n, dtype=int)
         had_c = np.zeros(n, dtype=bool)
         alive = np.ones(n, dtype=bool)
-        # Hasta la caja (slab); lo que no la toca queda sin interacciones
+        # Hasta la caja (el corte extruido); lo que no la toca queda sin interacciones
         with np.errstate(divide="ignore", invalid="ignore"):
             ta = np.where(np.abs(u[0]) > 1e-14, (box[0] - x) / u[0], -np.inf)
             tb_ = np.where(np.abs(u[0]) > 1e-14, (box[1] - x) / u[0], np.inf)
             tc = np.where(np.abs(u[2]) > 1e-14, (box[2] - z) / u[2], -np.inf)
             td = np.where(np.abs(u[2]) > 1e-14, (box[3] - z) / u[2], np.inf)
-        tmin = np.maximum(np.maximum(np.minimum(ta, tb_), np.minimum(tc, td)), 0.0)
-        tmax = np.minimum(np.maximum(ta, tb_), np.maximum(tc, td))
+            te = np.where(np.abs(u[1]) > 1e-14, (-half_y - y) / u[1], -np.inf)
+            tf = np.where(np.abs(u[1]) > 1e-14, (half_y - y) / u[1], np.inf)
+        tmin = np.maximum(np.maximum(np.maximum(np.minimum(ta, tb_), np.minimum(tc, td)),
+                                     np.minimum(te, tf)), 0.0)
+        tmax = np.minimum(np.minimum(np.maximum(ta, tb_), np.maximum(tc, td)), np.maximum(te, tf))
         inside = tmax > tmin
         move = (tmin + 1e-9 * dx) * inside
         x, y, z = x + move * u[0], y + move * u[1], z + move * u[2]
@@ -281,7 +291,7 @@ def _run_numpy(rng, nphot, prep, grid_f, gf, kind, n_det, outs, acc, batch=40000
         while act.size:
             f = en[act] - e0
             s = -np.log(1 - rng.random(act.size)) / _interp(prep.mu_max, f)
-            t_exit = _exit_t(x[act], z[act], u[0][act], u[2][act], box)
+            t_exit = _exit_t(x[act], y[act], z[act], u[0][act], u[1][act], u[2][act], box)
             out = s >= t_exit
             step = np.where(out, t_exit, s)
             for k, arr in enumerate((x, y, z)):
@@ -443,6 +453,9 @@ class ScatterOptions:
     El scatter varía despacio con el ángulo y con la posición en el detector, así que se calcula en
     ``n_views`` vistas equiespaciadas (``n_photons`` fotones cada una), se suaviza con una gaussiana
     de ``smooth_sigma`` elementos y se interpola linealmente en el ángulo.
+
+    ``object_length`` (m) es lo que mide el cuerpo a lo largo del eje del escáner; sin ella se toma
+    infinito, y entonces el scatter sale alto en un objeto corto (un +9 % con 16 cm, +79 % con 8).
     """
 
     n_photons: int = 2_000_000
@@ -451,6 +464,7 @@ class ScatterOptions:
     det_height: float | None = None
     smooth_sigma: float | None = None
     grid_acceptance_deg: float | None = None
+    object_length: float | None = None
     backend: str = "auto"
     seed: int = 0
 
@@ -493,7 +507,8 @@ def scatter_sinogram(phantom: Phantom, angles_deg, spectrum, geometry: FanGeomet
 
     def run(k):
         return simulate_scatter(phantom, views[k], spectrum, geometry, det, opt.n_photons, opt.slice_thickness,
-                                opt.det_height, opt.grid_acceptance_deg, opt.backend, opt.seed + k, prep)
+                                opt.det_height, opt.grid_acceptance_deg, opt.backend, opt.seed + k, prep,
+                                opt.object_length)
 
     # Cada vista tiene su semilla: en paralelo salen los mismos fotones que una a una
     numba = _resolve_backend(opt.backend) == "numba"

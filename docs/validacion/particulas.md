@@ -78,6 +78,42 @@ El máximo sale algo profundo, sobre todo a 15 y 18 MV: no se simulan los electr
 la piel o en los primeros centímetros de un haz real esto importa. Los valores publicados de la última columna son de
 memoria: contrástalos con los de tu máquina.
 
+## La mesa del aparato
+
+El paciente está tumbado en una mesa, y todo haz que entra por detrás la atraviesa antes que a él. La de
+radioterapia es un emparedado: dos láminas de fibra de carbono de 2 mm con 40 mm de espuma en medio, 0,77 g/cm² en
+total. `phantoms/couch.py` la pone debajo del cuerpo (`mesa: verdadero` en `dosis`) con esa composición y, cuando
+las celdas son más gruesas que las láminas, les baja la densidad para que la masa por unidad de superficie siga
+siendo la de verdad: a 2, 4 u 8 mm de celda sale la misma atenuación.
+
+Bloque de agua de 18 cm, campo de 8 cm, 1,2·10⁷ partículas (`benchmarks/couch_validation.py`):
+
+| haz | lo que quita en profundidad | dosis en la cara de entrada |
+|---|---|---|
+| 6 MV | 2,78 ± 0,67 % | 116 % de la que había |
+| 15 MV | 1,60 ± 0,54 % | 132 % de la que había |
+| cobalto, 1,25 MeV | 2,91 ± 0,67 % | 105 % de la que había |
+
+Lo medido en la clínica a 6 MV está entre el 2 y el 4 % según el ángulo y el tamaño del campo (Munjal 2006,
+*J Med Phys* 31:67; Sheykhoo 2017, *Rep Pract Oncol Radiother* 22:19; revisión del grupo TG-176 de la AAPM,
+Olch 2014, *Med Phys* 41:061501), y todos esos trabajos ven también que la mesa hace de bolus y sube la dosis de
+la piel por la que entra el haz, como aquí.
+
+La mesa es un tablero plano y uniforme: no tiene raíles, ni la zona más gruesa del centro, ni el soporte de la
+columna, que en una mesa real llegan a quitar bastante más en los ángulos que los cruzan.
+
+## La fuga del colimador
+
+El colimador no cierra del todo: por el cabezal se escapa algo de radiación a todo el campo que abre, y la norma
+IEC 60601-2-1 la limita al 0,2 % de la que hay en el campo. Con `fuga` en el `haz`, esa parte de las partículas
+sale repartida por `campo_maximo` (40 cm en el isocentro por defecto) en vez de por el campo. Todas pesan lo
+mismo, así que no añade ruido: la fracción que se desvía es la que hace que la fluencia de fuera del campo sea
+justo la pedida. Medido en el plano del isocentro: 0,00201 pidiendo 0,002 con campo de 10 cm y 0,00496 pidiendo
+0,005 con campo de 6 cm.
+
+No se endurece el espectro al atravesar el blindaje, y la fuga sale del mismo foco que el haz, no de todo el
+cabezal.
+
 ## Medicina nuclear
 
 Los espectros beta se calculan con la función de Fermi. Su energía media coincide con la tabulada (ENSDF) al 0,8 % en las
@@ -90,6 +126,9 @@ Las intensidades de emisión están redondeadas y sólo incluyen las que cuentan
 
 - Los neutrones y los fotones de las reacciones nucleares no se siguen, y los fragmentos pesados dejan su energía donde
   nacen. No hay iones de carbono ni neutrones de aceleradores de más de 10 MV.
+- El colimador define el campo y, si se le pide, deja pasar una fuga pareja por todo el campo del cabezal (ver
+  arriba); no hay penumbra de las láminas mismas (la de la fuente sí, con «mancha»), ni cuñas, ni campos de forma
+  libre. La mesa es plana y uniforme (ver arriba).
 - La dispersión de electrones está comprobada en tejidos. En metales de número atómico alto la sección difiere de la exacta
   entre un −4 % y un +8 %, y bastante más en plomo por debajo de 0,3 MeV.
 - Un haz de electrones de grosor nulo sale demasiado concentrado en sus primeras décimas de milímetro (1 MeV) o sus

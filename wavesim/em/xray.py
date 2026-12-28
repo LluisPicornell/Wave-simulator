@@ -42,26 +42,24 @@ def monoenergetic(energy_kev: float) -> XraySpectrum:
     return XraySpectrum(np.array([float(energy_kev)]), np.array([1.0]))
 
 
-# Líneas K del wolframio: energía (keV) e intensidad relativa a Kα1. Energías e intensidades
-# recordadas de la tabla de líneas de rayos X de Lawrence Berkeley (X-Ray Data Booklet);
-# NO verificadas en esta sesión (sin acceso a la fuente).
+# Líneas K del wolframio (Kα1, Kα2, Kβ1, Kβ3 y Kβ2): energía (keV) e intensidad relativa a Kα1, de xraylib.
 W_K_EDGE_KEV = 69.525
-W_K_LINES = ((59.318, 1.00), (57.982, 0.58), (67.245, 0.22), (69.067, 0.08))
+W_K_LINES = ((59.318, 1.000), (57.981, 0.576), (67.244, 0.215), (66.950, 0.111), (69.077, 0.077))
 # Los parámetros que siguen se ajustaron a la vez, por mínimos cuadrados, a 15 espectros de SpekPy 2.5.4
-# (50-150 kVp, ánodo a 10-20°, Al y Cu); en otros 14 no usados la HVL sale a 0.4 % de media y 1.2 % como
-# máximo (docs/validacion/cruzada_xray.md). No son valores medidos.
+# (50-150 kVp, ánodo a 10-20°, Al y Cu); en otros 14 no usados la HVL sale a 0.3 % de media y 0.7 % como
+# máximo. Se repite con ``benchmarks/cross_xray.py --only ajuste``. No son valores medidos.
 # Fotones de las líneas K por electrón: proporcionales a (U-1)^p con U = kVp / borde K (la forma de Green &
 # Cosslett para la ionización de la capa K), como fracción de los del continuo a 100 kVp.
-_K_YIELD_FRAC_100, _K_YIELD_P = 0.0211, 1.764
+_K_YIELD_FRAC_100, _K_YIELD_P = 0.01668, 1.718
 # Forma del continuo respecto a la ley de Kramers: 1 + c1 u + c2 u², con u = E / kVp.
-_SHAPE_C1, _SHAPE_C2 = -0.865, 0.832
+_SHAPE_C1, _SHAPE_C2 = -1.239, 1.026
 _W_CM3 = 19.3
 #: Tubo de las adquisiciones sin espectro explícito: el modelo calibrado, con el ángulo de ánodo habitual
 #: en diagnóstico. La ley de Kramers sola da un haz demasiado blando (la HVL, un 10-30 % menor).
 CLINICAL_TUBE = {"characteristic": True, "anode_angle_deg": 12.0}
-# Profundidad máxima de creación de los fotones: fracción del alcance de Kanaya-Okayama a 100 kVp y
+# Profundidad media de creación de los fotones: fracción del alcance de Kanaya-Okayama a 100 kVp y
 # exponente con que cambia con la tensión.
-_DEPTH_FRACTION, _DEPTH_P = 0.342, -0.657
+_DEPTH_FRACTION, _DEPTH_P = 0.2879, -0.3908
 
 
 def _kanaya_okayama_um(e_kev):
@@ -73,18 +71,18 @@ def anode_self_attenuation(e_kev: np.ndarray, kvp: float, anode_angle_deg: float
                            takeoff_offset_deg: float = 0.0) -> np.ndarray:
     """Transmisión de los fotones a través del propio ánodo de W (autofiltración).
 
-    Los fotones de energía E se crean a profundidad uniforme entre 0 y una fracción del alcance
-    que pierde el electrón al bajar de ``kvp`` a E (modelo simple, con la fracción ajustada a SpekPy); salen con el
-    ángulo de despegue ``anode_angle_deg - takeoff_offset_deg``: ``takeoff_offset_deg > 0`` es el
-    lado del ánodo (rayos más rasantes: efecto talón) y ``< 0`` el del cátodo.
+    Los fotones de energía E se crean a una profundidad con distribución exponencial, como en la corrección de Philibert
+    del microanálisis. Su media es una fracción (ajustada a SpekPy) del alcance que pierde el electrón al bajar de
+    ``kvp`` a E. Salen con el ángulo de despegue ``anode_angle_deg - takeoff_offset_deg``: ``takeoff_offset_deg > 0``
+    es el lado del ánodo (rayos más rasantes: efecto talón) y ``< 0`` el del cátodo.
     """
     take = np.radians(anode_angle_deg - takeoff_offset_deg)
     if take <= 0:
         raise ValueError("El ángulo de despegue debe ser positivo")
     fraction = _DEPTH_FRACTION * (kvp / 100.0) ** _DEPTH_P
     depth_m = fraction * 1e-6 * (_kanaya_okayama_um(kvp) - _kanaya_okayama_um(e_kev))
-    x = xd.filter_attenuation("tungsten", e_kev) * np.maximum(depth_m, 1e-12) / np.sin(take)
-    return (1.0 - np.exp(-x)) / x
+    x = xd.linear_attenuation("tungsten", e_kev) * np.maximum(depth_m, 1e-12) / np.sin(take)
+    return 1.0 / (1.0 + x)
 
 
 def tube_spectrum(kvp: float = 80.0, al_filter_mm: float = 2.5, bin_kev: float = 1.0, *, cu_filter_mm: float = 0.0,
@@ -95,7 +93,7 @@ def tube_spectrum(kvp: float = 80.0, al_filter_mm: float = 2.5, bin_kev: float =
     Con los valores por defecto es el espectro de siempre. Opciones:
 
     - ``cu_filter_mm``: filtración adicional de cobre.
-    - ``characteristic``: añade las líneas Kα1, Kα2, Kβ1 y Kβ2 del W si ``kvp`` supera el borde K
+    - ``characteristic``: añade las líneas Kα1, Kα2, Kβ1, Kβ3 y Kβ2 del W si ``kvp`` supera el borde K
       (69.525 keV); sus energías son líneas aparte, no se reparten en el histograma.
     - ``anode_angle_deg``: autoabsorción en el ánodo (ver ``anode_self_attenuation``) y la corrección
       de forma del continuo que va ajustada con ella; con ``takeoff_offset_deg`` se modela el efecto
@@ -123,7 +121,7 @@ def tube_spectrum(kvp: float = 80.0, al_filter_mm: float = 2.5, bin_kev: float =
         phi = phi * anode_self_attenuation(energies, kvp, anode_angle_deg, takeoff_offset_deg)
     phi = phi * np.exp(-xd.linear_attenuation("aluminum", energies) * al_filter_mm * 1e-3)
     if cu_filter_mm:
-        phi = phi * np.exp(-xd.filter_attenuation("copper", energies) * cu_filter_mm * 1e-3)
+        phi = phi * np.exp(-xd.linear_attenuation("copper", energies) * cu_filter_mm * 1e-3)
     order = np.argsort(energies)
     energies, phi = energies[order], phi[order]
     return XraySpectrum(energies, phi / phi.sum())
@@ -141,7 +139,7 @@ def half_value_layer(spectrum: XraySpectrum, material: str = "aluminum", fractio
     """
     kw = air_kerma_weights(spectrum)
     kw = kw / kw.sum()
-    mu = xd.filter_attenuation(material, spectrum.energies_kev)
+    mu = xd.linear_attenuation(material, spectrum.energies_kev)
 
     def kerma(t_mm):
         return float(np.sum(kw * np.exp(-mu * t_mm * 1e-3)))
@@ -293,7 +291,7 @@ def ct_scan(phantom: Phantom, n_angles: int = 360, spectrum: XraySpectrum | None
     angles = np.arange(n_angles) * arc / n_angles
     proj = acquire(phantom, angles, spectrum, photons, rng=rng, geometry=geometry, scatter=scatter,
                    detector=detector)
-    e_ref = float(np.clip(spectrum.mean_energy, xd.ENERGIES_KEV[0], xd.ENERGIES_KEV[-1]))
+    e_ref = float(np.clip(spectrum.mean_energy, *xd.ENERGY_RANGE_KEV))
     mu_ref = float(xd.linear_attenuation("water", e_ref))
     linearize = beam_hardening_correction and spectrum.energies_kev.size > 1
     if linearize or spectrum.energies_kev.size == 1:

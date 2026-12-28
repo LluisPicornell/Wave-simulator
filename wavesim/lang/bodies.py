@@ -13,7 +13,6 @@ from ..core.grid import Grid2D
 from ..materials import register_material
 from ..materials.acoustic import ACOUSTIC
 from ..materials.thermal import THERMAL
-from ..materials.custom import MAX_Z
 from ..materials.tissues import TISSUES
 from ..phantoms import (BODY_TYPES, CROSS_PRESETS, FRACTURE_KINDS, PRESETS, Fracture, Phantom, RingFracture,
                         cross_section_limb, longitudinal_limb, with_body_type, with_healing)
@@ -126,11 +125,13 @@ def _composition(text: str) -> dict[str, float]:
           auto="la de la base"),
     Param("conductividad", "cantidad", "conductividad eléctrica, constante con la frecuencia", "S/m", low=0.0,
           auto="la de la base"),
-    Param("composicion", "texto", f"elementos y tanto por ciento de masa, para los rayos X (hasta Z = {MAX_Z})",
+    Param("composicion", "texto", "elementos y tanto por ciento de masa, para los rayos X (del H al U)",
           auto="la de la base"),
     Param("absorcion_luz", "cantidad", "coeficiente de absorción óptica", "cm^-1", low=0.0, auto="el de la base",
           advanced=True),
     Param("dispersion_luz", "cantidad", "coeficiente de dispersión óptica reducido", "cm^-1", low=0.0,
+          auto="el de la base", advanced=True),
+    Param("indice_refraccion", "cantidad", "índice de refracción para la luz", low=1.0, high=4.0,
           auto="el de la base", advanced=True),
     Param("densidad_protones", "cantidad", "densidad de protones relativa al agua, para la resonancia", low=0.0,
           high=2.0, auto="la de la base", advanced=True),
@@ -164,7 +165,8 @@ def _build_material(args: Args, ctx, name: str | None) -> Material:
         "no_linealidad": "b_over_a", "ecogenicidad": "echogenicity",
         "conductividad_termica": "thermal_conductivity", "calor_especifico": "heat_capacity", "riego": "perfusion",
         "permitividad": "permittivity", "conductividad": "conductivity",
-        "densidad_protones": "proton_density", "t1": "t1", "t2": "t2", "susceptibilidad": "susceptibility_ppm",
+        "indice_refraccion": "refraction", "densidad_protones": "proton_density", "t1": "t1", "t2": "t2",
+        "susceptibilidad": "susceptibility_ppm",
     }
     options = {translate[k]: v for k, v in given.items() if k in translate}
     for ours, theirs in (("absorcion_luz", "mu_a"), ("dispersion_luz", "mu_s_reduced")):
@@ -396,7 +398,8 @@ class FractureObject(SceneObject):
             values["kind"] = "longitudinal/espiroidea"
         fr = cls(**{"kind": kind, "min_gap_cells": 1.0, **{k: v for k, v in values.items() if k in known}})
         if self.args["semanas"] is not None:
-            fr = with_healing(fr, self.args["semanas"], self.args["callo_maximo"] * MM)
+            fr = with_healing(fr, self.args["semanas"], self.args["callo_maximo"] * MM,
+                              self.args["remodelacion"])
         return fr
 
 
@@ -442,9 +445,12 @@ def _extra_cracks(n: int) -> tuple[tuple[float, float], ...]:
           auto="según el tipo", advanced=True),
     Param("longitud_reaccion", "cantidad", "longitud de la reacción ósea", "mm", low=0.0, high=100.0,
           auto="según el tipo", advanced=True),
-    Param("semanas", "cantidad", "tiempo desde la fractura: el hematoma da paso al callo y éste al hueso", "semanas",
-          low=0.0, high=520.0, auto="fractura reciente"),
-    Param("callo_maximo", "cantidad", "grosor que alcanza el callo", "mm", default=4.0, low=0.0, high=20.0,
+    Param("semanas", "cantidad", "tiempo desde la fractura: el hematoma da paso al callo, éste al hueso y, a partir "
+          "de la semana 16, el callo se va reabsorbiendo", "semanas", low=0.0, high=520.0, auto="fractura reciente"),
+    Param("callo_maximo", "cantidad", "grosor que alcanza el callo; dentro del canal crece otro de la mitad", "mm",
+          default=4.0, low=0.0, high=20.0, advanced=True),
+    Param("remodelacion", "cantidad", "lo que tarda el callo en reabsorberse una vez unida la fractura: en ese tiempo "
+          "se queda en el 37 % y en el doble, en el 14 %", "semanas", default=52.0, low=1.0, high=520.0,
           advanced=True),
     Param("hueso", "entero", "en un corte transversal con varios huesos, cuál se rompe (1 = el principal)", low=1,
           high=4, auto="el principal", advanced=True),

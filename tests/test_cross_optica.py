@@ -159,18 +159,20 @@ def test_difusion_balance_con_perfil_reflejado_y_n_tissue():
     """``reflected_profile`` y ``n_tissue`` (extensiones de ``solve_diffusion`` para esta comparación).
 
     Balance: reflejada + transmitida + absorbida = fuente (1 W/m); con ``n_tissue`` = fondo no hay reflexión
-    interna (A = 1) y sale más luz que con el 1.4 por defecto, que no cambia.
+    interna (A = 1) y sale más luz que con 1.4. Por defecto se usa el índice del tejido, aquí el del músculo.
     """
     from wavesim.core.grid import Grid2D
     from wavesim.em import optics
+    from wavesim.materials import optical
     from wavesim.phantoms import TISSUE_INDEX, Phantom
     dx, nx, nz = 5e-4, 61, 20
     lab = np.full((nz + 2, nx + 2), TISSUE_INDEX["air"], dtype=int)
     lab[1:-1, 1:-1] = TISSUE_INDEX["muscle"]
     ph = Phantom(Grid2D(nx + 2, nz + 2, dx, x0=-(nx // 2 + 1) * dx, z0=-dx / 2), lab)
     src = (0.0, 1e-3)
-    d14 = optics.solve_diffusion(ph, 800.0, source=src)
-    assert np.allclose(d14.fluence, optics.solve_diffusion(ph, 800.0, source=src, n_tissue=optics.N_TISSUE).fluence)
+    d14 = optics.solve_diffusion(ph, 800.0, source=src, n_tissue=1.4)
+    own = optics.solve_diffusion(ph, 800.0, source=src, n_tissue=optical.refractive_index("muscle"))
+    assert np.array_equal(optics.solve_diffusion(ph, 800.0, source=src).fluence, own.fluence)
     d10 = optics.solve_diffusion(ph, 800.0, source=src, n_tissue=1.0)
     for d, tol in ((d14, 1e-6), (d10, 1e-6)):
         sel = slice(1, -1)

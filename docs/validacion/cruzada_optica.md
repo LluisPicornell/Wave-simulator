@@ -54,26 +54,26 @@ Errores estándar: desviación entre réplicas / √K (con K = 4 y 8 el propio e
 
 | caso | magnitud | MCML | MCX | wavesim MC | wavesim − MCML | difusión |
 |---|---|---|---|---|---|---|
-| a_semi | R difusa | 0.50149 ± 0.00011 | 0.50264 ± 0.00017 | 0.50209 ± 0.00027 | +0.00060 (+2.1 σ) | 0.52205 |
-| a_semi | absorbida | 0.49851 ± 0.00011 | 0.49736 ± 0.00017 | 0.49790 ± 0.00027 | −0.00060 | 0.47795 |
-| a_slab | R difusa | 0.50119 ± 0.00008 | 0.50208 ± 0.00020 | 0.50178 ± 0.00010 | +0.00059 (+4.8 σ) | 0.52166 |
-| a_slab | absorbida | 0.47463 ± 0.00007 | 0.47400 ± 0.00020 | 0.47420 ± 0.00009 | −0.00044 (−3.8 σ) | 0.45381 |
-| a_slab | T | 0.02418 ± 0.00001 | 0.02392 ± 0.00007 | 0.02403 ± 0.00002 | −0.00016 (−5.8 σ) | 0.02453 |
-| b_semi | R difusa | 0.63747 ± 0.00007 | 0.63781 ± 0.00018 | 0.63787 ± 0.00012 | +0.00040 (+2.8 σ) | 0.64768 |
-| b_slab | R difusa | 0.62861 ± 0.00007 | 0.62886 ± 0.00030 | 0.62936 ± 0.00025 | +0.00075 (+2.9 σ) | 0.63842 |
-| b_slab | absorbida | 0.35052 ± 0.00008 | 0.35026 ± 0.00024 | 0.34979 ± 0.00022 | −0.00073 (−3.1 σ) | 0.34063 |
-| b_slab | T | 0.02087 ± 0.00003 | 0.02087 ± 0.00006 | 0.02084 ± 0.00004 | −0.00003 | 0.02095 |
-| c_semi | R difusa | 0.34063 ± 0.00003 | 0.34112 ± 0.00010 | 0.34108 ± 0.00014 | +0.00045 (+3.1 σ) | 0.34475 |
-| c_semi | absorbida | 0.63160 ± 0.00003 | 0.63110 ± 0.00010 | 0.63114 ± 0.00014 | −0.00046 (−3.1 σ) | 0.62748 |
-| c_slab | R difusa | 0.34058 ± 0.00005 | 0.34084 ± 0.00015 | 0.34088 ± 0.00019 | +0.00030 (+1.6 σ) | 0.34470 |
-| c_slab | absorbida | 0.60972 ± 0.00006 | 0.60971 ± 0.00013 | 0.60956 ± 0.00018 | −0.00016 | 0.60651 |
-| c_slab | T | 0.02192 ± 0.00001 | 0.02167 ± 0.00003 | 0.02178 ± 0.00004 | −0.00015 (−4.1 σ) | 0.02100 |
+| a_semi | R difusa | 0.50149 ± 0.00011 | 0.50264 ± 0.00017 | 0.50209 ± 0.00027 | +0.00060 (+2.1 σ) | 0.52970 |
+| a_semi | absorbida | 0.49851 ± 0.00011 | 0.49736 ± 0.00017 | 0.49790 ± 0.00027 | −0.00060 | 0.47030 |
+| a_slab | R difusa | 0.50119 ± 0.00008 | 0.50208 ± 0.00020 | 0.50178 ± 0.00010 | +0.00059 (+4.8 σ) | 0.52931 |
+| a_slab | absorbida | 0.47463 ± 0.00007 | 0.47400 ± 0.00020 | 0.47420 ± 0.00009 | −0.00044 (−3.8 σ) | 0.44671 |
+| a_slab | T | 0.02418 ± 0.00001 | 0.02392 ± 0.00007 | 0.02403 ± 0.00002 | −0.00016 (−5.8 σ) | 0.02398 |
+| b_semi | R difusa | 0.63747 ± 0.00007 | 0.63781 ± 0.00018 | 0.63787 ± 0.00012 | +0.00040 (+2.8 σ) | 0.65304 |
+| b_slab | R difusa | 0.62861 ± 0.00007 | 0.62886 ± 0.00030 | 0.62936 ± 0.00025 | +0.00075 (+2.9 σ) | 0.64396 |
+| b_slab | absorbida | 0.35052 ± 0.00008 | 0.35026 ± 0.00024 | 0.34979 ± 0.00022 | −0.00073 (−3.1 σ) | 0.33547 |
+| b_slab | T | 0.02087 ± 0.00003 | 0.02087 ± 0.00006 | 0.02084 ± 0.00004 | −0.00003 | 0.02057 |
+| c_semi | R difusa | 0.34063 ± 0.00003 | 0.34112 ± 0.00010 | 0.34108 ± 0.00014 | +0.00045 (+3.1 σ) | 0.36532 |
+| c_semi | absorbida | 0.63160 ± 0.00003 | 0.63110 ± 0.00010 | 0.63114 ± 0.00014 | −0.00046 (−3.1 σ) | 0.60690 |
+| c_slab | R difusa | 0.34058 ± 0.00005 | 0.34084 ± 0.00015 | 0.34088 ± 0.00019 | +0.00030 (+1.6 σ) | 0.36525 |
+| c_slab | absorbida | 0.60972 ± 0.00006 | 0.60971 ± 0.00013 | 0.60956 ± 0.00018 | −0.00016 | 0.58583 |
+| c_slab | T | 0.02192 ± 0.00001 | 0.02167 ± 0.00003 | 0.02178 ± 0.00004 | −0.00015 (−4.1 σ) | 0.02115 |
 
 La reflexión especular (0.02778 con n = 1.4) coincide a 1e-8 en los tres. Los tres códigos de transporte concuerdan
 en R, A y T a ≤ 0.0008 absolutos (≤ 0.15 % de R); wavesim y MCX quedan sistemáticamente ~0.0005 por encima de MCML en R
 y por debajo en A, en los seis casos: MCML es la discrepante en el mismo sentido (por eso se ve ~3 σ), con una
 diferencia de 0.1 % cuya causa no he aislado (candidatos: `ran3` en float, deposición discreta en MCML).
-La difusión se desvía +2 a +4 % en R en n = 1 y +1 % con n = 1.4.
+La difusión se desvía +2 a +6 % en R con n = 1 y +7 % con n = 1.4.
 
 ## Perfiles: error relativo respecto a MCML en la zona con señal fiable
 
@@ -83,21 +83,21 @@ máximo / rms del |error relativo| en %.
 
 | caso | perfil | wavesim MC | MCX | difusión |
 |---|---|---|---|---|
-| a_semi | R(x) | 2.2 / 0.9 | 11.8 / 3.8 | 24.4 / 13.1 |
-| a_semi | Φ integrada en z | 1.0 / 0.5 | 2.4 / 1.2 | 31.6 / 11.9 |
-| a_slab | R(x) | 2.0 / 0.8 | 1.9 / 0.7 | 24.4 / 13.0 |
-| a_slab | T(x) | 6.3 / 2.6 | 7.5 / 2.8 | 6.9 / 2.6 |
-| a_slab | Φ integrada | 0.5 / 0.3 | 0.6 / 0.4 | 31.6 / 14.8 |
-| b_semi | R(x) | 7.5 / 2.4 | 10.5 / 3.6 | 18.3 / 9.1 |
-| b_semi | Φ integrada | 0.8 / 0.4 | 0.5 / 0.3 | 17.3 / 6.8 |
-| b_slab | R(x) | 8.0 / 2.7 | 3.1 / 1.2 | 18.4 / 9.1 |
-| b_slab | T(x) | 12.1 / 3.9 | 1.1 / 0.5 | 4.1 / 1.6 |
-| b_slab | Φ integrada | 0.5 / 0.3 | 0.2 / 0.2 | 17.6 / 8.1 |
-| c_semi | R(x) | 1.7 / 0.8 | 2.3 / 1.0 | 24.6 / 10.5 |
-| c_semi | Φ integrada | 2.2 / 0.9 | 1.5 / 0.7 | 22.4 / 9.6 |
-| c_slab | R(x) | 0.7 / 0.5 | 4.8 / 1.6 | 24.5 / 10.3 |
-| c_slab | T(x) | 4.2 / 1.5 | 3.1 / 1.6 | 6.3 / 4.5 |
-| c_slab | Φ integrada | 0.6 / 0.4 | 0.4 / 0.3 | 22.4 / 12.2 |
+| a_semi | R(x) | 2.2 / 0.9 | 11.8 / 3.8 | 21.8 / 13.0 |
+| a_semi | Φ integrada en z | 1.0 / 0.5 | 2.4 / 1.2 | 30.7 / 11.5 |
+| a_slab | R(x) | 2.0 / 0.8 | 1.9 / 0.7 | 21.7 / 12.9 |
+| a_slab | T(x) | 6.3 / 2.6 | 7.5 / 2.8 | 8.8 / 3.2 |
+| a_slab | Φ integrada | 0.5 / 0.3 | 0.6 / 0.4 | 30.8 / 14.0 |
+| b_semi | R(x) | 7.5 / 2.4 | 10.5 / 3.6 | 16.3 / 8.7 |
+| b_semi | Φ integrada | 0.8 / 0.4 | 0.5 / 0.3 | 17.6 / 7.2 |
+| b_slab | R(x) | 8.0 / 2.7 | 3.1 / 1.2 | 16.4 / 8.8 |
+| b_slab | T(x) | 12.1 / 3.9 | 1.1 / 0.5 | 5.9 / 2.7 |
+| b_slab | Φ integrada | 0.5 / 0.3 | 0.2 / 0.2 | 17.8 / 8.0 |
+| c_semi | R(x) | 1.7 / 0.8 | 2.3 / 1.0 | 20.1 / 12.5 |
+| c_semi | Φ integrada | 2.2 / 0.9 | 1.5 / 0.7 | 24.1 / 9.4 |
+| c_slab | R(x) | 0.7 / 0.5 | 4.8 / 1.6 | 20.0 / 12.5 |
+| c_slab | T(x) | 4.2 / 1.5 | 3.1 / 1.6 | 12.1 / 5.7 |
+| c_slab | Φ integrada | 0.6 / 0.4 | 0.4 / 0.3 | 24.1 / 11.3 |
 
 Todos los errores de wavesim por encima de 3 % (hasta 12 %) están en colas lejanas (18-35 mm en x, 25-50 mm en z), con
 señal ≤ 1e-5 de lo incidente, es decir ruido de wavesim con 4·10⁶ fotones (|z| ≤ 3.1); en el resto de intervalos el
@@ -107,17 +107,17 @@ error es ≤ 2.5 %. El error de MCX en R(x) de
 
 ## Difusión
 
-- Error grande **bajo la fuente**: R en 0-0.5 mm entre −18 y −25 %, fluencia en el eje (x = 0, z < 1 mm) −70 a −89 %,
-  Φ integrada en z < 1 mm −17 a −32 %. Es la brecha que justifica el Monte Carlo. Sobreestima +12 a +20 % en 0.5-3 mm.
-- Lejos de la fuente (≥ 5 mm de x o ≥ 2 mm de profundidad) queda en 1-7 %; las colas (> 18 mm) vuelven a quedar −2 a −9 % por debajo.
-- T(x) de la losa: −2 a −9 % (≤ 3 % hasta 12 mm).
-- **No está convergida en la malla**: con a_semi, R total = 0.550, 0.531, 0.522 para dx = 0.4, 0.2, 0.1 mm (convergencia de orden 1;
-  extrapolando, ≈ 0.513, +2 % sobre MCML). Parte del error es la cuantización de la profundidad de la fuente a la
-  celda más cercana a 1/μs'. Los valores de las tablas son con dx = 0.1 mm.
-- Para esta comparación se extendió `optics.solve_diffusion`: `n_tissue` (índice del tejido en el contorno
-  extrapolado; antes fijo en 1.4, por defecto sigue valiendo 1.4 y los resultados existentes no cambian), necesario para los casos
-  de índice ajustado, y `DiffusionResult.reflected_profile` (exitancia por la cara de entrada, que no existía). Ambos
-  tienen test (balance de energía, el valor por defecto no cambia).
+- Error grande **bajo la fuente**: R en 0-0.5 mm entre −16 y −22 %, fluencia en el eje (x = 0, z < 1 mm) −70 a −89 %,
+  Φ integrada en z < 1 mm −18 a −31 %. Es la brecha que justifica el Monte Carlo. Sobreestima +13 a +21 % en 0.5-2 mm.
+- En profundidad, de 2 a 15 mm, la fluencia queda a menos de un 4 %. En las colas (> 18 mm) se queda −2 a −13 % por
+  debajo.
+- T(x) de la losa: −1 a −5 % hasta 12 mm.
+- **Está convergida en la malla**: con a_semi, R total = 0.52985, 0.52952 y 0.52970 para dx = 0.4, 0.2 y 0.1 mm. Una
+  versión anterior daba 0.550, 0.531 y 0.522, y seguía bajando. El foco equivalente saltaba a la celda más cercana;
+  ahora se reparte entre las que lo rodean. Lo que queda, +2 a +7 % en R, es de la propia aproximación: a menos de un
+  milímetro de la fuente la luz no es difusa, y es por donde sale casi la mitad.
+- `n_tissue` fija el índice del tejido en el contorno. Sin él se usa el de cada tejido. El contorno lleva la reflexión
+  interna exacta de Haskell et al. (1994).
 
 ## Lectura honesta
 

@@ -47,19 +47,22 @@ float keep(float v) { return fabs(v) > FLUSH ? v : 0.0f; }
 
 #if MPML
 // M-PML (elastic3d.MPML3D) de una derivada. psi sólo guarda la cáscara: a la posición de la celda en la malla se le
-// quitan las que ha dejado atrás del interior, que es la caja [Z0, Z1) x [Y0, Y1) x [X0, X1).
-float damped(float d, int k, int j, int i, table ab, __global const int *rows, int wide, grid psi) {
+// quitan las que ha dejado atrás del interior, que es la caja [Z0, Z1) x [Y0, Y1) x [X0, X1). Los coeficientes son dos
+// tablas seguidas de deep x wide x NX: la del tejido blando y la del hueso.
+float damped(float d, int k, int j, int i, table ab, __global const int *rows, int deep, int wide,
+             __global const uchar *bone, grid psi) {
     const bool z = k >= Z0 && k < Z1, y = j >= Y0 && j < Y1;
     if (z && y && i >= X0 && i < X1) return d;
     ulong inner = (ulong)(clamp(k, Z0, Z1) - Z0) * (Y1 - Y0) * (X1 - X0);
     if (z) inner += (ulong)(clamp(j, Y0, Y1) - Y0) * (X1 - X0);
     if (z && y) inner += clamp(i, X0, X1) - X0;
-    const ulong w = AT(k, j, i) - inner, q = 2 * (((ulong)rows[k] * wide + rows[NZ + j]) * NX + i);
+    const ulong c = AT(k, j, i), w = c - inner;
+    const ulong q = 2 * (((ulong)(bone[c] * deep + rows[k]) * wide + rows[NZ + j]) * NX + i);
     const float v = ab[q + 1] * psi[w] + ab[q] * d;
     psi[w] = v;
     return d + v;
 }
-#define LAYER(d, N) damped(d, k, j, i, ab + AB_##N, rows + ROWS_##N, WIDE_##N, psi + PSI_##N)
+#define LAYER(d, N) damped(d, k, j, i, ab + AB_##N, rows + ROWS_##N, DEEP_##N, WIDE_##N, bone, psi + PSI_##N)
 #else
 #define LAYER(d, N) d
 #endif
@@ -74,7 +77,7 @@ float damped(float d, int k, int j, int i, table ab, __global const int *rows, i
 
 __kernel void velocity(grid vx, grid vy, grid vz, table sxx, table syy, table szz, table sxy, table sxz, table syz,
                        table dtbx, table dtby, table dtbz, table ab, grid psi,
-                       __global const int *rows) {
+                       __global const int *rows, __global const uchar *bone) {
     const int i = get_global_id(0), j = get_global_id(1), k = get_global_id(2);
     const ulong c = AT(k, j, i);
 #if SHEAR
@@ -103,7 +106,7 @@ __kernel void stress(table vx, table vy, table vz, grid sxx, grid syy, grid szz,
                      grid rxx, grid ryy, grid rzz, grid rxy, grid rxz, grid ryz,
                      table n0, table n1, table n2, table n3, table t0, table t1, table t2, table t3,
                      table mu_xy, table mu_xz, table mu_yz, table mu_t_xy, table mu_t_xz, table mu_t_yz,
-                     table ab, grid psi, __global const int *rows) {
+                     table ab, grid psi, __global const int *rows, __global const uchar *bone) {
     const int i = get_global_id(0), j = get_global_id(1), k = get_global_id(2);
     const ulong c = AT(k, j, i);
     const float e1 = DX(vx, 0, exx), e2 = DY(vy, 0, eyy), e3 = DZ(vz, 0, ezz);
@@ -162,6 +165,20 @@ __kernel void slip_stress(grid s, table mu, table mu_t, grid r, table f, __globa
         r[m * CELLS + c] = r[m * CELLS + c] - forcing * MEM[4 * m + 1];
     }
     s[c] = value;
+}
+
+// No linealidad: (beta/K) p² antes del paso, y lo que ha variado en él se suma a la presión
+__kernel void pressure_square(grid sxx, grid syy, grid szz, table coef, grid old) {
+    const ulong q = get_global_id(0);
+    const float s = sxx[q] + syy[q] + szz[q];
+    old[q] = (s * s) * coef[q];
+}
+__kernel void add_nonlinear(grid sxx, grid syy, grid szz, table coef, grid old) {
+    const ulong q = get_global_id(0);
+    const float s = sxx[q] + syy[q] + szz[q], more = (s * s) * coef[q] - old[q];
+    sxx[q] -= more;
+    syy[q] -= more;
+    szz[q] -= more;
 }
 
 __kernel void inject(grid f, __global const long *cells, __global const int *channel, table scale, table signals,
@@ -229,7 +246,7 @@ class OpenCLStepper:
         constants, psi_size, ab, rows = {}, {}, [], []
         if solver.pml_ratio > 0:
             # el interior común a todas las derivadas: las desplazadas media celda empiezan la capa una celda después
-            layers = solver.pml.values()
+            layers = list(solver.pml.values())
             inner = [np.all([~p.full.all(axis=1 - a) for p in layers], axis=0).nonzero()[0] for a in (0, 1)]
             bounds = [(int(v[0]), int(v[-1]) + 1) if v.size else (0, 0) for v in inner]
             bounds.append((max(p.nl for p in layers), min(p.nr_start for p in layers)))
@@ -242,8 +259,8 @@ class OpenCLStepper:
                 n = self.shape[layer.axis]
                 if solver.pml_ratio > 0:
                     constants.update({f"NL_{name}": 0, f"NR_{name}": n, f"PSI_{name}": f"{offset}ul",
-                                      f"AB_{name}": sum(a.size for a in ab), f"WIDE_{name}": layer.a.shape[1],
-                                      f"ROWS_{name}": sum(r.size for r in rows)})
+                                      f"AB_{name}": sum(a.size for a in ab), f"DEEP_{name}": layer.a.shape[1],
+                                      f"WIDE_{name}": layer.a.shape[2], f"ROWS_{name}": sum(r.size for r in rows)})
                     ab.append(np.stack([layer.a, layer.b], axis=-1).ravel())
                     rows += [layer.kz, layer.ky]
                     offset += shell
@@ -271,7 +288,8 @@ class OpenCLStepper:
         self.fields = {name: up(getattr(solver, name)) for name in FIELDS}
         self.memories = {name: up(solver.mem[name]) for name in STRESSES}
         self.ab = up(np.concatenate(ab))
-        where = up(np.concatenate(rows).astype(np.int32) if rows else np.zeros(1, np.int32))
+        where = (up(np.concatenate(rows).astype(np.int32) if rows else np.zeros(1, np.int32)),
+                 up(layers[0].bone if rows else np.zeros(1, np.uint8)))
         self.dtb = {name: up(v) for name, v in solver.dtb.items()}
         self.mu = {s: up(v) for s, v in solver.dt_mu.items()}
         empty = up(np.zeros(1, np.float32))
@@ -285,9 +303,13 @@ class OpenCLStepper:
             late = [up(solver.dt_pi_t), up(solver.dt_mu2_t), empty, empty] if solver.n_mech else [empty] * 4
         psi = {stage: g.zeros(size) for stage, size in psi_size.items()}
         f, self._held = self.fields, {}
-        self._set("velocity", *f.values(), *self.dtb.values(), self.ab, psi["velocity"], where)
+        self._set("velocity", *f.values(), *self.dtb.values(), self.ab, psi["velocity"], *where)
         self._set("stress", *f.values(), *self.memories.values(), *normal, *late, *self.mu.values(),
-                  *self.mu_t.values(), self.ab, psi["stress"], where)
+                  *self.mu_t.values(), self.ab, psi["stress"], *where)
+        if solver.nonlinear:
+            both = f["sxx"], f["syy"], f["szz"], up(solver._nl_coef), g.zeros(self.cells)
+            self._set("pressure_square", *both)
+            self._set("add_nonlinear", *both)
         self._prepare_slip(VELOCITY_DERIVS, STRESS_DERIVS)
         self.sources, self.receivers, self.traces, self.peak = [], [], {}, None
         self._late = late[:2]
@@ -374,9 +396,13 @@ class OpenCLStepper:
         for size, args in self.slip_velocity:
             self._run("slip_velocity", size, *args)
         self._inject(n, False)
+        if self.solver.nonlinear:
+            self._run("pressure_square", self.cells)
         self._run("stress", (nx, ny, nz))
         for size, args in self.slip_stress:
             self._run("slip_stress", size, *args)
+        if self.solver.nonlinear:
+            self._run("add_nonlinear", self.cells)
         self._inject(n, True)
         if n % 50 == 49:  # que la cola no crezca sin límite
             self.gpu.queue.finish()

@@ -5,13 +5,14 @@ from __future__ import annotations
 import numpy as np
 
 from ..core.grid3d import Grid3D
-from ..mri import SEQUENCES, mri_volume
+from ..mri import SEQUENCES, mri_volume, noncartesian, resolve
 from ..mri.volume import PLANES, slice_centers
 from .bodies import MM, outlines
 from .context import Estimate
 from .errors import SceneError
 from .registry import Param, component
-from .simulations import _NOISE_SEED, BODY_3D, Simulation3D, _param_error
+from .simulations import (_DYNAMICS, _NOISE_SEED, _TRAJECTORY, BODY_3D, Simulation3D, _param_error, spin_options,
+                          velocity_shown)
 from .sonication import _PLANES
 from .units import LENGTH, Quantity
 from .values import Args, Image, Volume
@@ -19,6 +20,7 @@ from .volumes import Body3D, shown_masks
 
 ORIENTATIONS = {"transversal": "transversal", "coronal": "coronal", "sagital": "sagittal"}
 _SECONDS = 1.1e-6  # por celda y plano simulado, más otro tanto cada 100 muestras de lectura: medido en la cabeza
+_NEIGHBOURS = 1.6  # veces más, con los pulsos de los cortes vecinos
 
 
 class Resonance3D(Simulation3D):
@@ -32,14 +34,21 @@ class Resonance3D(Simulation3D):
         self.voxel = max(a["voxel"] * MM if a["voxel"] else 1e-3, body.dx)
         self.bloch, self.slab = a["motor"] == "bloch", a["modo"] == "volumen"
         self.thickness = a["grosor"] * MM if a["grosor"] else (self.voxel if self.slab else 5e-3)
-        for k in ("ancho_banda", "susceptibilidad"):
-            if a[k] is not None and not self.bloch:
+        for k in ("susceptibilidad", "interferencia"):
+            if a[k] and not self.bloch:
                 raise _param_error(f"«{k}» necesita simular los espines", k, "Añade «motor: bloch».")
-        if self.bloch and a["secuencia"] == "UTE":
-            raise _param_error("la secuencia UTE necesita una lectura radial, y en 3D se lee por filas", "secuencia",
-                               "Usa «motor: ecuacion», o «resonancia» sobre una «seccion» del cuerpo.")
-        if self.slab and a["separacion"]:
-            raise _param_error("un volumen no deja huecos: «separacion» es para los cortes", "separacion")
+        self.spins = spin_options(a)
+        if self.bloch and a["secuencia"] == "UTE" and not self.slab:
+            raise _param_error("en UTE no da tiempo a elegir un corte", "secuencia", "Usa «modo: volumen».")
+        for k, why in (("separacion", "un volumen no deja huecos"), ("interferencia", "un volumen no tiene vecinos"),
+                       ("movimiento", "el movimiento sólo se calcula en cortes")):
+            if self.slab and a[k]:
+                raise _param_error(f"{why}: «{k}» es para los cortes", k, "Usa «modo: cortes».")
+        if a["movimiento"] and self.plane == "coronal":
+            raise _param_error("en un corte coronal el movimiento cruza el corte, y eso no se calcula", "movimiento",
+                               "Usa «orientacion: transversal» o «sagital».")
+        if a["corregir_campo"] and a["susceptibilidad"] is False:
+            raise _param_error("sin susceptibilidad no hay desvío que corregir", "corregir_campo")
         if self.thickness < 0.999 * body.dx:
             self.warn(f"el cuerpo tiene celdas de {body.dx / MM:.3g} mm: cortes más finos no enseñan más")
         axis = getattr(body.volume.grid, self.normal)
@@ -50,14 +59,30 @@ class Resonance3D(Simulation3D):
 
     def estimate(self) -> Estimate:
         a, grid = self.args, self.body.volume.grid
-        read = getattr(grid, PLANES[self.plane][2]).size * grid.dx / self.voxel
+        across, down = (getattr(grid, axis).size * grid.dx for axis in PLANES[self.plane][2:0:-1])
+        read = across / self.voxel
         planes = 1.0
         if not self.slab:
             planes = 2.5 * np.ceil(4 * grid.dx / self.thickness) / (1 + a["separacion"] * MM / self.thickness)
-            many = f"{slice_centers(self.body.volume, self.plane, self.thickness, a['separacion'] * MM).size} cortes"
+            images = slice_centers(self.body.volume, self.plane, self.thickness, a["separacion"] * MM).size
+            many = f"{images} cortes"
         else:
-            many = f"{getattr(grid, self.normal).size * grid.dx / self.thickness:.0f} planos"
+            images = getattr(grid, self.normal).size
+            many = f"{images * grid.dx / self.thickness:.0f} planos"
         seconds = grid.size * (_SECONDS * planes * (1 + read / 100) if self.bloch else 1e-7)
+        if a["interferencia"]:
+            seconds *= _NEIGHBOURS
+        if self.bloch and self.spins["trajectory"] != "cartesian":
+            traj, _ = noncartesian.plan(self.spins["trajectory"], resolve(a["secuencia"], a["campo"]), a["campo"],
+                                        float(np.hypot(across, down)), self.voxel, a["ancho_banda"], a["disparos"])
+            shots, samples = traj.kx.shape
+            cells, tries = across * down / grid.dx**2, 4 if a["corregir_campo"] else 1
+            # Medido: las ondas de cada muestra, los productos de matrices al leer y al reconstruir, y poner al día los
+            # espines
+            each = 1.5e-8 * (across + down) / grid.dx + 4e-10 * cells + 1.6e-10 * tries * across * down / self.voxel**2
+            seconds += samples * (images * shots * each + 6e-9 * grid.size * planes)
+        if a["velocidad_maxima"]:
+            seconds *= 2
         return Estimate(float(seconds), 1.0, grid.size * (100 if self.bloch else 40) / 1e6,
                         f"{a['secuencia']}, {a['campo']:.3g} T, {many} de {self.thickness / MM:.3g} mm, píxel de "
                         f"{self.voxel / MM:.2g} mm")
@@ -68,13 +93,22 @@ class Resonance3D(Simulation3D):
             r = mri_volume(body, a["secuencia"], a["campo"], self.voxel, self.thickness, a["separacion"] * MM,
                            self.plane, "volume" if self.slab else "slices", a["senal_ruido"],
                            np.random.default_rng(a["semilla_ruido"]), "bloch" if self.bloch else "analytic",
-                           a["ancho_banda"], susceptibility=a["susceptibilidad"] is not False, progress=progress)
+                           susceptibility=a["susceptibilidad"] is not False, crosstalk=a["interferencia"],
+                           progress=progress, **self.spins)
         except ValueError as e:  # tiempos que no caben en la secuencia
             raise SceneError(str(e)) from None
         n = int(np.argmin(np.abs(getattr(r, self.normal) - self.at)))
         flat = getattr(body, f"slice_{self.normal}")(float(getattr(r, self.normal)[n]))
         return {"image": r.magnitude, "x": r.x, "y": r.y, "z": r.z, "slice": n, "outlines": outlines(flat),
-                "top": float(np.percentile(r.magnitude, 99.5)), "field": r.field_hz}
+                "top": float(np.percentile(r.magnitude, 99.5)), "field": r.field_hz, "velocity": r.velocity}
+
+    def _cut(self, data: np.ndarray, *args, name: str, **kwargs) -> Image:
+        d = self.data
+        plane, across, down = _PLANES[self.normal]
+        where = Quantity(float(d[self.normal][d["slice"]]), LENGTH)
+        cut = np.take(data, d["slice"], {"z": 0, "y": 1, "x": 2}[self.normal])
+        return Image(cut, d[across], d[down], *args, name=self.titled(f"{name}, {plane} en {where}"),
+                     outlines=d["outlines"], axes=(across, down), **kwargs)
 
     def prop_volumen(self) -> Volume:
         """En celdas cúbicas: un corte grueso se ve como un escalón, que es lo que es."""
@@ -94,12 +128,14 @@ class Resonance3D(Simulation3D):
         return f"resonancia {self.args['secuencia']}"
 
     def prop_imagen(self) -> Image:
-        d = self.data
-        name, across, down = _PLANES[self.normal]
-        where = Quantity(float(d[self.normal][d["slice"]]), LENGTH)
-        cut = np.take(d["image"], d["slice"], {"z": 0, "y": 1, "x": 2}[self.normal])
-        return Image(cut, d[across], d[down], "señal", name=self.titled(f"{self._name()}, {name} en {where}"), vmin=0.0,
-                     vmax=d["top"], outlines=d["outlines"], axes=(across, down))
+        return self._cut(self.data["image"], "señal", name=self._name(), vmin=0.0, vmax=self.data["top"])
+
+    def prop_velocidad(self) -> Image:
+        d, venc = self.data, self.args["velocidad_maxima"]
+        if venc is None:
+            raise SceneError("la velocidad sólo se mide con «velocidad_maxima»")
+        return self._cut(velocity_shown(d["velocity"], d["image"], d["top"]), "velocidad [m/s]", name="velocidad",
+                         cmap="campo", vmin=-venc, vmax=venc)
 
     def prop_campo(self) -> Volume:
         if self.data["field"] is None:
@@ -132,10 +168,14 @@ class Resonance3D(Simulation3D):
           "Hz", low=1.0, high=1e5, auto="130 Hz, o lo que quepa en el eco", advanced=True),
     Param("susceptibilidad", "logico", "si los tejidos y el aire deforman el campo", auto="sí, con «bloch»",
           advanced=True),
-    _NOISE_SEED,
+    Param("interferencia", "logico", "si los pulsos de cada corte alcanzan a sus vecinos: sin hueco entre ellos, se "
+          "pierde señal", default=False, advanced=True),
+    *_TRAJECTORY, *_DYNAMICS, _NOISE_SEED,
 ], example="resonancia_3d craneo { cuerpo: cabeza, secuencia: T2, orientacion: sagital }", properties={
     "volumen": "el volumen entero, para recorrerlo", "imagen": "el corte más cercano a «corte»",
-    "campo": "cuánto se desvía el campo en cada punto (con «bloch»)"},
-    notes="Cada corte se calcula como si se adquiriera solo: los pulsos de uno no saturan a sus vecinos.")
+    "campo": "cuánto se desvía el campo en cada punto (con «bloch»)",
+    "velocidad": "la de la sangre en ese corte, con «velocidad_maxima»"},
+    notes="Cada corte se calcula como si se adquiriera solo, salvo con «interferencia». El eco ultracorto (UTE) no "
+          "deja tiempo para elegir un corte: con «bloch» necesita «modo: volumen».")
 def _build_resonance_3d(args: Args, ctx, name):
     return Resonance3D("resonancia_3d", args, ctx, name)

@@ -1,4 +1,4 @@
-"""Soluciones analíticas exactas para validar el FDTD de Maxwell (modo TM).
+"""Soluciones analíticas exactas para validar el FDTD de Maxwell.
 
 - ``multilayer_rt``: reflexión y transmisión complejas de una pila de capas
   planas a incidencia normal (matriz de transferencia), con medios de entrada
@@ -10,6 +10,9 @@
   eje (modo TM del paquete: Ey perpendicular al plano), en serie de Bessel y
   Hankel (Bohren y Huffman, *Absorption and Scattering of Light by Small
   Particles*, 1983, §8.4, con el convenio ``e^{+jwt}``).
+- ``mie_cylinder_te``: el mismo cilindro con la otra polarización, el campo
+  magnético paralelo a su eje y el eléctrico en el plano (modo TE del paquete),
+  que da también las dos componentes de E.
 - ``mie_sphere``: lo mismo para una esfera, en 3D (la misma obra, cap. 4):
   campo dentro de ella y potencia que absorbe.
 
@@ -106,6 +109,75 @@ def mie_coefficients_tm(k_out: float, k_in: complex, radius: float, n_max: int) 
     a = (k_in * dji * jo - k_out * djo * ji) / den
     c = k_out * (-2j / (np.pi * x)) / den
     return a, c
+
+
+def mie_coefficients_te(k_out: float, k_in: complex, eps_out: float, eps_in: complex, radius: float,
+                        n_max: int) -> tuple[np.ndarray, np.ndarray]:
+    """Coeficientes ``(b_n, d_n)`` del campo magnético, ``n = 0..n_max``, con H paralelo al eje.
+
+    Las mismas ecuaciones que ``mie_coefficients_tm`` cambiando ``k`` por ``k / eps``: ahora lo que se conserva es
+    ``H_y`` y ``E_phi ∝ (1 / eps) dH_y/drho``.
+    """
+    x = k_out * radius
+    jo = bessel.besselj_orders(n_max + 1, np.array([x]))[:, 0]
+    ho = bessel.hankel2_orders(n_max + 1, np.array([x]))[:, 0]
+    ji = bessel.besselj_orders(n_max + 1, np.array([k_in * radius]))[:, 0]
+    djo, dho, dji = (bessel.derivative_orders(v) for v in (jo, ho, ji))
+    jo, ho, ji = jo[:-1], ho[:-1], ji[:-1]
+    p_out, p_in = k_out / eps_out, k_in / eps_in
+    den = p_out * dho * ji - p_in * dji * ho
+    b = (p_in * dji * jo - p_out * djo * ji) / den
+    d = p_out * (-2j / (np.pi * x)) / den
+    return b, d
+
+
+def mie_cylinder_te(x, z, radius: float, eps_in: complex, f: float, eps_out: float = 1.0,
+                    center: tuple[float, float] = (0.0, 0.0),
+                    n_max: int | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``(H_y, E_x, E_z)`` de una onda plana ``H_y = e^{-j k (z - z_c)}`` (amplitud 1) sobre el cilindro.
+
+    El campo eléctrico de esa onda vale ``eta`` del medio exterior, no 1: con ``eps_out = 1`` son 377 V/m. Sale de
+    ``jw eps E = rot H``, con las derivadas de la serie, no con diferencias.
+    """
+    if np.iscomplexobj(eps_out) and np.imag(eps_out) != 0:
+        raise ValueError("el medio exterior debe ser sin pérdidas (Y_n sólo con argumento real)")
+    w = 2.0 * np.pi * f
+    k0 = w / C0
+    eps_out = float(np.real(eps_out))
+    k_out, k_in = k0 * np.sqrt(eps_out), k0 * np.sqrt(complex(eps_in))
+    x = np.asarray(x, dtype=float) - center[0]
+    z = np.asarray(z, dtype=float) - center[1]
+    rho = np.maximum(np.hypot(x, z), 1e-6 * radius)
+    phi = np.arctan2(x, z)  # ángulo desde el eje +z (dirección de incidencia)
+    if n_max is None:
+        size = abs(k_in) * radius
+        n_max = int(np.ceil(size + 4.0 * size ** (1.0 / 3.0) + 15))
+    b, d = mie_coefficients_te(k_out, k_in, eps_out, complex(eps_in), radius, n_max)
+    n = np.arange(n_max + 1)
+    weight = np.where(n == 0, 1.0, 2.0) * (-1j) ** n
+    hy = np.empty(rho.shape, dtype=complex)
+    d_rho, d_phi = (np.empty(rho.shape, dtype=complex) for _ in range(2))
+    for sel, k, core in ((rho <= radius, k_in, True), (rho > radius, k_out, False)):
+        if not sel.any():
+            continue
+        inside = sel
+        cos_n = np.cos(n[:, None] * phi[inside][None, :])
+        sin_n = np.sin(n[:, None] * phi[inside][None, :])
+        orders = bessel.besselj_orders(n_max + 1, k * rho[inside])
+        if core:
+            radial, dradial = d[:, None] * orders[:-1], d[:, None] * bessel.derivative_orders(orders)
+        else:
+            out_h = bessel.hankel2_orders(n_max + 1, k * rho[inside])
+            radial = orders[:-1] + b[:, None] * out_h[:-1]
+            dradial = bessel.derivative_orders(orders) + b[:, None] * bessel.derivative_orders(out_h)
+        hy[inside] = np.sum(weight[:, None] * radial * cos_n, axis=0)
+        d_rho[inside] = k * np.sum(weight[:, None] * dradial * cos_n, axis=0)
+        d_phi[inside] = -np.sum((weight * n)[:, None] * radial * sin_n, axis=0)
+    eps_map = np.where(rho <= radius, complex(eps_in), eps_out)
+    factor = 1.0 / (1j * w * EPS0 * eps_map)
+    e_rho, e_phi = factor * d_phi / rho, -factor * d_rho
+    cos_p, sin_p = np.cos(phi), np.sin(phi)
+    return hy, e_rho * sin_p + e_phi * cos_p, e_rho * cos_p - e_phi * sin_p
 
 
 def mie_cylinder_tm(x, z, radius: float, eps_in: complex, f: float, eps_out: float = 1.0,

@@ -41,7 +41,7 @@ def test_van_de_hulst_slab():
 @pytest.mark.parametrize("name, n", [("a", 1.0), ("c", 1.4)])
 def test_deep_muscle_against_mcml(name, n):
     """Reflectancia y fluencia por planos de un músculo de 5 cm, con y sin salto de índice, frente a MCML."""
-    g = optical.OPTICAL["muscle"].anisotropy
+    g = 0.9  # la de la referencia
     mua, mus = optical.mu_a("muscle", 800.0), optical.mu_s_reduced("muscle", 800.0) / (1 - g)
     medium = _slab(mua, mus, g, n, 0.05, 5e-4, 0.06)
     r = simulate_light(medium, DOWN, 200_000)

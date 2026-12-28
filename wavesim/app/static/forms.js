@@ -124,8 +124,9 @@ export class ScenePanel {
     const nested = spec.params.filter((p) => p.types.some((t) => t === "fractura"));
     const params = spec.params.filter((p) => !nested.includes(p) || given.has(p.key));
     const field = (p) => this.field(c, p, given.get(p.key));
-    const inside = [...spec.children.map((k) => k.type), ...nested.map((p) => p.types[0])
-      .filter((t) => !c.children.some((k) => k.type === t))];
+    const free = (type, many) => many || !c.children.some((k) => k.type === type);
+    const inside = [...spec.children.filter((k) => free(k.type, k.many)).map((k) => k.type),
+      ...nested.map((p) => p.types[0]).filter((t) => free(t, false))];
     const advanced = params.filter((p) => p.advanced && !given.has(p.key));
     return h("div", { class: "form stack" },
       h("div", { class: "row-line" }, h("h3", { class: "grow" }, c.name ? `${c.name} (${c.type})` : c.type),

@@ -8,11 +8,13 @@ Uso (desde la raíz del repositorio):
     # 2) Volver a hacer el volumen y las referencias, con MCXCL en un entorno aparte (ver cross_optica.py):
     PYTHONPATH=$(pwd) python benchmarks/cross_optica3d.py --volume
     OCL_ICD_VENDORS=$PWD/icd PYTHONPATH=$(pwd) venv_mcx/bin/python benchmarks/cross_optica3d.py --regen-mcx
+    # (o sólo algunos casos: --regen-mcx propio)
 
 El volumen son 90 mm del antebrazo del cuerpo entero en celdas de 1 mm, a 800 nm, con un haz de 6 mm de diámetro que
-entra por delante. Hay dos casos: con el mismo índice de refracción dentro y fuera, y con 1.4 dentro y aire fuera.
+entra por delante. Hay tres casos: con el mismo índice de refracción dentro y fuera, con 1.4 dentro y aire fuera, y con
+el índice y la ``g`` de cada tejido, que es lo que wavesim usa por defecto. Los dos primeros llevan una ``g`` de 0.9.
 
-MCX refleja en las caras de las celdas, así que el segundo caso se compara con ``smooth_normals=False``. La normal
+MCX refleja en las caras de las celdas, así que los otros dos se comparan con ``smooth_normals=False``. La normal
 suavizada, que es lo que wavesim usa por defecto, se comprueba con soluciones exactas en ``tests/test_montecarlo3d.py``.
 El aire se le da a MCX como un medio más, transparente, para que siga por él los fotones.
 """
@@ -27,7 +29,7 @@ import numpy as np
 DATA = Path(__file__).parent / "data" / "cross_optica3d"
 WAVELENGTH, DX = 800.0, 1e-3
 RADIUS = 3e-3  # del haz
-INDEX = {"igual": 1.0, "aire": 1.4}
+INDEX = {"igual": 1.0, "aire": 1.4, "propio": None}
 
 
 def make_volume() -> None:
@@ -50,7 +52,7 @@ def make_volume() -> None:
                         tissues=np.array([keys[t] for t in present]))
 
 
-def load_volume(n_tissue: float):
+def load_volume(n_tissue: float | None):
     """Medio y fuente. La celda 0 está en el origen."""
     from wavesim.core.grid3d import Grid3D
     from wavesim.em.montecarlo3d import LightSource, VoxelMedium
@@ -59,9 +61,12 @@ def load_volume(n_tissue: float):
 
     with np.load(DATA / "antebrazo.npz") as d:
         labels, tissues = d["labels"], [str(t) for t in d["tissues"]]
-    rows = [(0.0, 0.0, 0.0, 1.0) if t in NON_TISSUE else
-            (float(optical.mu_a(t, WAVELENGTH)), float(optical.mu_s_reduced(t, WAVELENGTH))
-             / (1 - optical.OPTICAL[t].anisotropy), optical.OPTICAL[t].anisotropy, n_tissue) for t in tissues]
+    rows = []
+    for t in tissues:
+        g = optical.OPTICAL[t].anisotropy if n_tissue is None else 0.9
+        n = optical.refractive_index(t) if n_tissue is None else n_tissue
+        rows.append((0.0, 0.0, 0.0, 1.0) if t in NON_TISSUE else
+                    (float(optical.mu_a(t, WAVELENGTH)), float(optical.mu_s_reduced(t, WAVELENGTH)) / (1 - g), g, n))
     nz, ny, nx = labels.shape
     medium = VoxelMedium(labels, *(np.array(c) for c in zip(*rows)), Grid3D(nx, ny, nz, DX))
     solid = labels != tissues.index("air")
@@ -92,7 +97,7 @@ def run_mcx(name: str, n_photons: int, seed: int) -> dict[str, np.ndarray]:
         nphoton=n_photons, vol=np.ascontiguousarray(labels.transpose(2, 1, 0) + 1).astype(np.uint8),
         prop=np.array(prop), tstart=0, tend=2e-8, tstep=2e-8, unitinmm=DX * 1e3, issrcfrom0=1, srctype="disk",
         srcpos=[source.position[0] / DX + 0.5, source.position[1] / DX + 0.5, 0.0], srcdir=[0, 0, 1],
-        srcparam1=[RADIUS / DX, 0, 0, 0], isreflect=int(name == "aire"), seed=seed, autopilot=1, gpuid=1,
+        srcparam1=[RADIUS / DX, 0, 0, 0], isreflect=int(name != "igual"), seed=seed, autopilot=1, gpuid=1,
         outputtype="fluence", bc="aaaaaa"))
     return summary(np.asarray(r["flux"])[..., 0].transpose(2, 1, 0) * 1e6, labels, medium.mua, source)
 
@@ -121,14 +126,14 @@ def difference(ours: np.ndarray, theirs: np.ndarray) -> tuple[float, float]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--volume", action="store_true")
-    parser.add_argument("--regen-mcx", action="store_true")
+    parser.add_argument("--regen-mcx", nargs="*", choices=list(INDEX), help="casos que rehacer; sin nada, todos")
     parser.add_argument("--photons", type=float, default=8e6)
     args = parser.parse_args()
     if args.volume:
         make_volume()
         return
-    if args.regen_mcx:
-        for name in INDEX:
+    if args.regen_mcx is not None:
+        for name in args.regen_mcx or INDEX:
             runs = [run_mcx(name, int(args.photons / 4), 11 + seed) for seed in range(4)]
             np.savez_compressed(DATA / f"mcx_{name}.npz", **{k: np.array([r[k] for r in runs]) for k in runs[0]})
         return

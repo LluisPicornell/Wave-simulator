@@ -184,6 +184,37 @@ def test_healing_replaces_hematoma_by_callus_that_ossifies_towards_the_gap(view)
     assert hard[0] == 0 and np.all(np.diff(hard) > 0) and soft[-1] == 0
 
 
+@pytest.mark.parametrize("view", ["longitudinal", "transversal"])
+def test_el_callo_endostico_crece_dentro_del_canal(view):
+    """Además del callo de fuera, crece uno dentro del canal, pegado al endostio que la grieta atraviesa."""
+    intact = (longitudinal_limb("muslo", dx=0.2e-3, width=40e-3, seed=2) if view == "longitudinal"
+              else cross_section_limb("muslo", dx=0.25e-3, seed=2))
+    canal = intact.labels == TISSUE_INDEX["marrow"]
+    healed = _healing_phantom(view, 10)
+    callus = healed.masks["callus"] & ~healed.masks["fracture"]
+    assert (callus & canal).any(), "no hay callo dentro del canal"
+    assert (callus & ~canal).any(), "no hay callo fuera del hueso"
+    # el canal se recanaliza al reabsorberse el callo, y vuelve a estar más libre que recién unido
+    free = [int((_healing_phantom(view, w).labels == TISSUE_INDEX["marrow"]).sum()) for w in (16, 52, 156)]
+    assert free[0] < free[1] < free[2] <= int(canal.sum())
+
+
+def test_la_remodelacion_reabsorbe_el_callo_sin_deshacer_la_union():
+    """Pasada la semana 16 el callo mengua con la constante pedida, pero la fractura sigue unida."""
+    fresh = Fracture(gap=0.6e-3)
+    weeks = (16, 16 + 52, 16 + 104)
+    left = [with_healing(fresh, w) for w in weeks]
+    assert [round(f.callus / left[0].callus, 2) for f in left] == [1.0, 0.37, 0.14]
+    assert all(f.ossification == 1.0 for f in left)
+    assert all(f.endosteal_callus == pytest.approx(0.5 * f.callus) for f in left)
+    slow = with_healing(fresh, 16 + 52, remodeling_weeks=208.0)
+    assert slow.callus > left[1].callus
+    cells = [int(longitudinal_limb("tibia", f, dx=0.25e-3).masks["callus"].sum()) for f in (*left, slow)]
+    assert cells[0] > cells[1] > cells[2] and cells[3] > cells[1]
+    with pytest.raises(ValueError):
+        with_healing(fresh, 20, remodeling_weeks=0.0)
+
+
 def test_healing_before_the_callus_is_the_fresh_fracture():
     fr = Fracture(gap=0.6e-3)
     assert with_healing(fr, 0) == fr

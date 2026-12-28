@@ -1,0 +1,19 @@
+# Lo que se mueve en una resonancia
+# Un corte del abdomen, quieto, respirando y con la sangre en marcha.
+
+cuerpo_3d vientre { region: abdomen, resolucion: 2 mm }
+seccion corte { cuerpo: vientre }
+
+# Eco de gradiente, simulando los espines
+resonancia quieta { cuerpo: corte, secuencia: GRE, voxel: 2 mm, motor: bloch }
+
+# Cada fila de la imagen se lee en un momento distinto de la respiración: la piel deja copias
+resonancia respirando = quieta con { movimiento: respiracion, amplitud_movimiento: 10 mm, periodo_movimiento: 4 s }
+
+# La sangre que llega no ha recibido ningún pulso: la aorta y la vena cava brillan, y se puede medir su velocidad
+resonancia sangre = quieta con { flujo: 40 cm/s, velocidad_maxima: 1 m/s }
+
+# En un espín-eco pasa al revés: la sangre se va antes del segundo pulso y los vasos se quedan negros
+resonancia negra = quieta con { secuencia: T2, flujo: 40 cm/s }
+
+mostrar quieta, respirando, sangre.imagen, sangre.velocidad, negra

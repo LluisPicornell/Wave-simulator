@@ -56,7 +56,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..core.progress import Progress, report
-from ..core.pml import cpml_coefficients, cpml_profiles, recursion_coefficients
+from ..core.pml import cpml_coefficients, cpml_profiles, recursion_coefficients, touching
 from ..materials.acoustic import ACOUSTIC, CORTICAL_STIFFNESS
 from ..materials.tissues import tissue_keys
 from ..phantoms.limb3d import CutCells, Phantom3D
@@ -64,8 +64,8 @@ from ..phantoms.phantom import TISSUE_INDEX
 from . import attenuation as att
 from ._meters3d import HeatMeter3D, PhasorMeter
 from .dispersion import correct, predistorted
-from .elastic_fdtd import C1, C2, ElasticSolver
-from .medium import MIN_SHEAR_PPW, christoffel_speeds
+from .elastic_fdtd import C1, C2, ElasticSolver, _matched_step
+from .medium import MIN_SHEAR_PPW, christoffel_speeds, default_mechanisms
 
 #: Derivadas de la etapa de velocidades: nombre -> (campo, eje, hacia delante, componente que actualiza).
 #: Ejes de los arrays: 0 = z, 1 = y, 2 = x.
@@ -118,6 +118,8 @@ class ElasticMedium3D:
     ``(cp², cp², cp² - 2cs², cs², cs²)``. ``None`` = isótropo.
 
     ``mixed`` (opcional): lo que las celdas cortadas por un borde tienen de particular (``MixedCells``).
+
+    ``beta`` (opcional): coeficiente de no linealidad ``1 + B/2A``, como en 2D. Sólo cuenta en los fluidos.
     """
 
     rho: np.ndarray
@@ -129,6 +131,7 @@ class ElasticMedium3D:
     f0: float
     stiffness: np.ndarray | None = None
     mixed: MixedCells | None = None
+    beta: np.ndarray | None = None
 
     def weights(self, wave: str) -> np.ndarray:
         """Pesos ``(L, nz, ny, nx)`` de los mecanismos para la onda ``"p"`` o ``"s"``."""
@@ -139,8 +142,7 @@ class ElasticMedium3D:
 
     def nbytes(self) -> int:
         arrays = [self.rho, self.cp, self.cs, self.tau_p, self.tau_s]
-        if self.stiffness is not None:
-            arrays.append(self.stiffness)
+        arrays += [a for a in (self.stiffness, self.beta) if a is not None]
         return int(sum(a.nbytes for a in arrays))
 
 
@@ -151,7 +153,8 @@ def isotropic_stiffness_3d(cp, cs) -> np.ndarray:
 
 
 def elastic_medium_3d(phantom: Phantom3D, f0: float, n_mechanisms: int = 2, attenuation: bool = True,
-                      anisotropic_bone: bool = False, dtype=np.float32, continuous: bool = False) -> ElasticMedium3D:
+                      anisotropic_bone: bool = False, dtype=np.float32, continuous: bool = False,
+                      nonlinear: bool = False) -> ElasticMedium3D:
     """Medio del solver 3D a partir de un ``Phantom3D`` (tablas de ``materials.acoustic``).
 
     Los pesos GSLS se ajustan por tejido exactamente como en
@@ -167,6 +170,8 @@ def elastic_medium_3d(phantom: Phantom3D, f0: float, n_mechanisms: int = 2, atte
     ``continuous``: sólo va a haber ondas de frecuencia ``f0``. Un mecanismo basta para que su atenuación sea exacta;
     ajustado a toda la banda de un pulso fallaría un 8 % en ella. Además, las celdas que corta un borde
     (``phantom.cut``) llevan la mezcla de los dos lados: sin ella, el borde es una escalera.
+
+    ``nonlinear``: añade el coeficiente de no linealidad de cada tejido (``beta``).
     """
     n_mech = 0 if not attenuation else 1 if continuous else n_mechanisms
     tau_sigma = att.relaxation_times(f0, n_mech)
@@ -198,7 +203,8 @@ def elastic_medium_3d(phantom: Phantom3D, f0: float, n_mechanisms: int = 2, atte
             # cp y cs (los de la tabla isótropa) siguen normalizando las fuentes, como en 2D
             stiffness = iso.astype(dtype)
             stiffness[:, cells] = aniso[:, None]
-    medium = ElasticMedium3D(rho, cp, cs, tau_p, tau_s, tau_sigma, f0, stiffness)
+    beta = phantom.property_map(lambda k: ACOUSTIC[k].beta, dtype) if nonlinear else None
+    medium = ElasticMedium3D(rho, cp, cs, tau_p, tau_s, tau_sigma, f0, stiffness, beta=beta)
     if continuous and phantom.cut is not None and stiffness is None:
         _mix_cut_cells(medium, phantom.cut)
     return medium
@@ -376,26 +382,39 @@ class CPML3D:
 
 
 #: Parte M-PML de la tupla de los kernels cuando no se usa (los tipos deben coincidir con ``MPML3D.pack``)
-_EMPTY_MPML = (False, np.zeros(0, np.int64), np.zeros(0, np.int64), np.zeros((0, 0, 0), np.float32),
-               np.zeros((0, 0, 0), np.float32), np.zeros((0, 0), np.int64), np.zeros((0, 0), np.float32),
-               np.zeros((0, 0), np.float32), 0, 0)
+_EMPTY_MPML = (False, np.zeros(0, np.int64), np.zeros(0, np.int64), np.zeros((0, 0, 0, 0), np.float32),
+               np.zeros((0, 0, 0, 0), np.float32), np.zeros((0, 0), np.int64), np.zeros((0, 0), np.float32),
+               np.zeros((0, 0), np.float32), 0, 0, np.zeros((0, 0, 0), np.uint8), np.zeros((0, 0), np.uint8))
+
+#: Cociente de la M-PML que se pone sola (``pml_ratio=None``) cuando un hueso entra en la capa.
+PML_RATIO_3D = 0.1
+
+
+def _bone_in_layer(solid: np.ndarray, npml: tuple[int, int, int]) -> bool:
+    """¿Hay hueso y tejido blando a la vez en alguna de las capas absorbentes?"""
+    for axis, n in enumerate(npml):
+        along = np.moveaxis(solid, axis, 0)
+        if any(side.any() and not side.all() for side in (along[:n], along[along.shape[0] - n:]) if n):
+            return True
+    return False
 
 
 class MPML3D:
-    """M-PML de una derivada en 3D: se amortigua también en las capas normales a los otros dos ejes.
+    """M-PML de una derivada en 3D: en el hueso se amortigua también en las capas normales a los otros dos ejes.
 
     Dentro de cada capa, el amortiguamiento es ``d_propio + ratio (d_otro1 + d_otro2)`` y el ``alpha`` es
     el de la capa propia o, fuera de ella, el de las otras: con capas en sólo dos ejes es la M-PML de
     ``core.pml.CPMLDerivative``. ``staggered``: si el nodo está desplazado media celda, por eje (z, y, x).
+    ``bone``: 1 en las celdas donde se usa ``ratio`` y 0 donde se queda la CPML, que refleja mucho menos.
 
-    Los coeficientes sólo dependen de la profundidad en cada capa: se guardan para las combinaciones
-    distintas de (z, y) y todo x. ``psi`` ocupa las filas que caen en una capa de z o de y enteras y, en
+    Los coeficientes sólo dependen de la profundidad en cada capa y de ``bone``: se guardan para los dos casos, las
+    combinaciones distintas de (z, y) y todo x. ``psi`` ocupa las filas que caen en una capa de z o de y enteras y, en
     las demás, los extremos de x.
     """
 
     def __init__(self, shape, axis: int, staggered: tuple[bool, bool, bool], npml: tuple[int, int, int], ratio: float,
-                 dx: float, dt: float, c_max: float, f_ref: float, dtype=np.float32):
-        self.axis, self.ratio = axis, float(ratio)
+                 bone: np.ndarray, dx: float, dt: float, c_max: float, f_ref: float, dtype=np.float32):
+        self.axis, self.bone = axis, bone
         prof = [cpml_profiles(np.arange(n) + (0.5 if st else 0.0), n, m, dx, c_max, f_ref)
                 for n, st, m in zip(shape, staggered, npml)]
         # Profundidades distintas a lo largo de z y de y, y a cuál corresponde cada plano o fila
@@ -405,7 +424,8 @@ class MPML3D:
         d = [dz[first_z, None, None], dy[None, first_y, None], dx_[None, None, :]]
         al = [az[first_z, None, None], ay[None, first_y, None], ax[None, None, :]]
         others = [a for a in range(3) if a != axis]
-        total = d[axis] + self.ratio * (d[others[0]] + d[others[1]])
+        self.depth = prof[axis][0] > 0  # planos que están en la capa de su propio eje
+        total = np.stack([d[axis] + p * (d[others[0]] + d[others[1]]) for p in (0.0, ratio)])
         alpha = np.where(d[axis] > 0, al[axis], np.maximum(al[others[0]], al[others[1]]))
         a, b = recursion_coefficients(total, np.broadcast_to(alpha, total.shape), dt)
         self.a, self.b = a.astype(dtype), b.astype(dtype)
@@ -422,7 +442,7 @@ class MPML3D:
         """Corrige ``deriv`` (array completo) in situ dentro de las capas."""
         if self.psi is None:
             self.psi = np.zeros(self.shape, self.dtype)
-        cells = np.ix_(self.kz, self.ky)
+        cells = (self.bone, self.kz[:, None, None], self.ky[None, :, None], np.arange(self.shape[2]))
         self.psi *= self.b[cells]
         self.psi += self.a[cells] * deriv
         deriv += self.psi
@@ -436,8 +456,11 @@ class MPML3D:
         self.psi_ends = np.zeros((int((~self.full).sum()), n_ends), self.dtype)
         e1, e3 = np.zeros(0, self.dtype), np.zeros((0, 0, 0), self.dtype)
         rows = np.where(self.full, slot, -1 - slot)  # negativo: sólo los extremos de x
+        # Lo que hay que recorrer de cada fila: nada (0), los extremos de x (1), toda sin hueso (2) o toda con él (3)
+        own = np.ones(1, bool) if self.axis == 2 else 2 * self.depth.reshape((-1, 1) if self.axis == 0 else (1, -1))
+        span = np.where(self.bone.any(axis=2), np.where(self.full, 3, 1), own).astype(np.uint8)
         return (0, self.shape[self.axis], e1, e1, e1, e1, e3, e3, True, self.kz, self.ky, self.a, self.b, rows,
-                self.psi_rows, self.psi_ends, self.nl, self.nr_start)
+                self.psi_rows, self.psi_ends, self.nl, self.nr_start, self.bone, span)
 
 
 # ----------------------------------------------------------------------------
@@ -456,14 +479,17 @@ class ElasticSolver3D:
       - ``interface_correction``: corrección de la cizalla junto a interfaces
         fluido-sólido (``_slip_terms``). Desactivarla sólo sirve para comparar
         con un solver que no la tenga.
-      - ``pml_ratio``: cociente de la M-PML (``MPML3D``). Por defecto 0, la CPML clásica, que absorbe mejor
-        pero amplifica poco a poco las ondas de un hueso que la atraviesa: el cráneo, desde los ~2000 pasos y
-        aun con atenuación. 0.1 basta para quitarlo (``docs/validacion/elastico3d.md``).
+      - ``pml_ratio``: cociente de la M-PML (``MPML3D``) en el hueso que entra en la capa absorbente. 0 es la CPML
+        clásica, que absorbe mejor pero amplifica poco a poco las ondas de ese hueso: el cráneo, desde los ~2000
+        pasos y aun con atenuación. Por defecto, ``PML_RATIO_3D`` si hay hueso en la capa y 0 si no
+        (``docs/validacion/elastico3d.md``).
       - ``track_peak`` de ``run`` está desactivado por defecto: el mapa de
         presión máxima ocupa un array 3D más.
       - ``period``: periodo de una onda continua. El paso se acorta lo justo para que en él quepa un múltiplo de
         cuatro pasos, que es lo que necesita ``track_amplitude``, y las derivadas se ajustan a esa frecuencia
         (``tone_stencil``).
+      - ``nonlinear``: propagación no lineal en los fluidos, igual que en 2D (``elastic_fdtd``), con su paso de tiempo y
+        sus tres mecanismos de atenuación por defecto. Es para pulsos: con ``period`` sólo hay una frecuencia.
     """
 
     def __init__(
@@ -471,9 +497,9 @@ class ElasticSolver3D:
         phantom: Phantom3D,
         f0: float,
         npml: int | tuple[int, int, int] = 10,
-        n_mechanisms: int = 2,
+        n_mechanisms: int | None = None,
         attenuation: bool = True,
-        cfl: float = 0.9,
+        cfl: float | None = None,
         medium: ElasticMedium3D | None = None,
         dtype=np.float32,
         backend: str = "auto",
@@ -482,9 +508,14 @@ class ElasticSolver3D:
         interface_correction: bool = True,
         dispersion_correction: bool = False,
         reference_speed: float | None = None,
-        pml_ratio: float = 0.0,
+        pml_ratio: float | None = None,
         period: float | None = None,
+        nonlinear: bool = False,
     ):
+        if nonlinear and period is not None:
+            raise ValueError("Una onda continua («period») sólo tiene una frecuencia: no admite nonlinear=True")
+        self.nonlinear = nonlinear
+        n_mechanisms = default_mechanisms(nonlinear) if n_mechanisms is None else n_mechanisms
         if backend == "gpu" and np.dtype(dtype) != np.float32:
             raise ValueError("El backend 'gpu' sólo admite dtype=np.float32")
         self.backend = "gpu" if backend == "gpu" else ElasticSolver._resolve_backend(backend, dtype)
@@ -496,7 +527,9 @@ class ElasticSolver3D:
         self.f0 = f0
         self.dtype = dtype
         self.medium = m = medium or elastic_medium_3d(phantom, f0, n_mechanisms, attenuation, anisotropic_bone,
-                                                      continuous=period is not None)
+                                                      continuous=period is not None, nonlinear=nonlinear)
+        if nonlinear and m.beta is None:
+            raise ValueError("nonlinear=True necesita el coeficiente de no linealidad del medio (medium.beta)")
         if m.rho.shape != g.shape:
             raise ValueError(f"El medio tiene forma {m.rho.shape} y la malla {g.shape}")
         dx = g.dx
@@ -555,7 +588,9 @@ class ElasticSolver3D:
         dt_limit = dx / (cp_u_max * np.sqrt(3.0) * (c1 + abs(c2)))
         if dt is not None and dt > dt_limit * (1 + 1e-9):
             raise ValueError(f"dt = {dt:.3e} s supera el límite de estabilidad 3D ({dt_limit:.3e} s)")
-        self.dt = float(dt) if dt is not None else cfl * dt_limit
+        self.dt = float(dt) if dt is not None else (cfl or 0.9) * dt_limit
+        if nonlinear and dt is None and cfl is None:
+            self.dt = min(self.dt, max(_matched_step(m, f0, dx), self.dt / 3))  # como en 2D
         self.period_steps = None
         self._time_factor = 1.0
         if period is not None:
@@ -606,7 +641,10 @@ class ElasticSolver3D:
         self.sxy, self.sxz, self.syz = z(), z(), z()
         self.mem = {s: np.zeros((L, *shape), dtype) for s in ("sxx", "syy", "szz", "sxy", "sxz", "syz")}
 
+        if pml_ratio is None:
+            pml_ratio = PML_RATIO_3D if _bone_in_layer(solid, self.npml) else 0.0
         self.pml_ratio = float(pml_ratio)
+        bone = touching(solid).astype(np.uint8) if self.pml_ratio > 0 else None
         cp_kw = dict(dx=dx, dt=dt, c_max=cp_u_max, f_ref=f0, dtype=dtype)
         self.pml = {}
         # Cada derivada vive en los nodos de la componente que actualiza, desplazados media celda en estos ejes
@@ -617,7 +655,7 @@ class ElasticSolver3D:
         for name, axis, fwd, half in derivs:
             if self.pml_ratio > 0:
                 self.pml[name] = MPML3D(shape, axis, tuple(a in half for a in range(3)), self.npml, self.pml_ratio,
-                                        **cp_kw)
+                                        bone, **cp_kw)
             else:
                 self.pml[name] = CPML3D(shape, axis, fwd, self.npml[axis], **cp_kw)
 
@@ -628,6 +666,10 @@ class ElasticSolver3D:
                           for k, (t, S, W) in _slip_terms(solid, nodes, self.npml).items()}
         self.sources: list[tuple[Source3D, np.ndarray]] = []
         self.receivers: dict[str, Receiver3D] = {}
+        if nonlinear:
+            # p² = (sxx + syy + szz)²/9: el 1/9 va en el coeficiente. En los sólidos, nulo
+            self._nl_coef = f(np.where(solid, 0.0, m.beta / (9.0 * m.rho * m.cp**2)))
+            self._nl_old = z()
         if self.backend == "gpu":
             from ._opencl_elastic3d import OpenCLStepper
 
@@ -658,9 +700,10 @@ class ElasticSolver3D:
                     speeds += list(christoffel_speeds(plane, theta))
                 speeds.append(np.sqrt(np.unique(st[4])))
         c_min = float(np.concatenate([np.atleast_1d(s) for s in speeds]).min())
-        self.points_per_wavelength = ppw = c_min / (self.f0 * dx)
+        f_max, name = (2 * self.f0, "2 f0 (2.º armónico)") if self.nonlinear else (self.f0, "f0")
+        self.points_per_wavelength = ppw = c_min / (f_max * dx)
         if ppw < MIN_SHEAR_PPW:
-            warnings.warn(f"Sólo {ppw:.1f} puntos por longitud de onda a f0 (c_min = {c_min:.0f} m/s). "
+            warnings.warn(f"Sólo {ppw:.1f} puntos por longitud de onda a {name} (c_min = {c_min:.0f} m/s). "
                           "Habrá dispersión numérica: reduce dx o la frecuencia.", stacklevel=3)
 
     def _init_numba(self) -> None:
@@ -783,6 +826,9 @@ class ElasticSolver3D:
             v += acc
         self._apply_sources(n, pressure=False)
 
+        if self.nonlinear:
+            self._pressure_square(self._nl_old)
+
         # --- deformaciones normales y tensiones normales (parte no relajada)
         e1 = self._derivative("exx", self.vx, b["e1"], 2, False)
         e2 = self._derivative("eyy", self.vy, b["e2"], 1, False)
@@ -837,7 +883,19 @@ class ElasticSolver3D:
                 for m in range(self.n_mech):
                     np.multiply(self.dt_mu_t[st][m], exy, out=fo)
                     self._memory(stress, self.mem[st][m], fo, m, a2)
+        if self.nonlinear:
+            self._pressure_square(d)
+            d -= self._nl_old
+            for stress in (self.sxx, self.syy, self.szz):
+                stress -= d
         self._apply_sources(n, pressure=True)
+
+    def _pressure_square(self, out: np.ndarray) -> None:
+        """``out = (beta/K) p²``, el término cuya variación en el paso se suma a la presión."""
+        np.add(self.sxx, self.syy, out=out)
+        out += self.szz
+        out *= out
+        out *= self._nl_coef
 
     def _aniso_rows(self, mech: int | None = None):
         """Tensiones normales y sus coeficientes de (exx, eyy, ezz); con ``mech``, los de esa memoria."""
@@ -873,6 +931,8 @@ class ElasticSolver3D:
                     nk.slip_velocity(_flat(getattr(self, comp)), _flat(self.dtb[comp]), _flat(getattr(self, src)),
                                      t, S, W)
         self._apply_sources(n, pressure=False)
+        if self.nonlinear:
+            nk.pressure_square(*stresses[:3], self._nl_coef, self._nl_old)
         m = self.mem
         nk.stress_kernel(
             self.vx, self.vy, self.vz, *stresses,
@@ -890,6 +950,8 @@ class ElasticSolver3D:
                         t, S, W = self._slip[name]
                         nk.slip_stress(_flat(getattr(self, st)), _flat(self.dt_mu[st]), coef_t, r, self.mem_b,
                                        _flat(getattr(self, STRESS_DERIVS[name][0])), t, S, W)
+        if self.nonlinear:
+            nk.add_nonlinear(*stresses[:3], self._nl_coef, self._nl_old)
         self._apply_sources(n, pressure=True)
 
     # ------------------------------------------------------------------

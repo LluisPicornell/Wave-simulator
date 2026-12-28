@@ -132,6 +132,14 @@ sobrecarga (`estres`) y contusiones que sólo se ven en resonancia (`contusion_o
 **y** hacia la izquierda del paciente, con el cero en el centro, y **z** de delante hacia atrás. Dentro se pueden poner
 lesiones e implantes (`esfera`, `cilindro`) y una `fractura_3d`.
 
+La complexión se cambia con `estatura` (estira el cuerpo entero manteniendo las proporciones), `anchura` (ancho y
+espesor, en tanto por ciento) y `grasa` (milímetros que se añaden o se quitan debajo de la piel, sin tocar el músculo
+ni el hueso):
+
+```
+cuerpo_3d paciente { region: abdomen, estatura: 1600 mm, anchura: 106 %, grasa: 12 mm }
+```
+
 ```onda
 cuerpo_3d vientre {
   region: abdomen
@@ -227,7 +235,7 @@ Hay dos bibliotecas: `usar "implantes"` (titanio, acero, cemento óseo, PEEK, po
 | `ecografia` | Imagen en modo B, con la propagación elástica completa (ondas longitudinales y transversales) |
 | `ecografia_3d` | Ecografía en volumen con una sonda matricial apoyada en el cuerpo |
 | `onda` | Propagación con los emisores y receptores que se quieran |
-| `microondas` | Onda electromagnética (Maxwell) y potencia absorbida |
+| `microondas` | Onda electromagnética (Maxwell) y potencia absorbida, con el campo perpendicular al corte o dentro de él |
 | `microondas_3d` | Lo mismo en el cuerpo en tres dimensiones, con una onda que llega de lejos o una antena cercana |
 | `calentamiento` | Temperatura y dosis térmica que produce una `onda`, unas `microondas`, una `onda_3d`, una `luz_3d`, una `impedancia_3d` o unas `microondas_3d` |
 | `impedancia` | Corrientes de baja frecuencia entre electrodos y tomografía de impedancia |
@@ -275,7 +283,9 @@ escribir "Punto más caliente: {maximo(sesion.temperatura)} °C"
 
 `dosis` sigue una a una las partículas que entran en un `cuerpo_3d`. Dentro lleva uno o varios `haz` (fotones,
 electrones o protones) o una `fuente` (un radionúclido en un órgano, o en semillas). Da un volumen que se recorre por
-cortes, el histograma de cada órgano y una tabla; `plan.rinon` es la dosis media del riñón.
+cortes, el histograma de cada órgano y una tabla; `plan.rinon` es la dosis media del riñón. Con `mesa: verdadero` el
+paciente se tumba en la mesa del aparato, que le quita al haz que entra por detrás un 2.8 % a 6 MV
+([validación](validacion/particulas.md)).
 
 ```onda
 cuerpo_3d vientre {
@@ -335,6 +345,18 @@ resonancia_3d eco { cuerpo: cabeza, secuencia: GRE, campo: 3 T, voxel: 2 mm, mot
 mostrar cerebro.imagen, eco.campo
 ```
 
+En `resonancia` y en `resonancia_3d`, con `motor: bloch`, el cuerpo puede respirar o moverse (`movimiento`) y la sangre
+correr (`flujo`). Con `velocidad_maxima` se mide su velocidad. `interferencia` añade en los cortes 3D los pulsos de sus
+vecinos.
+
+```onda
+cuerpo_3d vientre { region: abdomen }
+seccion corte { cuerpo: vientre }
+resonancia respirando { cuerpo: corte, secuencia: GRE, motor: bloch, voxel: 2 mm, movimiento: respiracion }
+resonancia sangre { cuerpo: corte, secuencia: GRE, motor: bloch, voxel: 2 mm, flujo: 40 cm/s, velocidad_maxima: 1 m/s }
+mostrar respirando, sangre.velocidad
+```
+
 `luz_3d` sigue fotones por el cuerpo desde una `lampara`: un láser, un LED o la punta de una fibra. Cada `fotodetector`
 dice cuánta luz recoge, por qué tejidos ha pasado y cuánto ha tardado, y `calentamiento` puede partir de ella
 ([validación](validacion/optica3d.md)).
@@ -353,7 +375,12 @@ mostrar frente.fluencia, frente.detectores
 `ecografia_3d` apoya una `sonda_matricial` en la piel que hay encima del punto al que `apunta` y da la imagen entera. Los
 ejes son los de la sonda: x e y a lo largo de sus lados y z en profundidad. El plano A y el B son los de una ecografía
 normal, y el C es paralelo a la sonda. `eco.tejidos` enseña qué hay de verdad en esos mismos ejes. El tiempo crece con la
-cuarta potencia de la frecuencia ([validación](validacion/ecografia3d.md)).
+cuarta potencia de la frecuencia ([validación](validacion/ecografia3d.md)). Una onda plana lo ilumina todo de una vez,
+pero no enfoca: `emision: sintetica` emite desde varios puntos de la sonda y afina la imagen en todo el volumen, a una
+simulación por disparo, y `emision: focalizada` concentra la onda en un punto y sólo enseña lo que ilumina el haz.
+
+Con `armonico: verdadero` se escucha al doble de la frecuencia emitida, y tarda unas 30 veces más: conviene emitir a menos
+de 1 MHz.
 
 ```onda
 segmento_3d tramo { hueso: tibia, hueco: 3 mm, arco: 200 grados }
@@ -366,7 +393,7 @@ mostrar eco.volumen, eco.tejidos
 
 `microondas_3d` calcula cuánta potencia absorbe el cuerpo de una onda de radio o de microondas. Sin más, la onda llega de
 lejos: `angulo` dice por dónde, `polarizacion` hacia dónde apunta el campo eléctrico e `intensidad` cuánta potencia trae.
-Con una `antena` dentro, sale de un dipolo cercano a la piel. `sar_10g` y `exposicion` dan lo que limitan las normas
+Con una `antena` dentro, sale de un dipolo, de una espira o de un parche cercanos a la piel (`tipo`); la espira puede dar varias `vueltas`, como una bobina impresa, el parche lleva su plano de masa y su sonda, y cualquiera de ellas puede llevar detrás un `chasis` de metal, como la placa de un móvil. `sar_10g` y `exposicion` dan lo que limitan las normas
 ([validación](validacion/microondas3d.md)).
 
 ```onda
@@ -494,9 +521,11 @@ la ayuda, el autocompletado, los formularios, la referencia y el asistente.
 - Lo que no lleva `_3d` en el nombre es un corte de **dos dimensiones**. El haz no se abre fuera del plano, y una
   radiografía es una línea.
 - La propagación mecánica es lineal salvo que se pida lo contrario con `no_lineal` en una `onda` o `armonico` en una
-  `ecografia`. Entonces los tejidos blandos generan armónicos ([validación](validacion/no_lineal.md)); el hueso no.
-- El calentamiento lleva riego constante, y en dos dimensiones el calor no escapa del plano: tiende a salir mayor que
-  el real.
+  `ecografia` o una `ecografia_3d`. Entonces los tejidos blandos generan armónicos
+  ([validación](validacion/no_lineal.md)); el hueso no.
+- En el calentamiento, el riego sube con la temperatura y se para donde el tejido se coagula, y el agua hierve a
+  100 °C, pero cuánto sube el riego es aproximado y por encima de la meseta de ebullición el modelo se queda corto.
+  En dos dimensiones el calor no escapa del plano: el aumento tiende a salir mayor que el real.
 - La comparación con el mismo cuerpo sano es ideal: en la práctica no se tiene. `visibilidad` mide cuánta señal deja la
   lesión, no si un médico la vería.
 - Es una herramienta para aprender e investigar, no un producto sanitario.

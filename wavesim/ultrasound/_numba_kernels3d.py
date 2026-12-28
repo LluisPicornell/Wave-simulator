@@ -48,24 +48,27 @@ def _cpml_row(out, psi_row, a, b):
 
 @njit(cache=True)
 def _mpml_row(out, k, j, p):
-    """M-PML (``elastic3d.MPML3D``) de la fila ``(k, j)`` de una derivada: la fila entera o sólo los extremos de x."""
-    a, b, row = p[11][p[9][k], p[10][j]], p[12][p[9][k], p[10][j]], p[13][k, j]
-    if row >= 0:
-        psi_row = p[14][row]
-        for i in range(out.shape[0]):
-            psi = b[i] * psi_row[i] + a[i] * out[i]
-            psi_row[i] = psi
-            out[i] += psi
+    """M-PML (``elastic3d.MPML3D``) de la fila ``(k, j)`` de una derivada.
+
+    ``p[19]`` dice qué hay que recorrer: sólo los extremos de x (1), toda la fila sin hueso (2) o toda con él (3).
+    """
+    z, y, row, span = p[9][k], p[10][j], p[13][k, j], p[19][k, j]
+    a, b, bone = p[11], p[12], p[18]
+    if span == 2:  # la CPML de y o de z, con los mismos coeficientes en toda la fila
+        _cpml_row(out, p[14][row], a[0, z, y, 0], b[0, z, y, 0])
         return
-    psi_row = p[15][-1 - row]
-    for i in range(p[16]):
-        psi = b[i] * psi_row[i] + a[i] * out[i]
+    nx = out.shape[0]
+    left, right = (nx, nx) if span == 3 else (p[16], p[17])
+    psi_row, skip = (p[14][row], 0) if row >= 0 else (p[15][-1 - row], p[17] - p[16])
+    for i in range(left):
+        m = bone[k, j, i]
+        psi = b[m, z, y, i] * psi_row[i] + a[m, z, y, i] * out[i]
         psi_row[i] = psi
         out[i] += psi
-    for i in range(p[17], out.shape[0]):
-        q = p[16] + i - p[17]
-        psi = b[i] * psi_row[q] + a[i] * out[i]
-        psi_row[q] = psi
+    for i in range(right, nx):
+        m = bone[k, j, i]
+        psi = b[m, z, y, i] * psi_row[i - skip] + a[m, z, y, i] * out[i]
+        psi_row[i - skip] = psi
         out[i] += psi
 
 
@@ -91,7 +94,7 @@ def _dx(f, out, k, j, forward, c1, c2, p):
         psi = p[5][q] * p[7][k, j, q] + p[4][q] * out[i]
         p[7][k, j, q] = psi
         out[i] += psi
-    if p[8]:
+    if p[8] and p[19][k, j]:
         _mpml_row(out, k, j, p)
 
 
@@ -115,7 +118,7 @@ def _dy(f, out, k, j, forward, c1, c2, p):
     elif j >= p[1]:
         q = j - p[1]
         _cpml_row(out, p[7][k, q], p[4][q], p[5][q])
-    if p[8]:
+    if p[8] and p[19][k, j]:
         _mpml_row(out, k, j, p)
 
 
@@ -139,7 +142,7 @@ def _dz(f, out, k, j, forward, c1, c2, p):
     elif k >= p[1]:
         q = k - p[1]
         _cpml_row(out, p[7][q, j], p[4][q], p[5][q])
-    if p[8]:
+    if p[8] and p[19][k, j]:
         _mpml_row(out, k, j, p)
 
 
@@ -338,6 +341,33 @@ def slip_stress(stress, coef, coef_t, r, mem_b, src, t, S, W):
             s = s - F32(forcing * (0.5 * mem_b[m]))
             r[m, tt] = r[m, tt] - F32(forcing * mem_b[m])
         stress[tt] = s
+
+
+@njit(parallel=True, cache=True)
+def pressure_square(sxx, syy, szz, coef, out):
+    """``out = (beta/K) p²``; ``coef`` lleva el 1/9 de ``p = -(sxx + syy + szz)/3``."""
+    nz, ny, nx = sxx.shape
+    for k in prange(nz):
+        for j in range(ny):
+            sx, sy, sz, c, o = sxx[k, j], syy[k, j], szz[k, j], coef[k, j], out[k, j]
+            for i in range(nx):
+                s = sx[i] + sy[i] + sz[i]
+                o[i] = (s * s) * c[i]
+
+
+@njit(parallel=True, cache=True)
+def add_nonlinear(sxx, syy, szz, coef, old):
+    """Suma a la presión lo que ha variado ``(beta/K) p²`` en el paso (``old``: su valor anterior)."""
+    nz, ny, nx = sxx.shape
+    for k in prange(nz):
+        for j in range(ny):
+            sx, sy, sz, c, o = sxx[k, j], syy[k, j], szz[k, j], coef[k, j], old[k, j]
+            for i in range(nx):
+                s = sx[i] + sy[i] + sz[i]
+                q = (s * s) * c[i] - o[i]
+                sx[i] -= q
+                sy[i] -= q
+                sz[i] -= q
 
 
 @njit(parallel=True, cache=True)

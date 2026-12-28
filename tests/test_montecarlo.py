@@ -181,6 +181,39 @@ def test_medio_desde_fantoma_reproduce_la_tabla():
     assert m.n_outer == 1.0
 
 
+def test_cada_tejido_lleva_su_indice():
+    lab = np.full((30, 6), TISSUE_INDEX["muscle"])
+    lab[:10] = TISSUE_INDEX["fat"]
+    p = Phantom(Grid2D(6, 30, 1e-3), lab)
+    own, same, some = (mc.medium_from_phantom(p, 800.0, **k).n[[0, -1], 0]
+                       for k in ({}, {"n_tissue": 1.4}, {"n_by_tissue": {"fat": 1.5}}))
+    assert own == pytest.approx([optical.refractive_index("fat"), optical.refractive_index("muscle")])
+    assert own[0] - own[1] > 0.05
+    assert np.all(same == 1.4) and some == pytest.approx([1.5, own[1]])
+
+
+def test_reflexion_interna_de_haskell():
+    """Haskell et al. (1994): 0.431 para 1.33 frente a aire y 0.493 para 1.40."""
+    r = [(a - 1) / (a + 1) for a in optics.boundary_parameter(1.0, np.array([1.0, 1.33, 1.40]))]
+    assert r == pytest.approx([0.0, 0.431, 0.493], abs=6e-4)
+
+
+@pytest.mark.skipif(not HAS_NUMBA, reason="lento sin Numba")
+def test_la_fluencia_salta_entre_indices_distintos():
+    """Grasa (1.44) sobre músculo (1.38): la difusión da el mismo salto y la misma fluencia en profundidad que el MC."""
+    lab = np.full((62, 4), TISSUE_INDEX["muscle"])
+    lab[[0, -1]] = TISSUE_INDEX["air"]
+    lab[1:16] = TISSUE_INDEX["fat"]
+    p = Phantom(Grid2D(4, 62, 4e-4), lab)
+    r = mc.simulate(mc.medium_from_phantom(p, 800.0), 100_000, periodic_x=True, seed=3)
+    f, d = r.fluence.mean(axis=1), optics.solve_diffusion(p, 800.0).fluence.mean(axis=1)
+    assert d[4:40] == pytest.approx(f[4:40], rel=0.05)
+    # se quita la caída de cada lado prolongando las dos celdas vecinas hasta la cara
+    jump = [(1.5 * a[16] - 0.5 * a[17]) / (1.5 * a[15] - 0.5 * a[14]) for a in (f, d)]
+    squared = (optical.refractive_index("muscle") / optical.refractive_index("fat")) ** 2
+    assert jump[1] == pytest.approx(squared, rel=0.01) and jump[0] == pytest.approx(squared, rel=0.04)
+
+
 def test_pendiente_coincide_con_difusion():
     """(d) Lejos de la fuente y de las fronteras, log(fluencia) decae con mu_eff (<= 5 %), igual que la difusión."""
     p = _fat_slab(dx=1e-3, width=80, depth=45)
@@ -196,9 +229,9 @@ def test_pendiente_coincide_con_difusion():
         slopes[name] = -np.polyfit(z[sel], np.log(f[:, cols].mean(axis=1)[sel]), 1)[0]
     assert abs(slopes["mc"] / meff - 1) < 0.05
     assert abs(slopes["diff"] / meff - 1) < 0.05
-    # cerca de la cara iluminada la difusión sobrestima o subestima: el MC difiere más de un 20 %
-    j = 5 + 1  # segunda celda bajo la superficie
-    assert abs(r.fluence[j, cols].mean() / diff.fluence[j, cols].mean() - 1) > 0.2
+    # en el primer milímetro la luz aún no es difusa y la difusión se queda corta (un 13 %); hasta los 8 mm, a un 2 %
+    ratio = r.fluence[5:13, cols].mean(axis=1) / diff.fluence[5:13, cols].mean(axis=1)
+    assert ratio[0] > 1.08 and ratio[1:] == pytest.approx(1.0, abs=0.04)
 
 
 @pytest.mark.parametrize("source", ["top", "pencil", "isotropic"])

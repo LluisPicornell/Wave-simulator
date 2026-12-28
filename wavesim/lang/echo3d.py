@@ -14,6 +14,7 @@ from ..phantoms.limb3d import Phantom3D
 from ..phantoms.organs import ORGAN_INDEX, ORGANS
 from ..phantoms.phantom import TISSUE_INDEX
 from ..ultrasound.elastic3d import elastic_medium_3d
+from ..ultrasound.medium import default_mechanisms
 from ..ultrasound.matrix import (METHODS, Emission, MatrixArray, image_grid, scan_duration, simulate_volume,
                                  speckle_density)
 from .bodies import MM, outlines
@@ -21,8 +22,8 @@ from .context import Estimate
 from .errors import SceneError
 from .light3d import facing
 from .registry import Child, Param, component
-from .simulations import (_NOISE_SEED, _RESOLUTION, BODY_3D, DEVICE, MOVIE_FRAMES, Simulation3D, _movie, _movie_data,
-                          _movie_step, _param_error, _rate, backend)
+from .simulations import (_NOISE_SEED, _RESOLUTION, _SHOCK, BODY_3D, DEVICE, MOVIE_FRAMES, Simulation3D, _elastic_dt,
+                          _movie, _movie_data, _movie_step, _param_error, _rate, _shock_ratio, backend)
 from .units import NONE, TIME
 from .values import Args, Curve, Curves, Image, Movie, SceneObject, Volume
 from .views import Beamlines, VolumeView
@@ -33,7 +34,7 @@ NPML = 16
 _EDGE = NPML + 3  # celdas por encima de la sonda, y a los lados de lo que se ve
 _GEL = 1e-3  # m entre la sonda y el punto más saliente de la piel
 _BEYOND, _DEEPEST = 10e-3, 40e-3  # m: lo que se ve más allá del punto al que se apunta, y el máximo si no se pide más
-_SOFT_SPEEDUP = 2.2  # lo que se gana si no hay hueso: no se calculan las ondas transversales (medido)
+_SOFT_SPEEDUP = 5.0  # lo que se gana si no hay hueso: ni ondas transversales ni M-PML en la capa (medido)
 
 
 @component("sonda_matricial", "Equipo", "Sonda de ecografía con los elementos en cuadrícula, para ver en volumen.", [
@@ -73,24 +74,33 @@ class Echo3D(Simulation3D):
         self.backend = backend(a)
         self.whole = isinstance(body, Body3D)
         self.f0 = 1e6 * p["frecuencia"]
+        self.harmonic = a["armonico"]
+        if a.given("presion") and not self.harmonic:
+            raise _param_error("la presión sólo cuenta en la imagen armónica: sin ella la propagación es lineal y la "
+                               "imagen no depende de lo fuerte que se emita", "presion", "Pon «armonico: verdadero».")
+        self.heard = 2 * self.f0 if self.harmonic else self.f0  # la frecuencia que se escucha
         elements = tuple(p["elementos"]) * (2 if len(p["elementos"]) == 1 else 1)
         self.axes = self._axes(facing(p), p["giro"])
         solids = getattr(body, "solids", [])
         aim = MM * np.array(p["apunta"]) if p["apunta"] is not None else np.array(
             solids[0].center if solids and body.fracture is None else body.center, float)
-        rough = p["paso"] * MM if p["paso"] else 0.5 * C0 / self.f0
+        rough = p["paso"] * MM if p["paso"] else 0.5 * C0 / self.heard
         self.origin, self.target = self._lean(aim, 0.5 * rough * np.array(elements))
         self.depth = a["profundidad"] * MM if a["profundidad"] else min(self.target + _BEYOND, _DEEPEST)
         if not a["profundidad"] and self.target > self.depth:
             self.warn(f"el punto al que apunta la sonda está a {self.target / MM:.0f} mm y se ve hasta "
                       f"{self.depth / MM:.0f}: para llegar a él, sube «profundidad» (y baja la frecuencia)")
         self.spread = np.tan(np.radians(0.5 * a["campo"])) if a["emision"] == "divergente" else 0.0
+        self.focus = a["foco"] * MM if a["foco"] else min(self.target, self.depth)
         reach = 0.5 * rough * np.array(elements) + self.spread * self.depth
         self.tissues = self._below(reach)
         self.dx = self._cell()
         # Si se puede elegir, un número entero de celdas: así todos los elementos son iguales
         pitch = rough if p["paso"] else self.dx * max(round(rough / self.dx), 1)
-        self.array = MatrixArray(elements, pitch, f0=self.f0, bandwidth=p["ancho_banda"] / 100)
+        pressure = 1e3 * a["presion"] if self.harmonic else MatrixArray.pressure
+        self.array = MatrixArray(elements, pitch, f0=self.f0, bandwidth=p["ancho_banda"] / 100, pressure=pressure)
+        if self.harmonic and _shock_ratio(self.tissues, self.f0, pressure, self.depth) > 1:
+            self.warn(_SHOCK)
         if 0.85 * pitch < self.dx:
             raise _param_error(f"cada elemento sería más estrecho que una celda de {self.dx / MM:.2g} mm", "resolucion",
                                "Sube «paso» o baja «resolucion».")
@@ -151,31 +161,46 @@ class Echo3D(Simulation3D):
         return list(dict.fromkeys(["water", *(ORGANS[i].tissue for i in there if i), *added]))
 
     def _cell(self) -> float:
-        auto, fixed = self.elastic_dx(self.f0, self.tissues), self.args["resolucion"]
+        auto, fixed = self.elastic_dx(self.heard, self.tissues), self.args["resolucion"]
         if fixed and fixed * MM > 1.5 * auto:
             self.warn(f"con celdas de {fixed:.3g} mm la imagen será poco precisa: se recomiendan {auto / MM:.2g} mm")
         return fixed * MM if fixed else auto
 
     def _emissions(self) -> tuple[Emission, ...]:
-        a = self.args
-        if a["emision"] == "divergente":
-            if a.given("angulos"):
-                raise _param_error("los ángulos son para la emisión plana", "angulos")
-            return (Emission(source=0.5 * max(self.array.size) / self.spread),)
-        if a.given("campo"):
-            raise _param_error("«campo» es para la emisión divergente", "campo", "Pon «emision: divergente».")
+        a, kind, array = self.args, self.args["emision"], self.array
+        for param, needed, what in (("angulos", ("plana",), "los ángulos son para la emisión plana"),
+                                    ("campo", ("divergente",), "«campo» es para la emisión divergente"),
+                                    ("foco", ("focalizada",), "el foco es para la emisión focalizada"),
+                                    ("disparos", ("focalizada", "sintetica"),
+                                     "«disparos» es para las emisiones focalizada y sintética")):
+            if a.given(param) and kind not in needed:
+                raise _param_error(what, param, f"Pon «emision: {needed[-1]}».")
+        if kind == "divergente":
+            return (Emission(source=0.5 * max(array.size) / self.spread),)
+        if kind != "plana":
+            shots = a["disparos"] or [1 if kind == "focalizada" else 4]
+            if len(shots) > 2:
+                raise _param_error("«disparos» son uno o dos números", "disparos", "Por ejemplo, [4, 1].")
+            if kind == "sintetica" and any(n > m for n, m in zip(tuple(shots) * 2, array.elements)):
+                raise _param_error("hay más disparos que elementos en un lado de la sonda", "disparos")
+            across, down = ((np.arange(n) - 0.5 * (n - 1)) * size / n for n, size in zip(tuple(shots) * 2, array.size))
+            if kind == "focalizada":
+                return tuple(Emission(focus=(float(u), float(v), self.focus)) for v in down for u in across)
+            half = 0.5 * array.pitch  # cada una sale de uno a cuatro elementos vecinos, centrada en ellos
+            return tuple(Emission(source=half, center=(float(u), float(v)), aperture=2 * half)
+                         for v in half * np.rint(down / half) for u in half * np.rint(across / half))
         tilts = [t for angle in dict.fromkeys(a["angulos"])
                  for t in ([(angle, 0.0), (0.0, angle)] if angle else [(0.0, 0.0)])]
         return tuple(Emission(t) for t in tilts)
 
     def estimate(self) -> Estimate:
-        fastest = max(ACOUSTIC[k].c_p for k in self.tissues)
-        dt = 0.9 * self.dx / (1.03 * fastest * np.sqrt(3.0) * (9 / 8 + 1 / 24))
-        shots, cells = len(self.emissions), self.grid.size
+        dt = _elastic_dt(self.dx, self.tissues, self.f0 if self.harmonic else None, dims=3)
+        shots, cells = len(self.emissions) * (2 if self.harmonic else 1), self.grid.size
         steps = scan_duration(self.array, self.emissions, self.depth) / dt
         bone = any(ACOUSTIC[k].c_s > 0 for k in self.tissues)
-        return Estimate(float(cells) * steps * shots, _rate("elastico_3d") * (1.0 if bone else _SOFT_SPEEDUP),
-                        cells * 230 / 1e6,
+        speed = (1.0 if bone else _SOFT_SPEEDUP) * (0.8 if self.harmonic else 1.0)  # un mecanismo más (medido)
+        return Estimate(float(cells) * steps * shots, _rate("elastico_3d") * speed,
+                        cells * (300 if self.harmonic else 230) / 1e6,
                         f"{self.f0 / 1e6:.3g} MHz, {self.array.elements[0]} x {self.array.elements[1]} elementos, "
                         f"{shots} emisión(es), {cells / 1e6:.2g} millones de celdas, "
                         f"{steps * shots:.0f} pasos{self.device()}")
@@ -233,15 +258,16 @@ class Echo3D(Simulation3D):
 
     def compute(self, progress) -> dict:
         a, ph, g = self.args, self._phantom(), self.grid
-        medium = speckle_density(ph, elastic_medium_3d(ph, self.f0), rng=np.random.default_rng(a["semilla"]))
+        medium = elastic_medium_3d(ph, self.f0, default_mechanisms(self.harmonic), nonlinear=self.harmonic)
+        medium = speckle_density(ph, medium, rng=np.random.default_rng(a["semilla"]), heard=self.heard)
         half = 0.5 * (np.array(self.array.size) - self.array.pitch) + self.spread * self.depth
-        image = image_grid(self.array, self.depth, C0, tuple(half))
-        estimate = self.estimate()
-        frames = max(int(estimate.work / g.size / len(self.emissions) / MOVIE_FRAMES), 1)
+        image = image_grid(self.array, self.depth, C0, tuple(half), self.heard)
+        shots = len(self.emissions) * (2 if self.harmonic else 1)
+        frames = max(int(self.estimate().work / g.size / shots / MOVIE_FRAMES), 1)
         s = simulate_volume(ph, self.array, self.emissions, image, C0, NPML, medium=medium, beamformer=a["formador"],
                             tgc_db_per_cm=a["ganancia"], noise_db=a["ruido"],
                             rng=np.random.default_rng(a["semilla_ruido"]), backend=self.backend, snapshot_every=frames,
-                            progress=progress)
+                            progress=progress, harmonic=self.harmonic)
         envelope = s.envelope
         if self.spread:  # fuera de la pirámide no llega el haz
             for axis, half in ((image.x, self.array.size[0]), (image.y[:, None], self.array.size[1])):
@@ -283,7 +309,8 @@ class Echo3D(Simulation3D):
                       at=(0.0, 0.0, min(self.target, float(d["image"].z[-1]))), probe=True, **options)
 
     def prop_volumen(self) -> Volume:
-        return self._volume(self._db(), "amplitud [dB]", "ecografía en volumen", vmin=-self.args["rango"], vmax=0.0)
+        name = "ecografía armónica en volumen" if self.harmonic else "ecografía en volumen"
+        return self._volume(self._db(), "amplitud [dB]", name, vmin=-self.args["rango"], vmax=0.0)
 
     def prop_amplitud(self) -> Volume:
         envelope = self.data["envelope"]
@@ -320,12 +347,20 @@ class Echo3D(Simulation3D):
 
 
 @component("ecografia_3d", "Simulaciones", "Ecografía en volumen con una sonda matricial.", [
-    BODY_3D, Param("emision", "opcion", "«plana» ilumina lo que queda justo debajo de la sonda, y «divergente», una "
-                   "pirámide que se abre con la profundidad", default="plana", options=("plana", "divergente")),
+    BODY_3D, Param("emision", "opcion", "«plana» ilumina lo que queda justo debajo de la sonda; «divergente», una "
+                   "pirámide que se abre con la profundidad; «focalizada» concentra la onda en un punto, y sólo se ve "
+                   "el doble cono que ilumina; «sintetica» emite desde varios puntos de la sonda, uno tras otro, y al "
+                   "sumarlos queda enfocado todo el volumen", default="plana",
+                   options=("plana", "divergente", "focalizada", "sintetica")),
     Param("angulos", "cantidad", "inclinaciones de las ondas planas que se suman; cada una se emite dos veces, "
           "inclinada hacia cada lado de la sonda", "grados", default=(0.0,), many=True, low=-45.0, high=45.0),
     Param("campo", "cantidad", "ángulo entero de la pirámide, con «emision: divergente»", "grados", default=40.0,
           low=5.0, high=100.0),
+    Param("foco", "cantidad", "profundidad del foco, con «emision: focalizada»", "mm", low=1.0, high=300.0,
+          auto="la del punto al que apunta la sonda"),
+    Param("disparos", "entero", "cuántos haces, o puntos desde los que se emite, se reparten a lo largo de cada lado "
+          "de la sonda: uno o dos números. Cada uno es una simulación", many=True, low=1, high=64,
+          auto="uno con «focalizada» y cuatro por lado, 16 en total, con «sintetica»"),
     Param("profundidad", "cantidad", "hasta dónde se ve, desde la sonda", "mm", low=3.0, high=300.0,
           auto="10 mm más allá del punto al que apunta, sin pasar de 40"),
     Param("formador", "opcion", "cómo se combinan los canales: das (retardar y sumar), cf (coherencia) o dmas "
@@ -335,6 +370,10 @@ class Echo3D(Simulation3D):
           auto="0.5 dB/cm por MHz", advanced=True),
     Param("ruido", "cantidad", "ruido electrónico de cada canal respecto a la presión emitida", "dB", low=-200.0,
           high=0.0, auto="sin ruido"),
+    Param("armonico", "logico", "imagen armónica: se emite a la frecuencia de la sonda y se escucha al doble, donde "
+          "sólo está lo que genera el propio tejido (cuesta unas 30 veces más)", default=False),
+    Param("presion", "cantidad", "presión que emite cada elemento, para la imagen armónica", "kPa", default=1000.0,
+          low=1.0, high=5000.0, advanced=True),
     Param("semilla", "entero", "otra semilla cambia el grano de la imagen", default=0, low=0, high=2**31,
           advanced=True),
     _RESOLUTION, _NOISE_SEED, DEVICE,
@@ -349,6 +388,8 @@ class Echo3D(Simulation3D):
     children=(Child("sonda_matricial", "la sonda", many=False, starter=True),),
     notes="Los ejes de la imagen son los de la sonda: x e y a lo largo de sus lados y z en profundidad, con el cero en "
           "el centro de su cara. Cada emisión ilumina todo el volumen, y entre emisión y emisión el tiempo se suma: "
-          "tres ángulos son cinco simulaciones. La propagación es lineal.")
+          "tres ángulos son cinco simulaciones, y una apertura sintética de 4 x 4, dieciséis. Con «armonico» la "
+          "propagación es no lineal: cada emisión se repite con el pulso invertido y al sumar los ecos se anula la "
+          "frecuencia emitida.")
 def _build_echo_3d(args: Args, ctx, name):
     return Echo3D("ecografia_3d", args, ctx, name)

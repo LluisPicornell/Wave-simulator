@@ -64,9 +64,10 @@ material titanio {
 | `ecogenicidad` | número | la de la base | Variación relativa de la impedancia dentro del material (0 = sin moteado) (mínimo 0, máximo 0.3). |
 | `permitividad` | número | la de la base | Permitividad relativa, constante con la frecuencia (mínimo 1). |
 | `conductividad` | S/m | la de la base | Conductividad eléctrica, constante con la frecuencia (mínimo 0). |
-| `composicion` | texto | la de la base | Elementos y tanto por ciento de masa, para los rayos X (hasta Z = 30). |
+| `composicion` | texto | la de la base | Elementos y tanto por ciento de masa, para los rayos X (del H al U). |
 | `absorcion_luz` | cm^-1 | el de la base | Coeficiente de absorción óptica (mínimo 0). |
 | `dispersion_luz` | cm^-1 | el de la base | Coeficiente de dispersión óptica reducido (mínimo 0). |
+| `indice_refraccion` | número | el de la base | Índice de refracción para la luz (mínimo 1, máximo 4). |
 | `densidad_protones` | número | la de la base | Densidad de protones relativa al agua, para la resonancia (mínimo 0, máximo 2). |
 | `t1` | ms | el de la base | Tiempo de relajación longitudinal (mínimo 0.001). |
 | `t2` | ms | el de la base | Tiempo de relajación transversal (mínimo 0.0001). |
@@ -115,8 +116,9 @@ fractura { tipo: oblicua, angulo: 30 grados, hueco: 0.6 mm, semanas: 4 semanas }
 | `reaccion_periostica` | mm | según el tipo | Grosor del hueso nuevo sobre el periostio (mínimo 0, máximo 10). |
 | `reaccion_endostica` | mm | según el tipo | Engrosamiento del hueso hacia la médula (mínimo 0, máximo 10). |
 | `longitud_reaccion` | mm | según el tipo | Longitud de la reacción ósea (mínimo 0, máximo 100). |
-| `semanas` | semanas | fractura reciente | Tiempo desde la fractura: el hematoma da paso al callo y éste al hueso (mínimo 0, máximo 520). |
-| `callo_maximo` | mm | 4 mm | Grosor que alcanza el callo (mínimo 0, máximo 20). |
+| `semanas` | semanas | fractura reciente | Tiempo desde la fractura: el hematoma da paso al callo, éste al hueso y, a partir de la semana 16, el callo se va reabsorbiendo (mínimo 0, máximo 520). |
+| `callo_maximo` | mm | 4 mm | Grosor que alcanza el callo; dentro del canal crece otro de la mitad (mínimo 0, máximo 20). |
+| `remodelacion` | semanas | 52 semanas | Lo que tarda el callo en reabsorberse una vez unida la fractura: en ese tiempo se queda en el 37 % y en el doble, en el 14 % (mínimo 1, máximo 520). |
 | `hueso` | entero | el principal | En un corte transversal con varios huesos, cuál se rompe (1 = el principal) (mínimo 1, máximo 4). |
 
 ### `cuerpo`
@@ -222,6 +224,9 @@ cuerpo_3d vientre {
 | `region` | cuerpo · cabeza · cuello · tronco · torax · abdomen · pelvis · hombro · brazo · codo · antebrazo · mano · muslo · rodilla · pierna · tobillo · pie | cuerpo | Qué parte del cuerpo. |
 | `lado` | izquierda · derecha | izquierda | El lado, en las regiones que están repetidas. |
 | `resolucion` | mm | 2 mm, o la que deje unos 4 millones de celdas | Tamaño de celda; por debajo de 2 mm los contornos se suavizan, pero no hay más detalle (mínimo 0.2, máximo 10). |
+| `estatura` | mm | 1720 mm, la del atlas | Lo que mide de pies a cabeza; estira el cuerpo entero, huesos incluidos, manteniendo las proporciones (mínimo 860, máximo 3440). |
+| `anchura` | % | 100 % | Ancho y espesor, en parte de los del atlas; la masa va con el cuadrado (mínimo 50, máximo 200). |
+| `grasa` | mm | 0 mm | Grasa que se añade debajo de la piel, o se quita si es negativa; sólo donde el atlas ya tiene grasa, así que no engorda la cara ni los dedos (mínimo -100, máximo 100). |
 
 Dentro lleva: `fractura_3d`, fractura de un hueso largo; `esfera`, lesión o implante, en el orden en que se pintan (uno o varios); `cilindro`, lesión o implante, en el orden en que se pintan (uno o varios).
 
@@ -611,7 +616,7 @@ Va dentro de «impedancia_3d». En este cuerpo, una derivación II de 1 mV corre
 
 ### `antena`
 
-Antena de dipolo cerca del cuerpo: un hilo de media onda con la fuente en el centro.
+Antena cerca del cuerpo: un hilo de media onda con la fuente en el centro, una espira cuadrada de una o varias vueltas, que es como son las bobinas de resonancia y los lectores sin contacto, o un parche sobre un plano de masa, que es la antena del WiFi y la de dentro de los móviles.
 
 ```onda
 antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia: 0.25 W }
@@ -622,9 +627,19 @@ antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia
 | `punto` | [x, y, z] en mm | el centro del cuerpo, de la fractura o de la primera lesión | Punto del cuerpo frente al que se pone. |
 | `angulo` | grados | 0 | Por qué lado: 0 es por delante, 90 por la izquierda del paciente, 180 por detrás (mínimo -360, máximo 360). |
 | `direccion` | lista de: número | la del ángulo | Hacia dónde mira, como vector [x, y, z]; sustituye a «angulo». |
-| `distancia` | mm | 15 mm | Del hilo a la piel (mínimo 1, máximo 1000). |
-| `eje` | largo · ancho · fondo | largo | Hacia dónde va el hilo: a lo largo del cuerpo (x), a lo ancho (y) o de delante atrás (z). |
-| `longitud` | mm | media longitud de onda | La del hilo (mínimo 2, máximo 5000). |
+| `distancia` | mm | 15 mm, o la menor con la que el hilo no toca el cuerpo | Del hilo a la piel, frente al punto (mínimo 1, máximo 1000). |
+| `tipo` | dipolo · espira · parche | dipolo | Hilo recto partido por el medio, espira cuadrada o parche sobre un plano de masa. |
+| `eje` | largo · ancho · fondo | largo | Hacia dónde va el hilo; en una espira, por dónde sale su campo magnético: a lo largo del cuerpo (x), a lo ancho (y) o de delante atrás (z). |
+| `longitud` | mm | media longitud de onda en el dipolo, y una décima parte en la espira | La del hilo; en una espira, el lado del cuadrado (mínimo 2, máximo 5000). |
+| `vueltas` | entero | 1 | En una espira, cuántas vueltas da el hilo hacia dentro, como en una bobina impresa (mínimo 1, máximo 20). |
+| `paso` | mm | dos celdas | Separación entre vueltas (mínimo 0.5, máximo 200). |
+| `ancho` | mm | igual que la longitud | En un parche, el lado que no resuena (mínimo 2, máximo 5000). |
+| `altura` | mm | una cincuentava parte de la longitud de onda | En un parche, lo que lo separa del plano de masa (mínimo 0.5, máximo 500). |
+| `sonda` | mm | tres décimas de la longitud | En un parche, a cuánto del centro se pincha: cuanto más al borde, más impedancia (mínimo 0, máximo 2500). |
+| `masa` | mm | tres veces la altura | En un parche, cuánto sobresale el plano de masa por cada lado (mínimo 0, máximo 1000). |
+| `sustrato` | número | 1 | En un parche, la permitividad de lo que hay entre la chapa y la masa: 1 es aire, 4.4 el FR-4 de las placas de circuito (mínimo 1, máximo 100). |
+| `chasis` | [x, y, z] en mm | sin chasis | Chapa o caja de metal detrás de la antena, como la placa de masa de un móvil: sus lados a lo largo, a lo ancho y de fondo, y un cero deja una chapa plana. |
+| `detras` | mm | dos celdas | A cuánto de la antena queda la cara de delante del chasis (mínimo 0, máximo 1000). |
 | `potencia` | W | 1 W | La que entrega la antena: lo que radia y lo que absorbe el cuerpo (mínimo 0, máximo 100000). |
 
 Va dentro de «microondas_3d».
@@ -651,6 +666,8 @@ haz { energia: 6 MeV, angulo: 90 grados, campo: [60, 40] mm }
 | `meseta` | mm | una sola energía | Sólo con protones: varias energías para que la dosis sea pareja en los últimos milímetros del alcance (mínimo 1, máximo 400). |
 | `dispersion` | % | 0 % | Desviación típica de la energía (mínimo 0, máximo 20). |
 | `mancha` | mm | 0 mm | Desviación típica del punto del que sale cada partícula (mínimo 0, máximo 50). |
+| `fuga` | % | 0 % | Radiación que se cuela por el colimador, en parte de la que hay dentro del campo; la norma deja hasta 0.2 % en un acelerador clínico (mínimo 0, máximo 10). |
+| `campo_maximo` | mm | 400 mm | El campo mayor que abre el cabezal, por donde se reparte la fuga (mínimo 10, máximo 2000). |
 | `peso` | número | 1 | Parte de las partículas que lleva, respecto a los otros haces (mínimo 0, máximo 1e+06). |
 
 Va dentro de «dosis». Con protones: «haz { particula: protones, energia: 150 MeV, meseta: 40 mm }». Los fotones del acelerador salen del frenado en wolframio, filtrados como en uno real.
@@ -785,6 +802,7 @@ microondas horno { cuerpo: pierna, frecuencia: 2.45 GHz }
 | `cuerpo` | cuerpo o seccion | obligatorio | Lo que se examina. |
 | `frecuencia` | GHz | 2.45 GHz | Frecuencia (mínimo 0.05, máximo 100). |
 | `exterior` | aire · agua | aire | Lo que rodea al cuerpo: aire, o agua para acoplar mejor la onda. |
+| `polarizacion` | perpendicular · plano | perpendicular | Hacia dónde apunta el campo eléctrico: perpendicular al corte, como el de una onda que llega de lado a un cuerpo largo, o dentro de él. |
 | `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
 
 | Propiedad | Qué da |
@@ -793,7 +811,7 @@ microondas horno { cuerpo: pierna, frecuencia: 2.45 GHz }
 | `.onda` | El campo en un instante, con su signo |
 | `.sar` | Potencia absorbida por kilo para 1 V/m incidente |
 
-Por debajo de unos 50 MHz la onda es mucho mayor que el cuerpo: usa «impedancia».
+Por debajo de unos 50 MHz la onda es mucho mayor que el cuerpo: usa «impedancia». Con «polarizacion: plano» el campo cruza las superficies curvas, donde la malla las dibuja en escalera: el error es mayor que con la perpendicular, y hace falta «resolucion» más fina.
 
 ### `impedancia`
 
@@ -863,6 +881,7 @@ radiografia placa { cuerpo: pierna, tubo: tubo { tension: 55 kV } }
 | `angulo` | grados | 0 grados | Dirección del haz (0 = desde arriba). |
 | `fotones` | número | 100000 | Fotones por elemento de detector; menos es menos dosis y más ruido (mínimo 1, máximo 1e+12). |
 | `dispersa` | verdadero o falso | falso | Añade la radiación dispersa, calculada por Monte Carlo. |
+| `largo` | mm | muy largo | Lo que mide el cuerpo a lo largo del eje del aparato, de pies a cabeza; sin él se toma muy largo y la radiación dispersa sale alta (mínimo 10, máximo 3000). |
 | `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
 
@@ -892,6 +911,7 @@ tac corte { cuerpo: pierna_transversal, proyecciones: 720, ventana: [400, 2000] 
 | `iteraciones` | entero | 10 | Pasadas de la reconstrucción iterativa (mínimo 1, máximo 500). |
 | `ventana` | lista de: número | [400, 2000] | [centro, ancho] de la escala de grises, en HU. |
 | `dispersa` | verdadero o falso | falso | Añade la radiación dispersa, calculada por Monte Carlo. |
+| `largo` | mm | muy largo | Lo que mide el cuerpo a lo largo del eje del aparato, de pies a cabeza; sin él se toma muy largo y la radiación dispersa sale alta (mínimo 10, máximo 3000). |
 | `corregir_dispersa` | verdadero o falso | falso | Estima la radiación dispersa y la resta. |
 | `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
@@ -975,13 +995,21 @@ resonancia edema { cuerpo: pierna, secuencia: STIR, campo: 3 T }
 | `motor` | ecuacion · bloch | ecuacion | «ecuacion» usa la señal de cada tejido; «bloch» simula los espines, con los artefactos de susceptibilidad y desplazamiento químico. |
 | `trayectoria` | cartesiana · radial · espiral | cartesiana, y radial en UTE | Cómo se recorre la lectura con «bloch»: la cartesiana desplaza la grasa; la radial y la espiral la emborronan, y con pocos disparos dejan rayas. |
 | `disparos` | entero | los que llenan la imagen, o 16 espirales | Radios o espirales de esas dos lecturas (mínimo 1, máximo 5000). |
+| `corregir_campo` | verdadero o falso | falso | Deshace en esas dos lecturas lo que emborrona el desvío del campo, con su mapa. |
 | `ancho_banda` | Hz | 130 Hz, y en UTE el máximo del equipo | Velocidad de lectura por píxel: más alta, menos desplazamiento de la grasa (mínimo 1, máximo 100000). |
+| `flujo` | m/s | quieta | Velocidad de la sangre a través del corte: brilla en GRE y se apaga en un espín-eco (mínimo 0, máximo 10). |
+| `velocidad_maxima` | m/s | no se mide | Mide la velocidad de la sangre por contraste de fase, hasta este valor; por encima da la vuelta (mínimo 0.001, máximo 100). |
+| `movimiento` | respiracion · vaiven · salto | quieto | Del cuerpo durante la toma: «respiracion» mueve lo de arriba y deja quieto lo apoyado; «vaiven» y «salto» lo mueven todo. |
+| `amplitud_movimiento` | mm | 5 mm | Cuánto se mueve (mínimo 0, máximo 200). |
+| `periodo_movimiento` | s | 4 s | Lo que tarda en repetirse, o cuándo ocurre el salto (mínimo 0.001, máximo 100000). |
+| `grosor` | mm | 5 mm | Grosor del corte que cruza la sangre (mínimo 0.1, máximo 100). |
 | `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
 
 | Propiedad | Qué da |
 |---|---|
 | `.imagen` | La imagen de resonancia |
+| `.velocidad` | La de la sangre, con «velocidad_maxima» |
 
 ### `calentamiento`
 
@@ -1003,6 +1031,7 @@ calentamiento fisioterapia {
 | `ciclo` | % | 100 % | Parte del tiempo que está encendido lo que emite sin parar (mínimo 0, máximo 100). |
 | `densidad` | W/m2 | 10 W/m2 | Densidad de potencia de las microondas (mínimo 0). |
 | `conveccion` | W/m2/K | 10 W/m2/K | Calor que se lleva el aire de la piel (mínimo 0.1). |
+| `riego` | variable · fijo | variable | «variable»: la sangre que llega sube con la temperatura y se para donde el tejido se coagula, y el agua hierve a 100 °C; «fijo»: el riego de reposo y nada cambia. |
 | `resolucion` | mm | 0.25 mm; con «onda_3d», un sexto de la longitud de onda y como mucho 1 mm | Tamaño de celda, que nunca es menor que el de la onda (mínimo 0.02, máximo 5). |
 
 | Propiedad | Qué da |
@@ -1011,8 +1040,9 @@ calentamiento fisioterapia {
 | `.aumento` | Lo mismo, como aumento |
 | `.dosis` | Minutos equivalentes a 43 °C; se suele tomar como indicio de daño irreversible 240 en el músculo y 16 en el hueso |
 | `.curva` | Temperatura del punto más caliente en el tiempo |
+| `.necrosis` | Parte del tejido que queda coagulada, de 0 a 1 (Arrhenius); sirve para la ablación, por encima de 45 °C |
 
-Ecuación de Pennes: conducción más el calor que se lleva la sangre. Con un origen en 3D el resultado es un volumen. En dos dimensiones el calor no escapa hacia los lados del plano, así que en exposiciones largas sale algo más de lo real.
+Ecuación de Pennes: conducción más el calor que se lleva la sangre. Con «riego: variable» la sangre responde al calor, el tejido coagulado deja de recibirla y el agua hierve a 100 °C. Con un origen en 3D el resultado es un volumen. En dos dimensiones el calor no escapa hacia los lados del plano, así que en exposiciones largas sale algo más de lo real.
 
 ### `penetracion`
 
@@ -1085,14 +1115,18 @@ ecografia_3d eco {
 | Parámetro | Qué se escribe | Por defecto | Qué es |
 |---|---|---|---|
 | `cuerpo` | cuerpo_3d o segmento_3d | obligatorio | Lo que se examina. |
-| `emision` | plana · divergente | plana | «plana» ilumina lo que queda justo debajo de la sonda, y «divergente», una pirámide que se abre con la profundidad. |
+| `emision` | plana · divergente · focalizada · sintetica | plana | «plana» ilumina lo que queda justo debajo de la sonda; «divergente», una pirámide que se abre con la profundidad; «focalizada» concentra la onda en un punto, y sólo se ve el doble cono que ilumina; «sintetica» emite desde varios puntos de la sonda, uno tras otro, y al sumarlos queda enfocado todo el volumen. |
 | `angulos` | lista de: grados | [0] grados | Inclinaciones de las ondas planas que se suman; cada una se emite dos veces, inclinada hacia cada lado de la sonda (mínimo -45, máximo 45). |
 | `campo` | grados | 40 grados | Ángulo entero de la pirámide, con «emision: divergente» (mínimo 5, máximo 100). |
+| `foco` | mm | la del punto al que apunta la sonda | Profundidad del foco, con «emision: focalizada» (mínimo 1, máximo 300). |
+| `disparos` | lista de: entero | uno con «focalizada» y cuatro por lado, 16 en total, con «sintetica» | Cuántos haces, o puntos desde los que se emite, se reparten a lo largo de cada lado de la sonda: uno o dos números. Cada uno es una simulación (mínimo 1, máximo 64). |
 | `profundidad` | mm | 10 mm más allá del punto al que apunta, sin pasar de 40 | Hasta dónde se ve, desde la sonda (mínimo 3, máximo 300). |
 | `formador` | das · cf · dmas | das | Cómo se combinan los canales: das (retardar y sumar), cf (coherencia) o dmas (retardar, multiplicar y sumar). |
 | `rango` | dB | 60 dB | Rango dinámico de la imagen (mínimo 10, máximo 120). |
 | `ganancia` | dB/cm | 0.5 dB/cm por MHz | Compensación de la atenuación con la profundidad (mínimo 0, máximo 20). |
 | `ruido` | dB | sin ruido | Ruido electrónico de cada canal respecto a la presión emitida (mínimo -200, máximo 0). |
+| `armonico` | verdadero o falso | falso | Imagen armónica: se emite a la frecuencia de la sonda y se escucha al doble, donde sólo está lo que genera el propio tejido (cuesta unas 30 veces más). |
+| `presion` | kPa | 1000 kPa | Presión que emite cada elemento, para la imagen armónica (mínimo 1, máximo 5000). |
 | `semilla` | entero | 0 | Otra semilla cambia el grano de la imagen (mínimo 0, máximo 2.14748e+09). |
 | `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
@@ -1110,7 +1144,7 @@ Dentro lleva: `sonda_matricial`, la sonda.
 | `.pelicula` | El pulso propagándose (primera emisión) |
 | `.senales` | Lo que oye la fila central de elementos |
 
-Los ejes de la imagen son los de la sonda: x e y a lo largo de sus lados y z en profundidad, con el cero en el centro de su cara. Cada emisión ilumina todo el volumen, y entre emisión y emisión el tiempo se suma: tres ángulos son cinco simulaciones. La propagación es lineal.
+Los ejes de la imagen son los de la sonda: x e y a lo largo de sus lados y z en profundidad, con el cero en el centro de su cara. Cada emisión ilumina todo el volumen, y entre emisión y emisión el tiempo se suma: tres ángulos son cinco simulaciones, y una apertura sintética de 4 x 4, dieciséis. Con «armonico» la propagación es no lineal: cada emisión se repite con el pulso invertido y al sumar los ecos se anula la frecuencia emitida.
 
 ### `impedancia_3d`
 
@@ -1216,6 +1250,7 @@ dosis tratamiento {
 | `punto` | [x, y, z] en mm | el centro del primer haz | Dónde se da la dosis prescrita. |
 | `particulas_reales` | número | se usa la dosis prescrita | Partículas que salen de los haces, en lugar de la dosis prescrita (mínimo 1). |
 | `mostrar_organos` | lista de: órgano o lesión | las lesiones y los que más dosis reciben | Órganos y lesiones del histograma y de la tabla. |
+| `mesa` | verdadero o falso | falso | Pone debajo del paciente la mesa del aparato, dos láminas de fibra de carbono con espuma en medio, que quitan parte de lo que entra por detrás. |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
 | `calculo` | procesador · grafica | procesador | En el procesador o en la tarjeta gráfica, que pide «pip install wavesim[gpu]». |
 
@@ -1294,6 +1329,15 @@ resonancia_3d craneo { cuerpo: cabeza, secuencia: T2, orientacion: sagital }
 | `motor` | ecuacion · bloch | ecuacion | «ecuacion» usa la señal de cada tejido; «bloch» simula los espines, con el perfil del corte, la grasa desplazada y el campo que deforman los tejidos y el aire. |
 | `ancho_banda` | Hz | 130 Hz, o lo que quepa en el eco | Velocidad de lectura por píxel: más alta, menos desplazamiento de la grasa (mínimo 1, máximo 100000). |
 | `susceptibilidad` | verdadero o falso | sí, con «bloch» | Si los tejidos y el aire deforman el campo. |
+| `interferencia` | verdadero o falso | falso | Si los pulsos de cada corte alcanzan a sus vecinos: sin hueco entre ellos, se pierde señal. |
+| `trayectoria` | cartesiana · radial · espiral | cartesiana, y radial en UTE | Cómo se recorre la lectura con «bloch»: la cartesiana desplaza la grasa; la radial y la espiral la emborronan, y con pocos disparos dejan rayas. |
+| `disparos` | entero | los que llenan la imagen, o 16 espirales | Radios o espirales de esas dos lecturas (mínimo 1, máximo 5000). |
+| `corregir_campo` | verdadero o falso | falso | Deshace en esas dos lecturas lo que emborrona el desvío del campo, con su mapa. |
+| `flujo` | m/s | quieta | Velocidad de la sangre a través del corte: brilla en GRE y se apaga en un espín-eco (mínimo 0, máximo 10). |
+| `velocidad_maxima` | m/s | no se mide | Mide la velocidad de la sangre por contraste de fase, hasta este valor; por encima da la vuelta (mínimo 0.001, máximo 100). |
+| `movimiento` | respiracion · vaiven · salto | quieto | Del cuerpo durante la toma: «respiracion» mueve lo de arriba y deja quieto lo apoyado; «vaiven» y «salto» lo mueven todo. |
+| `amplitud_movimiento` | mm | 5 mm | Cuánto se mueve (mínimo 0, máximo 200). |
+| `periodo_movimiento` | s | 4 s | Lo que tarda en repetirse, o cuándo ocurre el salto (mínimo 0.001, máximo 100000). |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
 
 | Propiedad | Qué da |
@@ -1301,8 +1345,9 @@ resonancia_3d craneo { cuerpo: cabeza, secuencia: T2, orientacion: sagital }
 | `.volumen` | El volumen entero, para recorrerlo |
 | `.imagen` | El corte más cercano a «corte» |
 | `.campo` | Cuánto se desvía el campo en cada punto (con «bloch») |
+| `.velocidad` | La de la sangre en ese corte, con «velocidad_maxima» |
 
-Cada corte se calcula como si se adquiriera solo: los pulsos de uno no saturan a sus vecinos.
+Cada corte se calcula como si se adquiriera solo, salvo con «interferencia». El eco ultracorto (UTE) no deja tiempo para elegir un corte: con «bloch» necesita «modo: volumen».
 
 
 ## Resultados

@@ -9,7 +9,8 @@ import pytest
 
 from wavesim.core.grid3d import Grid3D
 from wavesim.em.analytic import mie_sphere
-from wavesim.em.maxwell3d import C0, EPS0, HAS_NUMBA, Dipole, MaxwellSolver3D, PlaneWave, tissue_permittivities
+from wavesim.em.maxwell3d import (C0, EPS0, HAS_NUMBA, Chassis, Dipole, Loop, MaxwellSolver3D, Patch, PlaneWave,
+                                  _wire_edges, spiral_wire, tissue_permittivities)
 from wavesim.em.sar import averaged_sar
 from wavesim.phantoms.limb3d import Phantom3D
 from wavesim.phantoms.phantom import TISSUE_INDEX
@@ -86,6 +87,149 @@ def test_all_that_the_antenna_gives_ends_in_the_tissue_around_it():
 
 
 @needs_numba
+def test_la_espira_entrega_al_tejido_todo_lo_que_radia():
+    """Una espira en un hueco dentro del músculo: lo que entrega es lo que se absorbe, y es casi inductiva pura."""
+    g, labels = _cube(44, 0.005)
+    labels[:] = MUSCLE
+    labels[14:30, 14:30, 4:40] = AIR
+    r = MaxwellSolver3D(Phantom3D(g, labels), F).run(Loop((0.0, 0.0, 0.0), 0.015, axis=1), tol=1e-4)
+    assert r.absorbed_power == pytest.approx(r.input_power, rel=3e-3)
+    assert r.impedance.imag > r.impedance.real > 0
+
+
+@needs_numba
+def test_la_espira_y_el_dipolo_no_dan_el_mismo_campo():
+    """La espira tiene el campo magnético donde el dipolo tiene el eléctrico: en su eje no hay campo eléctrico."""
+    g, labels = _cube(40, 0.006)
+    solver = MaxwellSolver3D(Phantom3D(g, labels), F)
+    r = solver.run(Loop((0.0, 0.0, 0.0), 0.018, axis=1), tol=1e-3)
+    c = [n // 2 for n in r.edges.shape[1:]]
+    on_axis = np.abs(r.edges[:, c[0], c[1] - 2:c[1] + 3, c[2]]).max()
+    in_plane = np.abs(r.edges[:, c[0], c[1], c[2] - 2:c[2] + 3]).max()
+    assert on_axis < 0.5 * in_plane
+
+
+def _coil_edges(turns, half=4, step=1):
+    """Las aristas del hilo, como pares (eje, vértice), de una bobina centrada en el vértice (20, 20, 20)."""
+    edges = _wire_edges(spiral_wire([20, 20, 20], 1, half, turns, step))
+    return [(along, tuple(int(i[k]) for i in node)) for along, node in edges for k in range(len(node[0]))]
+
+
+@pytest.mark.parametrize("turns", [1, 2, 4])
+def test_el_hilo_de_la_bobina_es_uno_solo(turns):
+    """El hilo se encadena vértice a vértice, se cierra sobre sí mismo y no pasa dos veces por la misma arista."""
+    points = spiral_wire([20, 20, 20], 1, 8, turns, 2)
+    assert points[0] == points[-1], "el hilo no se cierra"
+    for start, end in zip(points, points[1:]):
+        assert sum(a != b for a, b in zip(start, end)) == 1, "el hilo salta en diagonal"
+    edges = _coil_edges(turns, half=8, step=2)
+    assert len(set(edges)) == len(edges), "el hilo pasa dos veces por la misma arista"
+    # Todo está en el plano de la bobina menos el puente de vuelta, que sube al de al lado
+    planes = {node[1] for _, node in edges}
+    assert planes == ({20} if turns == 1 else {20, 21})
+
+
+def test_las_vueltas_de_la_bobina_se_separan_el_paso_que_se_pide():
+    """Cortando el devanado por el centro, el metal sale cada «paso» celdas y entre medias queda aire."""
+    rows = sorted({node[2] for along, node in _coil_edges(3, half=8, step=2) if along == 0 and node[0] == 20})
+    assert rows == [12, 14, 16, 24, 26, 28], "las vueltas no están donde deberían"
+    assert len(_coil_edges(3, half=8, step=2)) > len(_coil_edges(1, half=8, step=2))
+
+
+@needs_numba
+def test_la_bobina_da_la_inductancia_que_dicen_las_formulas():
+    """Una vuelta frente a la fórmula de Grover y dos frente a la de Mohan (IEEE JSSC 34:1419, 1999)."""
+    f, dx, half = 200e6, 0.006, 3
+    g, labels = _cube(34, dx)
+    side, mu0 = 2 * half * dx, 4e-7 * np.pi
+    grover = (2 * mu0 * side / np.pi) * (np.log(side / (0.2 * dx)) - 0.774)  # hilo de radio 0.2 celdas
+    mohan = (mu0 * 4 * 0.5 * (side + side * 2 / 3) * 1.27 / 2) * (np.log(2.07 / 0.2) + 0.18 * 0.2 + 0.13 * 0.04)
+    got = {}
+    for turns in (1, 2):
+        r = MaxwellSolver3D(Phantom3D(g, labels), f).run(
+            Loop((0.0, 0.0, 0.0), half * dx, axis=1, turns=turns, pitch=dx), tol=3e-3, max_periods=24)
+        got[turns] = r.impedance.imag / (2 * np.pi * f)
+        assert r.impedance.real > 0 and got[turns] > 0, "una bobina pasiva no entrega energía"
+    assert got[1] == pytest.approx(grover, rel=0.15)
+    assert got[2] == pytest.approx(mohan, rel=0.15)
+    assert got[2] > 2 * got[1], "dos vueltas tienen que dar bastante más que el doble de camino"
+
+
+def _patch_resonance(length, width, height, eps=1.0):
+    """La frecuencia a la que resuena un parche, con la permitividad efectiva y la extensión de los bordes (Balanis)."""
+    ratio = width / height
+    eff = 0.5 * (eps + 1) + 0.5 * (eps - 1) / np.sqrt(1 + 12 / ratio)
+    delta = 0.412 * height * (eff + 0.3) * (ratio + 0.264) / ((eff - 0.258) * (ratio + 0.8))
+    return C0 / (2 * (length + 2 * delta) * np.sqrt(eff))
+
+
+@needs_numba
+def test_el_parche_resuena_donde_dice_la_formula():
+    """En su frecuencia la resistencia es mucho mayor que fuera de ella, y la sonda del centro casi no la ve."""
+    g, labels = _cube(48, 0.002)
+    size, height = (0.025, 0.020), 0.004
+    res = _patch_resonance(*size, height)
+    assert 4.5e9 < res < 5.5e9  # un parche de 25 mm cae en la banda de 5 GHz
+    got = {}
+    for share, feed in ((1.0, 0.4 * size[0]), (0.75, 0.4 * size[0]), (1.0, 0.04 * size[0])):
+        r = MaxwellSolver3D(Phantom3D(g, labels), share * res).run(
+            Patch((0.0, 0.0, 0.0), size, height, axis=2, feed=feed, margin=0.006), tol=2e-3, max_periods=40)
+        got[(share, round(feed, 4))] = r.impedance
+        assert r.impedance.real > 0, "una antena pasiva no entrega energía"
+    on, off, middle = (got[k] for k in got)
+    assert on.real > 5 * off.real, "fuera de la resonancia tiene que acoplar mucho menos"
+    assert on.real > 5 * middle.real, "pinchada en el centro del parche casi no se ve el modo"
+
+
+@needs_numba
+def test_el_sustrato_del_parche_baja_la_resonancia():
+    """Con FR-4 debajo, el parche resuena donde manda la permitividad efectiva, y en el aire ahí ya no acopla."""
+    g, labels = _cube(48, 0.002)
+    size, height, eps = (0.025, 0.020), 0.004, 4.4
+    f = _patch_resonance(*size, height, eps)
+    assert f == pytest.approx(0.558 * _patch_resonance(*size, height), rel=0.02)  # baja con la raíz de eps_eff
+    got = [MaxwellSolver3D(Phantom3D(g, labels), f).run(
+        Patch((0.0, 0.0, 0.0), size, height, axis=2, feed=0.4 * size[0], margin=0.006, substrate=s),
+        tol=2e-3, max_periods=60).impedance for s in (eps, 1.0)]
+    assert got[0].real > 5 * got[1].real, "con el sustrato tiene que acoplar mucho más a esa frecuencia"
+    with pytest.raises(ValueError, match="permitividad del sustrato"):
+        MaxwellSolver3D(Phantom3D(g, labels), f).run(Patch((0.0, 0.0, 0.0), size, height, substrate=0.5))
+
+
+@needs_numba
+def test_el_chasis_llena_de_metal_lo_que_ocupa():
+    """La caja deja sin aristas libres todo su volumen, y una chapa, sólo las dos direcciones de su plano."""
+    g, labels = _cube(40, 0.01)
+    for size, want in (((0.1, 0.06, 0.0), 10 * 7 + 11 * 6), ((0.1, 0.06, 0.02), None)):
+        solver = MaxwellSolver3D(Phantom3D(g, labels), F)
+        free = [int(np.count_nonzero(b)) for b in solver.b]
+        solver._chassis(Chassis((0.0, 0.0, 0.0), size))
+        gone = sum(f - int(np.count_nonzero(b)) for f, b in zip(free, solver.b))
+        if want is not None:
+            assert gone == want, "la chapa no cubre su rectángulo"
+        else:  # la caja: las aristas de dentro de los tres ejes, cada una de un vértice al siguiente
+            assert gone == 10 * 7 * 3 + 11 * 6 * 3 + 11 * 7 * 2
+
+
+@needs_numba
+def test_la_chapa_de_detras_resta_lo_que_dice_la_teoria_de_imagenes():
+    """A un octavo de onda el dipolo ve su imagen en contrafase, y su resistencia baja; a un cuarto, sube."""
+    wave = C0 / 1e9
+    n = int(round(2.7 * wave / 0.01))
+    g = Grid3D(n, n, n, 0.01, *([-0.5 * n * 0.01] * 3))
+    labels = np.full(g.shape, AIR, np.uint8)
+    plate = (1.5 * wave, 1.5 * wave, 0.0)
+    got = []
+    for share in (None, 0.125, 0.25):
+        box = None if share is None else Chassis((0.0, 0.0, -share * wave), plate)
+        got.append(MaxwellSolver3D(Phantom3D(g, labels), 1e9).run(
+            Dipole((0.0, 0.0, 0.0), 0.5 * wave, axis=0), tol=2e-3, max_periods=60, chassis=box).impedance)
+    assert got[1].real < 0.75 * got[0].real, "la imagen en contrafase tiene que restar resistencia"
+    assert got[1].imag > got[0].imag, "y dejar la antena más inductiva"
+    assert got[2].real > 1.2 * got[0].real, "a un cuarto de onda la imagen suma"
+
+
+@needs_numba
 def test_the_antenna_needs_room():
     g, labels = _cube(20, 0.005)
     labels[10:] = MUSCLE
@@ -96,6 +240,29 @@ def test_the_antenna_needs_room():
         solver.run(Dipole((0.0, 0.0, -0.03), 1.0))
     with pytest.raises(ValueError, match="dirección de la onda"):
         solver.run(PlaneWave((1, 0, 0), (1, 0, 0)))
+    with pytest.raises(ValueError, match="toca el cuerpo"):
+        solver.run(Loop((0.0, 0.0, 0.02), 0.02))
+    # Cada chasis va en un solver limpio: el metal de la antena anterior se queda puesto
+    for box, message in ((Chassis((0.0, 0.0, -0.03), (0.2, 0.2, 0.0)), "chasis se sale"),
+                         (Chassis((0.0, 0.0, 0.02), (0.02, 0.02, 0.0)), "chasis toca el cuerpo"),
+                         (Chassis((0.0, 0.0, -0.03), (0.02, 0.02, 0.0)), "tapa el hueco"),
+                         (Chassis((0.0, 0.0, -0.02), (0.02, -0.02, 0.0)), "lados negativos")):
+        with pytest.raises(ValueError, match=message):
+            MaxwellSolver3D(Phantom3D(g, labels), F).run(Dipole((0.0, 0.0, -0.03), 0.02), chassis=box)
+    with pytest.raises(ValueError, match="se sale"):
+        solver.run(Loop((0.0, 0.0, -0.03), 0.5))
+    with pytest.raises(ValueError, match="turns"):
+        solver.run(Loop((0.0, 0.0, 0.0), 0.02, turns=0))
+    with pytest.raises(ValueError, match="no caben tantas vueltas"):
+        solver.run(Loop((0.0, 0.0, 0.0), 0.02, turns=4, pitch=0.005))
+    with pytest.raises(ValueError, match="lados mayores que cero"):
+        solver.run(Patch((0.0, 0.0, -0.02), (0.02, 0.02), 0.0))
+    with pytest.raises(ValueError, match="sonda se sale"):
+        solver.run(Patch((0.0, 0.0, -0.02), (0.02, 0.02), 0.004, feed=0.02))
+    with pytest.raises(ValueError, match="se sale de la malla"):
+        solver.run(Patch((0.0, 0.0, -0.02), (0.2, 0.2), 0.004))
+    with pytest.raises(ValueError, match="toca el cuerpo"):
+        solver.run(Patch((0.0, 0.0, 0.02), (0.02, 0.02), 0.004))
 
 
 @needs_numba

@@ -9,6 +9,7 @@ Uso (desde la raíz del repositorio; numpy y, para que no tarde horas, numba):
     python benchmarks/elastic3d_validation.py --parte reflexion                  # incidencia normal (~1 min)
     python benchmarks/elastic3d_validation.py --parte oblicua                    # R(45°) en los 3 planos (~4 min)
     python benchmarks/elastic3d_validation.py --parte estabilidad --pasos 30000  # tubo en la CPML (~20 min)
+    python benchmarks/elastic3d_validation.py --parte capa                       # lo que refleja la capa (~2 min)
     python benchmarks/elastic3d_validation.py --parte rendimiento --hilos 1 4    # memoria y pasos/s (~3 min)
     python benchmarks/elastic3d_validation.py --parte aplicacion                 # tubo frente a placa 2D, 0.5 MHz (~8 min)
 
@@ -32,9 +33,11 @@ Partes:
 6. ``estabilidad``: energía a largo plazo de un tubo con fractura que atraviesa
    la CPML en x (o que termina antes, ``bone_length``), con y sin atenuación,
    isótropo y anisótropo.
-7. ``rendimiento``: memoria por celda y pasos por segundo del caso objetivo
+7. ``capa``: error de la capa absorbente en un tubo anisótropo que la cruza, frente a un dominio 24 celdas mayor por
+   cada lado, en el gel y dentro del hueso, con la CPML y con la M-PML.
+8. ``rendimiento``: memoria por celda y pasos por segundo del caso objetivo
    (40 × 24 × 24 mm a 0.5 y 1 MHz) con 1 y N hilos.
-8. ``aplicacion``: transmisión axial sobre la tibia tubular (3D) frente al
+9. ``aplicacion``: transmisión axial sobre la tibia tubular (3D) frente al
    corte longitudinal 2D (la placa) a 0.5 y 1 MHz: velocidad del primer arribo
    (FAS) en función de la distancia y efecto de una fractura transversal
    completa o incompleta en su amplitud.
@@ -61,6 +64,7 @@ from wavesim.phantoms import Fracture, longitudinal_limb  # noqa: E402
 from wavesim.phantoms.limb3d import (  # noqa: E402
     LegSegmentSpec, TransverseFracture3D, extrude, homogeneous_phantom, leg_segment,
 )
+from wavesim.phantoms.phantom import TISSUE_INDEX  # noqa: E402
 from wavesim.ultrasound import ElasticSolver, Receiver, Source  # noqa: E402
 from wavesim.ultrasound.elastic3d import (  # noqa: E402
     ElasticMedium3D, ElasticSolver3D, Receiver3D, Source3D, isotropic_stiffness_3d, point_source_pressure,
@@ -437,7 +441,40 @@ def part_estabilidad(nt=30000):
 
 
 # ----------------------------------------------------------------------------
-# 7. Rendimiento
+# 7. Lo que refleja la capa absorbente
+# ----------------------------------------------------------------------------
+def tube_traces(extra, pml_ratio, f0=0.6e6, dx=0.3e-3, npml=10):
+    """Trazas a 2 y 4 mm de la fuente, en el gel (presión) y en la cortical (vx)."""
+    spec = LegSegmentSpec(outer_radius=5e-3, cortex=2e-3, muscle=1e-3, fat=0.8e-3, skin=0.6e-3, standoff=2e-3)
+    ph = leg_segment(spec, None, length=16e-3 + 2 * extra * dx, dx=dx, margin=2e-3 + extra * dx)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        s = ElasticSolver3D(ph, f0, npml=npml, attenuation=False, anisotropic_bone=True, pml_ratio=pml_ratio)
+    nt = int(30e-6 / s.dt)
+    k, j, i = (np.array([n]) for n in ph.grid.index_of(0.0, 0.0, 1e-3))
+    s.add_source(Source3D(k, j, i, np.zeros(1, int), gaussian_pulse(s.time_axis(nt), f0)[None]))
+    bone = np.nonzero(ph.labels[:, ph.grid.ny // 2, ph.grid.nx // 2] == TISSUE_INDEX["cortical_bone"])[0][0] + 3
+    for x in (2, 4):
+        i = np.array([ph.grid.index_of(1e-3 * x, 0.0, 0.0)[2]])
+        s.add_receiver(f"p{x}", Receiver3D(k, j, i, np.zeros(1, int), 1, "p"))
+        s.add_receiver(f"vx{x}", Receiver3D(np.array([bone]), j, i, np.zeros(1, int), 1, "vx"))
+    return s.run(nt).traces
+
+
+def part_capa():
+    print("## Error de la capa absorbente (dB respecto al máximo de cada traza; tubo anisótropo, 0.6 MHz)\n")
+    far = tube_traces(24, 0.0)
+    rows = []
+    for ratio in (0.0, 0.1, 0.5):
+        near = tube_traces(0, ratio)
+        rows.append((f"{ratio:g}", *(" / ".join(
+            f"{20 * np.log10(np.abs(near[q + x] - far[q + x]).max() / np.abs(far[q + x]).max()):.0f}" for x in "24")
+            for q in ("p", "vx"))))
+    table(("pml_ratio", "p en el gel", "vx en el hueso"), rows)
+
+
+# ----------------------------------------------------------------------------
+# 8. Rendimiento
 # ----------------------------------------------------------------------------
 def part_rendimiento(threads=(1,), steps=20):
     try:
@@ -487,7 +524,7 @@ def part_rendimiento(threads=(1,), steps=20):
 
 
 # ----------------------------------------------------------------------------
-# 8. Transmisión axial: tubo frente a placa
+# 9. Transmisión axial: tubo frente a placa
 # ----------------------------------------------------------------------------
 C_DIRECT = 1615.0  # onda directa más rápida (por la piel)
 
@@ -627,6 +664,7 @@ PARTS = {
     "reflexion": part_reflexion,
     "oblicua": part_oblicua,
     "estabilidad": part_estabilidad,
+    "capa": part_capa,
     "rendimiento": part_rendimiento,
     "aplicacion": part_aplicacion,
 }

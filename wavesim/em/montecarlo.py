@@ -113,14 +113,14 @@ def slab_medium(mua: float, mus: float, g: float, thickness: float, n: float = 1
     return MCMedium(full(mua), full(mus), full(g), full(n), np.ones((nz, nx), bool), dx, n_outer)
 
 
-def medium_from_phantom(phantom: Phantom, wavelength_nm: float, n_tissue: float = optics.N_TISSUE,
+def medium_from_phantom(phantom: Phantom, wavelength_nm: float, n_tissue: float | None = None,
                         n_by_tissue: dict[str, float] | None = None) -> MCMedium:
     """Medio óptico de un fantoma a una longitud de onda.
 
     ``mu_a`` y ``mu_s' `` salen de ``materials.optical`` (con la mezcla por volumen de las celdas porosas);
     ``mu_s = mu_s' / (1 - g)`` con la ``g`` de cada tejido (``OpticalComposition.anisotropy``). Los mapas de
-    ``mu_s`` y ``g`` se mezclan linealmente en celdas porosas. El índice de refracción es ``n_tissue`` en
-    todo el tejido, salvo los de ``n_by_tissue`` (no hay una tabla verificada por tejido en el paquete).
+    ``mu_s`` y ``g`` se mezclan linealmente en celdas porosas. El índice de refracción es el de cada tejido
+    (``optical.refractive_index``) o, con ``n_tissue``, el mismo para todos; ``n_by_tissue`` cambia el de algunos.
     """
     g = phantom.grid
     mua, _ = optics.optical_maps(phantom, wavelength_nm)
@@ -129,7 +129,8 @@ def medium_from_phantom(phantom: Phantom, wavelength_nm: float, n_tissue: float 
         lambda k: float(optical.mu_s_reduced(k, wavelength_nm)) / (1.0 - optical.OPTICAL[k].anisotropy),
         physics="optical")
     over = n_by_tissue or {}
-    nmap = phantom.property_map(lambda k: over.get(k, n_tissue), physics=None)
+    default = optical.refractive_index if n_tissue is None else lambda k: n_tissue
+    nmap = phantom.property_map(lambda k: over[k] if k in over else default(k), physics=None)
     tissue = ~np.isin(phantom.labels, [TISSUE_INDEX[k] for k in optics.NON_TISSUE])
     return MCMedium(mua, mus, gmap, nmap, tissue, g.dx, optics._outer_index(phantom), g.x0, g.z0)
 

@@ -99,16 +99,116 @@ def test_automatic_cells_follow_the_shortest_wave(session):
     assert sizes[0] == 8 and sizes == sorted(sizes, reverse=True) and sizes[-1] < 1
 
 
+def test_antenna_stays_clear_of_the_body_by_itself(session):
+    """A los 15 mm que bastan delante del tórax, el hilo tocaría la cara."""
+    scene = "cuerpo_3d c {{ region: {} }}\nmicroondas_3d m {{ cuerpo: c, antena {{ {} }} }}"
+    for region, fits in (("torax", True), ("cabeza", False)):
+        alone = session.check(scene.format(region, ""))
+        assert alone.ok and not alone.warnings
+        assert session.check(scene.format(region, "distancia: 15 mm")).ok == fits
+
+
 @pytest.mark.parametrize("inside, message", [
     ("polarizacion: fondo", "de través"),
     ("polarizacion: largo, antena { }", "sale de la antena"),
     ("intensidad: 5 W/m2, antena { }", "sale de la antena"),
     ("antena { punto: [1600, 900, 165] mm }", "no apunta al cuerpo"),
-    ("antena { }, antena { }", "antena"),
+    ("antena { }, antena { }", "repetido"),
+    ("antena { distancia: 2 mm }", "se mete en el cuerpo.*distancia: "),
+    ("antena { vueltas: 3 }", "eso es de una espira"),
 ])
 def test_what_does_not_make_sense(session, inside, message):
     with pytest.raises(SceneError, match=message):
         session.run(HEAD + f"microondas_3d m {{ cuerpo: cabeza, {inside} }}")
+
+
+@needs_numba
+def test_una_bobina_con_vueltas_de_mas_no_cabe(session):
+    """Las vueltas sólo se pueden contar en la malla, así que el aviso llega al montar el cálculo."""
+    with pytest.raises(SceneError, match="no caben tantas vueltas"):
+        session.run("cuerpo_3d c { region: torax }\nmicroondas_3d m { cuerpo: c, resolucion: 10 mm, "
+                    "antena { tipo: espira, longitud: 20 mm, vueltas: 8, paso: 4 mm } }")
+
+
+@needs_numba
+def test_la_espira_acopla_al_cuerpo_de_otra_manera(session):
+    """Las dos antenas calientan el cuerpo que tienen cerca, con impedancias distintas y sin inventarse energía."""
+    scene = ("cuerpo_3d c { region: torax }\nmicroondas_3d m { cuerpo: c, frecuencia: 900 MHz, resolucion: 8 mm,\n"
+             "  antena { tipo: %s, longitud: 50 mm, distancia: 60 mm, potencia: 0.5 W } }")
+    out, rows = {}, {}
+    for kind in ("dipolo", "espira"):
+        session.run(scene % kind)
+        out[kind] = session.names["m"].data
+        rows[kind] = _rows(session, "m.exposicion")
+        session.names.pop("m")
+    for kind in out:
+        assert out[kind]["sar"].max() > 0 and 0 < out[kind]["absorbed"] < 0.5  # no más de lo que entrega
+        assert re.search(r"[\d.]+j", str(rows[kind]["impedancia de la antena [ohm]"][0]))
+    assert abs(out["espira"]["impedance"] - out["dipolo"]["impedance"]) > 50  # no son la misma antena
+
+
+def test_el_parche_se_dibuja_con_su_masa_y_su_sonda(session):
+    """Se ven las dos chapas, la de masa mayor que el parche, y el hilo que las une donde se pincha."""
+    scene = ("cuerpo_3d c { region: torax }\nmicroondas_3d m { cuerpo: c, frecuencia: 2.4 GHz, "
+             "antena { tipo: parche, eje: ancho, distancia: 30 mm } }")
+    view = session.preview(scene, "m")
+    (lines,) = [b.lines for b in view.beams if b.label == "antena"]
+    patch, ground, probe = (np.array(part) for part in lines)
+    assert [len(part) for part in lines] == [5, 5, 2]
+    span = [np.ptp(part, axis=0) for part in (patch, ground)]
+    assert np.all(span[1] >= span[0]) and np.any(span[1] > span[0])  # la masa sobresale
+    assert np.count_nonzero(probe[1] - probe[0]) == 1  # la sonda va de un plano al otro, de través
+
+
+def test_el_chasis_se_dibuja_como_una_caja_detras_de_la_antena(session):
+    """Se ven las doce aristas, y la caja queda al otro lado de la antena que el cuerpo."""
+    scene = ("cuerpo_3d c { region: cabeza }\nmicroondas_3d m { cuerpo: c, frecuencia: 0.9 GHz, "
+             "antena { eje: ancho, distancia: 15 mm, chasis: [120, 60, 6] mm, detras: 10 mm } }")
+    view = session.preview(scene, "m")
+    (box,) = [b.lines for b in view.beams if b.label == "chasis"]
+    (wire,) = [b.lines for b in view.beams if b.label == "antena"]
+    assert len(box) == 12 and all(len(edge) == 2 for edge in box)
+    middle = np.mean([np.mean(edge, axis=0) for edge in box], axis=0)
+    at = np.mean(wire[0], axis=0)
+    moved = middle - at
+    far = int(np.argmax(np.abs(moved)))
+    assert np.all(np.abs(np.delete(moved, far)) < 1.0), "el chasis sólo se aparta por el eje por el que radia"
+    assert abs(moved[far]) == pytest.approx(10.0 + 3.0)  # «detras» más medio fondo
+    aim = 1e3 * np.array(view.at) - at  # el punto de mira va en metros y las líneas en milímetros
+    assert moved @ aim < 0, "el chasis va al lado contrario de hacia donde mira la antena"
+
+
+@pytest.mark.parametrize("inside, message", [
+    ("antena { detras: 5 mm }", "eso es del chasis"),
+    ("antena { chasis: [0, 0, 0] mm }", "alguno mayor que cero"),
+    ("antena { tipo: parche, eje: fondo }", "de través a la dirección"),
+    ("antena { ancho: 20 mm }", "eso es de un parche"),
+    ("antena { tipo: parche, eje: ancho, vueltas: 2 }", "eso es de una espira"),
+])
+def test_lo_que_no_cuadra_en_el_parche(session, inside, message):
+    with pytest.raises(SceneError, match=message):
+        session.run("cuerpo_3d c { region: torax }\nmicroondas_3d m { cuerpo: c, resolucion: 10 mm, " + inside + " }")
+
+
+def test_la_bobina_de_varias_vueltas_se_dibuja_en_espiral(session):
+    """Con «vueltas» el dibujo es la espiral que se calcula, con su puente de vuelta, no un cuadrado suelto."""
+    scene = ("cuerpo_3d c { region: torax }\nmicroondas_3d m { cuerpo: c, antena { tipo: espira, longitud: 60 mm, "
+             "vueltas: 3, paso: 6 mm, distancia: 60 mm } }")
+    view = session.preview(scene, "m")
+    (lines,) = [b.lines for b in view.beams if b.label == "antena"]
+    assert len(lines) == 1 and len(lines[0]) == 18  # tres vueltas, el salto entre ellas y el puente
+    assert np.allclose(lines[0][0], lines[0][-1])  # el hilo se cierra sobre sí mismo
+    depth = sorted({round(float(p[0]), 6) for p in lines[0]})  # el puente va por el plano de al lado
+    assert len(depth) == 2 and depth[1] - depth[0] == pytest.approx(6.0, abs=0.5)
+
+
+def test_la_espira_se_dibuja_como_un_cuadrado(session):
+    scene = ("cuerpo_3d c { region: torax }\nmicroondas_3d m { cuerpo: c, "
+             "antena { tipo: espira, longitud: 60 mm, distancia: 60 mm } }")
+    view = session.preview(scene, "m")
+    (lines,) = [b.lines for b in view.beams if b.label == "antena"]
+    assert len(lines) == 1 and len(lines[0]) == 5  # el cuadrado cerrado
+    assert np.allclose(lines[0][0], lines[0][-1])
 
 
 def test_a_segment_keeps_its_own_cells(session):

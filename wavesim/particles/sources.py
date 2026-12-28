@@ -139,6 +139,9 @@ class Beam:
     - ``field``: lados del campo en ese punto (m), el primero a lo largo del cuerpo; con un solo número, diámetro.
     - ``distance``: de la fuente a ``target`` (m); ``None`` es un haz paralelo.
     - ``spread``: desviación típica de la energía, relativa. ``spot``: la del punto de partida de cada partícula (m).
+    - ``leakage``: fuga del colimador, la fluencia que llega fuera del campo dividida por la de dentro; sale repartida
+      por ``leakage_field``, el campo mayor que abre el cabezal (m en el isocentro). La norma IEC 60601-2-1 deja
+      hasta 0.002 en los aceleradores de uso clínico. No se endurece el espectro al atravesar el blindaje.
     """
 
     energy: float | EnergySpectrum
@@ -149,6 +152,8 @@ class Beam:
     distance: float | None = 1.0
     spread: float = 0.0
     spot: float = 0.0
+    leakage: float = 0.0
+    leakage_field: tuple[float, float] | float = 0.4
 
     per = "partícula"
 
@@ -160,14 +165,36 @@ class Beam:
         top = self.energy.energy.max() if isinstance(self.energy, EnergySpectrum) else self.energy
         if not ENERGY[0] < top * (1.0 + 4.0 * self.spread) <= ENERGY[-1]:
             raise ValueError(f"energía fuera de rango: {top} MeV (de 0.001 a {ENERGY[-1]:.0f} MeV)")
+        if not 0.0 <= self.leakage <= 0.1:
+            raise ValueError("leakage es la parte de la fluencia que se escapa fuera del campo: de 0 a 0.1")
+        if self.leakage and np.min(np.asarray(self.leakage_field, float)) <= 0:
+            raise ValueError("leakage_field, el campo mayor del cabezal, tiene que ser positivo")
+        if self.leakage and self._area(self.leakage_field) < self._area(self.field):
+            raise ValueError("el campo mayor del cabezal no puede ser menor que el del haz")
+
+    @staticmethod
+    def _area(field) -> float:
+        """Superficie del campo en el isocentro (m²), cuadrado o redondo."""
+        if np.ndim(field):
+            return float(np.prod(np.asarray(field, float)))
+        return float(0.25 * np.pi * field ** 2)
+
+    def _spread_over(self, n: int, rng: np.random.Generator, field) -> np.ndarray:
+        """Puntos repartidos por el campo, en los dos ejes de través (m)."""
+        if np.ndim(field):
+            return rng.uniform(-0.5, 0.5, (n, 2)) * np.asarray(field, float)
+        r, phi = 0.5 * field * np.sqrt(rng.random(n)), 2.0 * np.pi * rng.random(n)
+        return np.stack([r * np.cos(phi), r * np.sin(phi)], axis=1)
 
     def sample(self, n: int, rng: np.random.Generator, phantom: Phantom3D) -> np.ndarray:
         axes = _basis(self.direction)
-        if np.ndim(self.field):
-            across = rng.uniform(-0.5, 0.5, (n, 2)) * np.asarray(self.field, float)
-        else:
-            r, phi = 0.5 * self.field * np.sqrt(rng.random(n)), 2.0 * np.pi * rng.random(n)
-            across = np.stack([r * np.cos(phi), r * np.sin(phi)], axis=1)
+        across = self._spread_over(n, rng, self.field)
+        if self.leakage:
+            # Cada partícula sale por el campo o por la fuga, con el mismo peso: así la fluencia de fuera del
+            # campo queda en la parte pedida de la de dentro, sin que unas partículas pesen más que otras.
+            ratio = self.leakage * self._area(self.leakage_field) / max(self._area(self.field), 1e-12)
+            leaked = rng.random(n) < ratio / (1.0 + ratio)
+            across[leaked] = self._spread_over(int(leaked.sum()), rng, self.leakage_field)
         aim = across @ axes[:2]
         start = rng.normal(0.0, self.spot, (n, 2)) @ axes[:2] if self.spot else 0.0
         if self.distance is None:

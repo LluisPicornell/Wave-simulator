@@ -108,9 +108,9 @@ Tolerancia pedida ≤ 1 %: cumplida.
 fuente uniforme en y, mismo dt, 1500 pasos, 2 mecanismos, corrección de
 interfaz en los dos): diferencia máxima de las trazas normalizadas 2.5e-6 (p,
 receptores en fluido), 5.0e-6 (vx) y 1.9e-6 (vz) con la CPML, y 2.3e-6, 2.1e-6 y
-1.8e-6 con la M-PML (`pml_ratio=0.5`). Hay que fijar la misma capa en los dos: el
-2D pasa solo a la M-PML cuando la cortical la cruza y el 3D no, y en este dominio
-de 10 mm ese cambio de borde altera las trazas hasta un 68 %. Con la corrección de
+1.8e-6 con la M-PML (`pml_ratio=0.5`). Hay que fijar la misma capa en los dos: por
+defecto el 2D usa p = 0.5 en el hueso y el 3D, 0.1, y en un dominio de 10 mm el borde
+se nota. Con la corrección de
 interfaz sólo en uno la diferencia es del 10 % (es lo que corrige). Pedido ≤ 2-3 %.
 
 **Fuente puntual en agua** frente a p = dx² s'(t − r/c)/(2π r c):
@@ -139,11 +139,11 @@ idéntico en los tres planos (el 2D corregido da 3.6 → 0.8 %).
 | cortical | atenuación | tubo en x | `pml_ratio` | rms(v) final / mínimo tardío |
 |---|---|---|---|---|
 | isótropa | no | entra en la CPML | 0 | 2.5 (crece despacio) |
-| isótropa | no | entra en la capa | 0.1 | 1.0 (decae) |
+| isótropa | no | entra en la capa | 0.1 | 1.1 (decae) |
 | isótropa | no | termina antes (`bone_length`) | 0 | 1.1 (decae) |
 | isótropa | sí | entra en la CPML | 0 | 1.5 (decae) |
 | anisótropa | no | entra en la CPML | 0 | 3·10⁶ (**inestable**) |
-| anisótropa | no | entra en la capa | 0.1 | 1.0 (decae) |
+| anisótropa | no | entra en la capa | 0.1 | 1.1 (decae) |
 | anisótropa | no | termina antes | 0 | 1.0 (decae) |
 | anisótropa | sí | entra en la CPML | 0 | 1.1 (decae) |
 
@@ -157,24 +157,22 @@ la CPML (250 kHz, celdas de 0.67 mm, isótropo, con su atenuación) crece ×6 ca
 400 pasos desde el paso 1000, y con `pml_ratio=0.1` decae
 (`tests/test_estabilidad.py`). Antes de unos 2000 pasos no se nota.
 
-La M-PML (`ElasticSolver3D(..., pml_ratio=p)`, el mismo esquema que en
-[estabilidad](estabilidad.md)) la quita con p = 0.05, 0.1 y 0.5, a cambio de
-reflejar más. Pico del error frente a un dominio mayor, relativo al pico de la
-traza, en un tubo anisótropo (0.6 MHz, sin atenuación) con receptores a 2 / 4 /
-6 mm de la fuente, es decir, a 5.2 / 3.2 / 1.2 mm de la capa:
+La M-PML (el mismo esquema que en [estabilidad](estabilidad.md)) la quita con p =
+0.05, 0.1 y 0.5. Se pone sola, con p = 0.1, si algún hueso atraviesa la capa, y sólo
+en sus celdas y las que las tocan (`pml_ratio` la fija a mano). Pico del error frente a
+un dominio mayor, relativo al pico de la traza, en un tubo anisótropo (0.6 MHz, sin
+atenuación) con receptores a 2 / 4 mm de la fuente, es decir, a 3 / 1 mm de la capa
+(`--parte capa`):
 
-| `pml_ratio` | p en el fluido (dB) | vx en el hueso (dB) |
+| `pml_ratio` | p en el gel (dB) | vx en el hueso (dB) |
 |---|---|---|
-| 0 | −58 / −49 / −41 | −32 / −35 / −24 |
-| 0.1 | −44 / −28 / −18 | −26 / −25 / −13 |
-| 0.5 | −31 / −15 / −8 | −19 / −18 / −7 |
+| 0 | −77 / −68 | −28 / −28 |
+| 0.1 | −77 / −68 | −17 / −20 |
+| 0.5 | −77 / −68 | −15 / −17 |
 
-Por eso el 3D no la activa solo, al contrario que el 2D. Cortar el hueso antes de
-la capa tampoco es gratis: el extremo refleja −27 / −24 / −17 dB en el fluido y
-−10 / −8 / +5 dB en el hueso, peor que p = 0.1. Coste: ~1.6× por paso.
-Recomendación: la CPML clásica en simulaciones de menos de ~2000 pasos, y
-`pml_ratio=0.1` en las más largas si un hueso atraviesa la capa. Es lo que usa
-`simulate_focused`.
+En el gel no se nota. Puesta en todas partes, p = 0.1 daba ahí −2 y −0.5 dB en este
+mismo montaje. Dentro del hueso refleja unos 10 dB más que la CPML. Coste: entre 1.3 y
+1.6 veces por paso.
 
 
 ## Memoria y tiempo
@@ -258,8 +256,9 @@ Lectura honesta:
 
 - Rendimiento CPU: ~40 Mceldas·paso/s por hilo; dominios de pocos cm a
   ≤ 1 MHz. A 3 MHz (B-mode) un volumen útil necesitaría GPU.
-- Cortical anisótropa dentro de la CPML: inestable sin atenuación (ver
-  arriba); usar `pml_ratio=0.1` o `bone_length`.
+- La capa absorbente refleja dentro del hueso unos 10 dB más que en el tejido
+  blando con la CPML (ver arriba): para ondas guiadas a lo largo de la cortical, dejar
+  margen.
 - Sin speckle, porosidad, rugosidad ni modo realista en 3D; capas
   concéntricas.
 - Caso de aplicación sólo a 0.5 MHz, isótropo y con un criterio de FAS

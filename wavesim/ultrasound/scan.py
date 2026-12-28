@@ -225,7 +225,7 @@ def simulate_scan(
             continue
         rf, rf_sum = rf_sum / len(signs), 0.0
         if harmonic:
-            rf = _receive_band(rf, solver.dt, order * array.f0, array.bandwidth)
+            rf = receive_band(rf, solver.dt, order * array.f0, array.bandwidth)
         # Se borra el pulso emitido que cada elemento registra al disparar
         rf[t[None, :] < (blank_delay[:, None] + blank)] = 0.0
         rf_list.append(rf)
@@ -244,7 +244,7 @@ def simulate_scan(
     return UltrasoundScan(img, array, angles_out, t, rf_list, results, transmitted, transmits, t_sim, noise_rms)
 
 
-def _receive_band(rf: np.ndarray, dt: float, f: float, bandwidth: float) -> np.ndarray:
+def receive_band(rf: np.ndarray, dt: float, f: float, bandwidth: float) -> np.ndarray:
     """Filtro gaussiano de fase nula alrededor de ``f``, con ancho fraccional ``bandwidth`` a -6 dB."""
     n = 2 * rf.shape[-1]  # relleno de ceros: el filtro es circular
     freq = np.fft.rfftfreq(n, dt)

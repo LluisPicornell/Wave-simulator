@@ -1,5 +1,6 @@
 """Haz cónico: proyector, reconstrucción FDK y TAC de un segmento de pierna."""
 
+from dataclasses import replace
 from importlib.util import find_spec
 
 import numpy as np
@@ -9,7 +10,9 @@ from wavesim.core.grid import Grid2D
 from wavesim.core.grid3d import Grid3D
 from wavesim.em import conebeam as cb
 from wavesim.em import fanbeam as fb
-from wavesim.phantoms.limb3d import TransverseFracture3D, homogeneous_phantom, leg_segment
+from wavesim.em.xray_detector import DetectorModel, frequency_at_mtf, mtf_from_edge_samples, slanted_edge_samples
+from wavesim.phantoms import TISSUE_INDEX
+from wavesim.phantoms.limb3d import Phantom3D, TransverseFracture3D, homogeneous_phantom, leg_segment
 
 BACKENDS = ["numpy", pytest.param("numba", marks=pytest.mark.skipif(not find_spec("numba"), reason="sin Numba"))]
 
@@ -155,6 +158,33 @@ def test_radiograph_shows_the_gap_between_two_walls():
     x = geom.v * geom.sid / geom.sdd
     center = view[:, geom.n_u // 2]
     assert center[np.abs(x) < 0.5e-3].mean() < 0.8 * center[np.abs(x) > 4e-3].mean()
+
+
+def test_el_panel_desenfoca_la_radiografia_del_cono():
+    """Con «detector», la MTF del sistema es la del muestreo y la del panel sumadas en cuadratura."""
+    n, dx = 80, 1e-3
+    z, y, x = np.meshgrid(*(np.arange(k) for k in (n, n, n)), indexing="ij")
+    sheet = (z > 0.4 * n) & (z < 0.5 * n) & (y < 0.5 * n + 0.08 * x)  # borde inclinado, para medir la MTF
+    labels = np.where(sheet, TISSUE_INDEX["cortical_bone"], TISSUE_INDEX["air"]).astype(np.uint8)
+    phantom = Phantom3D(Grid3D(n, n, n, dx), labels, meta={"bone_axis": "x"})
+    geometry = cb.ConeGeometry(0.5, 1.0, 120, 120, 0.8e-3)
+    panel = DetectorModel(pixel_pitch=0.8e-3, blur_sigma=0.4e-3)
+
+    def half_mtf(detector):
+        view = cb.radiograph(phantom, 0.0, geometry=geometry, photons=None, detector=detector).line_integrals[0]
+        freq, mtf = mtf_from_edge_samples(*slanted_edge_samples(view, geometry.det_spacing, axis=1),
+                                          geometry.det_spacing)
+        return frequency_at_mtf(freq, mtf, 0.5), freq
+
+    bare, _ = half_mtf(None)
+    with_panel, freq = half_mtf(panel)
+    alone = frequency_at_mtf(freq, panel.mtf(freq), 0.5)
+    assert with_panel < bare
+    assert with_panel == pytest.approx((bare ** -2 + alone ** -2) ** -0.5, rel=0.05)
+    # con ruido electrónico la imagen cambia, y el camino sigue dando atenuaciones finitas
+    noisy = cb.radiograph(phantom, 0.0, geometry=geometry, photons=1e4,
+                          detector=replace(panel, electronic_noise=20.0)).line_integrals[0]
+    assert np.isfinite(noisy).all()
 
 
 def test_wrong_arguments(grid):

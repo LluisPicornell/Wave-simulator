@@ -1,4 +1,4 @@
-"""Validación del FDTD de Maxwell (modo TM): banda ancha dispersiva y soluciones analíticas del campo.
+"""Validación del FDTD de Maxwell: banda ancha dispersiva y soluciones analíticas del campo, en TM y en TE.
 
 Uso (desde la raíz del repositorio; sólo NumPy):
 
@@ -8,6 +8,7 @@ Uso (desde la raíz del repositorio; sólo NumPy):
     python benchmarks/em_validation.py --case slab                      # losa piel/grasa/músculo/hueso (~40 s)
     python benchmarks/em_validation.py --case mie                       # cilindro: Bessel, Mie, convergencia (~4.5 min)
     python benchmarks/em_validation.py --case mie --quick               # cilindro sin las mallas más finas
+    python benchmarks/em_validation.py --case te                        # campo en el plano: losa, cilindro, fuentes
 
 Casos (las tablas de ``docs/validacion/maxwell.md`` salen de aquí):
 
@@ -34,6 +35,13 @@ Casos (las tablas de ``docs/validacion/maxwell.md`` salen de aquí):
    sub-celda, de 10 a 40 puntos por longitud de onda en el cilindro; barrido
    del radio a 15 puntos por longitud de onda; y un cilindro de músculo con
    el solver de banda ancha (0.5-3 GHz).
+5. ``te``: lo mismo con el campo eléctrico **en el plano** (``em.fdtd_te``),
+   donde cruza las interfaces: onda plana en el vacío, losa multicapa frente
+   a la matriz de transferencia, cilindro frente a la serie de Mie con H
+   paralelo al eje (``analytic.mie_cylinder_te``) a varias resoluciones, y las
+   dos fuentes que sólo existen en esta polarización (dipolo tumbado y
+   espira), con el patrón de radiación y la potencia que sale de cajas de
+   distinto tamaño.
 """
 
 from __future__ import annotations
@@ -50,6 +58,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from wavesim.core.grid import Grid2D  # noqa: E402
 from wavesim.em import analytic, bessel, subpixel  # noqa: E402
 from wavesim.em.fdtd_dispersive import BroadbandMaxwellTMSolver  # noqa: E402
+from wavesim.em.fdtd_te import ETA0, MaxwellTESolver  # noqa: E402
 from wavesim.em.fdtd_tm import MaxwellTMSolver  # noqa: E402
 from wavesim.materials import dielectric, dispersive  # noqa: E402
 from wavesim.materials.tissues import tissue_keys  # noqa: E402
@@ -377,7 +386,108 @@ def case_mie(quick: bool = False) -> None:
         print(f"| {f_/1e9:.3g} | {gi*100:.2f} % | {go*100:.2f} % | {di*100:.2f} % | {do*100:.2f} % |")
 
 
-CASES = {"fit": case_fit, "propagation": case_propagation, "slab": case_slab, "mie": case_mie}
+def cylinder_te(tissue: str, f: float, a: float, ppw: float):
+    """Error L2 relativo del campo en el plano (dentro, fuera) frente a la serie de Mie con H paralelo al eje."""
+    eps = complex(dielectric.complex_permittivity(tissue, f))
+    dx = C0 / f / abs(np.sqrt(eps)) / ppw
+    g, half = cylinder_grid(dx, a, f)
+    z_src = g.z0 + (NPML + 2) * dx
+    settle = 40 / f + 3.0 * 2 * g.depth * abs(np.sqrt(eps)) / C0
+    s = MaxwellTESolver(Phantom(g, disk_labels(g, a, tissue)), f)
+    s.set_plane_wave_source(z=z_src)
+    e = s.run(n_periods_steady=8, settle_time=settle).center
+    ref = MaxwellTESolver(column(dx, [AIR] * g.nz, g.z0), f)
+    ref.set_plane_wave_source(z=z_src)
+    e = e / ref.run(n_periods_steady=8, settle_time=settle).center[0][g.index_of(0.0, 0.0)[0], 2]
+    xx, zz = g.meshgrid()
+    box = (np.abs(xx) <= half) & (np.abs(zz) <= half)
+    _, mie_x, mie_z = analytic.mie_cylinder_te(xx[box], zz[box], a, eps, f)
+    mie = np.stack([mie_x, mie_z]) / ETA0
+    inside = np.hypot(xx, zz)[box] <= a
+    err = [float(np.linalg.norm(e[:, box][:, m] - mie[:, m]) / np.linalg.norm(mie[:, m])) for m in (inside, ~inside)]
+    return err[0], err[1], dx, g.shape
+
+
+def free_space_source(kind: str, f: float = 915e6, cells_per_wave: int = 60):
+    """``(potencias de tres cajas, amplitud a 0°, 45° y 90° del eje z)`` de una fuente en el vacío."""
+    lam = C0 / f
+    dx = lam / cells_per_wave
+    n = int(round(2.6 * lam / dx)) + 40
+    g = Grid2D(n, n, dx, x0=-0.5 * n * dx, z0=-0.5 * n * dx)
+    s = MaxwellTESolver(Phantom(g, np.full(g.shape, AIR, np.int16)), f)
+    if kind == "dipolo":
+        s.set_point_source(0.0, 0.0, axis="x")
+    else:
+        s.set_loop_source(0.0, 0.0, 4e-3)
+    r = s.run(n_periods_steady=8)
+    c, ex, ez = g.index_of(0.0, 0.0), *r.center
+    sz, sx = 0.5 * np.real(ex * np.conj(r.hy)), -0.5 * np.real(ez * np.conj(r.hy))
+    powers = []
+    for half in (0.3 * lam, 0.6 * lam, 1.0 * lam):
+        m = int(round(half / dx))
+        j0, i0, j1, i1 = c[0] - m, c[1] - m, c[0] + m, c[1] + m
+        powers.append((-sz[j0, i0:i1].sum() + sz[j1, i0:i1].sum() - sx[j0:j1, i0].sum()
+                       + sx[j0:j1, i1].sum()) * dx)
+    xx, zz = g.meshgrid()
+    rho, phi = np.hypot(xx, zz), np.degrees(np.arctan2(xx, zz))
+    ring = (rho > 1.1 * lam) & (rho < 1.2 * lam)
+    amp = r.amplitude * np.sqrt(rho)  # en 2D la amplitud cae como 1/sqrt(rho)
+    lobes = [float(amp[ring & (np.abs(phi) > lo) & (np.abs(phi) < hi)].mean())
+             for lo, hi in ((0, 15), (40, 50), (85, 95))]
+    return powers, lobes
+
+
+def case_te() -> None:
+    print("\n## Campo eléctrico en el plano (modo TE)")
+    dx = 0.5e-3
+    air = column(dx, [AIR] * 200)
+    s = MaxwellTESolver(air, 915e6)
+    s.set_plane_wave_source(z=air.grid.z0 + (NPML + 3) * dx)
+    r = s.run()
+    mid = r.ex[NPML + 20:-NPML - 20, 2]
+    turn = np.degrees(np.angle(r.ex[100, 2] / r.ex[99, 2]))
+    print(f"Onda plana en el vacío a 915 MHz: |Ex| de {np.abs(mid).min():.4f} a {np.abs(mid).max():.4f} V/m, "
+          f"giro por celda {turn:+.3f}° (exacto {-np.degrees(2 * np.pi * 915e6 / C0 * dx):+.3f}°), "
+          f"|Ez| máximo {np.abs(r.ez[NPML + 20:-NPML - 20, 2]).max():.1e}")
+
+    print("\n### Losa piel/grasa/músculo/hueso a incidencia normal, celdas de 0.5 mm")
+    print("| frecuencia | TE frente a la matriz de transferencia | TM, para comparar |")
+    print("|---|---|---|")
+    for f0 in (128e6, 915e6, 2.45e9):
+        slab, ref, j_obs, layers = slab_phantoms(dx)
+        exact = complex(analytic.insertion_transmission(layers, f0))
+        out = []
+        for solver, read in ((MaxwellTESolver, lambda r: r.ex[j_obs, 2]),
+                             (MaxwellTMSolver, lambda r: r.phasor[j_obs, 2])):
+            got = []
+            for p in (slab, ref):
+                s = solver(p, f0)
+                s.set_plane_wave_source(z=p.grid.z0 + (NPML + 3) * dx)
+                got.append(read(s.run()))
+            out.append(got[0] / got[1] / exact)
+        print(f"| {f0/1e6:g} MHz | {db(abs(out[0])):+.3f} dB, {np.degrees(np.angle(out[0])):+.2f}° "
+              f"| {db(abs(out[1])):+.3f} dB, {np.degrees(np.angle(out[1])):+.2f}° |")
+
+    print("\n### Cilindro en aire frente a la serie de Mie con H paralelo al eje")
+    print("| tejido | frecuencia | radio | puntos/lambda | dx | dentro | fuera |")
+    print("|---|---|---|---|---|---|---|")
+    for tissue, f0, a in (("muscle", 915e6, 0.02), ("cortical_bone", 2.45e9, 0.015)):
+        for ppw in (20, 40):
+            e_in, e_out, dxc, _ = cylinder_te(tissue, f0, a, ppw)
+            print(f"| {tissue} | {f0/1e6:g} MHz | {a*1e3:g} mm | {ppw} | {dxc*1e3:.3f} mm | {e_in*100:.1f} % "
+                  f"| {e_out*100:.1f} % |", flush=True)
+
+    print("\n### Fuentes que sólo existen con el campo en el plano (vacío, 915 MHz)")
+    print("| fuente | potencia por cajas de 0.3, 0.6 y 1 lambda | amplitud a 0°, 45° y 90° del eje z |")
+    print("|---|---|---|")
+    for kind in ("dipolo", "espira"):
+        powers, lobes = free_space_source(kind)
+        spread = 100 * float(np.std(powers) / np.mean(powers))
+        print(f"| {kind} | " + ", ".join(f"{p*1e3:.4f}" for p in powers) + f" mW/m ({spread:.2f} %) | "
+              + ", ".join(f"{v:.4f}" for v in lobes) + " |", flush=True)
+
+
+CASES = {"fit": case_fit, "propagation": case_propagation, "slab": case_slab, "mie": case_mie, "te": case_te}
 
 
 def main() -> None:

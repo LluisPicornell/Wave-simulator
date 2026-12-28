@@ -27,6 +27,7 @@ from ..core.grid import Grid2D
 from ..core.grid3d import Grid3D
 from ..core.morphology import distance_inside, flood, grow
 from ..materials import xray
+from .build import Build, reshape_fat, stretch
 from .limb3d import Phantom3D
 from .organs import ORGAN_INDEX, ORGANS
 from .phantom import TISSUE_INDEX, Phantom
@@ -406,7 +407,7 @@ def region_organs(region: str = "cuerpo", side: str = "izquierda", box: tuple[tu
 def body_phantom(region: str = "cuerpo", dx: float | None = None, side: str = "izquierda",
                  background: str = "air", fracture: BodyFracture | None = None,
                  box: tuple[tuple[float, float], ...] | None = None,
-                 atlas: str | Path | None = None) -> BodyPhantom:
+                 atlas: str | Path | None = None, build: Build | None = None) -> BodyPhantom:
     """Cuerpo entero o una de sus ``REGIONS``.
 
     - ``dx``: lado de la celda en metros; ``None`` deja el del atlas (2 mm). El cuerpo entero a 4 mm son 5.6 millones de
@@ -414,10 +415,16 @@ def body_phantom(region: str = "cuerpo", dx: float | None = None, side: str = "i
     - ``side``: ``"izquierda"`` o ``"derecha"`` en las regiones que están a los dos lados.
     - ``background``: lo que hay fuera de la piel. Para la ecografía conviene ``"water"``, que hace de gel.
     - ``box``: ``((x0, x1), (y0, y1), (z0, z1))`` en metros, para recortar a mano en lugar de ``region``.
+    - ``build``: la complexión (``Build``), que cambia la talla y la grasa bajo la piel.
 
     La malla del resultado conserva las coordenadas del cuerpo. Máscaras: ``fracture`` y ``hematoma`` con fractura.
     """
     g, part = region_organs(region, side, box, atlas)
+    if build is not None and (build.height != 1.0 or build.width != 1.0):
+        part, g = stretch(part, g, build, ORGAN_INDEX)
+    if build is not None and build.fat:
+        # antes de cambiar de celda: a la del atlas, la piel que se mueve mide lo que mide de verdad
+        part, g = reshape_fat(part, g, build.fat, ORGAN_INDEX)
     if dx is not None and abs(dx - g.dx) > 1e-9:
         size = [max(int(round(n * g.dx / dx)), 4) for n in (g.nx, g.ny, g.nz)]
         edge = [a0 - 0.5 * g.dx + 0.5 * dx for a0 in (g.x0, g.y0, g.z0)]
@@ -434,6 +441,8 @@ def body_phantom(region: str = "cuerpo", dx: float | None = None, side: str = "i
         labels[masks["fracture"]] = TISSUE_INDEX["hematoma"]
     meta = {"generator": "body_phantom", "region": region, "side": side, "bone_axis": "x",
             "fracture": dict(fracture.__dict__) if fracture else None, "label": int(fracture is not None)}
+    if build is not None and not build.plain:
+        meta["build"] = dict(build.__dict__)
     return BodyPhantom(g, labels, masks, meta, np.array(part))
 
 

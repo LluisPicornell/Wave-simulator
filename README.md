@@ -27,14 +27,14 @@ need about 10¹⁰ points per millimetre).
 |---|---|---|
 | **Ultrasound** (0.5-15 MHz) | Full elastodynamics: P and S waves, mode conversion in bone, reflection and refraction by impedance, speckle from microstructure, surface roughness. 4th-order FDTD, with numerical-dispersion correction in `simulate_scan` and `acquire_fmc`. GSLS viscoelastic attenuation with one weight per mechanism (2 mechanisms by default: error < 2 % against the α₀·f^y law within the pulse band). Fluid-solid interface correction at oblique incidence. CPML boundaries, with automatic M-PML when a solid layer (the cortex) crosses them. Optional transversely isotropic cortex (`anisotropic_bone=True`, off by default). Optional nonlinear propagation in soft tissue (Westervelt, B/A per tissue; `nonlinear=True`). | `wavesim.ultrasound` |
 | **Ultrasound imaging** | Probe with element response and apodisation; plane-wave, focused and synthetic-aperture (STA) transmission; pulse-inversion harmonic imaging (`harmonic=True`); DAS, coherence factor, DMAS and SLSC beamformers; two-layer speed correction; optional per-channel electronic noise (`noise_db`); PSF, speckle, CNR and gCNR metrics; full matrix capture (FMC) and reconstruction with any subset of transmitters and receivers. | `wavesim.ultrasound` (`transducer`, `scan`, `beamforming`, `quality`, `fmc`) |
-| **3D ultrasound** | Same scheme (velocity-stress, 4th order, CPML or M-PML via `pml_ratio`, GSLS, optional anisotropic cortex, interface correction) on a 3D grid, with a tubular tibia phantom. For domains of a few cm at ≲ 1 MHz. Continuous-wave focused ultrasound with `simulate_focused`: bowl or disc transducer, with one or many elements, and phase correction through bone. **Volume scans** with a matrix probe (`simulate_volume`): plane or diverging waves, DAS, CF and DMAS, speckle at a calibrated backscatter level. | `wavesim.ultrasound.elastic3d`, `focused`, `matrix`, `wavesim.phantoms.limb3d` |
-| **Radio and microwaves** (10 MHz-300 GHz) | TM-mode Maxwell FDTD with Gabriel 1996 Cole-Cole tissue models: narrowband (properties at f₀) or **broadband** with a multipole Debye fit (ADE) in a single pulse; optional sub-cell averaging; Numba kernels. Gives the field, penetration and SAR. **In 3D** (`MaxwellSolver3D`), a plane wave or a dipole near the whole body, with SAR averaged over 10 g and the ICNIRP limits. | `wavesim.em.fdtd_tm`, `fdtd_dispersive`, `maxwell3d` |
+| **3D ultrasound** | Same scheme (velocity-stress, 4th order, CPML with automatic M-PML in bone, GSLS, optional anisotropic cortex, interface correction) on a 3D grid, with a tubular tibia phantom. For domains of a few cm at ≲ 1 MHz. Continuous-wave focused ultrasound with `simulate_focused`: bowl or disc transducer, with one or many elements, and phase correction through bone. **Volume scans** with a matrix probe (`simulate_volume`): plane or diverging waves, focused beams and synthetic aperture, DAS, CF and DMAS, and speckle with a calibrated backscatter level and each tissue's frequency law. | `wavesim.ultrasound.elastic3d`, `focused`, `matrix`, `wavesim.phantoms.limb3d` |
+| **Radio and microwaves** (10 MHz-300 GHz) | Maxwell FDTD in both polarizations of the plane (TM and TE) with Gabriel 1996 Cole-Cole tissue models: narrowband (properties at f₀) or **broadband** with a multipole Debye fit (ADE) in a single pulse; optional sub-cell averaging; Numba kernels. Gives the field, penetration and SAR. **In 3D** (`MaxwellSolver3D`), a plane wave, a dipole, a coil of one or several turns or a patch near the whole body, with SAR averaged over 10 g and the ICNIRP limits. | `wavesim.em.fdtd_tm`, `fdtd_te`, `fdtd_dispersive`, `maxwell3d` |
 | **Low frequency** (< 10 MHz) | Quasi-static regime div(σ* ∇φ) = 0 with Gabriel's complex admittivity, ideal electrodes or the **complete electrode model (CEM)**, one-step difference reconstruction or **Gauss-Newton** (Tikhonov, Laplacian, NOSER, TV), **GREIT** trained on each body, multigrid preconditioner (EIT). **In 3D** (`QuasiStaticSolver3D`), on the whole body: tomography with one or more electrode rings, the field of electrical stimulation in each tissue, ECG and EEG of a dipole, muscle with fibres. | `wavesim.em.quasistatic`, `quasistatic3d`, `eit`, `multigrid` |
 | **Terahertz, IR, visible, UV** | Light transport: diffusion, ballistic attenuation and **photon Monte Carlo** (MCML/MCX style, Fresnel, optional time resolution, Numba). **In 3D** (`simulate_light`), on the whole body: laser, LED or fibre, and skin detectors with the path and time of flight of the light. | `wavesim.em.optics`, `montecarlo`, `montecarlo3d` |
 | **X-rays and gamma** (10 keV-10 MeV) | Beer-Lambert with NIST/ICRU-44 data, tube spectrum with K lines, heel effect and Al/Cu filters; parallel or fan beam (FBP with full rotation or short scan, OS-SART with TV) and cone beam on 3D segments or the whole body (2D radiograph and FDK); Monte Carlo scatter (Compton with S(x,Z), Rayleigh) and its correction in CT (`scatter_correction`), both in the 2D slice and in the cone beam, with an anti-scatter grid; detector with MTF and noise; beam hardening, Poisson noise. | `wavesim.em.xray`, `fanbeam`, `conebeam`, `xray_scatter`, `cone_scatter`, `xray_detector` |
 | **Radiotherapy and nuclear medicine** | 3D Monte Carlo of photons, electrons, positrons and protons with coupled transport, in the whole body: linac beams, spread-out proton peaks, 22 radionuclides in an organ or in seeds; organ doses and histograms. | `wavesim.particles` |
-| **Magnetic resonance** | Two engines: analytic signal equations (default, instantaneous) or **spatial Bloch** (`engine="bloch"`) with isochromats: fat chemical shift, susceptibility B0 field, T2*, surface coil and k-space noise; Cartesian, radial or spiral readout. T1, T2, PD-FS, STIR, GRE and UTE sequences. **In 3D** (`mri_volume`), on the whole body: multi-slice with a selective pulse or a volume with two phase encodings, in any orientation, with the three-dimensional dipole field of susceptibility. | `wavesim.mri` |
-| **Heating** | Heat deposited by ultrasound (what the viscoelastic model itself dissipates, P and S waves) and microwaves (SAR), Pennes equation with per-tissue perfusion, in 2D and 3D, and CEM43 thermal dose. | `wavesim.thermal` |
+| **Magnetic resonance** | Two engines: analytic signal equations (default, instantaneous) or **spatial Bloch** (`engine="bloch"`) with isochromats: fat chemical shift, susceptibility B0 field, T2*, surface coil and k-space noise; Cartesian, radial or spiral readout, with off-resonance correction; breathing and other motion, flowing blood and its velocity by phase contrast. T1, T2, PD-FS, STIR, GRE and UTE sequences. **In 3D** (`mri_volume`), on the whole body: multi-slice with a selective pulse, with or without cross-talk between neighbours, or a volume with two phase encodings, in any orientation, with the three-dimensional dipole field of susceptibility. | `wavesim.mri` |
+| **Heating** | Heat deposited by ultrasound (what the viscoelastic model itself dissipates, P and S waves) and microwaves (SAR), Pennes equation with per-tissue perfusion, in 2D and 3D, CEM43 thermal dose, perfusion that responds to temperature, Arrhenius coagulation and boiling. | `wavesim.thermal` |
 
 ### Tissues
 
@@ -57,8 +57,10 @@ thigh). They include:
   with periosteal or endosteal reaction;
 - crack with a rough surface, periosteal haematoma and marrow oedema;
 - **healing** (`with_healing(fracture, weeks)`): the haematoma turns into soft
-  callus and ossifies from its ends towards the crack. The timeline and the
-  callus properties are estimates;
+  callus, which ossifies from its ends towards the crack, and a second callus of
+  half the thickness grows inside the canal; past week 16 remodeling resorbs both
+  (37 % left after a year, 14 % after two) and the canal opens up again. The
+  timeline and the callus properties are estimates;
 - **body types** (`BODY_TYPES`: thin, normal, overweight, obese, muscular,
   osteoporotic elderly) that scale skin, fat, muscle and bone within published
   ranges; the datasets draw them at random;
@@ -315,8 +317,8 @@ one-step reconstruction locates it with an error of ~6 mm (7.2 mm in the
 validation; Gauss-Newton with a Laplacian prior brings it down to 2-4 mm, with
 a single noise realisation). It can detect and roughly locate, not see the
 crack. The complete electrode model (`contact_impedance`) includes the contact
-impedance, but with the phantom's skin the contact barely changes the image;
-its typical value is unverified. See `docs/validacion/eit.md`.
+impedance, but with the phantom's skin the contact barely changes the image.
+See `docs/validacion/eit.md`.
 
 In 3D, `impedancia_3d` places the electrodes on the whole body. With two rings around
 the chest, a ball of blood 3 cm in radius inside the lung lands about 2 mm from its
@@ -327,7 +329,11 @@ direction, also parallel to the skin. A 3 mm break in the tibia shows as a gap i
 of the bone. See `docs/validacion/ecografia3d.md`.
 
 `microondas_3d` gives the power that the body absorbs from a distant transmitter or from
-a dipole near the skin. A phone-like antenna of 0.25 W at 900 MHz, 2 cm from the ear, leaves
+an antenna near the skin: a dipole, a loop of one or several turns (the coil's inductance lands within 3-15 % of the
+Grover and Mohan formulas) or a patch over its ground plane, with or without a substrate (it resonates 2.8 % below the
+Balanis formula in air and 8-10 % below with FR-4, and the probe follows the cosine-squared law within 20 %). Any of
+them can carry a metal `chasis` behind it, like a phone's board: in front of a plate the dipole's resistance changes by
+what image theory says, within 0.4 % on a fine mesh. A phone-like antenna of 0.25 W at 900 MHz, 2 cm from the ear, leaves
 1.0 W/kg averaged over 10 g, half of the public limit. See `docs/validacion/microondas3d.md`.
 
 ## Layout
@@ -359,7 +365,7 @@ docs/           guides, language reference, comparison and validation results
 
 ## Validation
 
-`pytest` (1438 tests) compares each solver
+`pytest` (1545 tests) compares each solver
 with analytic solutions and checks the phantoms and datasets. The scripts in
 `benchmarks/` repeat the comparisons at higher resolution and write their
 tables to [`docs/validacion/`](docs/validacion/) (one document per topic, with
@@ -381,18 +387,21 @@ risks). Summary of what was measured:
 - **Nonlinearity** ([no_lineal](docs/validacion/no_lineal.md)): 2nd harmonic
   within 0.9 % of Fubini up to 60 % of the shock distance and within 0.7 % of
   the solution with attenuation up to 6 cm; 1 MPa focused beam through layers
-  within 5 % of k-Wave with 15 cells per wavelength and 1.5 % with 30.
+  within 5 % of k-Wave with 15 cells per wavelength and 1.5 % with 30. In 3D with
+  16 cells, 2nd harmonic within 1.5 % from the focus on and within 7 % near the
+  emitter, where it is still weak.
 - **Heating** ([termico](docs/validacion/termico.md)): ultrasound heat within 1 %
   of the net energy flux (in bone too, with S waves); Pennes equation within
-  0.3 % of three exact solutions and, in 3D, within 1 %.
+  0.3 % of three exact solutions, within 1 % in 3D and within 0.03 % of FiPy
+  ([cruzada_termico](docs/validacion/cruzada_termico.md)).
 - **Stability** ([estabilidad](docs/validacion/estabilidad.md)): a cortex
-  crossing the CPML no longer grows over 40 000 steps (M-PML, automatic in 2D and
-  optional in 3D via `pml_ratio`); the price is a −28 dB (amplitude) reflection in
-  bone, larger in 3D.
+  crossing the CPML no longer grows over 40 000 steps (automatic M-PML, in the bone
+  only); the price is a −28 dB (amplitude) reflection inside the bone, larger in 3D.
+  Next to the skin the layer changes the signal by less than −50 dB.
 - **3D** ([elastico3d](docs/validacion/elastico3d.md)): velocities ≤ 0.4 %,
   equivalence with extruded 2D to ~1e-6 and oblique reflection within 0.8 %.
 - **Volume scans** ([ecografia3d](docs/validacion/ecografia3d.md)): a point lands within 0.05 mm and is
-  1-9 % wider than an ideal one; the speckle's backscatter coefficient is 1.01 ± 0.04 times the
+  up to 9 % wider than an ideal one (16 % with synthetic aperture); the speckle's backscatter coefficient is 1.01 ± 0.04 times the
   Born one.
 - **Focused ultrasound** ([ultrasonido_focalizado](docs/validacion/ultrasonido_focalizado.md)):
   focus in water within 0.4 % of the Rayleigh integral and, behind a bone
@@ -402,26 +411,30 @@ risks). Summary of what was measured:
 - **Whole body** ([cuerpo_entero](docs/validacion/cuerpo_entero.md)): 1.72 m and 70.7 kg against the 1.76 m and
   73 kg of the ICRP reference man; organ masses in a table, with the ones that do not match.
 - **Ultrasound imaging** ([imagen_ultrasonido](docs/validacion/imagen_ultrasonido.md)):
-  lateral FWHM within 13 % of theory; axial FWHM of a point scatterer +9 to
-  +10 % with plane waves and **+6 to +13 %** with STA (misses the 10 % target);
+  lateral FWHM within 13 % of theory; axial FWHM of a point scatterer within −2 to
+  +5 % of theory once it is treated as the line it is in 2D (+6 to +13 % otherwise);
   speckle SNR 1.85 vs 1.91.
 - **Maxwell** ([maxwell](docs/validacion/maxwell.md)): Debye fit ≤ 0.7 %
   against Gabriel (0.1-10 GHz); β and α in muscle and fat within ≤ 0.23 % and
   ≤ 1.6 %; multilayer slab within ≤ 0.11 dB (narrowband) and ≤ 0.31 dB
   (broadband, dx 0.125 mm); cylinder against 2D Mie within 1.7-3.3 % with
-  15-20 points per wavelength and sub-cell averaging. In 3D
+  15-20 points per wavelength and sub-cell averaging. With the field in the
+  plane (TE mode), the slab stays within 0.09 dB and the cylinder is at 9.3 %
+  inside and 5.3 % outside with 20 points per wavelength; the in-plane dipole
+  gives the exact cosine pattern and the loop radiates evenly in the plane,
+  both conserving power within 0.5 %. In 3D
   ([microondas3d](docs/validacion/microondas3d.md)), a muscle sphere absorbs 4-17 % more than Mie
   (40 to 10 cells of radius), and the whole body resonates at 70 MHz.
 - **Optics** ([optica](docs/validacion/optica.md)): Monte Carlo against van de
   Hulst (R and T within ≤ 1.6 σ), exact Fresnel (1e-7) and ballistic
-  attenuation (≤ 1.2 σ); against diffusion, ±1.3 % in μ_eff and 27 % more
-  fluence in the illuminated skin.
+  attenuation (≤ 1.2 σ); against diffusion, ±1.5 % in μ_eff, 1-3 % in fluence
+  from the first millimetre on, and 34 % more in the illuminated skin.
   In 3D ([optica3d](docs/validacion/optica3d.md)), what each tissue of a forearm
   absorbs matches MCX within ≤ 0.0005 of the light.
 - **X-rays** ([rayos_x](docs/validacion/rayos_x.md)): fan beam equal to
   parallel beam in FBP, also with a short scan (207°, 42 % fewer views); OS-SART
-  beats FBP by 25-32 % with 30-60 views; HVL against SpekPy within 0.4 % on average
-  (1.2 % at worst) in 14 spectra left out of the fit.
+  beats FBP by 25-32 % with 30-60 views; HVL against SpekPy within 0.2 % on average
+  (0.7 % at worst) in 14 spectra left out of the fit.
 - **MRI** ([rm](docs/validacion/rm.md)): the spatial Bloch engine reproduces
   the signal equations to 1e-11 or better; chemical shift and the field of a
   cylinder (≤ 0.7 % with B0 aligned with the grid) against the exact solution. The 3D
@@ -435,8 +448,8 @@ risks). Summary of what was measured:
   match the exact solution within 2.6 % with 2 mm cells, and the field of stimulation in the brain is
   0.16-0.19 V/m per mA (95th percentile), against 0.14 ± 0.02 measured in patients.
 - **Materials**: the dielectric model reproduces the Gabriel/IT'IS reference
-  values at 1 GHz (< 1 %); the X-ray decomposition reproduces the NIST muscle
-  table (< 1.5 %).
+  values at 1 GHz (< 1 %); X-ray attenuation reproduces that of
+  every element in the NIST tables from 10 keV to 1 MeV (≤ 0.4 %).
 
 Besides the analytic solutions, every modality has been compared with at
 least one reference simulator (see the next section).
@@ -461,7 +474,7 @@ environment; they are not project dependencies; details in
 | Volume scan | k-Wave | 144 channels: correlation 0.9956; image within 2.9 % |
 | Maxwell | gprMax | slab 0.013 dB; leg: field 0.04-0.6 %, SAR 0.13-1.2 %; dipole and flat phantom in 3D ≤ 0.02 % |
 | Light | MCML, MCX | totals ≤ 0.15 %; profiles ≤ 2.5 %. In 3D, a forearm against MCX: ≤ 0.1 % |
-| X-rays | ASTRA, SpekPy, Geant4, XCIST | projector ≤ 0.4 %; HVL 0.4 % on average; scatter within 0.7-3.0 % of Geant4 (XCIST uses a generic kernel and does not agree) |
+| X-rays | ASTRA, SpekPy, Geant4, XCIST | projector ≤ 0.4 %; HVL 0.2 % on average; scatter within 1.6-3.5 % of Geant4 (XCIST uses a generic kernel and does not agree) |
 | MRI | MRzeroCore, Sycomore | complex signal of six sequences to one part per million; shaped pulse 0.3 % |
 | EIT | pyEIT | voltage change 0.5 %; position 0-0.9 mm |
 
@@ -470,19 +483,19 @@ those tools, without needing to install them.
 
 ## Data accuracy and limitations
 
-- **Sources**: the tables were transcribed from the literature (the online
-  databases were not reachable from the development environment). The
-  dielectric and X-ray data are checked against reference values (see the
-  tests). The **optical** data (especially mid-infrared and UV) are order of
-  magnitude. The **MRI** data for oedema, haematoma and skin are
-  representative. Each module in `materials/` states its source and
-  uncertainty. Several figures in the validation documents come from memory
-  and are marked as unverified (Cu and W tables, optical g, cortical c13 and
-  density, tissue χ, electrode contact impedance).
+- **Sources**: the tables come from the literature, and
+  [propiedades](docs/validacion/propiedades.md) compares them one by one with open-access
+  measurements. The **absorption and scattering of light** (especially in the
+  mid-infrared and UV) are order of magnitude. The **MRI** data for oedema, haematoma and
+  skin are representative. Still unchecked: the acoustics of seven tissues (lung, spleen,
+  pancreas, tooth, urine, bile and nerve) and a few thermal values. Between people, sound
+  speed varies by 5 % and attenuation by up to 50 %.
 - **Whole body**: the anatomy is [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/)
   (© The Database Center for Life Science, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) in 2 mm
-  cells: one adult man, no variants. Muscles, thyroid and lung were incomplete and
-  had to be inferred.
+  cells: one adult man of 1.72 m and 70.7 kg. His size and the fat under his skin
+  can be changed (`estatura`, `anchura`, `grasa`: 63 to 87 kg without touching
+  muscle or bone), but there is no female anatomy or child proportions. Muscles,
+  thyroid and lung were incomplete and had to be inferred.
 - **Attenuation**: with 2 mechanisms (default) the error is < 2 % in the pulse
   band (±0.5-1.8 f₀); for very broadband pulses use `n_mechanisms=3`. With
   1 mechanism, the previous default, it reaches ~14 %. With `y = 2` and very
@@ -491,51 +504,62 @@ those tools, without needing to install them.
   of a slice (a point source is an infinite line: amplitude decays as d^-1.9
   instead of d^-3 in axial transmission). The 3D solver handles this, but only
   for small domains (~40 Mcell·step/s per thread, ~130 with 4), without porosity or
-  roughness. It uses the classic CPML by default, which is unstable beyond ~2000 steps
-  if a bone enters the layer (use `pml_ratio=0.1`, which reflects more, or
-  `bone_length`; `simulate_focused` always does, and `simulate_volume` in long scans). The
+  roughness. The
   "radiograph" of a 2D slice is a 1D profile; the useful 2D X-ray image is CT.
   For a real radiograph use the cone beam (`radiografia_3d` in the language,
   `conebeam.radiograph` in Python).
-- **Ultrasound**: soft tissue as a fluid; nonlinearity is optional, 2D only and
-  in soft tissue only, and does not resolve shocks; ideal probe except for the
-  element response. Volume scans use plane or diverging waves only, at 1-2 MHz because the time
-  grows with the fourth power of the frequency, and their speckle follows f⁴, faster than real tissue. In 2D, the
-  axial FWHM of a point
-  scatterer is 6-13 % larger than theory and no beamforming variant clearly
+- **Ultrasound**: soft tissue as a fluid; nonlinearity is optional, for pulses in
+  soft tissue only, and does not resolve shocks; ideal probe except for the
+  element response. Volume scans run at 1-2 MHz because the time grows with the fourth power
+  of the frequency, and every emission is a whole simulation. How fast speckle grows with
+  frequency has only been measured in people for liver, kidney and fat; in 2D its level is not
+  the measured one, which is a 3D quantity. No beamforming variant clearly
   improves the visibility of the 0.15 mm crack (without electronic noise or an
-  observer). The interface correction and the M-PML have costs: the M-PML
-  reflects −28 dB (amplitude) in bone. The instability of the realistic
-  osteoporotic tibia (its cortex crossed the CPML) is fixed by the M-PML
+  observer). The absorbing layer reflects, inside bone, −28 dB (amplitude) in 2D and between
+  −17 and −20 in 3D, which matters for waves guided along it
   ([estabilidad](docs/validacion/estabilidad.md)). Cortical anisotropy is only
-  grid-aligned and the c13 value is unverified.
-- **Heating**: with a 2D wave, heat does not leave the plane; constant perfusion and
-  absorption equal to attenuation; it tends to overestimate. No boiling or
-  cavitation, and not checked against measurements or another program.
+  grid-aligned.
+- **Heating**: with a 2D wave, heat does not leave the plane and the rise tends to come
+  out high; absorption is taken equal to attenuation. Perfusion rises with temperature and
+  stops where tissue coagulates, but how much it rises is approximate, and coagulation uses
+  the liver's Arrhenius parameters for every tissue. Past the boiling plateau the vapour
+  does not move, tissue does not char and there is no cavitation. Not checked against
+  measurements in people (it is against FiPy).
 - **Focused ultrasound**: linear and continuous-wave; the transducer does not reflect
   and each kind of bone has a fixed speed. Behind curved bone, at 6 cells per wavelength,
   the pressure comes out 3-9 % high. Not for treating anyone.
 - **Radiation**: with protons, neutrons and nuclear gammas are not followed; no heavy
-  ions, collimators or couch. It is physical dose, without biological
-  effectiveness, and must not be used to plan a person's treatment.
-- **Maxwell**: 2D is TM only. In 3D, one frequency per run, straight dipoles as the only antenna, and
-  bodies 10-20 cells in radius absorb 5-17 % too much. In 2D the broadband plane-wave
-  source must sit in a homogeneous region, and the field error outside the bone
-  cylinder stays at ~0.8 % with no identified cause.
-- **Optics**: Monte Carlo with a single refractive index per tissue (1.4) and
-  the same g for all (0.9): no verified per-tissue g values; curved surfaces are
-  staircased in 2D and have approximate normals in 3D; the leg's transmission at 800 nm is 10⁻⁸ in the thickest columns,
+  ions. The treatment couch can be added (`mesa: verdadero`, it takes 2.8 % away at 6 MV),
+  but it is flat and uniform, with no rails or spine support; the collimator defines the
+  field and passes the leakage it is given (`fuga: 0.2 %`, spread evenly over the head's
+  field), but there are no wedges or free-form fields. It is physical dose,
+  without biological effectiveness, and must not be used to plan a person's treatment.
+- **Maxwell**: 2D has both polarizations, but broadband is TM only, and with the field in
+  the plane the error on curved surfaces is twice the other one's (9 % against 3 % with 20
+  cells per wavelength). In 3D, one frequency per run, axis-aligned dipoles, loops (of one or several turns) and
+  patches (whose substrate is lossless) as the
+  only antennas, the metal chassis is a straight box,
+  and bodies 10-20 cells in radius absorb 5-17 % too much (half of it the
+  staircase of the surface, half the mesh against the wave). In 2D the broadband plane-wave
+  source must sit in a homogeneous region, and the field error outside the bone cylinder
+  stays at ~0.8 % with no identified cause.
+- **Optics**: the absorption and scattering of each tissue are representative values, and a factor of
+  two between studies is not unusual; the g of some is an assumption
+  ([propiedades](docs/validacion/propiedades.md)); curved surfaces are staircased in 2D and have
+  approximate normals in 3D; the leg's transmission at 800 nm is 10⁻⁸ in the thickest columns,
   at the limit of what can be measured.
-- **X-rays**: the scatter of the 2D slice assumes an object infinite in y, without
-  fluorescence or Doppler, and that of the cone beam stops at the edge of the grid; its CT
-  correction uses the same Monte Carlo that generates it, which is more favourable than
-  real data; the spectrum is fitted to SpekPy, not to measurements.
-- **MRI**: no flow or motion; in 3D, no cross-talk between neighbouring slices and no UTE; ideal spoiling, no
-  off-resonance correction for radial and spiral readouts, soft-tissue χ ≈ water, 2.6-5.5 % error in the B0 field
+- **X-rays**: the scatter of the 2D slice extrudes the object along the axis, and without
+  `largo` it takes it as infinite, which overestimates the scatter of a short body (+9 % at
+  16 cm, +79 % at 8); fluorescence is taken as absorbed on the spot, which with these tissues
+  costs 1 % of the energy at worst, and there is no Doppler broadening; the cone-beam scatter stops at the edge
+  of the grid; its CT correction uses the same Monte Carlo that generates it, which is more
+  favourable than real data; the spectrum is fitted to SpekPy, not to measurements.
+- **MRI**: blood has the same speed across the whole vessel, and motion within a single TR is not included; no
+  diffusion; ideal spoiling; organ χ ≈ water, except brain, liver, fat and bone; 2.6-5.5 % error in the B0 field
   when B0 is oblique to the grid. Compared with MRzeroCore,
   not with KomaMRI or JEMRIS.
-- **EIT**: finite differences, no FEM. In 3D the hand-to-foot resistance comes out 45-50 % above what is
-  measured in people, and Numba is required. In 2D the GREIT image is blurry
+- **EIT**: finite differences, no FEM. In 3D the hand-to-foot resistance comes out 20-25 % above what is
+  measured in people of the same build (half of it is the 3-4 mm grid), and Numba is required. In 2D the GREIT image is blurry
   (a 4 mm fracture spreads over about 17); the Gauss-Newton results come from a single noise realisation
   (70 dB) and one inclusion size.
 - **Performance**: a 3 MHz, 24×22 mm ultrasound image with 3 angles takes
@@ -553,8 +577,6 @@ those tools, without needing to install them.
 
 - Complete the cross-validation: SimSonic or elastic k-Wave for bone.
 - Time the GPU backend on a real card and extend it to high-frequency B-mode images.
-- A material-dependent p for the M-PML.
-- Flow and motion in MRI; FEM in EIT; more antennas
-  and MRI coils in Maxwell.
-- Other anatomies, endosteal callus and remodelling; training the neural network
+- FEM in EIT; shaped cases and lossy chassis materials in Maxwell.
+- Female and child anatomy (that needs another atlas); training the neural network
   (PyTorch) on the generated datasets.

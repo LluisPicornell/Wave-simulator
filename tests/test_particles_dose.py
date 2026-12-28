@@ -107,6 +107,34 @@ def test_beam_covers_its_field_and_comes_from_its_focus():
     assert np.allclose(parallel[:, 5:8], [0.0, 0.0, 1.0])
 
 
+def test_la_fuga_del_colimador_reparte_lo_pedido_fuera_del_campo():
+    """«leakage» es la fluencia de fuera del campo dividida por la de dentro, repartida por el campo del cabezal."""
+    phantom = block((20, 20, 20), 0.02)
+    target = (0.0, 0.0, 0.2)
+    g = phantom.grid
+    corner = np.array([g.x0, g.y0, g.z0]) - 0.5 * g.dx
+
+    def fluence(leakage, field, head):
+        beam = Beam(1.0, target, (0.0, 0.0, 1.0), field=field, distance=1.0, leakage=leakage, leakage_field=head)
+        p = beam.sample(400_000, np.random.default_rng(1), phantom)
+        at = 0.01 * p[:, 2:5] + corner  # las filas llevan la posición en cm desde la esquina de la malla
+        step = (target[2] - at[:, 2]) / p[:, 7]
+        x, y = (at[:, k] + step * p[:, 5 + k] - target[k] for k in (0, 1))
+        half, head_half = 0.5 * np.asarray(field, float), 0.5 * np.asarray(head, float)
+        core = (np.abs(x) < 0.9 * half[0]) & (np.abs(y) < 0.9 * half[1])
+        ring = ((np.abs(x) > 1.1 * half[0]) & (np.abs(x) < 0.9 * head_half[0]) & (np.abs(y) < 0.9 * head_half[1]))
+        area_core = 3.24 * half[0] * half[1]
+        area_ring = 2 * (0.9 * head_half[0] - 1.1 * half[0]) * 1.8 * head_half[1]
+        return (ring.sum() / area_ring) / (core.sum() / area_core)
+
+    assert fluence(0.002, (0.1, 0.1), (0.4, 0.4)) == pytest.approx(0.002, rel=0.1)
+    assert fluence(0.005, (0.06, 0.06), (0.3, 0.3)) == pytest.approx(0.005, rel=0.1)
+    assert fluence(0.0, (0.1, 0.1), (0.4, 0.4)) == 0.0
+    for bad in (dict(leakage=0.2), dict(leakage=0.002, leakage_field=0.05), dict(leakage=0.002, leakage_field=-1.0)):
+        with pytest.raises(ValueError):
+            Beam(1.0, target, field=(0.1, 0.1), **bad)
+
+
 def test_gantry_and_several_beams():
     assert gantry(0) == pytest.approx((0.0, 0.0, 1.0))
     assert gantry(90) == pytest.approx((0.0, -1.0, 0.0))  # viene de la izquierda (y > 0)

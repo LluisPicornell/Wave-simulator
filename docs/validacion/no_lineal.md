@@ -1,13 +1,15 @@
 # No linealidad acústica
 
 `ElasticSolver(nonlinear=True)`, `simulate_scan(harmonic=True)` y, en el lenguaje, `onda { no_lineal: verdadero }` y
-`ecografia { armonico: verdadero }`.
+`ecografia { armonico: verdadero }`. En volumen, `ElasticSolver3D(nonlinear=True)`, `simulate_volume(harmonic=True)` y
+`ecografia_3d { armonico: verdadero }`.
 
 Se repite con (el caso C, por defecto, contra los datos guardados de k-Wave):
 
 ```
 PYTHONPATH=. python benchmarks/nonlinear_validation.py
 PYTHONPATH=. python benchmarks/nonlinear_validation.py --case kwave
+PYTHONPATH=. python benchmarks/nonlinear_validation.py --case 3d
 ```
 
 `tests/test_nonlinear.py` comprueba una parte en cada ejecución de la suite.
@@ -31,7 +33,8 @@ Qué deja fuera:
   la presión y la distancia pueden llegar a eso.
 - **2D**: el haz no se abre ni se enfoca fuera del plano, así que la presión en el foco es menor que la de un
   transductor real con lente.
-- El solver 3D sigue siendo lineal.
+- **3D**: es el mismo término, en el procesador y en la tarjeta gráfica. La onda continua de `onda_3d` sigue siendo
+  lineal, porque se calcula a una sola frecuencia.
 
 ## El paso de tiempo
 
@@ -92,6 +95,33 @@ profundidad en el eje:
 
 A lo ancho del foco las diferencias son de hasta un 3.0 % del máximo con 0.10 mm y de un 0.7 % con 0.05 mm. El 2.º
 armónico llega a ser un 22 % de la fundamental.
+
+## D. En volumen
+
+La onda plana de Fubini a lo largo de cada uno de los tres ejes, con 24 celdas por longitud de onda, da los mismos
+errores en los tres, que son los del caso A:
+
+| σ | Fundamental | 2.º | 3.º | 4.º |
+|---|---|---|---|---|
+| 0.2 | 0.0 % | +0.4 % | +1.6 % | +4.8 % |
+| 0.4 | 0.0 % | +0.2 % | +1.2 % | +3.7 % |
+| 0.6 | 0.0 % | +0.2 % | +1.3 % | +5.5 % |
+| 0.8 | 0.0 % | +0.4 % | +2.8 % | +14 % |
+
+Después, un haz enfocado como el del caso C: emisor cuadrado de 9 mm enfocado a 14 mm, pulso de 1 MHz y 1 MPa, a través de
+agua, grasa y músculo sin atenuación. En el foco hay 5.4 MPa. wavesim lleva 16 celdas por longitud de onda y k-Wave 8, que
+con derivadas espectrales le bastan. Los emisores, los bordes de las capas y los receptores están en los mismos puntos.
+
+| Diferencia con k-Wave | En el eje, de 2 a 21 mm | A lo ancho del foco, sobre el máximo |
+|---|---|---|
+| Pico de presión positivo | −1.2 a +1.0 % | ≤ 0.3 % |
+| Pico de presión negativo | +0.1 a +1.5 % | ≤ 1.1 % |
+| Fundamental | −1.2 a +0.9 % | ≤ 0.4 % |
+| 2.º armónico, de 8 a 21 mm | −0.9 a +3.7 % | ≤ 0.9 % |
+| 2.º armónico, a menos de 8 mm | −7.1 a −1.3 % | |
+
+Cerca del emisor el 2.º armónico es una décima parte de lo que llega a ser en el foco, donde es un 18 % de la
+fundamental. Los datos de k-Wave están guardados: rehacerlos lleva una hora.
 
 ## Valores de B/A
 

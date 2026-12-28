@@ -1,5 +1,7 @@
 """Resonancia en 3D: contra el simulador 2D, el perfil del pulso y el campo exacto de una esfera."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -7,7 +9,7 @@ from wavesim.core.grid import Grid2D
 from wavesim.core.grid3d import Grid3D
 from wavesim.mri import bloch_scan, mri_volume, spatial, tissue_signal
 from wavesim.mri.susceptibility import dipole_field_3d, sphere_field
-from wavesim.mri.volume import slice_centers
+from wavesim.mri.volume import _neighbours, slice_centers, slice_turns
 from wavesim.phantoms import Phantom
 from wavesim.phantoms.limb3d import Phantom3D
 from wavesim.phantoms.phantom import TISSUE_INDEX as T
@@ -42,6 +44,54 @@ def test_a_uniform_limb_gives_the_2d_image_in_every_cut(sequence, bandwidth):
         # en los bordes del corte el pulso gira menos y, repetido cada 500 ms, los deja saturados: se pierde un 10 %
         assert 0.85 < gain < 0.95
         assert np.linalg.norm(cut - gain * expected) < 0.02 * np.linalg.norm(expected)
+
+
+@pytest.mark.parametrize("sequence, trajectory", [("UTE", "radial"), ("GRE", "spiral")])
+def test_radial_and_spiral_volumes_repeat_the_2d_image(sequence, trajectory):
+    flat, solid = _limb()
+    options = dict(snr=0, trajectory=trajectory, correct_field=True)
+    expected = bloch_scan(flat, sequence, 1.5, 2e-3, texture=0, **options).magnitude
+    volume = mri_volume(solid, sequence, 1.5, 2e-3, 3e-3, acquisition="volume", **options).magnitude
+    np.testing.assert_allclose(volume, np.repeat(expected[:, :, None], 4, 2), atol=5e-3 * expected.max())
+
+
+def test_neighbour_slices_saturate_the_edges():
+    """Con cortes pegados el músculo pierde señal, menos en T2, que da más tiempo a recuperarse; con hueco, nada."""
+    solid = Phantom3D(Grid3D(28, 8, 8, 1e-3), np.full((8, 8, 28), T["muscle"], np.uint8))
+
+    def lost(sequence, gap):
+        middle = slice_centers(solid, "transversal", 4e-3, gap).size // 2
+        alone, packed = (mri_volume(solid, sequence, 1.5, 2e-3, 4e-3, gap, snr=0, refocusing=1.5, crosstalk=c)
+                         .magnitude[:, :, middle].mean() for c in (False, True))
+        return 1 - packed / alone
+
+    assert 0.08 < lost("T1", 0.0) < 0.16
+    assert 0.03 < lost("T2", 0.0) < 0.07
+    assert abs(lost("T1", 2e-3)) < 0.01
+
+
+def test_slices_take_turns():
+    """Primero los impares; los que no caben en el TR van en otra tanda, y los vecinos no coinciden en ella."""
+    batch, turn, turns = slice_turns(9, 1.0, 0.1)
+    assert turns == 9 and not batch.any() and list(np.argsort(turn)) == [0, 2, 4, 6, 8, 1, 3, 5, 7]
+    batch, turn, turns = slice_turns(9, 1.0, 0.2)
+    assert turns == 5 and list(batch) == [0, 1] * 4 + [0] and turn.max() < turns
+
+
+def test_neighbours_follow_the_events_one_by_one():
+    """El estado estacionario con los pulsos de un vecino, contra repetir el TR hasta que se asienta."""
+    y = np.linspace(-3e-3, 3e-3, 31)
+    iso = spatial.Isochromats(0 * y, 0 * y, 1 + 0 * y, 0.5 + 0 * y, 0.05 + 0 * y, y=y)
+    seq, selection = spatial.resolve("T1", 1.5), spatial.SliceSelection(4e-3, refocusing=1.5)
+    reader = SimpleNamespace(seq=seq, selection=selection)
+    events, gap, before = spatial.preparation(seq, 1.5, selection)
+    cycle = [*events, spatial.Free(gap), *_neighbours(reader, [(0.25, 4e-3)])(before + seq.te * 1e-3)]
+    _, state = spatial.simulate(iso, cycle * 40)
+    np.testing.assert_allclose(state.mz(), spatial.steady_state_mz(iso, cycle), atol=1e-9)
+    # el vecino gira el lado que toca y deja el otro como estaba
+    alone = spatial.steady_state_mz(iso, [*events, spatial.Free(gap), spatial.Spoil(),
+                                          spatial.Free(seq.tr * 1e-3 - before - seq.te * 1e-3)])
+    assert abs(state.mz()[0] - alone[0]) < 1e-3 < 0.1 < alone[-1] - state.mz()[-1]
 
 
 def test_the_slice_has_the_thickness_asked_for():
@@ -100,7 +150,9 @@ def test_analytic_engine_noise_and_positions():
     with pytest.raises(ValueError, match="orientación"):
         mri_volume(ph, plane="oblicua")
     with pytest.raises(ValueError, match="gradiente"):
-        mri_volume(ph, "UTE", acquisition="volume")
+        mri_volume(ph, "UTE", acquisition="volume", trajectory="cartesian")
+    with pytest.raises(ValueError, match="elegir un corte"):
+        mri_volume(ph, "UTE")
 
 
 @pytest.mark.parametrize("direction", ["x", "y", "z"])

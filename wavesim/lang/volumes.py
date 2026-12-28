@@ -14,6 +14,7 @@ from ..core.grid3d import Grid3D
 from ..phantoms import Phantom
 from ..phantoms.body3d import (LONG_BONES, REGIONS, BodyFracture, BodyPhantom, fracture_cells, organ_tissues,
                                region_organs, resample_labels)
+from ..phantoms.build import ATLAS_HEIGHT, Build, reshape_fat, stretch
 from ..phantoms.organs import ORGAN_INDEX, ORGANS
 from ..phantoms.phantom import TISSUE_INDEX
 from .bodies import MAX_CELLS, MM, SHAPES, Body, outlines
@@ -48,6 +49,8 @@ _FILLING = ("air", "skin", "fat", "muscle", "ligament", "airway", "vein", "arter
 _AUTO_CELLS = 4e6
 _BODIES: OrderedDict[tuple, BodyPhantom] = OrderedDict()
 _MAX_BODIES = 3
+#: Regiones ya pasadas por una complexión, que cuesta unos segundos en el cuerpo entero.
+_SHAPED: OrderedDict[tuple, tuple[Grid3D, np.ndarray]] = OrderedDict()
 
 region_cells = lru_cache(maxsize=4)(region_organs)
 
@@ -220,7 +223,8 @@ class Body3D(SceneObject):
         self.region, self.side = args["region"], args["lado"]
         if args.given("lado") and not REGIONS[self.region].paired:
             raise SceneError(f"«{self.region}» no tiene lados", param="lado")
-        grid, organs = region_cells(self.region, self.side)
+        self.build = self._build(args)
+        grid, organs = self._cells()
         self.native = grid
         fixed = args["resolucion"]
         # múltiplos de medio milímetro, sin pasar del número de celdas de la resolución automática
@@ -239,6 +243,30 @@ class Body3D(SceneObject):
         else:
             low_high = zip(filled_box(organs), (grid.x, grid.y, grid.z))
             self.center = tuple(float(0.5 * (axis[a] + axis[b])) for (a, b), axis in low_high)
+
+    @staticmethod
+    def _build(args: Args) -> Build | None:
+        """La complexión que piden los argumentos, o ``None`` si es la del atlas."""
+        tall = args["estatura"] * MM / ATLAS_HEIGHT if args["estatura"] is not None else 1.0
+        out = Build(tall, args["anchura"] / 100.0, args["grasa"] * MM)
+        return None if out.plain else out
+
+    def _cells(self) -> tuple[Grid3D, np.ndarray]:
+        """La región en la malla del atlas, ya con la complexión puesta."""
+        grid, organs = region_cells(self.region, self.side)
+        if self.build is None:
+            return grid, organs
+        key = (self.region, self.side, self.build)
+        if key not in _SHAPED:
+            if self.build.height != 1.0 or self.build.width != 1.0:
+                organs, grid = stretch(organs, grid, self.build, ORGAN_INDEX)
+            if self.build.fat:
+                organs, grid = reshape_fat(organs, grid, self.build.fat, ORGAN_INDEX)
+            _SHAPED[key] = (grid, organs)
+        _SHAPED.move_to_end(key)
+        while len(_SHAPED) > 2:
+            _SHAPED.popitem(last=False)
+        return _SHAPED[key]
 
     def _fracture(self, broken: SceneObject) -> BodyFracture:
         a, g = broken.args, self.native
@@ -262,7 +290,7 @@ class Body3D(SceneObject):
     @property
     def organs(self) -> np.ndarray:
         """Números de ``ORGANS`` de la región en la malla del atlas, ``native``."""
-        return region_cells(self.region, self.side)[1]
+        return self._cells()[1]
 
     def tissue_keys(self) -> list[str]:
         broken = ["hematoma"] if self.fracture is not None else []
@@ -282,7 +310,7 @@ class Body3D(SceneObject):
 
     def on_grid(self, grid: Grid3D, outside: str = "air") -> tuple[BodyPhantom, list[str]]:
         """El cuerpo en una malla cualquiera, con la fractura y lo añadido, y lo que no ha tocado ninguna celda."""
-        native, organs = region_cells(self.region, self.side)
+        native, organs = self._cells()
         part = resample_labels(organs, native, grid)
         labels = organ_tissues(outside)[part]
         masks = {}
@@ -291,7 +319,10 @@ class Body3D(SceneObject):
             if crack.any():
                 labels[crack] = TISSUE_INDEX["hematoma"]
                 masks = {"fracture": crack, "hematoma": crack.copy()}
-        out = BodyPhantom(grid, labels, masks, {"region": self.region, "side": self.side, "bone_axis": "x"}, part)
+        meta = {"region": self.region, "side": self.side, "bone_axis": "x"}
+        if self.build is not None:
+            meta["build"] = dict(self.build.__dict__)
+        out = BodyPhantom(grid, labels, masks, meta, part)
         return out, [s.label for s in self.solids if not s.paint(out)]
 
     @property
@@ -384,6 +415,13 @@ def shown_masks(ph: BodyPhantom) -> dict[str, np.ndarray]:
           options=("izquierda", "derecha")),
     Param("resolucion", "cantidad", "tamaño de celda; por debajo de 2 mm los contornos se suavizan, pero no hay más "
           "detalle", "mm", low=0.2, high=10.0, auto="2 mm, o la que deje unos 4 millones de celdas"),
+    Param("estatura", "cantidad", "lo que mide de pies a cabeza; estira el cuerpo entero, huesos incluidos, "
+          "manteniendo las proporciones", "mm", low=860.0, high=3440.0, auto="1720 mm, la del atlas", advanced=True),
+    Param("anchura", "cantidad", "ancho y espesor, en parte de los del atlas; la masa va con el cuadrado",
+          "%", default=100.0, low=50.0, high=200.0, advanced=True),
+    Param("grasa", "cantidad", "grasa que se añade debajo de la piel, o se quita si es negativa; sólo donde el atlas "
+          "ya tiene grasa, así que no engorda la cara ni los dedos", "mm", default=0.0, low=-100.0, high=100.0,
+          advanced=True),
 ], example="""cuerpo_3d vientre {
   region: abdomen
   esfera tumor { centro: [1080, -60, 120] mm, radio: 15 mm, material: glandula }

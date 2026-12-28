@@ -4,8 +4,9 @@
 
 A) Balance de energía: el calor que el solver elástico suma dentro de una caja tiene que ser el flujo neto de energía
    (tensión por velocidad) que entra por su contorno durante todo el pulso. Vale para cualquier onda y tejido.
-B) Ecuación del calor frente a soluciones exactas: calentamiento uniforme con riego, foco gaussiano que se difunde y
-   régimen estacionario de dos capas que se enfrían por el aire.
+B) Ecuación del calor frente a soluciones exactas (con ``response=False``, que es la ecuación lineal de libro):
+   calentamiento uniforme con riego, foco gaussiano que se difunde y régimen estacionario de dos capas que se
+   enfrían por el aire.
 
 Los resultados están en ``docs/validacion/termico.md``.
 """
@@ -80,7 +81,8 @@ def energy_balance(layers, dx, kind="pressure", f0=1e6, amplitude=1e3, half=9e-3
 def uniform_heating(tissue="muscle", power=2e4, seconds=600.0):
     """Todo el dominio con la misma potencia: ``(q/w)(1 − exp(−w t/rho c))``."""
     g = Grid2D(12, 12, 1e-3, 0.0, 0.0)
-    r = simulate_heating(Phantom(g, np.full(g.shape, TISSUE_INDEX[tissue], np.uint8)), np.full(g.shape, power), seconds)
+    r = simulate_heating(Phantom(g, np.full(g.shape, TISSUE_INDEX[tissue], np.uint8)), np.full(g.shape, power),
+                         seconds, response=False)
     rho, p = ACOUSTIC[tissue].density, THERMAL[tissue]
     w = rho * p.perfusion * 1e-6 / 60 * BLOOD[0] * BLOOD[1]
     exact = power / w * (1 - np.exp(-w * r.t / (rho * p.heat_capacity)))
@@ -96,7 +98,7 @@ def gaussian_spot(dx=0.25e-3, seconds=20.0, cooling=40.0, sigma=1.5e-3, power=1e
     g, cls = (Grid2D(n, n, dx, a[0], a[0]), Phantom) if dimensions == 2 else \
         (Grid3D(n, n, n, dx, a[0], a[0], a[0]), Phantom3D)
     r = simulate_heating(cls(g, np.full(g.shape, TISSUE_INDEX["muscle"], np.uint8)),
-                         power * np.exp(-r2 / (2 * sigma**2)), seconds, cooling)
+                         power * np.exp(-r2 / (2 * sigma**2)), seconds, cooling, response=False)
     rho, p = ACOUSTIC["muscle"].density, THERMAL["muscle"]
     capacity = rho * p.heat_capacity
     decay = rho * p.perfusion * 1e-6 / 60 * BLOOD[0] * BLOOD[1] / capacity
@@ -122,7 +124,7 @@ def cooled_layers(dx=0.5e-3, power=2e5, convection=100.0):
         labels[g.z < 4e-3] = TISSUE_INDEX["cortical_bone"]
         labels[g.z < 0] = TISSUE_INDEX["air"]
         q = np.where((g.z >= 4e-3)[:, None], power, 0.0) * np.ones(g.shape)
-        r = simulate_heating(Phantom(g, labels), q, 5e3, convection=convection)
+        r = simulate_heating(Phantom(g, labels), q, 5e3, convection=convection, response=False)
     finally:
         THERMAL.update(saved)
     k1, k2 = saved["cortical_bone"].conductivity, saved["soft_callus"].conductivity

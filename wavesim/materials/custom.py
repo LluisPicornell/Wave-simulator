@@ -12,11 +12,8 @@ tablas en caché.
 
 Límites:
 
-- Rayos X: la atenuación sale de la composición elemental con la descomposición agua + hueso de ``materials.xray``,
-  que sólo vale por encima del borde K. Se admiten elementos hasta el zinc (Z = 30, borde K a 9.7 keV). Frente a
-  las tablas de los dos elementos puros que hay en el paquete, el error es de hasta un 5 % en el aluminio (10-400 keV)
-  y de hasta un 8 % en el cobre por encima de 20 keV (``tests/test_custom_material.py``); el titanio y el hierro
-  quedan entre los dos, pero no hay tabla con la que contrastarlos.
+- Rayos X: la composición admite cualquier elemento hasta el uranio, con su borde K. Los bordes L de los más pesados
+  (a menos de 22 keV) salen suavizados en un 2.5 % de su energía.
 - Permitividad y conductividad propias son constantes con la frecuencia (sin dispersión).
 """
 
@@ -31,9 +28,6 @@ from .acoustic import ACOUSTIC
 from .mri import FAT_FRACTION, MRI, SUSCEPTIBILITY_PPM, MRIProps
 from .thermal import THERMAL
 from .tissues import TISSUES, TissueInfo, check_known
-
-#: Mayor número atómico admitido: por encima, el borde K entra en el rango de energías de las tablas.
-MAX_Z = 30
 
 
 def register_material(
@@ -52,11 +46,14 @@ def register_material(
     thermal_conductivity: float | None = None,
     heat_capacity: float | None = None,
     perfusion: float | None = None,
+    vasodilation: float | None = None,
+    water: float | None = None,
     permittivity: float | None = None,
     conductivity: float | None = None,
     composition: dict[str, float] | None = None,
     mu_a: float | None = None,
     mu_s_reduced: float | None = None,
+    refraction: float | None = None,
     proton_density: float | None = None,
     t1: float | None = None,
     t2: float | None = None,
@@ -67,9 +64,11 @@ def register_material(
     ``density`` en kg/m³ (vale para el ultrasonido y para los rayos X), velocidades en m/s, atenuaciones en
     dB/(cm·MHz^y), ``echogenicity`` como en ``ultrasound.medium.SCATTER_STRENGTH``, ``b_over_a`` es el parámetro
     de no linealidad B/A (sólo cuenta en los fluidos: ``c_s = 0``), ``thermal_conductivity`` en W/(m·K),
-    ``heat_capacity`` en J/(kg·K), ``perfusion`` en ml de sangre por minuto y kg, ``conductivity`` (la eléctrica) en
-    S/m, ``composition`` en porcentaje de masa por elemento, coeficientes ópticos en 1/m, T1 y T2 en ms y
-    susceptibilidad en ppm (SI). Lo que no se da se copia de ``base``.
+    ``heat_capacity`` en J/(kg·K), ``perfusion`` en ml de sangre por minuto y kg, ``vasodilation`` cuántas veces
+    llega a multiplicarse ese riego al calentarse y ``water`` la fracción de agua en masa (las dos, en
+    ``wavesim.thermal``), ``conductivity`` (la eléctrica) en
+    S/m, ``composition`` en porcentaje de masa por elemento, coeficientes ópticos en 1/m, ``refraction`` es el índice
+    de refracción, T1 y T2 en ms y susceptibilidad en ppm (SI). Lo que no se da se copia de ``base``.
     """
     given = {k: v for k, v in locals().items() if k not in ("name", "base") and v is not None}
     check_known(base)
@@ -77,9 +76,13 @@ def register_material(
         raise ValueError("la permitividad y la conductividad van juntas: da las dos o ninguna")
     if (mu_a is None) != (mu_s_reduced is None):
         raise ValueError("los coeficientes ópticos de absorción y de dispersión van juntos: da los dos o ninguno")
-    for key in ("density", "c_p", "permittivity", "t1", "t2", "heat_capacity", "thermal_conductivity"):
+    for key in ("density", "c_p", "permittivity", "t1", "t2", "heat_capacity", "thermal_conductivity", "refraction"):
         if key in given and given[key] <= 0:
             raise ValueError(f"{key} tiene que ser positivo")
+    if vasodilation is not None and vasodilation < 1:
+        raise ValueError("vasodilation es cuántas veces sube el riego al calentarse: no puede bajar de 1")
+    if water is not None and not 0 <= water <= 1:
+        raise ValueError("water es la fracción de agua en masa, de 0 a 1")
     if composition is not None:
         _check_composition(composition)
 
@@ -91,7 +94,8 @@ def register_material(
     acoustic = {"density": density, "c_p": c_p, "c_s": c_s, "alpha_p": alpha_p, "alpha_s": alpha_s,
                 "y": alpha_exponent, "b_over_a": b_over_a}
     ACOUSTIC[key] = replace(ACOUSTIC[base], **{k: float(v) for k, v in acoustic.items() if v is not None})
-    heat = {"conductivity": thermal_conductivity, "heat_capacity": heat_capacity, "perfusion": perfusion}
+    heat = {"conductivity": thermal_conductivity, "heat_capacity": heat_capacity, "perfusion": perfusion,
+            "vasodilation": vasodilation, "water": water}
     THERMAL[key] = replace(THERMAL[base], **{k: float(v) for k, v in heat.items() if v is not None})
     _register_scattering(key, base, echogenicity)
     if permittivity is not None:
@@ -100,6 +104,8 @@ def register_material(
         dielectric.MIXTURES[key] = ((base, 1.0),)
     _register_xray(key, base, density, composition)
     optics = {} if mu_a is None else {"absorption": mu_a / 100.0, "scat_a": mu_s_reduced / 100.0, "scat_b": 0.0}
+    if refraction is not None:
+        optics["refraction"] = float(refraction)
     optical.OPTICAL[key] = replace(optical.OPTICAL[base], **optics)
     _register_mri(key, base, proton_density, t1, t2, susceptibility_ppm)
     TISSUES[key] = TissueInfo(key, name, color or TISSUES[base].color)
@@ -112,10 +118,8 @@ def register_material(
 
 def _check_composition(composition: dict[str, float]) -> None:
     for element, percent in composition.items():
-        if element not in xray.ATOMIC:
-            known = ", ".join(xray.ATOMIC)
-            raise ValueError(f"elemento '{element}' no disponible (hay: {known}); los de Z > {MAX_Z} tienen el borde K "
-                             "en el rango de las tablas y el modelo de atenuación no sirve para ellos")
+        if element not in xray.ATOMIC_NUMBER:
+            raise ValueError(f"no hay ningún elemento '{element}' (se escriben con su símbolo, de H a U)")
         if percent <= 0:
             raise ValueError(f"el porcentaje de {element} tiene que ser positivo")
     total = sum(composition.values())
@@ -125,9 +129,10 @@ def _check_composition(composition: dict[str, float]) -> None:
 
 def _register_scattering(key: str, base: str, echogenicity: float | None) -> None:
     # Importación local: medium depende de phantoms, que a su vez depende de materials
-    from ..ultrasound.medium import SCATTER_STRENGTH
+    from ..ultrasound.medium import DEFAULT_EXPONENT, SCATTER_EXPONENT, SCATTER_STRENGTH
 
     SCATTER_STRENGTH[key] = SCATTER_STRENGTH[base] if echogenicity is None else float(echogenicity)
+    SCATTER_EXPONENT[key] = SCATTER_EXPONENT.get(base, DEFAULT_EXPONENT)
 
 
 def _register_xray(key: str, base: str, density: float | None, composition: dict[str, float] | None) -> None:

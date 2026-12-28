@@ -1,4 +1,4 @@
-"""FDTD de Maxwell en 3D, a una frecuencia: una onda plana o una antena cerca del cuerpo.
+"""FDTD de Maxwell en 3D, a una frecuencia: una onda plana, un dipolo, una bobina o un parche cerca del cuerpo.
 
     mu0 dH/dt = -rot(E),     eps0 eps' dE/dt + sigma E = rot(H) - J
 
@@ -17,6 +17,7 @@ Se calcula hasta el régimen estacionario, y la amplitud sale del último period
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -57,6 +58,107 @@ class Dipole:
     center: tuple[float, float, float]
     length: float
     axis: int = 0
+
+
+@dataclass(frozen=True)
+class Loop:
+    """Espira cuadrada de metal con una fuente en un punto de ella, como las bobinas y los lectores sin contacto.
+
+    ``axis`` es por dónde sale su momento magnético, es decir, la perpendicular al plano de la espira (0 = x, 1 = y,
+    2 = z), y ``radius`` el medio lado del cuadrado.
+
+    Con ``turns`` mayor que 1 es una bobina en espiral, como las de NFC o las de carga sin cables: las vueltas van
+    hacia dentro separadas ``pitch`` (2 celdas si no se dice), y del extremo de dentro sale un puente que vuelve al
+    borde por encima, a una celda, como el de una bobina impresa.
+    """
+
+    center: tuple[float, float, float]
+    radius: float
+    axis: int = 1
+    turns: int = 1
+    pitch: float | None = None
+
+
+def spiral_wire(center: Sequence[float], axis: int, half: float, turns: int, step: float,
+                rise: float = 1.0) -> list[tuple[float, float, float]]:
+    """Los vértices del hilo de la bobina, de fuera hacia dentro y con el puente de vuelta al final.
+
+    Cada vuelta recorre los cuatro lados y entra en la siguiente por una esquina. Con una sola vuelta el cuadrado se
+    cierra; con varias, el extremo de dentro sube ``rise``, cruza por encima de las vueltas y baja al lado de fuera,
+    con lo que el hilo es uno solo de principio a fin. Sirve tanto en índices de malla como en metros.
+    """
+    u, v = (m for m in range(3) if m != axis)
+
+    def at(du: float, dv: float, dk: float = 0.0) -> tuple[float, float, float]:
+        point = [0.0, 0.0, 0.0]
+        point[u], point[v], point[axis] = center[u] + du, center[v] + dv, center[axis] + dk
+        return (point[0], point[1], point[2])
+
+    inner = half - (turns - 1) * step
+    points = [at(-half if turns == 1 else -inner, -half)]  # con varias vueltas el hilo empieza bajo el puente
+    for turn in range(turns):
+        h = half - turn * step
+        points += [at(h, -h), at(h, h), at(-h, h)]
+        if turns > 1:
+            points.append(at(-h, -h + step))  # deja libre la esquina por donde entra el puente
+        if turn < turns - 1:
+            points.append(at(-h + step, -h + step))
+    if turns == 1:
+        return points + [at(-half, -half)]
+    return points + [at(-inner, -inner + step, rise), at(-inner, -half, rise), at(-inner, -half)]
+
+
+def _wire_edges(points: list[tuple[float, float, float]]) -> list[tuple[int, tuple[np.ndarray, ...]]]:
+    """Las aristas de la malla que recorre una polilínea de vértices, cada tramo a lo largo de un solo eje."""
+    edges = []
+    for start, end in zip(points, points[1:]):
+        moved = [m for m in range(3) if start[m] != end[m]]
+        if len(moved) != 1:
+            raise ValueError("el hilo tiene que ir por un eje cada vez")
+        along = moved[0]
+        lo, hi = (int(i) for i in sorted((start[along], end[along])))
+        node = [np.full(hi - lo, int(start[m])) for m in range(3)]  # la arista i va del vértice i al i + 1
+        node[along] = np.arange(lo, hi)
+        edges.append((along, tuple(node)))
+    return edges
+
+
+@dataclass(frozen=True)
+class Patch:
+    """Antena de parche sobre un plano de masa, como las de WiFi o las que llevan dentro los móviles.
+
+    ``center`` es el centro del parche y ``size`` sus dos lados: el primero es el que resuena, que mide cerca de media
+    longitud de onda y va a lo largo de ``along`` (el primero de los dos ejes del parche si no se dice). ``height`` lo
+    separa del plano de masa, que sobresale ``margin`` por cada lado. ``axis`` es la normal del parche, es decir, hacia
+    dónde radia. La sonda que lo alimenta va a ``feed`` del centro, a lo largo del lado que resuena: cuanto más cerca
+    del borde, mayor es la impedancia que ve.
+
+    Entre el parche y la masa está lo que haya en la malla, que es aire salvo que ``substrate`` ponga ahí un
+    dieléctrico de esa permitividad relativa, sin pérdidas, tan ancho como el plano de masa: 4.4 es el FR-4 de las
+    placas de circuito y 2.2, el politetrafluoretileno con fibra de vidrio.
+    """
+
+    center: tuple[float, float, float]
+    size: tuple[float, float]
+    height: float
+    axis: int = 2
+    feed: float = 0.0
+    margin: float = 0.0
+    along: int | None = None
+    substrate: float = 1.0
+
+
+@dataclass(frozen=True)
+class Chassis:
+    """Chapa o caja de metal al lado de la antena: el chasis de un móvil, un reflector o la carcasa de un aparato.
+
+    ``size`` son los tres lados; con un lado de cero sale una chapa plana. Se pone después de la antena, así que la
+    antena puede ir pegada al metal, como el monopolo de un teléfono sobre la masa de su placa. Por dentro el metal
+    es macizo, que por fuera se comporta igual que una carcasa hueca.
+    """
+
+    center: tuple[float, float, float]
+    size: tuple[float, float, float]
 
 
 @dataclass
@@ -149,11 +251,16 @@ class MaxwellSolver3D:
         """S/m de cada etiqueta, con las pérdidas dieléctricas."""
         return -2.0 * np.pi * self.f * EPS0 * self.permittivity.imag
 
-    def _material(self) -> None:
+    def _material(self, extra: np.ndarray | None = None, epsilon: float = 1.0) -> None:
+        """Coeficientes de cada arista. ``extra`` marca celdas con permitividad ``epsilon`` y sin pérdidas, que es el
+        sustrato de un parche; el resto sale de los tejidos del fantoma."""
         labels = np.pad(self.phantom.labels, [(self.pad, self.pad + 1)] * 3, constant_values=TISSUE_INDEX["air"])
         self.a, self.b = np.empty_like(self.e), np.empty_like(self.e)
         store_all, lose_all = (t[labels].astype(np.float32) for t in (EPS0 / self.dt * self.permittivity.real,
                                                                       0.5 * self.conductivity))
+        if extra is not None:
+            store_all = np.where(extra, np.float32(EPS0 / self.dt * epsilon), store_all)
+            lose_all = np.where(extra, np.float32(0.0), lose_all)
         for axis in range(3):
             store, lose = store_all, lose_all
             for other in (0, 1, 2):
@@ -250,6 +357,123 @@ class MaxwellSolver3D:
         current = np.array([-1.0 / (RESISTANCE * g.dx)], np.complex64)
         return _Drive(e=[(axis, cell, np.array([self.b[self._gap]]), current)])
 
+    def _patch(self, antenna: Patch) -> _Drive:
+        """Pone el parche y su plano de masa, y devuelve la fuente de la sonda: 1 V detrás de ``RESISTANCE``."""
+        g, axis = self.grid, antenna.axis
+        sizes = (g.nx, g.ny, g.nz)
+        across = [m for m in range(3) if m != axis]
+        if antenna.along is not None and antenna.along not in across:
+            raise ValueError("el lado que resuena no puede ir a lo largo de la normal del parche")
+        u = across[0] if antenna.along is None else antenna.along
+        v = next(m for m in across if m != u)
+        if min(antenna.size) <= 0 or antenna.height == 0:
+            raise ValueError("el parche necesita lados mayores que cero y una altura que no sea cero")
+        # La altura es con signo: dice de qué lado del parche queda el plano de masa
+        tall = int(round(antenna.height / g.dx)) or (1 if antenna.height > 0 else -1)
+        middle = [int(round((c - o) / g.dx + 0.5)) for c, o in zip(antenna.center, (g.x0, g.y0, g.z0))]
+        extra = max(int(round(antenna.margin / g.dx)), 0)
+        sides = {m: max(int(round(0.5 * s / g.dx)), 1) for m, s in zip((u, v), antenna.size)}
+        if abs(antenna.feed) > antenna.size[0] / 2:
+            raise ValueError("la sonda se sale del parche")
+        plates = []  # (plano, medio lado en u, medio lado en v)
+        for plane, grow in ((middle[axis], 0), (middle[axis] - tall, extra)):
+            plates.append((plane, sides[u] + grow, sides[v] + grow))
+        for plane, du, dv in plates:
+            corners = {u: (middle[u] - du, middle[u] + du), v: (middle[v] - dv, middle[v] + dv), axis: (plane, plane)}
+            if any(lo <= self.npml + 1 or hi >= n - self.npml - 2
+                   for (lo, hi), n in zip((corners[m] for m in range(3)), sizes)):
+                raise ValueError("la antena se sale de la malla: hay que ampliar la región")
+        if antenna.substrate < 1.0:
+            raise ValueError("la permitividad del sustrato no puede ser menor que la del vacío")
+        vacuum = EPS0 / self.dt
+        metal = []  # las aristas de dentro de cada chapa, en sus dos direcciones
+        for plane, du, dv in plates:
+            for along, reach in ((u, (du, dv)), (v, (dv, du))):
+                other = v if along == u else u
+                where = {along: slice(middle[along] - reach[0], middle[along] + reach[0]),
+                         other: slice(middle[other] - reach[1], middle[other] + reach[1] + 1),
+                         axis: slice(plane, plane + 1)}
+                metal.append((along, *(where[m] for m in (2, 1, 0))))
+        for box in metal:  # se mira antes de tocar nada, porque el sustrato cambia los coeficientes
+            if not np.allclose(self.b[box] * vacuum * g.dx, 1.0, atol=1e-3):
+                raise ValueError("la antena toca el cuerpo")
+        if antenna.substrate > 1.0:  # el dieléctrico ocupa de una chapa a la otra, tan ancho como el plano de masa
+            inside = np.zeros(self.e.shape[1:], bool)
+            _, du, dv = plates[1]
+            deep = sorted((middle[axis] - tall, middle[axis]))
+            where = {u: slice(middle[u] - du, middle[u] + du + 1), v: slice(middle[v] - dv, middle[v] + dv + 1),
+                     axis: slice(deep[0], deep[1])}  # las celdas entre los dos planos de chapa
+            inside[tuple(where[m] for m in (2, 1, 0))] = True
+            self._material(inside, antenna.substrate)
+        for box in metal:
+            self.a[box] = self.b[box] = 0.0
+        low, high = sorted((middle[axis] - tall, middle[axis]))
+        probe = {u: middle[u] + int(round(antenna.feed / g.dx)), v: middle[v], axis: low}
+        stem = (axis, *(slice(low, high) if m == axis else slice(probe[m], probe[m] + 1) for m in (2, 1, 0)))
+        self.a[stem] = self.b[stem] = 0.0  # la sonda, de la masa al parche
+        at_ground = low if tall > 0 else high - 1  # la fuente va en la arista pegada a la masa
+        self._gap = (axis, *((at_ground if m == axis else probe[m]) for m in (2, 1, 0)))
+        lose = 0.5 / (RESISTANCE * g.dx)
+        self.a[self._gap] = (vacuum - lose) / (vacuum + lose)
+        self.b[self._gap] = 1.0 / ((vacuum + lose) * g.dx)
+        cell = np.array([np.ravel_multi_index(self._gap[1:], g.shape)])
+        current = np.array([-1.0 / (RESISTANCE * g.dx)], np.complex64)
+        return _Drive(e=[(axis, cell, np.array([self.b[self._gap]]), current)])
+
+    def _loop(self, antenna: Loop) -> _Drive:
+        """Pone el hilo de metal en la malla y devuelve la fuente de una de sus aristas: 1 V tras ``RESISTANCE``."""
+        g, axis = self.grid, antenna.axis
+        sizes = (g.nx, g.ny, g.nz)
+        if antenna.turns < 1:
+            raise ValueError("turns tiene que ser 1 o más")
+        half = max(int(round(antenna.radius / g.dx)), 1)
+        step = max(int(round((antenna.pitch if antenna.pitch else 2 * g.dx) / g.dx)), 1)
+        if half - (antenna.turns - 1) * step < 2:
+            raise ValueError("no caben tantas vueltas: hace falta más radio, menos paso o menos vueltas")
+        # Índice del vértice más cercano al centro: el vértice i está en x0 + (i - 1/2) dx
+        middle = [int(round((c - o) / g.dx + 0.5)) for c, o in zip(antenna.center, (g.x0, g.y0, g.z0))]
+        u, v = (m for m in range(3) if m != axis)
+        wire = _wire_edges(spiral_wire(middle, axis, half, antenna.turns, step))
+        for along, node in wire:
+            if any(int(np.min(i)) <= self.npml + 1 or int(np.max(i)) >= n - self.npml - 2
+                   for i, n in zip(node, sizes)):
+                raise ValueError("la antena se sale de la malla: hay que ampliar la región")
+        vacuum = EPS0 / self.dt
+        for along, node in wire:
+            where = (along, *node[::-1])
+            if not np.allclose(self.b[where] * vacuum * g.dx, 1.0, atol=1e-3):
+                raise ValueError("la antena toca el cuerpo")
+            self.a[where] = self.b[where] = 0.0
+        gap = {u: middle[u], v: middle[v] - half, axis: middle[axis]}  # en el centro del lado de fuera
+        self._gap = (u, *(gap[m] for m in (2, 1, 0)))
+        lose = 0.5 / (RESISTANCE * g.dx)  # la resistencia de la fuente, como conductividad de esa arista
+        self.a[self._gap] = (vacuum - lose) / (vacuum + lose)
+        self.b[self._gap] = 1.0 / ((vacuum + lose) * g.dx)
+        cell = np.array([np.ravel_multi_index(self._gap[1:], g.shape)])
+        current = np.array([-1.0 / (RESISTANCE * g.dx)], np.complex64)
+        return _Drive(e=[(u, cell, np.array([self.b[self._gap]]), current)])
+
+    def _chassis(self, box: Chassis) -> None:
+        """Pone el metal del chasis, respetando el que ya haya puesto la antena."""
+        g = self.grid
+        sizes = (g.nx, g.ny, g.nz)
+        if min(box.size) < 0:
+            raise ValueError("el chasis no puede tener lados negativos")
+        middle = [int(round((c - o) / g.dx + 0.5)) for c, o in zip(box.center, (g.x0, g.y0, g.z0))]
+        ends = [(m - h, m + h) for m, h in zip(middle, (int(round(0.5 * s / g.dx)) for s in box.size))]
+        if any(lo <= self.npml + 1 or hi >= n - self.npml - 2 for (lo, hi), n in zip(ends, sizes)):
+            raise ValueError("el chasis se sale de la malla: hay que ampliar la región")
+        if self._gap is not None and all(lo <= self._gap[3 - m] <= hi for m, (lo, hi) in enumerate(ends)):
+            raise ValueError("el chasis tapa el hueco de la fuente de la antena")
+        vacuum = EPS0 / self.dt
+        for along in range(3):
+            cut = {m: slice(lo, hi + (0 if m == along else 1)) for m, (lo, hi) in enumerate(ends)}
+            spot = (along, *(cut[m] for m in (2, 1, 0)))
+            free = self.b[spot] * vacuum * g.dx  # 1 en el vacío y 0 donde la antena ya puso metal
+            if not np.all(np.isclose(free, 1.0, atol=1e-3) | np.isclose(free, 0.0, atol=1e-3)):
+                raise ValueError("el chasis toca el cuerpo")
+            self.a[spot] = self.b[spot] = 0.0
+
     # --- marcha --------------------------------------------------------------------------------------------------
     def _advance(self, step: int, drive: _Drive) -> None:
         """De ``E(step)`` y ``H(step - 1/2)`` al paso siguiente."""
@@ -279,10 +503,19 @@ class MaxwellSolver3D:
         across = np.linalg.norm(self.grid.shape) * g.dx
         return 2 + int(np.ceil(self.f / C0 * (across + depth * abs(slow))))
 
-    def run(self, source: PlaneWave | Dipole, tol: float = 2e-3, max_periods: int = 80,
-            progress: Progress = False) -> ExposureField:
+    def run(self, source: PlaneWave | Dipole | Loop | Patch, tol: float = 2e-3, max_periods: int = 80,
+            progress: Progress = False, chassis: Chassis | None = None) -> ExposureField:
         """Avanza hasta que la potencia cambia menos de ``tol`` de un periodo al siguiente, dos veces seguidas."""
-        drive = self._dipole(source) if isinstance(source, Dipole) else self._plane_wave(source)
+        if isinstance(source, Dipole):
+            drive = self._dipole(source)
+        elif isinstance(source, Loop):
+            drive = self._loop(source)
+        elif isinstance(source, Patch):
+            drive = self._patch(source)
+        else:
+            drive = self._plane_wave(source)
+        if chassis is not None:
+            self._chassis(chassis)
         g, n = self.phantom.grid, self.period_steps
         window = (slice(None), *(slice(self.pad, self.pad + m + 1) for m in g.shape))
         density = self.phantom.property_map(lambda k: ACOUSTIC[k].density)
@@ -312,4 +545,5 @@ class MaxwellSolver3D:
         return out
 
 
-__all__ = ["Dipole", "ExposureField", "MaxwellSolver3D", "PlaneWave", "tissue_permittivities"]
+__all__ = ["Chassis", "Dipole", "ExposureField", "Loop", "MaxwellSolver3D", "Patch", "PlaneWave", "spiral_wire",
+           "tissue_permittivities"]

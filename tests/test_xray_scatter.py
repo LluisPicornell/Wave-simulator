@@ -49,8 +49,8 @@ def test_limites_fisicos_del_factor_de_forma_y_de_la_funcion_s():
 
 def test_compton_libre_es_klein_nishina():
     # Hidrógeno a 100 keV y 1 MeV: Klein-Nishina por electrón (0.4927 b y 0.2112 b) casi sin ligadura
-    _, inc = xpr._element_cross_sections(np.array([100.0, 1000.0]), 1)
-    np.testing.assert_allclose(inc * 1e24, [0.4923, 0.2112], rtol=3e-3)
+    per_gram = xd.mass_attenuation({"H": 100.0}, np.array([100.0, 1000.0]))["compton"]
+    np.testing.assert_allclose(per_gram * 1.008 / 6.02214e23 * 1e24, [0.4923, 0.2112], rtol=3e-3)
 
 
 def test_fotoelectrico_domina_a_baja_energia_y_se_apaga_a_alta():
@@ -165,6 +165,41 @@ def test_spr_crece_con_el_grosor_el_tamano_y_baja_con_la_rejilla():
     assert spr(0.09, 0.02, grid_deg=1.0) < 0.5 * base  # rejilla antidispersora
 
 
+def test_el_largo_del_cuerpo_quita_la_dispersa_de_mas_del_corte_infinito():
+    """Un bloque estrecho dispersa mucho menos que el mismo corte extruido sin fin.
+
+    La referencia es el cono en 3D, que ve el bloque entero; el código 2D con el largo del bloque
+    tiene que coincidir con él, y sin largo se queda muy alto. Mismo caso en
+    ``benchmarks/cross_dispersa.py --estrecho``.
+    """
+    from wavesim.core.grid3d import Grid3D
+    from wavesim.em.cone_scatter import ConeScatter, scatter_views
+    from wavesim.em.conebeam import ConeGeometry
+    from wavesim.phantoms.limb3d import Phantom3D
+
+    dx, body, thick, side, cells = 0.01, 0.08, 0.16, 0.18, 6
+    column = np.full(int(round(thick / dx)), TISSUE_INDEX["water"], np.int16)
+    n = int(round(body / dx))
+    block = Phantom3D(Grid3D(n, n, column.size, dx),
+                      np.broadcast_to(column[:, None, None], (column.size, n, n)).copy())
+    slab = Phantom(Grid2D(n, column.size, dx, -0.5 * dx * (n - 1)), np.repeat(column[:, None], n, axis=1))
+    spectrum = xray.monoenergetic(60.0)
+    cone = ConeGeometry(1.0, 1.2, 2 * cells, 2 * cells, 0.5 * side / cells)
+    _, volume = scatter_views(block, 0.0, spectrum, cone, options=ConeScatter(1e6, cell=side / cells, seed=1))
+    reference = float(volume[0].mean())
+
+    fan = FanGeometry(1.0, 1.2, cells, side / cells, curved=False)
+
+    def flat(length):
+        r = xs.simulate_scatter(slab, 0.0, spectrum, fan, None, 1_000_000, side / 1.2, seed=1,
+                                backend=BACKENDS[-1], object_length=length)
+        return float(r.scat.sum() / r.n_emitted)
+
+    assert flat(body) == pytest.approx(reference, rel=0.04)   # medido −0.2 %
+    assert flat(None) > 1.6 * reference                       # medido +80 %
+    assert flat(10.0) == pytest.approx(flat(None), rel=0.02)  # 10 m es como infinito
+
+
 def test_haz_paralelo_y_porosidad_en_el_scatter():
     p, g = cylinder(dx=0.005)
     r = xs.simulate_scatter(p, 30.0, xray.tube_spectrum(100.0, 3.0), None, n_photons=200_000, slice_thickness=0.02,
@@ -230,3 +265,17 @@ def test_acquire_sin_scatter_no_cambia():
     p, g = cylinder(dx=0.005)
     a = xray.acquire(p, [0.0, 45.0], xray.tube_spectrum(80.0, 2.5), photons=None)
     assert a.primary is None and a.scatter is None
+
+
+def test_el_largo_del_lenguaje_llega_al_monte_carlo(tmp_path):
+    """«largo» en una radiografía o un TAC es la longitud del objeto que ve el Monte Carlo."""
+    from wavesim.lang import Session
+
+    session = Session(tmp_path)
+    session.run("cuerpo brazo { anatomia: antebrazo, corte: transversal }\n"
+                "radiografia sin_largo { cuerpo: brazo, dispersa: verdadero }\n"
+                "radiografia con_largo = sin_largo con { largo: 240 mm }\n"
+                "tac corte { cuerpo: brazo, largo: 240 mm }")
+    assert session.names["sin_largo"]._length() is None
+    assert session.names["con_largo"]._length() == pytest.approx(0.24)
+    assert session.names["corte"]._length() == pytest.approx(0.24)

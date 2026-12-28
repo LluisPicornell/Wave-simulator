@@ -47,28 +47,27 @@ def test_properties_not_given_come_from_the_base():
 
 
 def test_own_properties_reach_every_table():
-    k = register_material("gel", "water", permittivity=50.0, conductivity=0.7, mu_a=12.0, mu_s_reduced=900.0, t1=800.0,
-                          t2=70.0)
+    k = register_material("gel", "water", permittivity=50.0, conductivity=0.7, mu_a=12.0, mu_s_reduced=900.0,
+                          refraction=1.37, t1=800.0, t2=70.0)
     eps, sigma = dielectric.permittivity_and_conductivity(k, 2.45e9)
     assert eps == pytest.approx(50.0) and sigma == pytest.approx(0.7)
     assert optical.mu_a(k, 800.0) == pytest.approx(12.0) and optical.mu_s_reduced(k, 800.0) == pytest.approx(900.0)
+    assert optical.refractive_index(k) == 1.37 and optical.refractive_index("water") == 1.33
     assert mri.MRI[k].at_field(1.5)[1:3] == (800.0, 70.0)
 
 
-def test_attenuation_model_against_the_pure_element_tables():
-    """El error que declara la documentación del módulo: 5 % en Al y 8 % en Cu por encima de 20 keV."""
-    e = xray_tables.ENERGIES_KEV
-    al = xray_tables.decomposed_mass_attenuation({"Al": 100.0}) / xray_tables.TABLES["aluminum"]
-    assert np.abs(al[e <= 400] - 1).max() < 0.051
-    grid = xray_tables.FILTER_ENERGIES_KEV["copper"]
-    cu = np.interp(grid, e, xray_tables.decomposed_mass_attenuation({"Cu": 100.0})) / xray_tables.FILTER_TABLES["copper"]
-    assert np.abs(cu[grid >= 20] - 1).max() < 0.08
+def test_iodine_contrast_shows_most_above_its_k_edge():
+    """Agua con un 1 % de yodo (33.17 keV): por encima del borde absorbe bastante más que por debajo."""
+    k = register_material("contraste", "water", density=1010.0, composition={"H": 11.1, "O": 87.9, "I": 1.0})
+    below, above = (float(xray_tables.linear_attenuation(k, e) / xray_tables.linear_attenuation("water", e))
+                    for e in (33.0, 33.3))
+    assert below < 1.25 and above > 2.0
 
 
 @pytest.mark.parametrize("kwargs, message", [
     ({"permittivity": 3.0}, "van juntas"),
     ({"mu_a": 3.0}, "van juntos"),
-    ({"composition": {"W": 100.0}}, "no disponible"),
+    ({"composition": {"Xx": 100.0}}, "ningún elemento"),
     ({"composition": {"Ti": 50.0}}, "suma 50.0 %"),
     ({"density": -1.0}, "positivo"),
 ])

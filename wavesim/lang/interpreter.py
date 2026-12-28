@@ -66,6 +66,7 @@ class _Collector:
         slot = self.spec.child(child.type)
         if slot is not None:
             if not slot.many:
+                self._once(child.type, span)
                 self.children = [c for c in self.children if c.type != child.type]
             elif child.name:
                 self.children = [c for c in self.children if c.name != child.name]
@@ -76,8 +77,15 @@ class _Collector:
             allowed = [c.type for c in self.spec.children] + [t for q in self.spec.params for t in q.types]
             raise SceneError(f"«{child.type}» no puede ir dentro de «{self.spec.name}»", span,
                              f"Dentro caben: {', '.join(dict.fromkeys(allowed))}." if allowed else None)
+        if not p.many:
+            self._once(p.key, span, child.type)
         self.given[p.key] = self.given.get(p.key, ()) + (child,) if p.many else child
         self.spans[p.key] = span
+
+    def _once(self, key: str, span: Span, type_: str | None = None) -> None:
+        if key in self.written:
+            raise SceneError(f"«{type_ or key}» está repetido: en «{self.spec.name}» sólo cabe uno", span)
+        self.written.add(key)
 
 
 class Interpreter:

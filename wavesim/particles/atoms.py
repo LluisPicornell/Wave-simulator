@@ -44,8 +44,6 @@ _BOUND_I = {1: 19.2, 6: 81.0, 7: 82.0, 8: 106.0, 9: 112.0, 17: 180.0}
 #: Materiales con valor medido que manda sobre la suma por elementos (ICRU 90).
 _MEASURED_I = {"water": 78.0, "air": 85.7}
 _GASES = ("air",)
-_AIR = {"C": 0.0124, "N": 75.5267, "O": 23.1781, "Ar": 1.2827}
-_ARGON = {"Ar": (18, 39.948)}
 
 
 @lru_cache(maxsize=1)
@@ -86,7 +84,7 @@ class Compound:
 def composition(key: str) -> tuple[dict[str, float], float]:
     """``({elemento: % en masa}, densidad en g/cm³)`` de un tejido del registro o un elemento."""
     if key == "air":
-        return _AIR, 1.205e-3
+        return xray.COMPOSITION[key], 1.205e-3
     if key in xray.VOLUME_MIXTURES:
         parts = [(f, *composition(k)) for k, f in xray.VOLUME_MIXTURES[key]]
         rho = sum(f * d for f, _, d in parts)
@@ -103,9 +101,8 @@ def composition(key: str) -> tuple[dict[str, float], float]:
 
 def compound(key: str) -> Compound:
     comp, rho = composition(key)
-    symbols = xray.ATOMIC | _ARGON
     w = np.array(list(comp.values()))
-    return Compound(key, np.array([symbols[e][0] for e in comp]), w / w.sum(), rho)
+    return Compound(key, np.array([xray.ATOMIC_NUMBER[e] for e in comp]), w / w.sum(), rho)
 
 
 # --------------------------------------------------------------------------
@@ -167,6 +164,29 @@ def photon_cross_sections(z: int) -> dict[str, np.ndarray]:
         "rayleigh": 2.0 * np.pi * (thomson * atomic_lookup(z, "form", x) ** 2 * weight).sum(axis=1),
         "pair": pair_cross_section(z, ENERGY),
     }
+
+
+@lru_cache(maxsize=N_ELEMENTS)
+def _per_gram(z: int) -> dict[str, np.ndarray]:
+    """Lo de ``photon_cross_sections`` en cm²/g y en logaritmos, para interpolar."""
+    per_gram = N_A / atomic_data()["weight"][z - 1]
+    return {name: np.log(np.maximum(per_gram * p, 1e-300)) for name, p in photon_cross_sections(z).items()}
+
+
+def element_attenuation(z: int, energy) -> dict[str, np.ndarray]:
+    """Coeficientes másicos (cm²/g) de un elemento por proceso y su suma, ``total``, a cualquier ``energy`` (MeV)."""
+    energy = np.asarray(energy, dtype=float)
+    u, grid, logs = np.log(energy), np.log(ENERGY), _per_gram(z)
+    out = {name: np.exp(np.interp(u, grid, p)) for name, p in logs.items()}
+    edge, photo = atomic_data()["k_shell"][z - 1, 0], logs["photoelectric"]
+    j = int(np.searchsorted(ENERGY, edge))
+    if j > 1:  # en el tramo que contiene el borde K se prolonga lo que hay a cada lado
+        k = np.where(energy < edge, j - 2, j)
+        line = photo[k] + (u - grid[k]) * (photo[k + 1] - photo[k]) / (grid[k + 1] - grid[k])
+        split = (energy > ENERGY[j - 1]) & (energy < ENERGY[j])
+        out["photoelectric"] = np.where(split, np.exp(line), out["photoelectric"])
+    out["total"] = sum(out.values())
+    return out
 
 
 def coulomb_correction(z: int) -> float:

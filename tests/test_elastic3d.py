@@ -341,7 +341,7 @@ def test_memoria_por_celda():
     """Con Numba y un mecanismo: ~120 B/celda del solver (sin CPML) y ~20 B/celda del medio."""
     pytest.importorskip("numba")
     ph = _leg(fracture=False)
-    s = ElasticSolver3D(ph, 1.5e6, npml=6, n_mechanisms=1, backend="numba")
+    s = ElasticSolver3D(ph, 1.5e6, npml=6, n_mechanisms=1, backend="numba", pml_ratio=0.0)
     mem = s.memory_bytes()
     n = ph.grid.size
     slip = sum(t.nbytes + S.nbytes + W.nbytes for t, S, W in s._slip.values())

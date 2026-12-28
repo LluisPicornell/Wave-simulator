@@ -15,9 +15,9 @@ Fuentes (valores in vivo, aproximados):
     en UTE.
 
   - Órganos del cuerpo entero: sustancia gris y blanca, corazón y médula espinal de Stanisz et al. (2005); hígado,
-    riñón (media de corteza y médula), bazo, páncreas y próstata (aquí glándula) de de Bazelaire et al. (2004),
-    transcritos de memoria. El resto (pulmón, pared y contenido digestivo, diente, cristalino, vítreo, bilis) son
-    valores representativos.
+    riñón (media de corteza y médula), bazo, páncreas y próstata (aquí glándula) de de Bazelaire et al. (2004), leídos
+    en los artículos abiertos que los recogen (``docs/validacion/propiedades.md``). El resto (pulmón, pared y contenido
+    digestivo, diente, cristalino, vítreo, bilis) son valores representativos.
 
 PD es la densidad protónica relativa al agua. Los tiempos están en ms a 1.5 T
 y 3 T; para otros campos se interpola en escala log-log.
@@ -66,7 +66,7 @@ MRI: dict[str, MRIProps] = {
     "edema": MRIProps(0.95, (1000.0, 1300.0), (90.0, 80.0)),
     "fascia": MRIProps(0.6, (700.0, 800.0), (12.0, 10.0), t2_prime_15=10.0),
     "periosteum": MRIProps(0.6, (800.0, 900.0), (15.0, 12.0), t2_prime_15=10.0),
-    # callo blando: cartílago articular (Gold et al., AJR 183:343, 2004; los T2, de memoria)
+    # callo blando: cartílago articular (Gold et al., AJR 183:343, 2004)
     "soft_callus": MRIProps(0.8, (1066.0, 1240.0), (42.0, 37.0)),
     # pulmón: poca agua y T2* de 1-2 ms por las paredes de los alveolos
     "lung": MRIProps(0.25, (1200.0, 1300.0), (40.0, 35.0), t2_prime_15=1.8),
@@ -109,9 +109,8 @@ FAT_FRACTION: dict[str, float] = {
 #: Un pico: el metileno (-CH2-)n a -3.4 ppm, el modelo de los libros de texto.
 #: Seis picos: los valores por defecto del ISMRM Fat-Water Toolbox (código de
 #: Hernando et al., comprobado en sus copias públicas de GitHub), que proceden
-#: del espectro in vivo de Hamilton et al., NMR Biomed 24:784 (2011); que la
-#: tabla sea exactamente la de ese artículo no se pudo verificar (PubMed no era
-#: accesible). Las amplitudes suman 0.999 y se normalizan al usarlas.
+#: del espectro in vivo de Hamilton et al., NMR Biomed 24:784 (2011). Las
+#: amplitudes suman 0.999 y se normalizan al usarlas.
 FAT_PEAKS: dict[str, tuple[tuple[float, float], ...]] = {
     "single": ((-3.4, 1.0),),
     "multipeak": ((-3.80, 0.087), (-3.40, 0.693), (-2.60, 0.128), (-1.94, 0.004), (-0.39, 0.039), (0.60, 0.048)),
@@ -138,15 +137,19 @@ CHI_CORTICAL = -11.3
 CHI_LIPID = CHI_WATER + 0.61
 
 
-def _soft_chi(key: str) -> float:
-    """Tejido blando como mezcla de agua y lípido según su fracción grasa.
+#: Diferencia (ppm) con un tejido acuoso cualquiera, por el hierro o la mielina, en los que está bien medida: encéfalo,
+#: de la tabla 1 de Marques et al. (MRM 2021, PMC8048665), e hígado, 0.17-0.23 respecto al músculo (PMC10952412).
+CHI_OFFSET = {"gray_matter": 0.020, "white_matter": -0.030, "csf": 0.019, "liver": 0.20}
 
-    Las diferencias entre tejidos blandos acuosos son de 0.01-0.1 ppm (cifra
-    de la literatura de mapas de susceptibilidad, QSM), despreciables aquí
-    frente a las de la grasa (0.6 ppm), el hueso (2.3 ppm) y el aire (9.4 ppm).
+
+def _soft_chi(key: str) -> float:
+    """Tejido blando como mezcla de agua y lípido según su fracción grasa, más ``CHI_OFFSET``.
+
+    En los demás órganos las medidas (0.07-0.2 ppm, con un error parecido) no permiten distinguirlos del músculo. Es
+    poco frente a la grasa (0.6 ppm), el hueso (2.3 ppm) y el aire (9.4 ppm).
     """
     ff = FAT_FRACTION.get(key, 0.0)
-    return (1.0 - ff) * CHI_WATER + ff * CHI_LIPID
+    return (1.0 - ff) * CHI_WATER + ff * CHI_LIPID + CHI_OFFSET.get(key, 0.0)
 
 
 #: Susceptibilidad magnética volumétrica (SI, ppm) por tejido. El hueso

@@ -8,8 +8,11 @@ antena cerca de la piel. Son las ecuaciones de Maxwell completas, en una malla d
   media de las cuatro celdas que la tocan.
 - **Onda plana.** Entra por las caras de una caja que rodea al cuerpo. Se inyecta la que cumple las ecuaciones de la
   malla, no las del continuo, y por eso en el vacío no se escapa nada por las caras.
-- **Antena.** Un hilo de metal perfecto con una fuente de 50 Ω en el centro. Los resultados se dan por la potencia que
-  entrega, no por la que tendría disponible la fuente.
+- **Antenas.** Un hilo de metal perfecto con una fuente de 50 Ω en el centro (`tipo: dipolo`), o una espira cuadrada
+  con la fuente en un punto de ella (`tipo: espira`), que es la forma de las bobinas de resonancia y de los lectores
+  sin contacto. Los resultados se dan por la potencia que entrega la antena, no por la que tendría disponible la
+  fuente. La espira de 30 mm de lado metida en un hueco dentro de músculo entrega lo mismo que se absorbe (0.07 %), y
+  en el vacío su impedancia sale casi inductiva pura (3 + 459j Ω a 915 MHz), como corresponde a una espira pequeña.
 - **SAR en 10 g.** Un cubo que crece alrededor de cada celda hasta contener 10 g y con un 10 % de aire como mucho, según
   IEEE C95.3 e IEC/IEEE 62704-1. Los límites que enseña `exposicion` son los de la ICNIRP para el público: 0.08 W/kg de
   media en el cuerpo, 2 W/kg en 10 g de cabeza y tronco, y 4 W/kg en brazos y piernas.
@@ -36,6 +39,126 @@ El error es de la superficie en escalera: baja en proporción a la celda y no de
 que la separa del cuerpo. Se probaron otras formas de mezclar los materiales en la superficie (media armónica,
 geométrica, tensorial, y celdas partidas en ocho) y ninguna mejora a la vez la potencia y el campo.
 
+De dónde sale ese exceso, medido aparte:
+
+| Qué se cambia | Resultado |
+|---|---|
+| 10 celdas de radio, de 50 a 3.3 celdas por longitud de onda (100, 900 y 2450 MHz) | +11.5 %, +17.4 %, +52.8 % |
+| 8.7 celdas por longitud de onda, de 10 a 30 celdas de radio | +17.4 %, +12.9 %, +11.2 % |
+
+Es decir, hay dos errores que se suman y ninguno de los dos es el único culpable: con celdas grandes frente a la onda
+pesa la malla, y con un cuerpo pequeño en celdas pesa la escalera; cada uno por separado deja un 11-12 %. No está
+localizado en la superficie: con 10 celdas de radio, el interior profundo de la esfera absorbe un +14.6 % y la capa de
+una celda pegada al borde, un +24 %, así que el campo entero sale alto, no sólo el del borde. Ajustar la permitividad
+para que el número de onda del esquema sea el exacto a esa frecuencia (una corrección de dispersión numérica, probada
+para esto) mejora el campo del 13.7 al 10.7 % pero deja la potencia igual (+17.8 %), así que no se ha incorporado. La
+regla práctica sigue siendo la de la tabla: 20 celdas de radio para quedarse en el 7 %, y 40 para el 4.5 %.
+
+## La bobina de varias vueltas
+
+La espira admite varias vueltas en espiral (`turns`, y `vueltas` en el lenguaje), con el puente de vuelta por el plano
+de al lado, como el de una bobina impresa. La inductancia que sale de la reactancia de la fuente, a 100 MHz (donde el
+hilo mide 0.06 λ y la bobina es todavía cuasi-estática), con celdas de 6 mm, lado de fuera 48 mm y paso 6 mm:
+
+| Vueltas | L medida | Fórmula | Diferencia |
+|---|---|---|---|
+| 1 | 115.1 nH | 111.9 nH (espira cuadrada, Grover) | +2.9 % |
+| 2 | 309.0 nH | 362.2 nH (espiral plana, Mohan) | −14.7 % |
+| 3 | 471.5 nH | 491.4 nH (espiral plana, Mohan) | −4.0 % |
+
+La fórmula de la espira cuadrada es L = (2 μ₀ s/π)·[ln(s/r) − 0.774] con un radio de hilo de 0.2 celdas, que es lo que
+viene a ser una arista de la malla; la de la espiral plana es la expresión de la lámina de corriente de
+[Mohan et al.](https://ieeexplore.ieee.org/document/792620) (*IEEE J. Solid-State Circuits* 34:1419, 1999), pensada para
+espirales con más vueltas y conductores anchos, así que el 15 % de la de dos vueltas entra en lo que esa fórmula falla
+de suyo. La reactancia crece con las vueltas, pero menos que N², porque cada vuelta es más pequeña que la anterior.
+
+Con el hilo cerca de una longitud de onda la bobina deja de ser una bobina: a 300 MHz la de dos vueltas sale con
+reactancia de 25 kΩ (antiresonancia) y la de tres, capacitiva. Es el comportamiento que toca, no un error del cálculo,
+pero conviene quedarse bastante por debajo de la autorresonancia si lo que se quiere es una bobina.
+
+## El parche
+
+El parche (`Patch`, y `tipo: parche` en el lenguaje) es una chapa sobre un plano de masa, con una sonda que las une;
+entre las dos está lo que haya en la malla, que es aire, así que es un parche suspendido. Un parche de 50 × 40 mm a
+6 mm de la masa, con celdas de 2 mm y la sonda a 15 mm del centro, barrido en frecuencia:
+
+| Frecuencia | R | X |
+|---|---|---|
+| 2200 MHz | 14.5 Ω | +101 Ω |
+| 2400 MHz | 81.1 Ω | +167 Ω |
+| 2475 MHz | 196 Ω | +149 Ω |
+| 2500 MHz | 232 Ω | +97 Ω |
+| 2525 MHz | 234 Ω | +29 Ω |
+| 2550 MHz | 202 Ω | −24 Ω |
+| 2600 MHz | 120 Ω | −55 Ω |
+| 2900 MHz | 16.7 Ω | +22 Ω |
+
+La resistencia hace su pico entre 2500 y 2525 MHz. La fórmula del parche con la extensión de los bordes
+([Balanis](https://www.wiley.com/en-us/Antenna+Theory%3A+Analysis+and+Design%2C+4th+Edition-p-9781118642061), *Antenna
+Theory*, cap. 14), que con εᵣ = 1 queda *f* = c/(2(L + 2ΔL)) con ΔL = 4.02 mm, da 2583 MHz: un **2.8 %** por encima de
+donde resuena aquí. La reactancia no pasa por cero justo en el pico porque la sonda añade su propia inductancia, como en
+una antena de verdad.
+
+Lo que hace la sonda, a 2500 MHz y con el mismo parche:
+
+| Sonda, desde el centro | R medida | R por cos²(π y/L) |
+|---|---|---|
+| 4 mm | 19.8 Ω | 23.1 Ω |
+| 10 mm | 104 Ω | 129 Ω |
+| 16 mm | 232 Ω | 267 Ω |
+| 22 mm | 362 Ω | 362 Ω (ajuste) |
+
+Es decir, la resistencia que ve la sonda sigue la ley del coseno al cuadrado del modo del parche, dentro de un 20 %,
+midiendo desde el borde que radia. Y el parche que no está en su frecuencia casi no acopla: a 2500 MHz, el de 50 mm
+presenta 232 Ω, el de 44 mm (que resonaría a 2880) 38 Ω y el de 56 mm (que resonaría a 2341) 14 Ω.
+
+Con `substrate` (`sustrato` en el lenguaje) entre las dos chapas hay un dieléctrico sin pérdidas, tan ancho como el
+plano de masa. Un parche de 25 × 20 mm con 4 mm de FR-4 (εᵣ = 4.4), cuya permitividad efectiva es 3.62:
+
+| Celda | Celdas de sustrato | Pico de la resistencia | Fórmula | Diferencia |
+|---|---|---|---|---|
+| 2 mm | 2 | 2488 MHz (282 Ω) | 2765 MHz | −10.0 % |
+| 1 mm | 4 | 2544 MHz (312 Ω) | 2765 MHz | −8.0 % |
+
+Al afinar la malla sube hacia la fórmula, así que parte de la diferencia es la celda. El resto es de la fórmula misma:
+está pensada para sustratos finos (hasta unas 0.02 λ) y aquí el sustrato mide 0.037 λ, grosor con el que el campo de los
+bordes alarga el parche más de lo que ella cuenta, es decir, hacia donde está la medida. El parche en aire, con el
+sustrato en 1, no acopla nada a esa frecuencia: 2.2 Ω frente a los 21 Ω del que lleva FR-4.
+
+Con los lados automáticos, el lenguaje dimensiona el parche para la frecuencia que se le pida y el sustrato que lleve: a
+2.4 GHz salen 56.9 mm de lado en aire, 40.0 mm con εᵣ = 2.2 y 28.7 mm con FR-4, que es lo que miden las antenas de WiFi
+de placa.
+
+## La chapa de detrás
+
+`chasis` pone una chapa o una caja de metal detrás de la antena: la placa de masa de un móvil, un reflector o la
+carcasa de un aparato. El metal se pone después de la antena, así que puede ir pegado a ella.
+
+La prueba es la teoría de imágenes: un dipolo de media onda delante de un plano conductor se comporta como el dipolo
+más su imagen en contrafase al doble de distancia, y su resistencia de entrada baja o sube en la resistencia mutua de
+los dos, que tiene fórmula cerrada (Balanis, *Antenna Theory*, ec. 8-68). La tabla compara la resta de resistencias
+que mide el programa, con chapa y sin ella, contra esa fórmula, con un dipolo de 150 mm a 1 GHz y una chapa de 1.5
+longitudes de onda de lado:
+
+| Chapa | Celda | d = λ/8 | d = λ/4 | d = λ/2 |
+|---|---|---|---|---|
+| 1.5 λ | 10 mm (λ/30) | 47.3 Ω | −42.1 Ω | 19.6 Ω |
+| 1.5 λ | 5 mm (λ/60) | 40.7 Ω | −27.2 Ω | 11.1 Ω |
+| 1.0 λ | 5 mm (λ/60) | 51.7 Ω | −24.5 Ω | |
+| 1.0 λ | 2 mm (λ/150) | 50.8 Ω | −23.6 Ω | |
+| Resistencia mutua | | 40.8 Ω | −12.5 Ω | 4.0 Ω |
+
+Pegado al plano, con la chapa de 1.5 λ y celdas de λ/60, el acuerdo es del 0.4 %. El signo y el orden son los
+correctos a cualquier distancia: a λ/8 la imagen resta más de la mitad de la resistencia y a λ/4 la suma. A esas
+distancias mayores el modelo pasa de largo en unos 15 Ω, y afinar la malla de λ/60 a λ/150 no lo corrige, así que el
+resto no es error de discretización y se queda sin explicar; como la resta vale ahí pocos ohmios, el valor es
+orientativo. El dipolo de esta malla presenta 92.5 + 43.8j Ω él solo, frente a los 73 + 42j de un dipolo infinitamente
+fino: la reactancia cuadra y la resistencia sale alta, que es lo que le pasa a un hilo de una celda de grueso.
+
+La chapa tiene que ser bastante mayor que la antena. Con una de una longitud de onda de lado la resta a λ/8 se queda un
+25 % alta, por los bordes, que están a un cuarto de onda de las puntas del dipolo; de 1.5 λ en adelante ya no cambia
+(con 3 λ sale lo mismo).
+
 ## Frente a gprMax
 
 Un dipolo de media onda delante de una cubeta plana con un líquido que imita a los tejidos de la cabeza, que es el montaje
@@ -57,12 +180,12 @@ W/m²:
 
 | Frecuencia | Celda | SAR media (W/kg) |
 |---|---|---|
-| 40 MHz | 8 mm | 0.0114 |
-| **70 MHz** | 8 / 12 / 16 mm | **0.0314 / 0.0315 / 0.0316** |
-| 100 MHz | 8 mm | 0.0164 |
-| 200 MHz | 8 mm | 0.0089 |
-| 450 MHz | 8 mm | 0.0071 |
-| 900 MHz | 5 mm | 0.0077 |
+| 40 MHz | 8 mm | 0.0115 |
+| **70 MHz** | 8 / 12 / 16 mm | **0.0313 / 0.0314 / 0.0317** |
+| 100 MHz | 8 mm | 0.0166 |
+| 200 MHz | 8 mm | 0.0091 |
+| 450 MHz | 8 mm | 0.0072 |
+| 900 MHz | 5 mm | 0.0076 |
 
 El máximo sale a unos 70 MHz, donde el cuerpo mide casi media onda. Es donde lo dan los cálculos publicados con el
 maniquí digital japonés TARO, también sin tocar el suelo (Chakarothai et al., Front. Public Health 9, 2021, 725310). Sus
@@ -74,7 +197,13 @@ menos.
 - **Un cuerpo pequeño en celdas absorbe de más.** Con un radio de 10 a 20 celdas, entre un 5 y un 17 %. La cabeza a
   900 MHz tiene unas 20; un dedo necesita `resolucion` más fina.
 - La SAR en 10 g usa cubos de unos 21 mm. Con celdas de más de 10 mm sólo es orientativa.
-- La única antena es el dipolo, recto y a lo largo de un eje. No hay cajas de móvil, parches ni bobinas de resonancia.
+- Las antenas son el dipolo recto, la espira cuadrada de una o varias vueltas y el parche sobre su plano de masa,
+  todas alineadas con los ejes, y el metal es perfecto. El chasis es una caja recta, también alineada con los ejes:
+  no hay carcasas con forma, ni pantallas, ni baterías.
+- El sustrato del parche es un dieléctrico sin pérdidas y uniforme: no tiene tangente de pérdidas ni anisotropía, y
+  con él la resonancia sale un 8-10 % por debajo de la fórmula (en aire, un 2.8 %).
+- La bobina de varias vueltas se compara con fórmulas, no con medidas, y las vueltas van en espiral en un plano: no hay
+  solenoides ni jaulas de pájaro.
 - Una frecuencia en cada cálculo. En un corte, `microondas` sí tiene banda ancha.
 - El cuerpo está en el aire, sin suelo. De pie sobre un suelo que conduce, la resonancia baja de frecuencia.
 - Una parte del cuerpo se calcula como si estuviera cortada. Cambia poco cerca de la antena y mucho en la SAR media, que

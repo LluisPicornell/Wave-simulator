@@ -75,8 +75,8 @@ asentado.
   121 µs. Con 400 µs la presión en los tejidos blandos cambia un 1.7 % del máximo como mucho, y un 0.4 % en media
   cuadrática.
 - **Capa absorbente.** Con la CPML clásica, el cráneo que la atraviesa amplifica la onda ×6 cada 30 µs: a los 220 µs no
-  se ve y a los 300 µs el foco ha cambiado un 12 % (medido con los contornos sin suavizar). `simulate_focused` usa la
-  M-PML ([estabilidad](estabilidad.md)), con la que el campo decae al apagar la fuente.
+  se ve y a los 300 µs el foco ha cambiado un 12 % (medido con los contornos sin suavizar). Por eso en el
+  hueso se usa la M-PML ([estabilidad](estabilidad.md)), con la que el campo decae al apagar la fuente.
 - **Cuánto cambia el hueso.** En el punto elegido la presión baja de 898 kPa en agua a 283 kPa detrás del cráneo. Los
   ecos reparten el foco en varios máximos parecidos: uno de 290 kPa a 4 mm del punto elegido y otro de 299 kPa a 20 mm,
   más cerca del hueso. Con el transductor dividido en 128 elementos y `corregir: verdadero`, que ajusta la fase de cada

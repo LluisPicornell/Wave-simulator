@@ -19,7 +19,9 @@ Este módulo sirve para repetirlo o para voxelizar una región con más detalle:
 - *Líquido cefalorraquídeo*: el espacio libre pegado al encéfalo, y los ventrículos. El encéfalo de la base queda muy
   holgado en su cráneo (cabe un centímetro de líquido alrededor), así que crece hasta dejar 4 mm.
 - *Músculos que faltan* (dorsal ancho, recto del abdomen, oblicuo interno, transverso, masticadores): lo que queda sin
-  asignar es músculo si está a más de ``SUBCUTANEOUS`` de la piel y pegado a otro músculo o a un hueso, y si no, grasa.
+  asignar es músculo si está a más de ``SUBCUTANEOUS`` de la superficie y pegado a otro músculo o a un hueso, y si no,
+  grasa. En brazos y piernas las mallas de los músculos están todas, pero acaban a 10-12 mm de la superficie, más de lo
+  que se mide, así que crecen hasta ``SUBCUTANEOUS_LIMB``.
 - *Tiroides*: no está en la base; se ponen dos lóbulos y el istmo de tamaño normal delante de la tráquea.
 - *Paredes del tubo digestivo y de la vejiga*: grosor fijo hacia dentro de la malla y el resto, contenido.
 
@@ -40,14 +42,19 @@ import numpy as np
 
 from ..core.grid3d import Grid3D
 from ..core.morphology import close_gaps, distance_inside, flood, grow
+from ..phantoms.body3d import limb_cells
 from ..phantoms.organs import ORGAN_INDEX, ORGANS
 from .voxelize import ray_crossings, read_obj, surface_cells, voxelize
 
 URL = "https://dbarchive.biosciencedbc.jp/data/bodyparts3d/LATEST/"
 MESHES, PARTS = "isa_BP3D_4.0_obj_99", "isa_element_parts.txt"
 
-#: Profundidad bajo la piel (mm) a partir de la cual un hueco sin asignar puede ser músculo.
-SUBCUTANEOUS = 12.0
+#: Profundidad desde la superficie (m) a partir de la cual un hueco sin asignar del tronco puede ser músculo, y hasta
+#: dónde llega desde el músculo o el hueso más cercano. Con 4 mm el cuerpo tiene los 29 kg de músculo de la ICRP 89.
+SUBCUTANEOUS, MUSCLE_REACH = 12e-3, 4e-3
+#: Lo mismo en brazos y piernas, sólo junto a otro músculo. Son 2 mm de piel y 6 de grasa: la media de los siete sitios
+#: de brazo, antebrazo, muslo y pierna que Abe et al. (J Frailty Aging 8, 2019) midieron con ecógrafo en 59 hombres.
+SUBCUTANEOUS_LIMB, LIMB_REACH = 8e-3, 8e-3
 
 #: ``(órgano, conceptos de BodyParts3D)`` de menor a mayor prioridad: donde dos piezas se solapan, gana la última. Un
 #: concepto se compara entero; con ``~`` delante es una expresión regular.
@@ -484,13 +491,16 @@ class _Filler:
 
     def soft_tissue(self) -> None:
         """Músculos que faltan y, en lo demás, grasa."""
-        deep = ~self.near(self.of("outside"), SUBCUTANEOUS * 1e-3)
-        frame = self.of("muscle", "cortical_bone")
-        viscera = ~(self.free() | frame | self.of("outside", "skin", "spongiosa", "marrow", "ligament", "vein",
-                                                  "artery"))
-        reach = self.cells(0.008)
-        to_frame, to_viscera = (distance_inside(~m, reach) for m in (frame, viscera))
-        self.put(deep & (to_frame <= reach) & (to_frame < to_viscera), "muscle")
+        outside, muscle = self.of("outside"), self.of("muscle")
+        frame = muscle | self.of("cortical_bone")
+        viscera = ~(self.free() | frame | outside
+                    | self.of("skin", "spongiosa", "marrow", "ligament", "vein", "artery"))
+        limbs = limb_cells(self.grid, ~outside)
+        for part, near, skin, reach in ((limbs, muscle, SUBCUTANEOUS_LIMB, LIMB_REACH),
+                                        (~limbs, frame, SUBCUTANEOUS, MUSCLE_REACH)):
+            n = self.cells(reach)
+            to_near, to_viscera = (distance_inside(~m, n) for m in (near, viscera))
+            self.put(part & ~self.near(outside, skin) & (to_near <= n) & (to_near < to_viscera), "muscle")
         self.put(self.free(), "fat")
 
     def cover(self) -> None:

@@ -112,12 +112,55 @@ def test_emissions_and_estimate(session):
     assert s.array.pitch / s.dx == pytest.approx(round(s.array.pitch / s.dx))  # elementos de celdas enteras
 
 
+def test_focused_and_synthetic_emissions(session):
+    def scan(options, probe="frecuencia: 1 MHz, elementos: [12, 9]"):
+        return _prepared(session, TIBIA + _scan("tramo", probe, f"  {options}"))
+
+    beam = scan("emision: focalizada")
+    assert beam.emissions[0].focus == pytest.approx((0.0, 0.0, min(beam.target, beam.depth)))
+    beams = scan("emision: focalizada, foco: 9 mm, disparos: [3, 1]")
+    assert [e.focus[0] for e in beams.emissions] == pytest.approx(np.array([-1, 0, 1]) * beams.array.size[0] / 3)
+    assert np.array([e.focus[1:] for e in beams.emissions]) == pytest.approx(np.array([[0.0, 9e-3]] * 3))
+    synthetic = scan("emision: sintetica")
+    assert "16 emisión" in synthetic.estimate().detail
+    x, y = np.meshgrid(synthetic.array.x, synthetic.array.y)
+    for e in synthetic.emissions:  # cada onda sale del centro de los elementos que emiten
+        on = e.active(x, y)
+        assert 1 <= on.sum() <= 4 and (x[on].mean(), y[on].mean()) == pytest.approx(e.center)
+
+
+def test_harmonic_image(session):
+    """Emite a una frecuencia y escucha al doble: malla, sonda e imagen son las de la que se escucha."""
+    block = "cuerpo_3d muslo { region: muslo }\n"
+    text = _scan("muslo", "frecuencia: {}, elementos: 8", "  profundidad: 9 mm, resolucion: 0.35 mm{}")
+    plain, harmonic = (_prepared(session, block + text.replace("{}", f, 1).replace("{}", more)) for f, more in (
+        ("600 kHz", ""), ("300 kHz", ", armonico: verdadero, presion: 800 kPa")))
+    assert harmonic.dx == plain.dx and harmonic.array.pitch == plain.array.pitch
+    assert harmonic.array.pressure == 8e5
+    assert "2 emisión" in harmonic.estimate().detail and harmonic.estimate().seconds > 2 * plain.estimate().seconds
+    pytest.importorskip("numba")
+    s = harmonic
+    s.data = s.compute(None)
+    whole = s.prop_volumen()
+    assert "armónica" in whole.name and whole.data.max() == 0
+    assert whole.grid.dx == pytest.approx(1540 / 600e3 / 4)
+
+
+def test_harmonic_image_warns_of_shocks(session):
+    result = session.check(NECK + _scan("cuello", "frecuencia: 1.5 MHz", "  armonico: verdadero, presion: 5 MPa"))
+    assert result.ok and any("choque" in w[0] for w in result.warnings)
+
+
 @pytest.mark.parametrize("scene, words", [
+    (_scan("tramo", options="  presion: 500 kPa"), "imagen armónica"),
     ("ecografia_3d eco { cuerpo: tramo }", "necesita una sonda"),
     (_scan("tramo", "elementos: [8, 8, 8]"), "uno o dos números"),
     (_scan("tramo", "apunta: [0, 80, 0] mm"), "no apunta al cuerpo"),
     (_scan("tramo", options="  campo: 60 grados"), "divergente"),
     (_scan("tramo", options="  emision: divergente, angulos: [0, 5] grados"), "emisión plana"),
+    (_scan("tramo", options="  foco: 10 mm"), "emisión focalizada"),
+    (_scan("tramo", options="  emision: divergente, disparos: 3"), "focalizada y sintética"),
+    (_scan("tramo", "frecuencia: 1 MHz, elementos: 6", "  emision: sintetica, disparos: 8"), "más disparos que"),
     (_scan("tramo", "frecuencia: 1 MHz, paso: 0.2 mm", "  resolucion: 0.3 mm"), "más estrecho que una celda"),
 ])
 def test_mistakes_are_explained(session, scene, words):

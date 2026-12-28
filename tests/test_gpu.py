@@ -118,6 +118,18 @@ def test_volume_scan_gives_the_same_on_the_card():
     np.testing.assert_allclose(card.envelope, cpu.envelope, atol=1e-5 * cpu.envelope.max())
 
 
+@needs_gpu
+def test_nonlinear_propagation_gives_the_same_on_the_card():
+    array, dx = MatrixArray((6, 6), 1e-3, f0=0.5e6, pressure=2e6), 0.2e-3
+    grid = Grid3D(66, 66, 70, dx, -32.5 * dx, -32.5 * dx, -14 * dx)
+    labels = np.full(grid.shape, TISSUE_INDEX["muscle"], np.int16)
+    labels[50:54] = TISSUE_INDEX["cortical_bone"]
+    cpu, card = (simulate_volume(Phantom3D(grid, labels), array, npml=12, backend=b, harmonic=True)
+                 for b in ("auto", "gpu"))
+    # la imagen es la suma de dos emisiones que casi se anulan: el redondeo pesa más que en la lineal
+    np.testing.assert_allclose(card.rf[0], cpu.rf[0], atol=1e-4 * np.abs(cpu.rf[0]).max())
+
+
 def test_what_the_card_does_not_do_is_said():
     phantom = _tube(40, 40, 40)
     with pytest.raises(ValueError, match="float32"):
