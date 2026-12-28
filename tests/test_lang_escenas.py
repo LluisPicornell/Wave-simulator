@@ -14,6 +14,7 @@ from wavesim.lang.values import Image
 from wavesim.lang.views import MovieView, save_views
 from wavesim.materials.mri import MRI
 from wavesim.materials.tissues import TISSUES
+from wavesim.particles._transport import HAS_NUMBA
 from wavesim.phantoms.phantom import TISSUE_INDEX
 
 #: Lo que dan por definido los ejemplos de la referencia.
@@ -517,3 +518,17 @@ def test_impossible_segments(session, code, message):
     with pytest.raises(SceneError, match=message) as error:
         session.run(code)
     assert error.value.param
+
+
+@pytest.mark.filterwarnings("ignore")
+@pytest.mark.skipif(not HAS_NUMBA, reason="la importancia necesita Numba")
+def test_la_luz_reparte_los_fotones_por_importancia_y_mide_lo_mismo(session):
+    light = SMALL + "luz s { cuerpo: c, metodo: montecarlo, fotones: %d, semilla_ruido: %d, importancia: %s }"
+    plain = []
+    for seed in (1, 2):
+        session.run(light % (20_000, seed, "ninguna"))
+        plain.append(session.names["s"].get("transmision"))
+    session.run(light % (6_000, 3, "abajo"))
+    assert session.names["s"].get("transmision") == pytest.approx(np.mean(plain), rel=0.25)
+    with pytest.raises(SceneError, match="sólo vale con «metodo: montecarlo»"):
+        session.run(SMALL + "luz s { cuerpo: c, importancia: abajo }")

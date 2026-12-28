@@ -952,6 +952,7 @@ luz infrarrojo { cuerpo: pierna, longitud_onda: 800 nm }
 | `metodo` | difusion · montecarlo | difusion | «difusion» es rápido y vale lejos de la superficie; «montecarlo» sigue fotones uno a uno y vale en todas partes. |
 | `fotones` | entero | 200000 | Fotones del método de Monte Carlo (mínimo 100, máximo 1e+09). |
 | `fuente` | [x, z] en mm | haz ancho desde arriba | Fibra óptica dentro del tejido [x, z]. |
+| `importancia` | ninguna · abajo · arriba | ninguna | Sólo con «montecarlo»: divide los fotones al acercarse al lado «abajo» o «arriba» y deja morir los que se alejan, para medir lo que sale por ese lado cuando es muy poco (10⁻⁸ de la luz que entra) con menos fotones; la media no cambia, lo de lejos sale más ruidoso y cada fotón cuesta más. Necesita Numba. |
 | `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
 

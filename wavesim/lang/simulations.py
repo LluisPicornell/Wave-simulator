@@ -1110,6 +1110,12 @@ class Light(Simulation):
     def prepare(self) -> None:
         self.dx = self.dx_or(0.2e-3)
         self.mc = self.args["metodo"] == "montecarlo"
+        if self.args["importancia"] != "ninguna":
+            if not self.mc:
+                raise _param_error("«importancia» sólo vale con «metodo: montecarlo»", "importancia",
+                                   "Cambia el método o quita «importancia».")
+            if not HAS_NUMBA:
+                raise _param_error("«importancia» necesita Numba", "importancia", "Instala wavesim[fast].")
 
     def estimate(self) -> Estimate:
         cells = self.body.cells(self.dx)
@@ -1125,7 +1131,8 @@ class Light(Simulation):
         xz = None if point is None else tuple(v * MM for v in point)
         if self.mc:
             r = montecarlo.simulate(montecarlo.medium_from_phantom(ph, nm), self.args["fotones"],
-                                    "top" if xz is None else "isotropic", xz, self.args["semilla_ruido"])
+                                    "top" if xz is None else "isotropic", xz, self.args["semilla_ruido"],
+                                    importance={"abajo": "bottom", "arriba": "top"}.get(self.args["importancia"]))
             floor = 0.0
             transmitted, resolved = r.transmittance, r.transmittance > 0
         else:
@@ -1156,6 +1163,10 @@ class Light(Simulation):
           "uno y vale en todas partes", default="difusion", options=("difusion", "montecarlo")),
     Param("fotones", "entero", "fotones del método de Monte Carlo", default=200_000, low=100, high=10**9),
     Param("fuente", "punto", "fibra óptica dentro del tejido [x, z]", "mm", auto="haz ancho desde arriba"),
+    Param("importancia", "opcion", "sólo con «montecarlo»: divide los fotones al acercarse al lado «abajo» o «arriba» "
+          "y deja morir los que se alejan, para medir lo que sale por ese lado cuando es muy poco (10⁻⁸ de la luz que "
+          "entra) con menos fotones; la media no cambia, lo de lejos sale más ruidoso y cada fotón cuesta más. "
+          "Necesita Numba", default="ninguna", options=("ninguna", "abajo", "arriba"), advanced=True),
     _RESOLUTION, _NOISE_SEED,
 ], example="luz infrarrojo { cuerpo: pierna, longitud_onda: 800 nm }", properties={
     "fluencia": "luz que llega a cada punto (dB respecto a la incidente)",

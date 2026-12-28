@@ -10,14 +10,18 @@ Imprime las tablas de ``docs/validacion/optica.md``. Casos:
   (b) losa con n = 1.5: caso absorbente exacto (serie de Fresnel) y caso dispersivo sin referencia verificada;
   (c) atenuación balística con Fresnel;
   (d) pendiente de log(fluencia) frente a mu_eff de la difusión, y discrepancia cerca de la fuente / la frontera;
-  (e) la pierna (fantoma ``cross_section_limb("pierna")``) a 800 nm: transmisión MC frente a difusión;
-  (f) rendimiento (fotones/s con un hilo) de los dos backends.
+  (e) un disco: la normal de la cara de la celda frente a la del contorno suavizado, contra la solución exacta y con
+      distintos ``dx``;
+  (f) la pierna (fantoma ``cross_section_limb("pierna")``) a 800 nm: transmisión MC frente a difusión;
+  (g) rendimiento (fotones/s con un hilo) de los dos backends;
+  (h) reducción de varianza (``importance``): losa gruesa y columnas centrales de la pierna.
 """
 
 from __future__ import annotations
 
 import argparse
 import time
+import warnings
 
 import numpy as np
 
@@ -157,8 +161,48 @@ def caso_d(n):
         print(f"| {k * dx * 1e3:.1f} | {a:.2f} | {b:.2f} | {a / b:.3f} | {rf.fluence_sem[jf, i0 + k] / a:.1%} |")
 
 
+def _disc(radius: float, dx: float, n: float, mua: float, mus: float = 0.0, g: float = 0.0) -> mc.MCMedium:
+    """Disco en el vacío de ``radius`` metros."""
+    k = int(round(radius / dx))
+    size = 2 * k + 8
+    z, x = np.mgrid[:size, :size]
+    inside = (x - size / 2 + 0.5) ** 2 + (z - size / 2 + 0.5) ** 2 < k**2
+    fill = lambda v: np.where(inside, v, 0.0)  # noqa: E731
+    return mc.MCMedium(fill(mua), fill(mus), fill(g), np.where(inside, n, 1.0), inside, dx, 1.0)
+
+
 def caso_e(n):
-    print("\n## (e) La pierna a 800 nm: transmisión total MC frente a difusión")
+    print("\n## (e) Un círculo: normal de la cara frente a normal suavizada")
+    dx, k = 0.5e-3, 20
+    c = np.maximum(np.sqrt(1.0 - np.linspace(-1.0, 1.0, 20001) ** 2), 1e-6)
+    refl = np.array([float(mc.fresnel(1.4, 1.0, ci)[0]) for ci in c])
+    out = np.where(refl >= 1.0, 0.0, (1 - refl) * np.exp(-50.0 * k * dx / c) / (1 - refl * np.exp(-100.0 * k * dx / c)))
+    print(f"Disco sin dispersión, r = {k * dx * 1e3:g} mm, n = 1.4, mu_a = 50 /m, fuente isótropa en el centro: "
+          f"absorción exacta {1.0 - out.mean():.4f}")
+    print("\n| normal | backend | absorbida |\n|---|---|---|")
+    medium = _disc(k * dx, dx, 1.4, 50.0)
+    c0 = medium.shape[0] // 2 * dx
+    for be, photons in (("numba", n // 100), ("numpy", n // 500)):
+        for smooth in (False, True):
+            try:
+                r = mc.simulate(medium, photons, source="isotropic", source_xz=(c0, c0), backend=be, seed=3,
+                                smooth_normals=smooth)
+            except ImportError:
+                continue
+            name = "del contorno suavizado" if smooth else "de la cara de la celda"
+            print(f"| {name} | {be} | {r.absorbed_total:.4f} ± {r.sem['absorbed_total']:.4f} |")
+    print("\nDisco de 20 mm, n = 1.4, mu_a = 30 /m, mu_s = 1000 /m, g = 0.9, haz ancho:")
+    print("\n| dx [mm] | absorbida, cara | absorbida, suavizada | transmitida, cara | transmitida, suavizada |"
+          "\n|---|---|---|---|---|")
+    for dxi in (1e-3, 0.5e-3, 0.25e-3):
+        medium = _disc(20e-3, dxi, 1.4, 30.0, 1000.0, 0.9)
+        face, soft = (mc.simulate(medium, int(0.15 * n), seed=1, smooth_normals=s) for s in (False, True))
+        print(f"| {dxi * 1e3:g} | {face.absorbed_total:.4f} | {soft.absorbed_total:.4f} | "
+              f"{face.transmittance:.4f} | {soft.transmittance:.4f} |")
+
+
+def caso_f(n):
+    print("\n## (f) La pierna a 800 nm: transmisión total MC frente a difusión")
     dx = 1e-3
     p = cross_section_limb("pierna", dx=dx, seed=1).replace_tissue("water", "air")
     dif = optics.solve_diffusion(p, 800.0)
@@ -195,8 +239,8 @@ def caso_e(n):
     print(f"Balística (analítica, mu_a + mu_s, columna central): {optics.ballistic_transmission(p, 800.0):.1e}")
 
 
-def caso_f(n):
-    print("\n## (f) Rendimiento con un hilo")
+def caso_g(n):
+    print("\n## (g) Rendimiento con un hilo")
     print("| caso | backend | fotones/s |\n|---|---|---|")
     m = mc.slab_medium(**VDH, dx=5e-6)
     p = cross_section_limb("pierna", dx=1e-3, seed=1).replace_tissue("water", "air")
@@ -213,6 +257,62 @@ def caso_f(n):
             print(f"| {name} | {be} | {r.photons_per_second:,.0f} |")
 
 
+def caso_h(n):
+    print("\n## (h) Reducción de varianza por importancia")
+    kw = dict(periodic_x=True, backend="numba", n_batches=20)
+
+    def run(medium, photons, **extra):
+        t0 = time.perf_counter()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = mc.simulate(medium, photons, seed=4, **kw, **extra)
+        secs = time.perf_counter() - t0
+        rel = r.sem["transmittance"] / max(r.transmittance, 1e-300)
+        return r, rel, secs
+
+    print("Losas con mu_a = 10 /m, mu_s' = 1010 /m. Figura de mérito = 1 / (error relativo² · segundos); sin ella, "
+          "los casos que llegaron al tope de copias (sesgados).")
+    print("\n| losa | método | fotones | T | error relativo | segundos | tope | figura de mérito |"
+          "\n|---|---|---|---|---|---|---|---|")
+    for mm, plain_photons in ((70, 6 * n), (100, 10 * n)):
+        m = mc.slab_medium(mua=10.0, mus=1010.0, g=0.0, thickness=mm * 1e-3, n=1.0, dx=0.5e-3, nx=4)
+        rows = [("sin dividir", plain_photons, {})]
+        rows += [(f"importancia, strength {s}", ph, dict(importance=mc.importance_toward(m, "bottom", s)))
+                 for s, ph in ((0.25, n // 2), (0.5, n // 10), (0.75, n // 40), (1.0, n // 100))] if mm == 100 else [
+                 ("importancia automática", n // 20, dict(importance="bottom"))]
+        for name, photons, extra in rows:
+            r, rel, secs = run(m, photons, **extra)
+            fom = "-" if r.capped > 0 else f"{1.0 / (rel**2 * secs):.1f}"
+            print(f"| {mm} mm | {name} | {photons:.0e} | {r.transmittance:.3e} | {rel:.1%} | {secs:.0f} | "
+                  f"{r.capped:.1%} | {fom} |")
+
+    p = cross_section_limb("pierna", dx=1e-3, seed=1).replace_tissue("water", "air")
+    med = mc.medium_from_phantom(p, 800.0)
+    dif = optics.solve_diffusion(p, 800.0)
+    thick = (p.labels != TISSUE_INDEX["air"]).sum(axis=0) * 1e-3
+    cols = np.nonzero(thick > 0)[0]
+    print("\nLa pierna a 800 nm, 5 corridas por fila. Con la importancia automática (salto total de 3000), las "
+          "columnas de más de unos 75 mm quedan fuera de lo que se alcanza:")
+    print("\n| columnas | método | fotones por corrida | T | segundos | tope | difusión |"
+          "\n|---|---|---|---|---|---|---|")
+    for lo, hi in ((40e-3, 50e-3), (60e-3, 70e-3)):
+        sel = cols[(thick[cols] > lo) & (thick[cols] <= hi)]
+        d = float(np.mean(dif.transmitted_profile[sel]))
+        for name, photons, extra in (("sin dividir", n // 5, {}),
+                                     ("importancia hacia ellas", n // 20,
+                                      dict(importance=mc.importance_toward(med, "bottom", columns=sel)))):
+            t0 = time.perf_counter()
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                rs = [mc.simulate(med, photons, seed=100 + k, n_batches=20, **extra) for k in range(5)]
+            secs = time.perf_counter() - t0
+            v = np.array([r.transmittance_profile[sel].mean() for r in rs])
+            sem = v.std(ddof=1) / np.sqrt(5)
+            txt = f"{v.mean():.2e} ± {sem:.1e} ({sem / v.mean():.0%})" if v.mean() > 0 else "0 fotones"
+            print(f"| {lo * 1e3:g}-{hi * 1e3:g} mm ({sel.size} col.) | {name} | {photons:.0e} | {txt} | {secs:.0f} | "
+                  f"{np.mean([r.capped for r in rs]):.1%} | {d:.2e} |")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--quick", action="store_true", help="un décimo de los fotones")
@@ -223,8 +323,10 @@ def main():
     caso_b(int(2_000_000 * scale))
     caso_c(int(1_000_000 * scale))
     caso_d(int(2_000_000 * scale))
-    caso_e(int(2_500_000 * scale))
-    caso_f(int(2_000_000 * scale))
+    caso_e(int(2_000_000 * scale))
+    caso_f(int(2_500_000 * scale))
+    caso_g(int(2_000_000 * scale))
+    caso_h(int(2_000_000 * scale))
     print(f"\nTiempo total: {time.perf_counter() - t0:.0f} s")
 
 

@@ -443,7 +443,9 @@ risks). Summary of what was measured:
 - **Optics** ([optica](docs/validacion/optica.md)): Monte Carlo against van de
   Hulst (R and T within ≤ 1.6 σ), exact Fresnel (1e-7) and ballistic
   attenuation (≤ 1.2 σ); against diffusion, ±1.5 % in μ_eff, 1-3 % in fluence
-  from the first millimetre on, and 34 % more in the illuminated skin.
+  from the first millimetre on, and 34 % more in the illuminated skin; a circle (smoothed
+  normal) within 1 % of the exact solution, and splitting photons by importance within 1 % of 10⁷
+  plain photons in a 70 mm slab.
   In 3D ([optica3d](docs/validacion/optica3d.md)), what each tissue of a forearm
   absorbs matches MCX within ≤ 0.0005 of the light.
 - **X-rays** ([rayos_x](docs/validacion/rayos_x.md)): fan beam equal to
@@ -583,9 +585,15 @@ those tools, without needing to install them.
   stays at ~0.8 % with no identified cause.
 - **Optics**: the absorption and scattering of each tissue are representative values, and a factor of
   two between studies is not unusual; the g of some is an assumption
-  ([propiedades](docs/validacion/propiedades.md)); curved surfaces are staircased in 2D and have
-  approximate normals in 3D; the leg's transmission at 800 nm is 10⁻⁸ in the thickest columns,
-  at the limit of what can be measured.
+  ([propiedades](docs/validacion/propiedades.md)); the normal of a curved surface comes from the
+  smoothed outline, in 2D and in 3D (about 1.5 degrees off in 3D; a circle reflects like a circle, within 1 % of the exact
+  solution, where the face normal of the cell, used before, gave 11 % too much and did not improve with `dx`); the leg's
+  transmission at 800 nm is 10⁻⁸ in the thickest columns and 10⁻¹¹ at the centre: with 2·10⁶
+  photons only the first is measured, and with a large error. Splitting photons by importance
+  (`importancia: abajo`, Numba only and in 2D) measures it to a 12 % error down to about 10⁻⁹ in half
+  the time, but does not reach the centre (it would need an importance jump above its copy cap), and
+  warns if it hits the cap, because the result then comes out below the true value with a small
+  apparent error.
 - **X-rays**: the scatter of the 2D slice extrudes the object along the axis, and without
   `largo` it takes it as infinite, which overestimates the scatter of a short body (+9 % at
   16 cm, +79 % at 8); fluorescence is taken as absorbed on the spot, which with these tissues

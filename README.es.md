@@ -444,7 +444,9 @@ riesgos). Resumen de lo medido:
 - **Óptica** ([optica](docs/validacion/optica.md)): Monte Carlo frente a van de
   Hulst (R y T a ≤ 1.6 σ), Fresnel exacto (1e-7) y atenuación balística (≤ 1.2 σ);
   frente a la difusión, ±1.5 % en μ_eff, 1-3 % en la fluencia desde el primer
-  milímetro y 34 % más en la piel iluminada.
+  milímetro y 34 % más en la piel iluminada; un círculo (normal suavizada) a un 1 % de la
+  solución exacta, y la división de fotones por importancia, a un 1 % de 10⁷ fotones normales
+  en una losa de 70 mm.
   En 3D ([optica3d](docs/validacion/optica3d.md)), lo que absorbe cada tejido de un
   antebrazo coincide con MCX a ≤ 0.0005 de la luz.
 - **Rayos X** ([rayos_x](docs/validacion/rayos_x.md)): abanico igual al haz
@@ -583,9 +585,14 @@ esas herramientas, sin necesidad de instalarlas.
   origen identificado.
 - **Óptica**: la absorción y la dispersión de cada tejido son valores representativos, y entre
   estudios un factor de dos no es raro; la g de algunos es una suposición
-  ([propiedades](docs/validacion/propiedades.md)); superficie curva en escalera en 2D y con la
-  normal aproximada en 3D; la transmisión de la pierna a 800 nm es 10⁻⁸ en las
-  columnas gruesas, al límite de lo medible.
+  ([propiedades](docs/validacion/propiedades.md)); la normal de las superficies curvas sale
+  del contorno suavizado, en 2D y en 3D, con una precisión de unos 1.5 grados en 3D (un círculo refleja como un círculo, a un 1 %
+  de la solución exacta: antes, con la normal de la cara de la celda, un 11 % de más y no mejoraba con `dx`); la transmisión de la
+  pierna a 800 nm es 10⁻⁸ en las columnas gruesas y 10⁻¹¹ en el centro: con 2·10⁶ fotones sólo
+  se mide lo primero y con mucho error. Dividir los fotones por importancia (`importancia: abajo`,
+  sólo Numba y en 2D) lo mide con un 12 % de error hasta unos 10⁻⁹ y en la mitad de tiempo, pero no
+  llega al centro (pediría un salto de importancia mayor que su tope de copias), y si lo alcanza
+  avisa, porque entonces el resultado sale por debajo de lo cierto con un error aparente pequeño.
 - **Rayos X**: la radiación dispersa del corte extruye el objeto a lo largo del eje, y sin
   «largo» lo toma infinito, con lo que sale alta en un cuerpo corto (+9 % con 16 cm, +79 %
   con 8); da la fluorescencia por absorbida en el sitio, que con estos tejidos cuesta un 1 % de la

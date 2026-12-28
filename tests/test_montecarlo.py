@@ -266,3 +266,164 @@ def test_pierna_corre_y_conserva_energia():
     assert 0.0 < r.reflectance < 1.0
     # la luz que sale por los lados y la absorbida acaparan casi todo; la transmitida es mínima
     assert r.transmittance < r.reflectance
+
+
+def _disc(radius: int, dx: float, n: float, mua: float):
+    """Disco sin dispersión de ``radius`` celdas en el vacío, y el índice de su celda central."""
+    size = 2 * radius + 8
+    z, x = np.mgrid[:size, :size]
+    inside = (x - size / 2 + 0.5) ** 2 + (z - size / 2 + 0.5) ** 2 < radius**2
+    zeros = np.zeros((size, size))
+    medium = mc.MCMedium(np.where(inside, mua, 0.0), zeros, zeros, np.where(inside, n, 1.0), inside, dx, 1.0)
+    return medium, size // 2
+
+
+def _disc_absorbed(n: float, mua: float, radius: float) -> float:
+    """Lo que absorbe un disco con una fuente isótropa en su centro. Cada fotón rebota yendo y viniendo por un diámetro
+    (su proyección en el plano llega siempre a la pared de frente), así que su coseno de incidencia es el de su
+    proyección, ``sqrt(1 - uy²)``: va ``r/c`` hasta la primera pared y ``2r/c`` entre las siguientes."""
+    c = np.sqrt(1.0 - np.linspace(-1.0, 1.0, 20001) ** 2)
+    c = np.maximum(c, 1e-6)
+    refl = np.array([float(mc.fresnel(n, 1.0, ci)[0]) for ci in c])
+    tail = np.exp(-mua * radius / c)
+    out = np.where(refl >= 1.0, 0.0, (1 - refl) * tail / (1 - refl * tail**2))
+    return 1.0 - float(out.mean())
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_la_normal_suavizada_da_la_reflexion_de_un_circulo(backend):
+    """Con la normal de la cara de la celda un círculo refleja como un cuadrado; con la del contorno suavizado, como un
+    círculo: la absorción de un disco con una fuente en el centro sale a menos de un 2 % de la solución exacta."""
+    dx, radius = 0.5e-3, 20
+    medium, c0 = _disc(radius, dx, 1.4, 50.0)
+    exact = _disc_absorbed(1.4, 50.0, radius * dx)
+    found = {}
+    for smooth in (True, False):
+        r = mc.simulate(medium, _n(backend, 20_000), source="isotropic", source_xz=(c0 * dx, c0 * dx), seed=3,
+                        backend=backend, smooth_normals=smooth)
+        assert r.balance == pytest.approx(1.0, abs=1e-4)
+        found[smooth] = r.absorbed_total
+        assert r.sem["absorbed_total"] < 0.006
+    assert found[True] == pytest.approx(exact, abs=0.02)
+    assert found[False] > exact + 0.05  # la escalera absorbe de más: guarda la luz por reflexión total donde no debe
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_en_una_superficie_plana_la_normal_suavizada_no_cambia_nada(backend):
+    m = mc.slab_medium(**SLAB, n=1.5, dx=5e-6)
+    kw = dict(periodic_x=True, backend=backend, seed=7, n_photons=_n(backend, 8_000))
+    smooth, face = mc.simulate(m, smooth_normals=True, **kw), mc.simulate(m, smooth_normals=False, **kw)
+    for k in ("reflectance", "transmittance", "absorbed_total", "specular"):
+        assert getattr(smooth, k) == pytest.approx(getattr(face, k), rel=2e-3), k
+
+
+# ---- reducción de varianza: división de fotones por importancia (sólo Numba) ----
+needs_numba = pytest.mark.skipif(not HAS_NUMBA, reason="requiere Numba")
+DIFFUSIVE = dict(mua=10.0, mus=1010.0, g=0.0, n=1.0, dx=0.5e-3)  # mu_eff = 175 /m
+
+
+def _within(a, sa, b, sb, k=3.5, rel=0.03):
+    return abs(a - b) <= k * np.hypot(sa, sb) + rel * abs(b)
+
+
+@needs_numba
+def test_la_importancia_se_calcula_hacia_la_frontera_pedida():
+    m = mc.slab_medium(thickness=0.02, nx=6, **DIFFUSIVE)
+    bottom, top = mc.importance_toward(m, "bottom"), mc.importance_toward(m, "top")
+    assert bottom[-1].min() == 1.0 and top[0].min() == 1.0  # la propia frontera vale 1
+    assert (np.diff(bottom[:, 0]) > 0).all() and (np.diff(top[:, 0]) < 0).all()
+    # cae como exp(-strength mu_eff z): a 10 mm de la frontera, exp(-0.5 · 175 · 0.01)
+    assert bottom[-1 - 20, 0] == pytest.approx(np.exp(-0.5 * 175.0 * 0.01), rel=0.03)
+    wide = mc.slab_medium(thickness=0.02, nx=40, **DIFFUSIVE)
+    only = mc.importance_toward(wide, "bottom", columns=[0, 1])
+    # fuera del destino también queda lejos: a 19 mm de lado, exp(-0.5 · 175 · 0.019)
+    assert only[-1, :2].min() == 1.0 and only[-1, 39] == pytest.approx(np.exp(-0.5 * 175.0 * 0.019), rel=0.05)
+
+
+@needs_numba
+@pytest.mark.parametrize("bad, message", [
+    (dict(importance="lateral"), "side"),
+    (dict(importance=np.ones((3, 3))), "forma"),
+    (dict(importance=np.zeros((20, 4))), "positiva"),
+    (dict(importance=np.full((20, 4), np.inf)), "finita"),
+    (dict(importance="bottom", backend="numpy"), "Numba"),
+])
+def test_la_importancia_rechaza_lo_que_no_vale(bad, message):
+    m = mc.slab_medium(thickness=0.01, **DIFFUSIVE)
+    with pytest.raises(ValueError, match=message):
+        mc.simulate(m, 100, periodic_x=True, **bad)
+    with pytest.raises(ValueError, match="columns"):
+        mc.importance_toward(m, "bottom", columns=slice(0, 0))
+    with pytest.raises(ValueError, match="strength"):
+        mc.importance_toward(m, "bottom", strength=1.5)
+
+
+@needs_numba
+def test_una_importancia_uniforme_no_cambia_el_resultado():
+    m = mc.slab_medium(thickness=0.01, **DIFFUSIVE)
+    kw = dict(periodic_x=True, seed=5, backend="numba")
+    a = mc.simulate(m, 20_000, **kw)
+    b = mc.simulate(m, 20_000, importance=np.ones(m.shape), **kw)
+    for k in ("reflectance", "transmittance", "absorbed_total"):
+        assert getattr(b, k) == getattr(a, k), k
+
+
+@needs_numba
+def test_dividir_por_importancia_mide_lo_mismo_que_sin_dividir():
+    """Una losa de 50 mm deja pasar 8·10⁻⁵: el Monte Carlo normal con 4·10⁵ fotones y el dividido con 4·10⁴ tienen que
+    coincidir en la transmisión, la reflexión y la absorción."""
+    m = mc.slab_medium(thickness=0.05, nx=4, **DIFFUSIVE)
+    kw = dict(periodic_x=True, backend="numba", n_batches=20)
+    plain = mc.simulate(m, 400_000, seed=4, **kw)
+    split = mc.simulate(m, 40_000, seed=8, importance="bottom", **kw)
+    assert _within(split.transmittance, split.sem["transmittance"], plain.transmittance, plain.sem["transmittance"])
+    for k in ("reflectance", "absorbed_total"):
+        assert _within(getattr(split, k), split.sem[k], getattr(plain, k), plain.sem[k], rel=0.0), k
+    assert split.balance == pytest.approx(1.0, abs=0.02)  # con división el balance fluctúa: sólo es 1 de media
+
+
+@needs_numba
+def test_dividir_por_importancia_mide_lo_que_sin_dividir_no_alcanza():
+    """Una losa de 100 mm deja pasar 1.3·10⁻⁸ (2·10⁷ fotones sin dividir, ± 7 %): con 5·10⁴ el Monte Carlo normal
+    ve a lo sumo un fotón (error de un 100 %); el dividido, con la misma cantidad, lo mide con un error de menos
+    de 25 %."""
+    m = mc.slab_medium(thickness=0.10, nx=4, **DIFFUSIVE)
+    kw = dict(periodic_x=True, backend="numba", n_batches=20)
+    plain = mc.simulate(m, 50_000, seed=2, **kw)
+    assert plain.transmittance == 0.0 or plain.sem["transmittance"] > 0.5 * plain.transmittance
+    split = mc.simulate(m, 50_000, seed=2, importance="bottom", **kw)
+    assert split.sem["transmittance"] < 0.25 * split.transmittance
+    assert _within(split.transmittance, split.sem["transmittance"], 1.31e-8, 0.09e-8, rel=0.05)
+
+
+@needs_numba
+@pytest.mark.parametrize("ratio", [3.0, 1e4])
+def test_con_una_importancia_demasiado_empinada_el_trabajo_por_fotón_está_acotado(ratio):
+    """Una importancia que sube 3 veces por celda sobre 20 celdas pediría 3¹⁹ copias por fotón que llegue al fondo (y el
+    salto de 10⁴ es mayor que todo el cupo): cada fotón deja a lo sumo 5000 copias y el cálculo termina."""
+    m = mc.slab_medium(thickness=0.01, nx=4, **DIFFUSIVE)
+    steep = ratio ** (np.arange(m.shape[0])[:, None] * np.ones((1, m.shape[1])))
+    with pytest.warns(RuntimeWarning, match="tope"):
+        r = mc.simulate(m, 40, periodic_x=True, backend="numba", seed=1, importance=steep, n_batches=4)
+    assert r.capped > 0.0 and np.isfinite([r.reflectance, r.transmittance, r.absorbed_total]).all()
+
+
+@needs_numba
+def test_el_tope_de_copias_es_el_de_numba():
+    from wavesim.em import _numba_mc
+    assert _numba_mc.MAX_COPIES == mc.MAX_COPIES
+
+
+@needs_numba
+def test_con_la_importancia_automática_no_se_llega_al_tope_y_con_la_exacta_sí_y_avisa(recwarn):
+    """El tope de copias deja pesos enormes y sesga a la baja con un error pequeño: se avisa. Una losa de 100 mm con la
+    importancia exacta (strength 1) lo alcanza en casi todos los fotones que llegan lejos; la automática, en ninguno."""
+    m = mc.slab_medium(thickness=0.10, nx=4, **DIFFUSIVE)
+    auto = mc.importance_toward(m, "bottom")
+    assert auto[0, 0] == pytest.approx(1.0 / 3000.0, rel=1e-3)  # el salto total de punta a punta es 3000
+    kw = dict(periodic_x=True, backend="numba", n_batches=4, seed=4)
+    ok = mc.simulate(m, 2_000, importance=auto, **kw)
+    assert ok.capped == 0.0 and not [w for w in recwarn if issubclass(w.category, RuntimeWarning)]
+    with pytest.warns(RuntimeWarning, match="tope de 5000 copias"):
+        bad = mc.simulate(m, 200, importance=mc.importance_toward(m, "bottom", strength=1.0), **kw)
+    assert bad.capped > 0.0

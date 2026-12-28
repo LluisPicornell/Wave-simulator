@@ -193,15 +193,16 @@ def _smooth(field: np.ndarray, sigma: float) -> np.ndarray:
     """Filtro gaussiano ``G`` aplicado como ``2 G - G G``: borra los escalones sin encoger lo que es curvo.
 
     Una gaussiana sola mete hacia dentro el contorno de un dedo; restar la segunda pasada anula ese corrimiento.
+    Vale para un campo de cualquier número de ejes (la luz en 2D lo usa para la normal de las superficies).
     """
     half = int(3 * sigma)
     kernel = np.exp(-0.5 * (np.arange(-half, half + 1) / sigma) ** 2).astype(np.float32)
     kernel /= kernel.sum()
 
     def blur(f: np.ndarray) -> np.ndarray:
-        for axis in range(3):
+        for axis in range(f.ndim):
             f = np.moveaxis(f, axis, 0)
-            wide = np.pad(f, ((half, half), (0, 0), (0, 0)))
+            wide = np.pad(f, [(half, half)] + [(0, 0)] * (f.ndim - 1))
             out = kernel[half] * f
             for m in range(1, half + 1):
                 out += kernel[half + m] * (wide[half - m:len(wide) - half - m] + wide[half + m:len(wide) - half + m])
