@@ -37,7 +37,7 @@ en §10.0); el modelo completo de electrodo de EIT y el calentamiento siguen sin
 | Scatter, líneas K, abanico, haz cónico, iterativo, detector (rayos X) | **Parcialmente cerrada** | Abanico = paralelo; OS-SART −25-32 % de RMSE con 30-60 vistas; *short scan* con pesos de Parker; corrección de scatter por Monte Carlo sobre la imagen segmentada; HVL vs SpekPy 0.2 % de media (máx. 0.7 %) en 14 casos reservados; haz cónico 3D con FDK y radiación dispersa a un 1.6-2.6 % de Geant4. Falta el modelo de detector en 3D. [rayos_x](validacion/rayos_x.md) |
 | RM: Bloch espacial y artefactos | **Cerrada** en 2D, con lecturas cartesiana, radial y espiral, y en 3D con lectura cartesiana | Señal vs analítico 1e-11 o mejor; radial y espiral ≤ 1.5 %; desplazamiento químico exacto; cilindro de susceptibilidad ≤ 0.7 % (B0 alineado); señal igual a la de MRzeroCore a 1e-6. [rm](validacion/rm.md), [cruzada_rm](validacion/cruzada_rm.md) |
 | EIT: CEM, Gauss-Newton, solver rápido | **Cerrada**; FEM sólo en 2D | CEM vs Fourier ≤ 1.5 %; GN-TV 0.08 mm en el disco; GREIT a 2.2 mm de la fractura con 20 ruidos; multigrid 922 → 13-16 iteraciones. [eit](validacion/eit.md), [rendimiento_em](validacion/rendimiento_em.md). En 3D, sobre el cuerpo entero: bola y dipolo exactos a ≤ 2.6 % con celdas de 2 mm; campo en el cerebro frente a medidas en pacientes; resistencia mano-pie un 20-25 % alta para el grosor del cuerpo. [impedancia3d](validacion/impedancia3d.md) |
-| GPU y escala | **Parcialmente cerrada** | OpenCL opcional (`wavesim[gpu]`) para el ultrasonido 3D, el haz cónico y la dosis: igual que la CPU a ≤ 2e-6, < 1e-5 y ≤ 1e-4. Sólo probado con OpenCL en el procesador; sin medir en una tarjeta. [gpu](validacion/gpu.md) |
+| GPU y escala | **Parcialmente cerrada** | OpenCL opcional (`wavesim[gpu]`) para el ultrasonido 2D (ondas, modo B, FMC) y 3D, el haz cónico y la dosis: igual que la CPU a ≤ 2e-6 (2D y 3D), < 1e-5 y ≤ 1e-4. Sólo probado con OpenCL en el procesador, donde no gana a Numba (×0.5-1.2); sin medir en una tarjeta (`benchmarks/gpu_timing.py` lo hace en la tuya). [gpu](validacion/gpu.md) |
 | 3D de cuerpo entero, fantomas segmentados | **Cerrada con una persona** | Cuerpo de un hombre con 2 mm de celda, segmentado de BodyParts3D (CC BY 4.0): 1.72 m y 70.7 kg. Sin mujer, niño ni otras complexiones; parte de los tejidos, deducidos. [cuerpo_entero](validacion/cuerpo_entero.md) |
 | No linealidad acústica (US) | **Cerrada en 2D y 3D** para pulsos y tejidos blandos (Westervelt), con imagen armónica; sin choques | 2.º armónico: Fubini ≤ 0.9 % (σ ≤ 0.6), con atenuación ≤ 0.7 % a 6 cm, k-Wave ≤ 1.5 % en un haz enfocado a través de capas (en 3D, desde el foco; hasta un 7 % junto al emisor). [no_lineal](validacion/no_lineal.md) |
 | Calentamiento por ultrasonido y microondas | **Cerrada en 2D y 3D** | Calor del ultrasonido a ≤ 1 % del flujo de energía, también en hueso con ondas S; Pennes a ≤ 0.3 % de soluciones exactas y a 0.03 % de FiPy, con riego que responde a la temperatura, coagulación y ebullición. [termico](validacion/termico.md), [cruzada_termico](validacion/cruzada_termico.md) |
@@ -146,12 +146,12 @@ Brechas de la primera redacción, con su estado actual:
   Sim4Life y COMSOL**: ~40 Mceldas·paso/s por hilo (dominios de pocos cm a
   ≲ 1 MHz), sin porosidad ni rugosidad. La imagen en volumen
   ([ecografia3d](validacion/ecografia3d.md)) resuelve la onda completa con hueso, a
-  1-2 MHz; a 3 MHz o más necesitaría GPU, y para ver moteado en tejido blando a esas
+  1-2 MHz; a 3 MHz o más necesitaría GPU (el modo B 2D ya puede correr en tarjeta, sin medir en una de verdad), y para ver moteado en tejido blando a esas
   frecuencias Field II o SIMUS (dispersores puntuales, sin ecos múltiples ni hueso)
   tardan mucho menos. Los ejes de la cortical siguen alineados con la malla (sin
   inclinación).
 - **Rapidez y escala: abierta.** Sim4Life, k-Wave (CUDA), j-Wave, Stride y
-  Fullwave corren en GPU; en wavesim sólo lo hace el ultrasonido 3D (OpenCL), sin
+  Fullwave corren en GPU; en wavesim lo hace el ultrasonido 2D y 3D (OpenCL), sin
   medir en una tarjeta. En CPU, medido en esta revisión: una
   tibia de 24×22 mm a 3 MHz con 3 ángulos tarda 21 s con Numba y 4 hilos y
   2 mecanismos (16 s con 1; la primera incluye la compilación). A 7-10 MHz,
@@ -492,8 +492,9 @@ sujetos, mujeres o niños, movimiento o detalle por debajo de 2 mm (VP, XCAT, MI
 - La máscara de fractura/hematoma/edema (verdad de terreno) es una
   contribución propia del proyecto; en la búsqueda no apareció ningún
   simulador abierto que la ofrezca para varias modalidades.
-- El generador de datasets etiquetados (`wavesim/datasets/`) y la
-  reproducibilidad por semilla a cualquier resolución.
+- El generador de datasets etiquetados (`wavesim/datasets/`), el entrenamiento opcional de
+  una red con ellos (PyTorch; sólo se ha medido con imágenes sintéticas, [red_neuronal](validacion/red_neuronal.md))
+  y la reproducibilidad por semilla a cualquier resolución.
 - Coste cero de entrada: `pip install -e .` con sólo NumPy y Matplotlib.
 - Un **lenguaje de escenas** propio ([lenguaje](lenguaje.md)) en el que se
   escriben el cuerpo, la lesión, el equipo y la simulación con unidades, y que
@@ -529,6 +530,7 @@ de referencia están guardados en `benchmarks/data/cross_*/` y los tests
 | Modalidad | Referencia | Resultado medido | Detalle |
 |---|---|---|---|
 | Ultrasonido, fluido | k-Wave (k-wave-python 0.6.2) | R y T de dos capas a ≤ 0.28 % entre códigos; α a ±1.1 % y c(f) a ≤ 0.22 % (el −7.7 % de §10.3 era la convención de `sound_speed` de k-Wave). Tejido heterogéneo: forma de onda (descontado el retardo) a 0.6-1.7 % con la CFL 0.9 por defecto y la corrección de la dispersión que usan `simulate_scan` y `acquire_fmc` (6-8 % sin ella; 0.3-0.9 % con CFL 0.3) | [cruzada_ultrasonido](validacion/cruzada_ultrasonido.md) |
+| Ultrasonido, elástico 3D | Devito 4.8.23 (mismo esquema, orden 4, escrito con `div` y `grad`) | Fuerza puntual en un sólido y fuente de presión en agua sobre un semiespacio, a 10-12 puntos por longitud de onda: wavesim *sin* la corrección de interfaz coincide con Devito a ≤ 0.18 % del máximo (≤ 0.06 % en el sólido homogéneo); la corrección cambia las trazas un 0.3-2 %, y el error del estencil (orden 4 frente a 8) es 1-2 %, del mismo orden: la comparación no decide quién está más cerca de la solución exacta. Sin atenuación ni anisotropía | [cruzada_elastico3d](validacion/cruzada_elastico3d.md) |
 | Ultrasonido, elástico | Devito 4.8.23 (mismo esquema, orden 4) | Devito coincide a ≤ 0.01 % con wavesim *sin* la corrección de interfaz; con ella, \|R\| a 45° queda a 0.11-0.69 % de la analítica frente a 1.4-3.2 % de Devito. Lamb S0/A0 ≤ 0.47 %. k-wave-python no tiene solver elástico | ídem |
 | Ultrasonido, transcraneal 3D | k-Wave, OptimUS y otros nueve (Aubry y otros, 2022) | Media cuadrática frente a k-Wave: 1.2-3.2 % en agua y con capas planas, 6.7-6.9 % con capas curvas, 17 % con un trozo de cráneo. Los demás programas, frente a k-Wave: mediana de 1 a 14 % según el caso | [cruzada_transcraneal](validacion/cruzada_transcraneal.md) |
 | Maxwell | gprMax 4.0.1 (mismos polos de Debye) | Losa 0.5-6 GHz: 0.013 dB y 0.00°. Pierna a 0.5 mm, banda ancha: \|E\| 0.04 % y SAR 0.13 % de mediana; banda estrecha: 0.62 % y 1.24 %; pico de SAR en la misma celda (cociente 0.993-1.011). La banda estrecha se separa ~0.5 % sin causa identificada. En 3D, dipolo delante de un maniquí plano a 900 y 2450 MHz: ≤ 0.02 %. Meep no instaló | [cruzada_maxwell](validacion/cruzada_maxwell.md), [microondas3d](validacion/microondas3d.md) |

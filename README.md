@@ -77,6 +77,7 @@ be compared on the same "patient".
 pip install -e ".[dev]"         # numpy, matplotlib (+ pytest for the tests)
 pip install -e ".[dev,fast]"    # plus Numba: ultrasound ~5x faster per thread, CT ~40x
 pip install -e ".[dev,fast,gpu]"  # plus pyopencl, to use the graphics card
+pip install -e ".[dev,fast,ml]"   # plus PyTorch, to train the neural network
 ```
 
 **Optional fast backend (Numba).** The elastic, Maxwell and Bloch solvers, the
@@ -90,10 +91,20 @@ seconds, then cached) and the number of threads is set with
 (`GOMP_SPINCOUNT=1000`, unless you have set it): with other programs running,
 OpenMP's busy waiting can slow each step down by up to 100 times.
 
-**Optional graphics card (OpenCL).** 3D ultrasound, the cone beam and the dose
-accept `backend="gpu"` (`calculo: grafica` in the language). Results match the
-CPU, but this has only been tested with an OpenCL that runs on the processor,
-not on a real card ([details](docs/validacion/gpu.md)).
+**Optional graphics card (OpenCL).** 2D and 3D ultrasound (waves, B-mode images and
+full-matrix capture), the cone beam and the dose accept `backend="gpu"`
+(`calculo: grafica` in the language). Results match the CPU (2D to 2·10⁻⁶ of the
+maximum, 3D to 2·10⁻⁶), but this has only been tested with an OpenCL that runs on
+the processor, where it is no faster than Numba (×0.5-1.2). Whether it is faster on
+a real card is not known: `python benchmarks/gpu_timing.py` times it on yours
+([details](docs/validacion/gpu.md)).
+
+**Optional neural network (PyTorch).** `wavesim.datasets.train` trains a classifier
+("is there a fracture?") or a small U-Net ("where?") on the datasets that
+`generate_dataset` writes, and reports sensitivity by type of fracture on samples
+it has not seen. Everything except the network (reading, splitting, metrics) works
+without PyTorch. The results are on synthetic images only
+([what it measures and what it does not](docs/validacion/red_neuronal.md)).
 
 ## Quick start
 
@@ -174,6 +185,7 @@ Each script saves its figures to `outputs/`:
 | `examples/13_luz_montecarlo.py` | Light in the forearm at 800 nm: photon Monte Carlo vs diffusion (diffusion fails near the illuminated skin and at boundaries) |
 | `examples/14_rm_artefactos.py` | MRI of the leg with the spatial Bloch simulator: fat chemical shift and susceptibility B0 field, without and with artefacts |
 | `examples/15_consolidacion.py` | The same fracture at 1, 4, 8 and 16 weeks in ultrasound (with electronic noise) and CT: from haematoma to bony callus |
+| `examples/16_entrenar_red.py` | Trains a classifier or a segmenter (PyTorch) on a generated dataset and measures it on samples it has not seen |
 
 ### Main result: what gets through a ~47 mm forearm?
 
@@ -358,7 +370,7 @@ wavesim/
   mri/          analytic sequences, spatial Bloch, susceptibility
   thermal.py    tissue heating and thermal dose
   viz/          figures and animations
-  datasets/     labelled data generation
+  datasets/     labelled data generation and neural-network training (optional PyTorch)
   lang/         scene language: parser, components, simulations, examples
   app/          local web application, console and assistant
   cli.py        the `wavesim` command
@@ -490,6 +502,7 @@ environment; they are not project dependencies; details in
 | Modality | Reference | Measured agreement |
 |---|---|---|
 | Ultrasound | k-Wave, Devito | waveform 0.6-1.7 % (delay removed); 2nd harmonic ≤ 1.5 %; R and T ≤ 0.28 %; attenuation ±1.1 %; water-bone \|R\| at 45° within 0.1-0.7 % of the analytic value |
+| 3D elastic ultrasound | Devito (same scheme, written differently) | [point force in a solid and water-solid interface](docs/validacion/cruzada_elastico3d.md): without the interface correction, ≤ 0.18 % of the peak; the correction changes the traces by 0.3-2 %. Same discretisation, so it checks the implementation, not the scheme |
 | 3D transcranial ultrasound | k-Wave, OptimUS (and 9 others) | [international benchmark](docs/validacion/cruzada_transcraneal.md): 1-3 % with flat layers, 7 % with curved layers, 17 % with a piece of real skull, where the others differ by 5-20 % among themselves |
 | Volume scan | k-Wave | 144 channels: correlation 0.9956; image within 2.9 % |
 | Maxwell | gprMax | slab 0.013 dB; leg: field 0.04-0.6 %, SAR 0.13-1.2 %; dipole and flat phantom in 3D ≤ 0.02 % |
@@ -621,10 +634,18 @@ those tools, without needing to install them.
   required. In 2D the GREIT image is blurry (a 4 mm fracture spreads over about 17).
 - **Performance**: a 3 MHz, 24×22 mm ultrasound image with 3 angles takes
   ~8 s with Numba and 4 threads (2 mechanisms); ~2 min with NumPy. At
-  7-10 MHz the grid grows a lot (several minutes or more). 2D runs do not use the GPU.
+  7-10 MHz the grid grows a lot (several minutes or more). The GPU backend has only been measured on the
+  processor's OpenCL, where it is not faster than Numba; the speed-up on a real card is unmeasured. Maxwell, MRI,
+  optics, impedance, heating and the light and 2D X-ray Monte Carlo do not use the GPU.
+- **Neural network**: trained and measured only on synthetic images from the same generator, with no change of
+  distribution and no real image. CT: classification AUC 0.97, segmentation Dice 0.80; MRI STIR: classification 100 %,
+  which is trivial (one image statistic alone gives AUC 0.98: every fracture has a bright oedema and nothing else is
+  bright). One seed, 160 validation samples, 3-16 per type of fracture; bone contusion is not seen on CT. No ultrasound
+  dataset has been trained (~1 min per image) ([details](docs/validacion/red_neuronal.md)).
 - **Partial cross-validation**: done with k-Wave, Devito, gprMax, MCML, MCX,
   ASTRA, SpekPy, XCIST, pyEIT, Geant4 and MRzeroCore (see above), and with the eleven codes of the
-  transcranial benchmark; missing against SimSonic or Field II. The X-ray scatter does
+  transcranial benchmark; missing against SimSonic or Field II. The 3D elastic solver is compared with Devito only
+  (the same scheme, so a check of the implementation; k-Wave has no elastic solver here). The X-ray scatter does
   not agree with XCIST, which is not a physical reference; it does with Geant4, to 0.7-3.0 %. `ElasticSolver` used
   directly does not correct the numerical dispersion by default
   (`dispersion_correction=False`): its waveform differs by 6-8 % from k-Wave at the CFL
@@ -632,9 +653,12 @@ those tools, without needing to install them.
 
 ## Possible next steps
 
-- Complete the cross-validation: SimSonic or elastic k-Wave for bone.
-- Time the GPU backend on a real card and extend it to high-frequency B-mode images.
+- Complete the cross-validation of elastic ultrasound with a program that does not share its scheme
+  (SimSonic or elastic k-Wave): the 3D solver is only compared with Devito, which uses the same discretisation.
+- Time the GPU backend on a real card (`python benchmarks/gpu_timing.py`): so far it has only run on the processor's
+  OpenCL.
 - FEM in 3D EIT, which only pays off for a body given as surfaces rather than voxels.
 - Female and child anatomies built from their own images (today the man's is
-  deformed to reference measurements); training the neural network (PyTorch) on
-  the generated datasets.
+  deformed to reference measurements).
+- Harder datasets for the neural network (lesions that look like a fracture, several scanners, ultrasound) and a test on
+  real images, which the project does not have.

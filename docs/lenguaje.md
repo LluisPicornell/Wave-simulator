@@ -596,8 +596,9 @@ impedancia_3d tomografia {
 mostrar tomografia.reconstruccion
 ```
 
-`onda_3d`, `radiografia_3d`, `tac_3d` y `dosis` aceptan `calculo: grafica` para usar la tarjeta gráfica, si se ha
-instalado con `pip install "wavesim[gpu]"` ([qué hace falta](validacion/gpu.md)).
+`onda`, `ecografia`, `onda_3d`, `radiografia_3d`, `tac_3d` y `dosis` aceptan `calculo: grafica` para usar la tarjeta
+gráfica, si se ha instalado con `pip install "wavesim[gpu]"` ([qué hace falta](validacion/gpu.md)). En 2D la tarjeta
+lleva el solver elástico completo (atenuación, hueso anisótropo, no linealidad); no se ha medido en una de verdad.
 
 La resolución se elige sola a partir de la frecuencia. Se puede fijar con `resolucion`, y si es demasiado gruesa
 aparece un aviso.
