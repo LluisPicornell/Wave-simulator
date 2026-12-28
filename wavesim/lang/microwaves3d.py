@@ -7,8 +7,8 @@ from dataclasses import replace
 import numpy as np
 
 from ..core.grid3d import Grid3D
-from ..em.maxwell3d import (C0, GAP, NPML, Dipole, ExposureField, Loop, MaxwellSolver3D, Patch, PlaneWave,
-                            spiral_wire)
+from ..em.maxwell3d import (C0, GAP, NPML, Chassis, Dipole, ExposureField, Loop, MaxwellSolver3D, Patch,
+                            PlaneWave, spiral_wire)
 from ..em.sar import LIMB_LIMIT, TRUNK_LIMIT, WHOLE_BODY_LIMIT, averaged_sar
 from ..materials import dielectric
 from ..materials.tissues import tissue_keys
@@ -103,6 +103,11 @@ def _reach(source: Dipole | Loop | Patch) -> np.ndarray:
           high=1000.0, auto="tres veces la altura", advanced=True),
     Param("sustrato", "cantidad", "en un parche, la permitividad de lo que hay entre la chapa y la masa: 1 es aire, "
           "4.4 el FR-4 de las placas de circuito", default=1.0, low=1.0, high=100.0, advanced=True),
+    Param("chasis", "punto_3d", "chapa o caja de metal detrás de la antena, como la placa de masa de un móvil: sus "
+          "lados a lo largo, a lo ancho y de fondo, y un cero deja una chapa plana", "mm", auto="sin chasis",
+          advanced=True),
+    Param("detras", "cantidad", "a cuánto de la antena queda la cara de delante del chasis", "mm", low=0.0,
+          high=1000.0, auto="dos celdas", advanced=True),
     Param("potencia", "cantidad", "la que entrega la antena: lo que radia y lo que absorbe el cuerpo", "W",
           default=1.0, low=0.0, high=1e5),
 ], example="antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia: 0.25 W }",
@@ -136,6 +141,7 @@ class Microwaves3D(Simulation3D):
             self.warn(f"la onda más corta mide {fitting * _CELLS_PER_WAVE:.2g} mm dentro del cuerpo y las celdas, "
                       f"{self.dx / MM:.2g}: el resultado saldrá aproximado. Baja «resolucion»")
         self.source, self.way = self._antenna(grid, solid) if self.antenna else self._wave()
+        self.chassis = self._chassis() if self.antenna else None
         self.grid = self._box(grid, solid)
 
     # --- fuentes --------------------------------------------------------------
@@ -211,6 +217,22 @@ class Microwaves3D(Simulation3D):
                       "la piel saldrá aproximado. Baja «resolucion»")
         return shape(skin - self.distance * MM * way), way
 
+    def _chassis(self) -> Chassis | None:
+        """La chapa o la caja de metal de detrás, alineada con los ejes y centrada tras la antena."""
+        a = self.antenna.args
+        if a["chasis"] is None:
+            if self.antenna.args.given("detras"):
+                raise _param_error("eso es del chasis, y aquí no hay", "detras", "Quítalo, o pon «chasis».")
+            return None
+        size = tuple(float(s) * MM for s in a["chasis"])
+        if min(size) < 0 or max(size) <= 0:
+            raise _param_error("el chasis necesita lados que no sean negativos, y alguno mayor que cero", "chasis")
+        normal = int(np.argmax(np.abs(self.way)))
+        back = -np.sign(self.way[normal]) * np.eye(3)[normal]  # del cuerpo hacia fuera
+        gap = a["detras"] * MM if a["detras"] is not None else 2 * self.dx
+        at = np.array(self.source.center) + (_reach(self.source)[normal] + gap + 0.5 * size[normal]) * back
+        return Chassis(tuple(float(v) for v in at), size)
+
     def _box(self, grid: Grid3D, solid: np.ndarray) -> Grid3D:
         """La malla: el cuerpo entero y la antena, con dos celdas de aire."""
         if not self.whole:
@@ -223,6 +245,10 @@ class Microwaves3D(Simulation3D):
         if self.antenna:
             arm = _reach(self.source) + 2 * self.dx
             first, last = np.array(self.source.center) - arm, np.array(self.source.center) + arm
+            if self.chassis is not None:
+                room = 0.5 * np.array(self.chassis.size) + 2 * self.dx
+                first = np.minimum(first, np.array(self.chassis.center) - room)
+                last = np.maximum(last, np.array(self.chassis.center) + room)
             # un número entero de celdas, para que las de un segmento sigan en su sitio
             low = low - self.dx * np.maximum(np.ceil((low - first) / self.dx), 0)
             high = np.maximum(high, last)
@@ -239,6 +265,22 @@ class Microwaves3D(Simulation3D):
                         f"unos {steps * periods:.0f} pasos")
 
     # --- montaje --------------------------------------------------------------
+    def _chassis_lines(self) -> list[np.ndarray]:
+        """Las doce aristas de la caja del chasis, o el contorno si es una chapa."""
+        box = self.chassis
+        at, half = np.array(box.center), 0.5 * np.array(box.size)
+        lines = []
+        for axis in range(3):
+            if half[axis] == 0:
+                continue
+            u, v = (m for m in range(3) if m != axis)
+            for su in (-1, 1):
+                for sv in (-1, 1):
+                    end = at + su * half[u] * np.eye(3)[u] + sv * half[v] * np.eye(3)[v]
+                    lines.append(np.array([end - half[axis] * np.eye(3)[axis],
+                                           end + half[axis] * np.eye(3)[axis]]))
+        return lines
+
     def _gear(self) -> tuple[Beamlines, ...]:
         if self.antenna:
             at, arm = np.array(self.source.center), _reach(self.source)
@@ -253,12 +295,17 @@ class Microwaves3D(Simulation3D):
                                             middle + u + v]))
                 probe = self.source.feed * np.eye(3)[along]
                 plates.append(np.array([ground + probe, at + probe]))  # la sonda que lo alimenta
-                return (Beamlines("antena", lines_in_mm(plates)),)
-            if isinstance(self.source, Loop):
+                shown = plates
+            elif isinstance(self.source, Loop):
                 step = self.source.pitch if self.source.pitch else 2 * self.dx
-                wire = spiral_wire(at, self.source.axis, self.source.radius, self.source.turns, step, step)
-                return (Beamlines("antena", lines_in_mm([np.array(wire)])),)
-            return (Beamlines("antena", lines_in_mm([np.array([at - arm, at + arm])])),)
+                shown = [np.array(spiral_wire(at, self.source.axis, self.source.radius, self.source.turns,
+                                              step, step))]
+            else:
+                shown = [np.array([at - arm, at + arm])]
+            gear = (Beamlines("antena", lines_in_mm(shown)),)
+            if self.chassis is not None:
+                gear += (Beamlines("chasis", lines_in_mm(self._chassis_lines())),)
+            return gear
         # Una flecha que llega al cuerpo, y el campo eléctrico en su cola
         g = self.grid
         middle = np.array([g.x.mean(), g.y.mean(), g.z.mean()])
@@ -302,7 +349,7 @@ class Microwaves3D(Simulation3D):
     def compute(self, progress) -> dict:
         ph = self._phantom()
         try:
-            r = MaxwellSolver3D(ph, self.f0).run(self.source, progress=progress)
+            r = MaxwellSolver3D(ph, self.f0).run(self.source, progress=progress, chassis=self.chassis)
         except (ValueError, RuntimeError) as e:
             raise SceneError(str(e), self.antenna.span if self.antenna else None,
                              "Sepárala con «distancia» o cambia «eje»." if "toca" in str(e) else None) from None

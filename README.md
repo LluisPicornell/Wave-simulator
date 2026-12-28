@@ -331,7 +331,9 @@ of the bone. See `docs/validacion/ecografia3d.md`.
 `microondas_3d` gives the power that the body absorbs from a distant transmitter or from
 an antenna near the skin: a dipole, a loop of one or several turns (the coil's inductance lands within 3-15 % of the
 Grover and Mohan formulas) or a patch over its ground plane, with or without a substrate (it resonates 2.8 % below the
-Balanis formula in air and 8-10 % below with FR-4, and the probe follows the cosine-squared law within 20 %). A phone-like antenna of 0.25 W at 900 MHz, 2 cm from the ear, leaves
+Balanis formula in air and 8-10 % below with FR-4, and the probe follows the cosine-squared law within 20 %). Any of
+them can carry a metal `chasis` behind it, like a phone's board: in front of a plate the dipole's resistance changes by
+what image theory says, within 0.4 % on a fine mesh. A phone-like antenna of 0.25 W at 900 MHz, 2 cm from the ear, leaves
 1.0 W/kg averaged over 10 g, half of the public limit. See `docs/validacion/microondas3d.md`.
 
 ## Layout
@@ -536,7 +538,8 @@ those tools, without needing to install them.
   the plane the error on curved surfaces is twice the other one's (9 % against 3 % with 20
   cells per wavelength). In 3D, one frequency per run, axis-aligned dipoles, loops (of one or several turns) and
   patches (whose substrate is lossless) as the
-  only antennas, and bodies 10-20 cells in radius absorb 5-17 % too much (half of it the
+  only antennas, the metal chassis is a straight box,
+  and bodies 10-20 cells in radius absorb 5-17 % too much (half of it the
   staircase of the surface, half the mesh against the wave). In 2D the broadband plane-wave
   source must sit in a homogeneous region, and the field error outside the bone cylinder
   stays at ~0.8 % with no identified cause.
@@ -574,6 +577,6 @@ those tools, without needing to install them.
 
 - Complete the cross-validation: SimSonic or elastic k-Wave for bone.
 - Time the GPU backend on a real card and extend it to high-frequency B-mode images.
-- FEM in EIT; phone cases in Maxwell.
+- FEM in EIT; shaped cases and lossy chassis materials in Maxwell.
 - Female and child anatomy (that needs another atlas); training the neural network
   (PyTorch) on the generated datasets.

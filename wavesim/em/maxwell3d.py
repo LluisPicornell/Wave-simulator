@@ -148,6 +148,19 @@ class Patch:
     substrate: float = 1.0
 
 
+@dataclass(frozen=True)
+class Chassis:
+    """Chapa o caja de metal al lado de la antena: el chasis de un móvil, un reflector o la carcasa de un aparato.
+
+    ``size`` son los tres lados; con un lado de cero sale una chapa plana. Se pone después de la antena, así que la
+    antena puede ir pegada al metal, como el monopolo de un teléfono sobre la masa de su placa. Por dentro el metal
+    es macizo, que por fuera se comporta igual que una carcasa hueca.
+    """
+
+    center: tuple[float, float, float]
+    size: tuple[float, float, float]
+
+
 @dataclass
 class ExposureField:
     """Campo y potencia absorbida en cada celda del fantoma.
@@ -440,6 +453,27 @@ class MaxwellSolver3D:
         current = np.array([-1.0 / (RESISTANCE * g.dx)], np.complex64)
         return _Drive(e=[(u, cell, np.array([self.b[self._gap]]), current)])
 
+    def _chassis(self, box: Chassis) -> None:
+        """Pone el metal del chasis, respetando el que ya haya puesto la antena."""
+        g = self.grid
+        sizes = (g.nx, g.ny, g.nz)
+        if min(box.size) < 0:
+            raise ValueError("el chasis no puede tener lados negativos")
+        middle = [int(round((c - o) / g.dx + 0.5)) for c, o in zip(box.center, (g.x0, g.y0, g.z0))]
+        ends = [(m - h, m + h) for m, h in zip(middle, (int(round(0.5 * s / g.dx)) for s in box.size))]
+        if any(lo <= self.npml + 1 or hi >= n - self.npml - 2 for (lo, hi), n in zip(ends, sizes)):
+            raise ValueError("el chasis se sale de la malla: hay que ampliar la región")
+        if self._gap is not None and all(lo <= self._gap[3 - m] <= hi for m, (lo, hi) in enumerate(ends)):
+            raise ValueError("el chasis tapa el hueco de la fuente de la antena")
+        vacuum = EPS0 / self.dt
+        for along in range(3):
+            cut = {m: slice(lo, hi + (0 if m == along else 1)) for m, (lo, hi) in enumerate(ends)}
+            spot = (along, *(cut[m] for m in (2, 1, 0)))
+            free = self.b[spot] * vacuum * g.dx  # 1 en el vacío y 0 donde la antena ya puso metal
+            if not np.all(np.isclose(free, 1.0, atol=1e-3) | np.isclose(free, 0.0, atol=1e-3)):
+                raise ValueError("el chasis toca el cuerpo")
+            self.a[spot] = self.b[spot] = 0.0
+
     # --- marcha --------------------------------------------------------------------------------------------------
     def _advance(self, step: int, drive: _Drive) -> None:
         """De ``E(step)`` y ``H(step - 1/2)`` al paso siguiente."""
@@ -470,7 +504,7 @@ class MaxwellSolver3D:
         return 2 + int(np.ceil(self.f / C0 * (across + depth * abs(slow))))
 
     def run(self, source: PlaneWave | Dipole | Loop | Patch, tol: float = 2e-3, max_periods: int = 80,
-            progress: Progress = False) -> ExposureField:
+            progress: Progress = False, chassis: Chassis | None = None) -> ExposureField:
         """Avanza hasta que la potencia cambia menos de ``tol`` de un periodo al siguiente, dos veces seguidas."""
         if isinstance(source, Dipole):
             drive = self._dipole(source)
@@ -480,6 +514,8 @@ class MaxwellSolver3D:
             drive = self._patch(source)
         else:
             drive = self._plane_wave(source)
+        if chassis is not None:
+            self._chassis(chassis)
         g, n = self.phantom.grid, self.period_steps
         window = (slice(None), *(slice(self.pad, self.pad + m + 1) for m in g.shape))
         density = self.phantom.property_map(lambda k: ACOUSTIC[k].density)
@@ -509,5 +545,5 @@ class MaxwellSolver3D:
         return out
 
 
-__all__ = ["Dipole", "ExposureField", "Loop", "MaxwellSolver3D", "Patch", "PlaneWave", "spiral_wire",
+__all__ = ["Chassis", "Dipole", "ExposureField", "Loop", "MaxwellSolver3D", "Patch", "PlaneWave", "spiral_wire",
            "tissue_permittivities"]

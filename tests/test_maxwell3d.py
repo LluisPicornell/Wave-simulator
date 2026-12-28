@@ -9,7 +9,7 @@ import pytest
 
 from wavesim.core.grid3d import Grid3D
 from wavesim.em.analytic import mie_sphere
-from wavesim.em.maxwell3d import (C0, EPS0, HAS_NUMBA, Dipole, Loop, MaxwellSolver3D, Patch, PlaneWave,
+from wavesim.em.maxwell3d import (C0, EPS0, HAS_NUMBA, Chassis, Dipole, Loop, MaxwellSolver3D, Patch, PlaneWave,
                                   _wire_edges, spiral_wire, tissue_permittivities)
 from wavesim.em.sar import averaged_sar
 from wavesim.phantoms.limb3d import Phantom3D
@@ -197,6 +197,39 @@ def test_el_sustrato_del_parche_baja_la_resonancia():
 
 
 @needs_numba
+def test_el_chasis_llena_de_metal_lo_que_ocupa():
+    """La caja deja sin aristas libres todo su volumen, y una chapa, sólo las dos direcciones de su plano."""
+    g, labels = _cube(40, 0.01)
+    for size, want in (((0.1, 0.06, 0.0), 10 * 7 + 11 * 6), ((0.1, 0.06, 0.02), None)):
+        solver = MaxwellSolver3D(Phantom3D(g, labels), F)
+        free = [int(np.count_nonzero(b)) for b in solver.b]
+        solver._chassis(Chassis((0.0, 0.0, 0.0), size))
+        gone = sum(f - int(np.count_nonzero(b)) for f, b in zip(free, solver.b))
+        if want is not None:
+            assert gone == want, "la chapa no cubre su rectángulo"
+        else:  # la caja: las aristas de dentro de los tres ejes, cada una de un vértice al siguiente
+            assert gone == 10 * 7 * 3 + 11 * 6 * 3 + 11 * 7 * 2
+
+
+@needs_numba
+def test_la_chapa_de_detras_resta_lo_que_dice_la_teoria_de_imagenes():
+    """A un octavo de onda el dipolo ve su imagen en contrafase, y su resistencia baja; a un cuarto, sube."""
+    wave = C0 / 1e9
+    n = int(round(2.7 * wave / 0.01))
+    g = Grid3D(n, n, n, 0.01, *([-0.5 * n * 0.01] * 3))
+    labels = np.full(g.shape, AIR, np.uint8)
+    plate = (1.5 * wave, 1.5 * wave, 0.0)
+    got = []
+    for share in (None, 0.125, 0.25):
+        box = None if share is None else Chassis((0.0, 0.0, -share * wave), plate)
+        got.append(MaxwellSolver3D(Phantom3D(g, labels), 1e9).run(
+            Dipole((0.0, 0.0, 0.0), 0.5 * wave, axis=0), tol=2e-3, max_periods=60, chassis=box).impedance)
+    assert got[1].real < 0.75 * got[0].real, "la imagen en contrafase tiene que restar resistencia"
+    assert got[1].imag > got[0].imag, "y dejar la antena más inductiva"
+    assert got[2].real > 1.2 * got[0].real, "a un cuarto de onda la imagen suma"
+
+
+@needs_numba
 def test_the_antenna_needs_room():
     g, labels = _cube(20, 0.005)
     labels[10:] = MUSCLE
@@ -209,6 +242,13 @@ def test_the_antenna_needs_room():
         solver.run(PlaneWave((1, 0, 0), (1, 0, 0)))
     with pytest.raises(ValueError, match="toca el cuerpo"):
         solver.run(Loop((0.0, 0.0, 0.02), 0.02))
+    # Cada chasis va en un solver limpio: el metal de la antena anterior se queda puesto
+    for box, message in ((Chassis((0.0, 0.0, -0.03), (0.2, 0.2, 0.0)), "chasis se sale"),
+                         (Chassis((0.0, 0.0, 0.02), (0.02, 0.02, 0.0)), "chasis toca el cuerpo"),
+                         (Chassis((0.0, 0.0, -0.03), (0.02, 0.02, 0.0)), "tapa el hueco"),
+                         (Chassis((0.0, 0.0, -0.02), (0.02, -0.02, 0.0)), "lados negativos")):
+        with pytest.raises(ValueError, match=message):
+            MaxwellSolver3D(Phantom3D(g, labels), F).run(Dipole((0.0, 0.0, -0.03), 0.02), chassis=box)
     with pytest.raises(ValueError, match="se sale"):
         solver.run(Loop((0.0, 0.0, -0.03), 0.5))
     with pytest.raises(ValueError, match="turns"):

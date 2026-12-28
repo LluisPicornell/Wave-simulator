@@ -129,6 +129,32 @@ Con los lados automáticos, el lenguaje dimensiona el parche para la frecuencia 
 2.4 GHz salen 56.9 mm de lado en aire, 40.0 mm con εᵣ = 2.2 y 28.7 mm con FR-4, que es lo que miden las antenas de WiFi
 de placa.
 
+## La chapa de detrás
+
+`chasis` pone una chapa o una caja de metal detrás de la antena: la placa de masa de un móvil, un reflector o la
+carcasa de un aparato. El metal se pone después de la antena, así que puede ir pegado a ella.
+
+La prueba es la teoría de imágenes: un dipolo de media onda delante de un plano conductor se comporta como el dipolo
+más su imagen en contrafase al doble de distancia, y su resistencia de entrada baja o sube en la resistencia mutua de
+los dos, que tiene fórmula cerrada (Balanis, *Antenna Theory*, ec. 8-68). La tabla compara la resta de resistencias
+que mide el programa, con chapa y sin ella, contra esa fórmula, con un dipolo de 150 mm a 1 GHz y una chapa de 1.5
+longitudes de onda de lado:
+
+| Celda | d = λ/8 | d = λ/4 | d = λ/2 |
+|---|---|---|---|
+| 10 mm (λ/30) | 47.3 Ω | −42.1 Ω | 19.6 Ω |
+| 5 mm (λ/60) | 40.7 Ω | −27.2 Ω | 11.1 Ω |
+| Resistencia mutua | 40.8 Ω | −12.5 Ω | 4.0 Ω |
+
+Pegado al plano el acuerdo es del 0.4 % con celdas de λ/60, y el signo y el orden son los correctos a cualquier
+distancia: a λ/8 la imagen resta más de la mitad de la resistencia, a λ/4 la suma. Lejos del plano la resta vale pocos
+ohmios y el error de la malla pesa más que ella, así que ahí el valor sólo es orientativo. El dipolo de esta malla
+presenta 92.5 + 43.8j Ω él solo, frente a los 73 + 42j de un dipolo infinitamente fino: la reactancia cuadra y la
+resistencia sale alta, que es lo que le pasa a un hilo de una celda de grueso.
+
+La chapa tiene que ser bastante mayor que la antena. Con una de una longitud de onda de lado, en vez de 1.5, la resta
+a λ/8 se va a 63 Ω, un 56 % de más, porque los bordes quedan a un cuarto de onda de las puntas del dipolo.
+
 ## Frente a gprMax
 
 Un dipolo de media onda delante de una cubeta plana con un líquido que imita a los tejidos de la cabeza, que es el montaje
@@ -168,7 +194,8 @@ menos.
   900 MHz tiene unas 20; un dedo necesita `resolucion` más fina.
 - La SAR en 10 g usa cubos de unos 21 mm. Con celdas de más de 10 mm sólo es orientativa.
 - Las antenas son el dipolo recto, la espira cuadrada de una o varias vueltas y el parche sobre su plano de masa,
-  todas alineadas con los ejes. No hay cajas de móvil, y el metal es perfecto.
+  todas alineadas con los ejes, y el metal es perfecto. El chasis es una caja recta, también alineada con los ejes:
+  no hay carcasas con forma, ni pantallas, ni baterías.
 - El sustrato del parche es un dieléctrico sin pérdidas y uniforme: no tiene tangente de pérdidas ni anisotropía, y
   con él la resonancia sale un 8-10 % por debajo de la fórmula (en aire, un 2.8 %).
 - La bobina de varias vueltas se compara con fórmulas, no con medidas, y las vueltas van en espiral en un plano: no hay

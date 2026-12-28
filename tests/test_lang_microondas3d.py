@@ -160,7 +160,27 @@ def test_el_parche_se_dibuja_con_su_masa_y_su_sonda(session):
     assert np.count_nonzero(probe[1] - probe[0]) == 1  # la sonda va de un plano al otro, de través
 
 
+def test_el_chasis_se_dibuja_como_una_caja_detras_de_la_antena(session):
+    """Se ven las doce aristas, y la caja queda al otro lado de la antena que el cuerpo."""
+    scene = ("cuerpo_3d c { region: cabeza }\nmicroondas_3d m { cuerpo: c, frecuencia: 0.9 GHz, "
+             "antena { eje: ancho, distancia: 15 mm, chasis: [120, 60, 6] mm, detras: 10 mm } }")
+    view = session.preview(scene, "m")
+    (box,) = [b.lines for b in view.beams if b.label == "chasis"]
+    (wire,) = [b.lines for b in view.beams if b.label == "antena"]
+    assert len(box) == 12 and all(len(edge) == 2 for edge in box)
+    middle = np.mean([np.mean(edge, axis=0) for edge in box], axis=0)
+    at = np.mean(wire[0], axis=0)
+    moved = middle - at
+    far = int(np.argmax(np.abs(moved)))
+    assert np.all(np.abs(np.delete(moved, far)) < 1.0), "el chasis sólo se aparta por el eje por el que radia"
+    assert abs(moved[far]) == pytest.approx(10.0 + 3.0)  # «detras» más medio fondo
+    aim = 1e3 * np.array(view.at) - at  # el punto de mira va en metros y las líneas en milímetros
+    assert moved @ aim < 0, "el chasis va al lado contrario de hacia donde mira la antena"
+
+
 @pytest.mark.parametrize("inside, message", [
+    ("antena { detras: 5 mm }", "eso es del chasis"),
+    ("antena { chasis: [0, 0, 0] mm }", "alguno mayor que cero"),
     ("antena { tipo: parche, eje: fondo }", "de través a la dirección"),
     ("antena { ancho: 20 mm }", "eso es de un parche"),
     ("antena { tipo: parche, eje: ancho, vueltas: 2 }", "eso es de una espira"),
