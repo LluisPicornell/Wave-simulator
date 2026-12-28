@@ -26,7 +26,7 @@ need about 10¹⁰ points per millimetre).
 | Modality | Physics | Module |
 |---|---|---|
 | **Ultrasound** (0.5-15 MHz) | Full elastodynamics: P and S waves, mode conversion in bone, reflection and refraction by impedance, speckle from microstructure, surface roughness. 4th-order FDTD, with numerical-dispersion correction in `simulate_scan` and `acquire_fmc`. GSLS viscoelastic attenuation with one weight per mechanism (2 mechanisms by default: error < 2 % against the α₀·f^y law within the pulse band). Fluid-solid interface correction at oblique incidence. CPML boundaries, with automatic M-PML when a solid layer (the cortex) crosses them. Optional transversely isotropic cortex (`anisotropic_bone=True`, off by default). Optional nonlinear propagation in soft tissue (Westervelt, B/A per tissue; `nonlinear=True`). | `wavesim.ultrasound` |
-| **Ultrasound imaging** | Probe with element response and apodisation; plane-wave, focused and synthetic-aperture (STA) transmission; pulse-inversion harmonic imaging (`harmonic=True`); DAS, coherence factor, DMAS and SLSC beamformers; two-layer speed correction; optional per-channel electronic noise (`noise_db`); **Doppler** colour, power and spectral, with blood moving between the shots of the ensemble, wall filter and Kasai estimator; PSF, speckle, CNR and gCNR metrics; full matrix capture (FMC) and reconstruction with any subset of transmitters and receivers. | `wavesim.ultrasound` (`transducer`, `scan`, `beamforming`, `doppler`, `quality`, `fmc`) |
+| **Ultrasound imaging** | Probe with element response and apodisation; plane-wave, focused and synthetic-aperture (STA) transmission; pulse-inversion harmonic imaging (`harmonic=True`); DAS, coherence factor, DMAS and SLSC beamformers; two-layer speed correction; optional per-channel electronic noise (`noise_db`); **Doppler** colour, power and spectral, with blood moving between the shots of the ensemble (with a cardiac-pulse waveform and a vector mode from several plane-wave angles), wall filter and Kasai estimator; PSF, speckle, CNR and gCNR metrics; full matrix capture (FMC) and reconstruction with any subset of transmitters and receivers. | `wavesim.ultrasound` (`transducer`, `scan`, `beamforming`, `doppler`, `quality`, `fmc`) |
 | **3D ultrasound** | Same scheme (velocity-stress, 4th order, CPML with automatic M-PML in bone, GSLS, optional anisotropic cortex, interface correction) on a 3D grid, with a tubular tibia phantom. For domains of a few cm at ≲ 1 MHz. Continuous-wave focused ultrasound with `simulate_focused`: bowl or disc transducer, with one or many elements, and phase correction through bone. **Volume scans** with a matrix probe (`simulate_volume`): plane or diverging waves, focused beams and synthetic aperture, DAS, CF and DMAS, and speckle with a calibrated backscatter level and each tissue's frequency law. | `wavesim.ultrasound.elastic3d`, `focused`, `matrix`, `wavesim.phantoms.limb3d` |
 | **Radio and microwaves** (10 MHz-300 GHz) | Maxwell FDTD in both polarizations of the plane (TM and TE) with Gabriel 1996 Cole-Cole tissue models: narrowband (properties at f₀) or **broadband** with a multipole Debye fit (ADE) in a single pulse; optional sub-cell averaging; Numba kernels. Gives the field, penetration and SAR. **In 3D** (`MaxwellSolver3D`), a plane wave, a dipole, a coil of one or several turns or a patch near the whole body, with SAR averaged over 10 g and the ICNIRP limits. | `wavesim.em.fdtd_tm`, `fdtd_te`, `fdtd_dispersive`, `maxwell3d` |
 | **Low frequency** (< 10 MHz) | Quasi-static regime div(σ* ∇φ) = 0 with Gabriel's complex admittivity, ideal electrodes or the **complete electrode model (CEM)**, one-step difference reconstruction or **Gauss-Newton** (Tikhonov, Laplacian, NOSER, TV), **GREIT** trained on each body, multigrid preconditioner (EIT). In 2D there are also **finite elements** on triangles that follow the outline, as a second way of computing it (`calculo: elementos`). **In 3D** (`QuasiStaticSolver3D`), on the whole body: tomography with one or more electrode rings, the field of electrical stimulation in each tissue, ECG and EEG of a dipole, muscle with fibres. | `wavesim.em.quasistatic`, `quasistatic3d`, `fem`, `eit`, `multigrid` |
@@ -409,7 +409,9 @@ risks). Summary of what was measured:
   equivalence with extruded 2D to ~1e-6 and oblique reflection within 0.8 %.
 - **Doppler** ([doppler](docs/validacion/doppler.md)): the measured velocity follows the cosine of the angle between
   beam and blood with a 4 % shortfall, reads zero at 90°, and wraps exactly where the Nyquist velocity says in the four
-  pulse repetition frequencies tested.
+  pulse repetition frequencies tested. Over the heartbeat the axial velocity follows the waveform within 0.003 m/s
+  (an ensemble at four phases), and the vector mode recovers the axial component within 1-5 % and the lateral one
+  within 0.01-0.03 m/s at 0.3 m/s with two angles of ±15°.
 - **Volume scans** ([ecografia3d](docs/validacion/ecografia3d.md)): a point lands within 0.05 mm and is
   up to 9 % wider than an ideal one (16 % with synthetic aperture); the speckle's backscatter coefficient is 1.01 ± 0.04 times the
   Born one.
@@ -532,8 +534,9 @@ those tools, without needing to install them.
   of the frequency, and every emission is a whole simulation. How fast speckle grows with
   frequency has only been measured in people for liver, kidney and fat; in 2D its level is not
   the measured one, which is a 3D quantity. Doppler moves the blood speckle rather than solving the fluid: no eddies,
-  no cardiac pulse, no harmonic or contrast-bubble Doppler, and the ensemble is plane waves at a single angle
-  ([doppler](docs/validacion/doppler.md)). No beamforming variant clearly
+  no harmonic or contrast-bubble Doppler, and the heartbeat is a typical waveform (not measured, no vessel wall
+  motion) that is seen one ensemble per phase, not as a continuous spectrogram; the ensemble is plane waves, one per
+  angle ([doppler](docs/validacion/doppler.md)). No beamforming variant clearly
   improves the visibility of the 0.15 mm crack (without electronic noise or an
   observer). The absorbing layer reflects, inside bone, −28 dB (amplitude) in 2D and between
   −17 and −20 in 3D, which matters for waves guided along it

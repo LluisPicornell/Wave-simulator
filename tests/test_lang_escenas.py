@@ -258,6 +258,10 @@ def test_el_doppler_necesita_sangre_que_corra_y_una_tanda_de_ondas_planas(sessio
         (arm + scan + ", flujo: 0.2 m/s, armonico: verdadero }", "escucha la frecuencia que emite"),
         (arm + scan + ", flujo: 0.2 m/s, emision: sintetica }", "una tanda por línea"),
         (arm + scan + ", flujo: 0.2 m/s, angulos: [-5, 5] grados }", "un solo ángulo"),
+        (arm + scan + ", vectorial: verdadero }", "aquí la sangre está quieta"),
+        (arm + scan + ", pulso: 1.2 Hz }", "aquí la sangre está quieta"),
+        (arm + scan + ", flujo: 0.2 m/s, fase_latido: 10 % }", "aquí la sangre corre siempre igual"),
+        (arm + scan + ", flujo: 0.2 m/s, vectorial: verdadero, angulos: [8, 8] grados }", "dos ángulos distintos"),
         (SMALL + "ecografia s { cuerpo: c, frecuencia: 1 MHz, flujo: 0.2 m/s }", "no hay ningún vaso"),
     ):
         with pytest.raises(SceneError, match=message):
@@ -265,6 +269,33 @@ def test_el_doppler_necesita_sangre_que_corra_y_una_tanda_de_ondas_planas(sessio
     session.run(arm + scan + " }")  # sin flujo, el modo B de siempre
     with pytest.raises(SceneError, match="necesita sangre en movimiento"):
         session.names["s"].get("velocidad")
+
+
+@pytest.mark.filterwarnings("ignore")
+def test_el_doppler_vectorial_y_el_latido_en_el_lenguaje(session):
+    arm = "cuerpo a { anatomia: antebrazo, resolucion: 0.4 mm }\n"
+    code = arm + ("ecografia s { cuerpo: a, frecuencia: 1.5 MHz, profundidad: 12 mm, flujo: 0.3 m/s, emisiones: 4, "
+                  "sonda { elementos: 16 }, vectorial: verdadero, pulso: 1.2 Hz, fase_latido: 12 % }")
+    plain = session.check(code.replace(", vectorial: verdadero", ", angulos: [15] grados"))  # misma inclinación
+    check = session.check(code)
+    assert "8 emisión(es)" in check.planned[0].detail  # dos ángulos por cada emisión de la tanda
+    assert check.planned[0].seconds == pytest.approx(2 * plain.planned[0].seconds, rel=1e-6)
+    session.run(code)
+    sim = session.names["s"]
+    for name in ("velocidad", "velocidad_lateral", "velocidad_total", "direccion_flujo"):
+        view = sim.get(name).views()[0]
+        assert any(np.isfinite(a).any() for a in view.arrays().values() if a.dtype.kind == "f"), name
+    lateral, axial = sim.data["lateral"], sim.data["velocity"]
+    assert np.any(lateral != 0) and np.any(axial != 0)
+    beat = sim.get("latido")  # la forma de onda: el pico es «flujo» y el suelo, el 30 % (resistencia 0.7)
+    assert beat.y.max() == pytest.approx(0.3, rel=1e-2) and beat.y.min() == pytest.approx(0.09, rel=1e-2)
+    with pytest.raises(SceneError, match="un solo ángulo"):
+        sim.get("espectro")
+    session.run(arm + "ecografia s { cuerpo: a, frecuencia: 1.5 MHz, profundidad: 12 mm, flujo: 0.3 m/s, "
+                      "emisiones: 4, sonda { elementos: 16 } }")
+    for name, message in (("velocidad_lateral", "vectorial"), ("latido", "no lleva latido")):
+        with pytest.raises(SceneError, match=message):
+            session.names["s"].get(name)
 
 
 def test_la_tanda_doppler_cuesta_una_simulacion_por_emision(session):

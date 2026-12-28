@@ -33,7 +33,8 @@ from ..phantoms.limb3d import Phantom3D
 from ..thermal import ARRHENIUS_A, ARRHENIUS_E, BODY_TEMPERATURE, BOILING, CARBONIZATION, simulate_heating
 from ..ultrasound import LinearArray, simulate_scan
 from ..ultrasound.beamforming import BEAMFORMERS
-from ..ultrasound.doppler import BloodFlow, flow_medium, gate_spectrum, velocity_map
+from ..ultrasound.doppler import (BloodFlow, Pulse, flow_fraction, flow_medium, gate_spectrum, vector_velocity,
+                                  velocity_map)
 from ..ultrasound.elastic_fdtd import ElasticSolver, Receiver, Source
 from ..ultrasound.safety import MECHANICAL_LIMIT, mechanical_index
 from .bodies import MM, Body, Segment, outlines
@@ -340,6 +341,8 @@ def _build_electrodes(args: Args, ctx, name):
 # Ecografía
 # --------------------------------------------------------------------------
 _MODES = {"plana": "plane", "focalizada": "focused", "sintetica": "sta"}
+#: Ángulos (grados) de las dos ondas planas del Doppler vectorial si no se dan.
+VECTOR_ANGLES = (-15.0, 15.0)
 
 
 class Ultrasound(Simulation):
@@ -383,6 +386,8 @@ class Ultrasound(Simulation):
                                           self.bottom - self.probe_z) > 1:
             self.warn(_SHOCK)
         self.angles = self.args["angulos"]
+        if self.args["vectorial"] and not self.args.given("angulos"):
+            self.angles = VECTOR_ANGLES
         self.mode = _MODES[self.args["emision"]]
         if self.mode != "plane" and self.args.given("angulos"):
             raise _param_error("los ángulos son para la emisión plana", "angulos")
@@ -395,28 +400,45 @@ class Ultrasound(Simulation):
         a = self.args
         self.prf = a["prf"] * 1e3
         self.shots = a["emisiones"]
+        self.vector = a["vectorial"]
+        self.phase = a["fase_latido"] / 100
         if a["flujo"] is None:
             self.flow = None
-            for key in ("angulo_flujo", "perfil_flujo", "prf", "emisiones", "filtro_pared"):
+            for key in ("angulo_flujo", "perfil_flujo", "prf", "emisiones", "filtro_pared", "pulso", "fase_latido",
+                        "indice_resistencia", "vectorial"):
                 if a.given(key):
                     raise _param_error("eso es del Doppler, y aquí la sangre está quieta", key,
                                        "Añade «flujo: 0.3 m/s».")
             return
+        if a["pulso"] is None:
+            for key in ("fase_latido", "indice_resistencia"):
+                if a.given(key):
+                    raise _param_error("eso es del latido, y aquí la sangre corre siempre igual", key,
+                                       "Añade «pulso: 1.2 Hz».")
         if self.harmonic:
             raise _param_error("el Doppler de este simulador escucha la frecuencia que emite", "flujo",
                                "Quita «armonico».")
         if self.mode != "plane":
             raise _param_error(f"la tanda Doppler son {self.shots} emisiones, y con «{a['emision']}» haría falta una "
                                "tanda por línea", "flujo", "Pon «emision: plana».")
-        if len(self.angles) > 1:
-            raise _param_error("la tanda Doppler compone un solo ángulo", "angulos", "Deja un ángulo solo.")
+        if self.vector and len(set(self.angles)) < 2:
+            raise _param_error("el Doppler vectorial necesita dos ángulos distintos o más", "angulos",
+                               "Pon, por ejemplo, «angulos: [-15, 15] grados».")
+        if not self.vector and len(self.angles) > 1:
+            raise _param_error("la tanda Doppler compone un solo ángulo", "angulos",
+                               "Deja un ángulo solo o pon «vectorial: verdadero».")
         angle = np.radians(a["angulo_flujo"])
         way = (float(np.sin(angle)), -float(np.cos(angle)))  # 0 grados: de frente a la sonda, o sea hacia -z
-        self.flow = BloodFlow(a["flujo"], way, profile=_PROFILES[a["perfil_flujo"]])
-        axial = abs(a["flujo"] * np.cos(angle))
+        pulse = Pulse.arterial(a["pulso"], a["indice_resistencia"]) if a["pulso"] is not None else None
+        self.flow = BloodFlow(a["flujo"], way, profile=_PROFILES[a["perfil_flujo"]], pulse=pulse)
+        speed = self.flow.speed_at(self.phase)
+        # lo que se envuelve es la velocidad que mide cada onda plana: la componente a lo largo de su bisectriz
+        angles = np.radians(self.angles) if self.vector else np.zeros(1)
+        along = np.abs(0.5 * speed * (np.sin(angle) * np.sin(angles) * -1 + np.cos(angle) * (1 + np.cos(angles))))
+        axial = float(along.max())
         limit = self.flow.nyquist(self.f0, self.prf)
         if axial > limit:
-            self.warn(f"la sangre va a {axial:.2g} m/s hacia la sonda y a esta frecuencia con esta prf sólo se "
+            self.warn(f"la sangre va a {axial:.2g} m/s a lo largo del haz y a esta frecuencia con esta prf sólo se "
                       f"distinguen {limit:.2g} m/s: el color dará la vuelta. Sube «prf» o baja «frecuencia»")
 
     def estimate(self) -> Estimate:
@@ -458,22 +480,26 @@ class Ultrasound(Simulation):
             raise _param_error("en lo que se ve no hay ningún vaso, así que no hay sangre que corra", "flujo",
                                "Sube «profundidad», mueve la sonda con «posicion» o usa otra anatomía.")
         shots = self.shots if self.flow is not None else 1
-        frames, scan = [], None
+        # Con el Doppler vectorial cada emisión de la tanda es una onda plana por ángulo
+        tilts = [(angle,) for angle in self.angles] if self.vector else [self.angles or (0.0,)]
+        fraction = flow_fraction(ph, self.flow) if self.flow is not None else None
+        frames, scan = [[] for _ in tilts], None
         for k in range(shots):
             # La primera emisión es la del modo B, con la sangre todavía sin mover
-            medium = flow_medium(ph, self.f0, self.flow, k / self.prf,
+            medium = flow_medium(ph, self.f0, self.flow, k / self.prf, fraction, self.phase,
                                  anisotropic_bone=a["hueso_anisotropo"]) if self.flow is not None else None
-            shot = simulate_scan(
-                ph, self.f0, self.mode, array, angles=self.angles or (0.0,),
-                focus_depth=self.body.origin[1] + a["foco"] * MM if a["foco"] else None, line_step=a["salto"],
-                sta_step=a["salto"], max_depth=self.bottom, npml=NPML, medium=medium,
-                snapshot_every=max(int(steps / MOVIE_FRAMES), 1) if k == 0 else None,
-                snapshot_decimate=_movie_step(ph), tgc_db_per_cm=a["ganancia"],
-                anisotropic_bone=a["hueso_anisotropo"], beamformer=a["formador"], noise_db=a["ruido"],
-                rng=np.random.default_rng(a["semilla_ruido"]), harmonic=self.harmonic,
-                progress=_shot_progress(progress, k, shots))
-            scan = scan or shot
-            frames.append(shot.image.iq)
+            for n, tilt in enumerate(tilts):
+                shot = simulate_scan(
+                    ph, self.f0, self.mode, array, angles=tilt,
+                    focus_depth=self.body.origin[1] + a["foco"] * MM if a["foco"] else None, line_step=a["salto"],
+                    sta_step=a["salto"], max_depth=self.bottom, npml=NPML, medium=medium,
+                    snapshot_every=max(int(steps / MOVIE_FRAMES), 1) if k == n == 0 else None,
+                    snapshot_decimate=_movie_step(ph), tgc_db_per_cm=a["ganancia"],
+                    anisotropic_bone=a["hueso_anisotropo"], beamformer=a["formador"], noise_db=a["ruido"],
+                    rng=np.random.default_rng(a["semilla_ruido"]), harmonic=self.harmonic,
+                    progress=_shot_progress(progress, k * len(tilts) + n, shots * len(tilts)))
+                scan = scan or shot
+                frames[n].append(shot.image.iq)
         im = scan.image
         return {**_movie_data(ph, scan.snapshots, scan.snapshot_times, BORDER),
                 "envelope": im.envelope, "x": im.x, "z": im.z, "rf": scan.rf[0], "t": scan.t,
@@ -485,8 +511,15 @@ class Ultrasound(Simulation):
         """Velocidad, potencia y espectro de la tanda, si hay flujo."""
         if self.flow is None:
             return {}
-        dop = velocity_map(np.array(frames), self.f0, self.prf, im.x, im.z, order=self.args["filtro_pared"],
-                           keep_frames=True)
+        order = self.args["filtro_pared"]
+        if self.vector:
+            maps = [velocity_map(np.array(f), self.f0, self.prf, im.x, im.z, order=order) for f in frames]
+            lateral, axial = vector_velocity(np.array([m.velocity for m in maps]), self.angles)
+            power = np.mean([m.power for m in maps], axis=0)
+            seen = power >= power.max() * 10 ** (-DOPPLER_FLOOR / 10)
+            return {"velocity": np.where(seen, axial, 0.0), "lateral": np.where(seen, lateral, 0.0),
+                    "flow_power": power, "nyquist": maps[0].nyquist}
+        dop = velocity_map(np.array(frames[0]), self.f0, self.prf, im.x, im.z, order=order, keep_frames=True)
         gate = dop.power >= dop.power.max() * 10 ** (-DOPPLER_FLOOR / 10)
         speeds, spectrum = gate_spectrum(dop, gate)
         return {"velocity": dop.coloured(DOPPLER_FLOOR, 0.0), "flow_power": dop.power, "nyquist": dop.nyquist,
@@ -518,6 +551,43 @@ class Ultrasound(Simulation):
                      name=self.titled("Doppler color"), cmap="campo", vmin=-limit, vmax=limit,
                      outlines=d["outlines"], apparent_depth=True)
 
+    def _vector_data(self) -> dict:
+        d = self._flow_data()
+        if not self.vector:
+            raise SceneError("eso es del Doppler vectorial", hint="Añade «vectorial: verdadero».")
+        return d
+
+    def prop_velocidad_lateral(self) -> Image:
+        """Doppler vectorial: la componente de la velocidad a lo ancho de la imagen, positiva hacia +x."""
+        d = self._vector_data()
+        limit = d["nyquist"]
+        return Image(d["lateral"], d["x"], d["z"], "velocidad lateral [m/s]", name=self.titled("Doppler lateral"),
+                     cmap="campo", vmin=-limit, vmax=limit, outlines=d["outlines"], apparent_depth=True)
+
+    def prop_velocidad_total(self) -> Image:
+        """Doppler vectorial: el módulo de la velocidad, sin importar hacia dónde va."""
+        d = self._vector_data()
+        return Image(np.hypot(d["velocity"], d["lateral"]), d["x"], d["z"], "velocidad total [m/s]",
+                     name=self.titled("Doppler vectorial"), cmap="calor", vmin=0.0, vmax=d["nyquist"],
+                     outlines=d["outlines"], apparent_depth=True)
+
+    def prop_direccion_flujo(self) -> Image:
+        """Doppler vectorial: el ángulo de la sangre con el haz, como «angulo_flujo»: 0 de frente a la sonda."""
+        d = self._vector_data()
+        seen = (d["velocity"] != 0) | (d["lateral"] != 0)
+        angle = np.where(seen, np.degrees(np.arctan2(d["lateral"], d["velocity"])), np.nan)
+        return Image(angle, d["x"], d["z"], "ángulo del flujo [°]", name=self.titled("dirección del flujo"),
+                     cmap="campo", vmin=-180.0, vmax=180.0, outlines=d["outlines"], apparent_depth=True)
+
+    def prop_latido(self) -> Curve:
+        """La forma del latido: la velocidad del eje del vaso a lo largo del ciclo, con la fase de la tanda."""
+        if self.flow is None or self.flow.pulse is None:
+            raise SceneError("el flujo no lleva latido", hint="Añade «flujo: 0.5 m/s» y «pulso: 1.2 Hz».")
+        pulse = self.flow.pulse
+        phase = np.linspace(0.0, 1.0, 200)
+        return Curve(phase / pulse.rate, self.flow.speed * pulse.speed(phase), TIME, tuple(a - b for a, b in zip(
+            LENGTH, TIME)), "tiempo", "velocidad del eje [m/s]", self.titled("latido"))
+
     def prop_potencia_flujo(self) -> Image:
         """Doppler potencia: cuánto eco en movimiento hay, sin su velocidad."""
         d = self._flow_data()
@@ -529,6 +599,9 @@ class Ultrasound(Simulation):
     def prop_espectro(self) -> Curve:
         """Doppler espectral de todo lo que lleva color: cuánta señal hay a cada velocidad."""
         d = self._flow_data()
+        if self.vector:
+            raise SceneError("el espectro es de un solo ángulo, y el vectorial usa varios",
+                             hint="Mira «velocidad», «velocidad_lateral» y «velocidad_total».")
         power = d["spectrum"] / (d["spectrum"].max() + 1e-300)
         return Curve(d["speeds"], power, NONE, NONE, "velocidad hacia la sonda [m/s]", "potencia",
                      self.titled("espectro Doppler"))
@@ -587,19 +660,37 @@ class Ultrasound(Simulation):
           low=4, high=64),
     Param("filtro_pared", "entero", "grado del polinomio que se le quita a la tanda para borrar lo que no se mueve",
           default=1, low=0, high=3, advanced=True),
+    Param("pulso", "cantidad", "frecuencia del latido: la sangre corre a «flujo» sólo en el pico del latido y más "
+          "despacio el resto del ciclo (forma típica, no medida)", "Hz", low=0.2, high=5.0,
+          auto="la sangre corre siempre a «flujo»"),
+    Param("fase_latido", "cantidad", "punto del latido en que empieza la tanda: 0 es el arranque de la subida y 12 "
+          "el pico", "%", default=0.0, low=0.0, high=100.0),
+    Param("indice_resistencia", "cantidad", "(pico − fin de diástole) / pico del latido; la carótida común sana da "
+          "de 0.56 a 0.75 según el estudio", default=0.7, low=0.0, high=0.95, advanced=True),
+    Param("vectorial", "logico", "Doppler vectorial: una onda plana por ángulo en cada emisión de la tanda, y las dos "
+          "componentes de la velocidad en vez de sólo la axial (cuesta tantas veces más como ángulos haya)",
+          default=False),
     _RESOLUTION, _NOISE_SEED,
 ], example="ecografia eco { cuerpo: pierna, frecuencia: 5 MHz, angulos: [-8, 0, 8] grados }", properties={
     "imagen": "imagen en modo B (dB)", "amplitud": "amplitud del eco sin comprimir",
     "velocidad": "Doppler color: velocidad hacia la sonda (necesita «flujo»)",
     "potencia_flujo": "Doppler potencia: cuánto eco se mueve (necesita «flujo»)",
     "espectro": "Doppler espectral de lo que lleva color (necesita «flujo»)",
+    "velocidad_lateral": "Doppler vectorial: velocidad a lo ancho de la imagen (necesita «vectorial»)",
+    "velocidad_total": "Doppler vectorial: módulo de la velocidad (necesita «vectorial»)",
+    "direccion_flujo": "Doppler vectorial: ángulo del flujo con el haz (necesita «vectorial»)",
+    "latido": "forma del latido: velocidad del eje del vaso en el ciclo (necesita «pulso»)",
     "pelicula": "el pulso propagándose (primera emisión)", "presion_maxima": "presión máxima en cada punto",
     "senales": "señal que recibe cada elemento en la primera emisión"},
     notes="Resuelve las ondas longitudinales y transversales, con atenuación, dentro de un corte: el haz no se abre "
           "ni se enfoca fuera del plano. Con «armonico» la propagación es no lineal: cada emisión se repite con el "
           "pulso invertido y al sumar los ecos se anula la frecuencia emitida. Con «flujo» el moteado de la sangre "
           "corre entre las emisiones de la tanda y la fase de los ecos da la velocidad, como en un ecógrafo: por "
-          "encima de «prf» / 4 por la longitud de onda el color da la vuelta.")
+          "encima de «prf» / 4 por la longitud de onda el color da la vuelta. Con «pulso» la sangre sigue la forma de "
+          "un latido y la tanda, que dura milisegundos, se toma en la «fase_latido» que se pida: para ver todo el "
+          "ciclo hay que repetir la escena en varias fases. Con «vectorial» cada emisión se hace con dos o más ondas "
+          "planas inclinadas y sus velocidades axiales dan las dos componentes por mínimos cuadrados; el modo B es "
+          "el de la primera onda, sin componer.")
 def _build_ultrasound(args: Args, ctx, name):
     return Ultrasound("ecografia", args, ctx, name)
 

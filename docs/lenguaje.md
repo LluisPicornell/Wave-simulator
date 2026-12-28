@@ -484,6 +484,23 @@ ecografia eco {
 mostrar eco.velocidad, eco.espectro
 ```
 
+Con `pulso` la sangre sigue la forma de un latido (`eco.latido` la dibuja) y `flujo` pasa a ser la velocidad del eje en
+el pico; la tanda dura milisegundos, así que se toma en el punto del ciclo que diga `fase_latido` y para ver todo el
+latido hay que repetir la escena con varias fases. Con `vectorial: verdadero` cada emisión de la tanda se hace con
+dos ondas planas inclinadas (`angulos`, por defecto −15° y 15°) y, además de la velocidad axial, salen la lateral
+(`eco.velocidad_lateral`), el módulo (`eco.velocidad_total`) y el ángulo del flujo (`eco.direccion_flujo`); cuesta tantas
+veces más como ángulos haya ([validación](validacion/doppler.md)).
+
+```onda
+cuerpo brazo { anatomia: antebrazo }
+ecografia eco {
+  cuerpo: brazo, frecuencia: 4 MHz, profundidad: 20 mm
+  flujo: 0.3 m/s, angulo_flujo: 60 grados, emisiones: 8
+  pulso: 1.2 Hz, fase_latido: 12 %, vectorial: verdadero
+}
+mostrar eco.velocidad_lateral, eco.direccion_flujo, eco.latido
+```
+
 `ecografia_3d` apoya una `sonda_matricial` en la piel que hay encima del punto al que `apunta` y da la imagen entera. Los
 ejes son los de la sonda: x e y a lo largo de sus lados y z en profundidad. El plano A y el B son los de una ecografía
 normal, y el C es paralelo a la sonda. `eco.tejidos` enseña qué hay de verdad en esos mismos ejes. El tiempo crece con la

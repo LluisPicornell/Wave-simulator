@@ -824,6 +824,10 @@ ecografia eco { cuerpo: pierna, frecuencia: 5 MHz, angulos: [-8, 0, 8] grados }
 | `prf` | kHz | 4 kHz | Emisiones por segundo de la tanda Doppler, que marca la velocidad máxima que se distingue (mínimo 0.1, máximo 50). |
 | `emisiones` | entero | 12 | Cuántas emisiones tiene la tanda Doppler: cada una es una simulación (mínimo 4, máximo 64). |
 | `filtro_pared` | entero | 1 | Grado del polinomio que se le quita a la tanda para borrar lo que no se mueve (mínimo 0, máximo 3). |
+| `pulso` | Hz | la sangre corre siempre a «flujo» | Frecuencia del latido: la sangre corre a «flujo» sólo en el pico del latido y más despacio el resto del ciclo (forma típica, no medida) (mínimo 0.2, máximo 5). |
+| `fase_latido` | % | 0 % | Punto del latido en que empieza la tanda: 0 es el arranque de la subida y 12 el pico (mínimo 0, máximo 100). |
+| `indice_resistencia` | número | 0.7 | (pico − fin de diástole) / pico del latido; la carótida común sana da de 0.56 a 0.75 según el estudio (mínimo 0, máximo 0.95). |
+| `vectorial` | verdadero o falso | falso | Doppler vectorial: una onda plana por ángulo en cada emisión de la tanda, y las dos componentes de la velocidad en vez de sólo la axial (cuesta tantas veces más como ángulos haya). |
 | `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
 
@@ -834,11 +838,15 @@ ecografia eco { cuerpo: pierna, frecuencia: 5 MHz, angulos: [-8, 0, 8] grados }
 | `.velocidad` | Doppler color: velocidad hacia la sonda (necesita «flujo») |
 | `.potencia_flujo` | Doppler potencia: cuánto eco se mueve (necesita «flujo») |
 | `.espectro` | Doppler espectral de lo que lleva color (necesita «flujo») |
+| `.velocidad_lateral` | Doppler vectorial: velocidad a lo ancho de la imagen (necesita «vectorial») |
+| `.velocidad_total` | Doppler vectorial: módulo de la velocidad (necesita «vectorial») |
+| `.direccion_flujo` | Doppler vectorial: ángulo del flujo con el haz (necesita «vectorial») |
+| `.latido` | Forma del latido: velocidad del eje del vaso en el ciclo (necesita «pulso») |
 | `.pelicula` | El pulso propagándose (primera emisión) |
 | `.presion_maxima` | Presión máxima en cada punto |
 | `.senales` | Señal que recibe cada elemento en la primera emisión |
 
-Resuelve las ondas longitudinales y transversales, con atenuación, dentro de un corte: el haz no se abre ni se enfoca fuera del plano. Con «armonico» la propagación es no lineal: cada emisión se repite con el pulso invertido y al sumar los ecos se anula la frecuencia emitida. Con «flujo» el moteado de la sangre corre entre las emisiones de la tanda y la fase de los ecos da la velocidad, como en un ecógrafo: por encima de «prf» / 4 por la longitud de onda el color da la vuelta.
+Resuelve las ondas longitudinales y transversales, con atenuación, dentro de un corte: el haz no se abre ni se enfoca fuera del plano. Con «armonico» la propagación es no lineal: cada emisión se repite con el pulso invertido y al sumar los ecos se anula la frecuencia emitida. Con «flujo» el moteado de la sangre corre entre las emisiones de la tanda y la fase de los ecos da la velocidad, como en un ecógrafo: por encima de «prf» / 4 por la longitud de onda el color da la vuelta. Con «pulso» la sangre sigue la forma de un latido y la tanda, que dura milisegundos, se toma en la «fase_latido» que se pida: para ver todo el ciclo hay que repetir la escena en varias fases. Con «vectorial» cada emisión se hace con dos o más ondas planas inclinadas y sus velocidades axiales dan las dos componentes por mínimos cuadrados; el modo B es el de la primera onda, sin componer.
 
 ### `onda`
 
