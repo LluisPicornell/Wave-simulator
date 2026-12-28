@@ -10,7 +10,9 @@ from wavesim.lang import SceneError, Session
 from wavesim.lang.reference import gallery, help_text, libraries, markdown
 from wavesim.lang.registry import COMPONENTS, FUNCTIONS
 from wavesim.lang.units import to_unit
+from wavesim.lang.values import Image
 from wavesim.lang.views import MovieView, save_views
+from wavesim.materials.mri import MRI
 from wavesim.materials.tissues import TISSUES
 from wavesim.phantoms.phantom import TISSUE_INDEX
 
@@ -221,6 +223,7 @@ def test_impossible_bodies_are_explained(session):
     (CROSS + "tac s { cuerpo: t, proyecciones: 40, haz: abanico, reconstruccion: iterativa, iteraciones: 2 }",
      ["imagen"]),
     (SMALL + "resonancia s { cuerpo: c, secuencia: STIR }", ["imagen"]),
+    (SMALL + "resonancia s { cuerpo: c, secuencia: DWI, voxel: 1 mm }", ["imagen", "adc"]),
     ("segmento_3d t { hueso: radio, longitud: 6 mm, resolucion: 1 mm }\nradiografia_3d s { cuerpo: t }", ["imagen"]),
     ("segmento_3d t { hueso: radio, longitud: 6 mm, resolucion: 1 mm, hueco: 1 mm }\n"
      "tac_3d s { cuerpo: t, proyecciones: 40, media_vuelta: verdadero }",
@@ -383,11 +386,30 @@ def test_copies_are_announced_with_their_name():
     ("trayectoria: radial", "simular los espines"), ("motor: bloch, disparos: 10", "un disparo por fila"),
     ("motor: bloch, trayectoria: espiral, ancho_banda: 200 Hz", "los gradientes del equipo"),
     ("motor: bloch, secuencia: UTE, trayectoria: cartesiana", "no cabe en una lectura cartesiana"),
+    ("secuencia: DWI, motor: bloch, flujo: 0.2 m/s, velocidad_maxima: 1 m/s", "no caben en la misma lectura"),
 ])
 def test_resonance_options_that_do_not_go_together(session, options, message):
     with pytest.raises(SceneError, match=message) as error:
         session.run(SMALL + f"resonancia s {{ cuerpo: c, {options} }}")
     assert error.value.hint
+
+
+def test_la_difusion_apaga_el_agua_y_mide_su_coeficiente(session):
+    """La secuencia DWI trae su propio peso de difusión, y de ahí sale el mapa de ADC."""
+    session.run("""cuerpo c { anatomia: vacio, relleno: musculo, ancho: 20 mm, profundidad: 20 mm
+  circulo charco { centro: [0, 10] mm, radio: 5 mm, material: liquido_cefalorraquideo }
+}
+resonancia agua { cuerpo: c, secuencia: T2, voxel: 1 mm, senal_ruido: 0 }
+resonancia dwi { cuerpo: c, secuencia: DWI, voxel: 1 mm, senal_ruido: 0 }
+""")
+    plain, weighted = (session.names[n].data["image"] for n in ("agua", "dwi"))
+    middle = (slice(8, 12), slice(8, 12))  # dentro del charco de líquido, lejos del borde
+    assert weighted[middle].max() < 0.1 * plain[middle].max(), "el agua libre se apaga del todo"
+    adc = session.names["dwi"].data["adc"]
+    assert np.median(adc[middle]) == pytest.approx(MRI["csf"].adc, rel=0.1)
+    assert isinstance(session.names["dwi"].get("adc"), Image)
+    with pytest.raises(SceneError, match="sale con «difusion»"):
+        session.names["agua"].get("adc")
 
 
 SEGMENT = ("segmento_3d t { hueso: tibia, longitud: 16 mm, resolucion: 0.8 mm, hueco: 1.6 mm, arco: 120 grados, "

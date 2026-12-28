@@ -12,7 +12,8 @@ Imprime las tablas de ``docs/validacion/rm.md``. Casos:
   (d) campo ΔB0 de un cilindro infinito perpendicular a B0 frente a la solución exacta;
   (e) pierna (corte transversal y longitudinal): imágenes con y sin artefactos y visibilidad de la fractura;
   (f) tiempos de ejecución a 128x128;
-  (g) lecturas radial y espiral: un disco uniforme frente a su señal, y tiempos en el antebrazo (``--only g``, ~40 s).
+  (g) lecturas radial y espiral: un disco uniforme frente a su señal, y tiempos en el antebrazo (``--only g``, ~40 s);
+  (h) difusión: la señal que deja cada peso y el ADC que se recupera de dos imágenes, con y sin ruido (``--only h``).
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ import numpy as np
 
 from wavesim.core.grid import Grid2D
 from wavesim.materials.mri import FAT_PEAKS, GAMMA_BAR, MRI
-from wavesim.mri import SEQUENCES, signal, spatial, tissue_signal
+from wavesim.mri import SEQUENCES, adc_map, mri_scan, signal, spatial, tissue_signal
 from wavesim.mri import susceptibility as sus
 from wavesim.mri.sequences import Sequence
 from wavesim.mri.spatial import BlochPhysics, Isochromats
@@ -406,13 +407,63 @@ def caso_g():
         print(f"| {seq}, {path} | {shape[0]} x {shape[1]} | {ms:.2f} | {im.timings['total']:.1f} |", flush=True)
 
 
+# --------------------------------------------------------------------------
+# (h) Difusión
+# --------------------------------------------------------------------------
+def _bands(tissues, dx=0.5e-3):
+    """Bandas verticales de tejido, de 12 mm, en un cuadrado de 40 mm."""
+    g = Grid2D.from_size(40e-3, 40e-3, dx, x0=-20e-3, z0=0.0)
+    labels = np.full(g.shape, TISSUE_INDEX["air"], np.int16)
+    x, z = g.meshgrid()
+    edges = {}
+    for n, tissue in enumerate(tissues):
+        x0 = -18e-3 + n * 12e-3
+        labels[(x >= x0) & (x < x0 + 11e-3) & (z > 4e-3) & (z < 36e-3)] = TISSUE_INDEX[tissue]
+        edges[tissue] = (x0, x0 + 11e-3)
+    return Phantom(g, labels), edges
+
+
+def _inside(adc, edges, margin=3e-3):
+    """La mediana del ADC medido dentro de cada banda, sin sus bordes."""
+    x = np.linspace(-20e-3, 20e-3, adc.shape[1])
+    return {t: float(np.median(adc[:, (x >= x0 + margin) & (x < x1 - margin)])) for t, (x0, x1) in edges.items()}
+
+
+def caso_h():
+    print("\n## (h) Difusión: la señal que queda, por tejido y por peso")
+    print("| tejido | ADC de tabla | b = 500 | b = 1000 | b = 2000 | exacto a b = 1000 |")
+    print("|---|---|---|---|---|---|")
+    for tissue in ("csf", "gray_matter", "white_matter", "muscle", "liver", "fat", "cortical_bone"):
+        plain = tissue_signal(tissue, Sequence("", "SE", tr=4000.0, te=80.0, fat_sat=True))
+        row = []
+        for b in (500.0, 1000.0, 2000.0):
+            seq = Sequence("", "SE", tr=4000.0, te=80.0, fat_sat=True, b=b)
+            row.append(tissue_signal(tissue, seq) / plain if plain else 0.0)
+        exact = np.exp(-1000.0 * MRI[tissue].adc * 1e-3)
+        print(f"| {tissue} | {MRI[tissue].adc:.2f} | {row[0]:.3f} | {row[1]:.3f} | {row[2]:.3f} | {exact:.3f} |")
+
+    tissues = ("muscle", "csf", "liver")
+    phantom, edges = _bands(tissues)
+    print("\n## ADC recuperado de dos imágenes (vóxel de 1 mm, bandas de 11 mm)")
+    print("| S/R | b bajo | b alto | " + " | ".join(f"{t} (tabla {MRI[t].adc:.2f})" for t in tissues) + " |")
+    print("|---|---|---|" + "---|" * len(tissues))
+    for snr in (0, 80, 40, 20):
+        for low, high in ((0.0, 1000.0), (0.0, 2000.0), (500.0, 1500.0)):
+            images = [mri_scan(phantom, Sequence("", "SE", tr=4000.0, te=80.0, fat_sat=True, b=b), voxel=1e-3,
+                               snr=snr, texture=0, rng=np.random.default_rng(n)).magnitude
+                      for n, b in enumerate((low, high))]
+            got = _inside(adc_map(*images, high, low, floor=0.02), edges)
+            print(f"| {snr or 'sin ruido'} | {low:.0f} | {high:.0f} | "
+                  + " | ".join(f"{got[t]:.2f}" for t in tissues) + " |")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--quick", action="store_true", help="omite el modo línea a línea (el más lento)")
-    ap.add_argument("--only", choices=["g"], help="sólo las lecturas radial y espiral")
+    ap.add_argument("--only", choices=["g", "h"], help="sólo las lecturas no cartesianas o sólo la difusión")
     args = ap.parse_args()
     if args.only:
-        return caso_g()
+        return caso_g() if args.only == "g" else caso_h()
     t0 = time.perf_counter()
     caso_a()
     caso_b()
@@ -422,6 +473,7 @@ def main():
     caso_e_longitudinal()
     caso_f(args.quick)
     caso_g()
+    caso_h()
     print(f"\nTiempo total: {time.perf_counter() - t0:.0f} s")
 
 

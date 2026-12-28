@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 
 import numpy as np
 
@@ -22,7 +23,7 @@ from ..em.spectrum import column_layers, through_transmission_db
 from ..em.xray_scatter import ScatterOptions
 from ..materials.acoustic import ACOUSTIC
 from ..materials.tissues import TISSUES, tissue_keys
-from ..mri import SEQUENCES, Flow, Motion, mri_scan, noncartesian
+from ..mri import SEQUENCES, Flow, Motion, adc_map, mri_scan, noncartesian
 from ..mri import resolve as resolve_sequence
 from ..particles._transport import HAS_NUMBA
 from ..phantoms import Phantom
@@ -1468,11 +1469,19 @@ class Resonance(Simulation):
         self.voxel = max(a["voxel"] * MM, self.dx)
         self.bloch = a["motor"] == "bloch"
         self.spins = spin_options(a)
+        self.sequence = resolve_sequence(a["secuencia"], a["campo"])
+        if a["difusion"] is not None:
+            self.sequence = replace(self.sequence, b=a["difusion"])
+        if self.sequence.b and a["velocidad_maxima"]:
+            raise _param_error("la difusión y el contraste de fase no caben en la misma lectura", "difusion",
+                               "Haz dos simulaciones.")
 
     def estimate(self) -> Estimate:
         cells, a = self.body.cells(self.dx), self.args
         detail = f"{a['secuencia']}, {a['campo']:.3g} T, vóxel de {self.voxel * 1e3:.2g} mm"
-        reads = 2 if a["velocidad_maxima"] else 1
+        if self.sequence.b:
+            detail += f", b = {self.sequence.b:.0f} s/mm²"
+        reads = 2 if a["velocidad_maxima"] or self.sequence.b else 1  # el mapa de ADC necesita la lectura sin peso
         if self.bloch and self.spins["trajectory"] != "cartesian":
             size = float(np.hypot(*self.body.size))
             seq = resolve_sequence(a["secuencia"], a["campo"])
@@ -1493,13 +1502,21 @@ class Resonance(Simulation):
         ph = self.body.phantom(self.dx, self.warn, "air")
         a = self.args
         options = {"engine": "bloch", **self.spins} if self.bloch else {}
-        try:
-            im = mri_scan(ph, a["secuencia"], a["campo"], self.voxel, a["senal_ruido"],
-                          rng=np.random.default_rng(a["semilla_ruido"]), **options)
+
+        def scan(seq, seed):
+            return mri_scan(ph, seq, a["campo"], self.voxel, a["senal_ruido"],
+                            rng=np.random.default_rng(seed), **options)
+
+        try:  # la lectura sin peso lleva su propio ruido: en el equipo son dos adquisiciones distintas
+            im = scan(self.sequence, a["semilla_ruido"])
+            plain = scan(replace(self.sequence, b=0.0), a["semilla_ruido"] + 1) if self.sequence.b else None
         except ValueError as e:  # tiempos que no caben en la secuencia
             raise SceneError(str(e)) from None
-        return {"image": im.magnitude, "x": im.x, "z": im.z, "outlines": outlines(ph),
-                "top": float(np.percentile(im.magnitude, 99.7)), "velocity": getattr(im, "velocity", None)}
+        out = {"image": im.magnitude, "x": im.x, "z": im.z, "outlines": outlines(ph),
+               "top": float(np.percentile(im.magnitude, 99.7)), "velocity": getattr(im, "velocity", None)}
+        if plain is not None:
+            out["adc"] = adc_map(plain.magnitude, im.magnitude, self.sequence.b)
+        return out
 
     def prop_imagen(self) -> Image:
         d = self.data
@@ -1513,14 +1530,25 @@ class Resonance(Simulation):
         return Image(velocity_shown(d["velocity"], d["image"], d["top"]), d["x"], d["z"], "velocidad [m/s]",
                      name=self.titled("velocidad"), cmap="campo", vmin=-venc, vmax=venc, outlines=d["outlines"])
 
+    def prop_adc(self) -> Image:
+        d = self.data
+        if "adc" not in d:
+            raise SceneError("el mapa de difusión sale con «difusion» o con la secuencia DWI")
+        return Image(d["adc"], d["x"], d["z"], "ADC [1e-3 mm²/s]", name=self.titled("difusión"), vmin=0.0, vmax=3.5,
+                     outlines=d["outlines"])
+
 
 @component("resonancia", "Simulaciones", "Imagen de resonancia magnética.", [
     _BODY, Param("secuencia", "opcion", "contraste: T1 y PD para la anatomía, T2, STIR y las de grasa suprimida (FS) "
-                 "para el edema, GRE y UTE para el hueso", default="T1", options=tuple(SEQUENCES)),
+                 "para el edema, GRE y UTE para el hueso, DWI para el agua que se mueve", default="T1",
+                 options=tuple(SEQUENCES)),
     Param("campo", "cantidad", "campo magnético", "T", default=1.5, low=0.05, high=10.0),
     Param("voxel", "cantidad", "tamaño de píxel", "mm", default=0.4, low=0.05, high=10.0),
     Param("senal_ruido", "cantidad", "relación señal a ruido en el músculo; 0 = sin ruido", default=40.0, low=0.0,
           high=1e6),
+    Param("difusion", "cantidad", "el valor b: cuánto pesan los gradientes de difusión, que apagan al tejido por el "
+          "que el agua se mueve (la señal cae con exp(-b·ADC)); con él sale también «adc»", "s/mm2", low=0.0,
+          high=1e4, auto="1000 en la secuencia DWI, y nada en las demás"),
     Param("motor", "opcion", "«ecuacion» usa la señal de cada tejido; «bloch» simula los espines, con los artefactos "
           "de susceptibilidad y desplazamiento químico", default="ecuacion", options=("ecuacion", "bloch")),
     *_TRAJECTORY,
@@ -1530,7 +1558,8 @@ class Resonance(Simulation):
                       high=100.0, advanced=True),
     _RESOLUTION, _NOISE_SEED,
 ], example="resonancia edema { cuerpo: pierna, secuencia: STIR, campo: 3 T }", properties={
-    "imagen": "la imagen de resonancia", "velocidad": "la de la sangre, con «velocidad_maxima»"})
+    "imagen": "la imagen de resonancia", "velocidad": "la de la sangre, con «velocidad_maxima»",
+    "adc": "el mapa de difusión, con «difusion» o la secuencia DWI"})
 def _build_resonance(args: Args, ctx, name):
     return Resonance("resonancia", args, ctx, name)
 

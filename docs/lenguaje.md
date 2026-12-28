@@ -385,6 +385,19 @@ resonancia sangre { cuerpo: corte, secuencia: GRE, motor: bloch, voxel: 2 mm, fl
 mostrar respirando, sangre.velocidad
 ```
 
+La secuencia `DWI` pesa la señal con la difusión del agua: los líquidos se apagan y el tejido denso se queda. Con
+`difusion` se le pone otro valor b a cualquier secuencia, y entonces la simulación hace también la lectura sin peso y
+`adc` da el mapa de difusión, en 1e-3 mm²/s, igual que en el equipo
+([validación](validacion/rm.md#h-difusión)).
+
+```onda
+cuerpo_3d cabeza { region: cabeza }
+
+resonancia_3d ictus { cuerpo: cabeza, secuencia: DWI, voxel: 2 mm, grosor: 5 mm }
+resonancia_3d fuerte = ictus con { difusion: 2000 s/mm2 }
+mostrar ictus.imagen, ictus.adc, fuerte.imagen
+```
+
 `luz_3d` sigue fotones por el cuerpo desde una `lampara`: un láser, un LED o la punta de una fibra. Cada `fotodetector`
 dice cuánta luz recoge, por qué tejidos ha pasado y cuánto ha tardado, y `calentamiento` puede partir de ella
 ([validación](validacion/optica3d.md)).

@@ -3,6 +3,12 @@
 Suponen pulsos ideales y destrucción completa de la magnetización transversal
 al final de cada TR (spoiling), lo que en ``bloch.py`` se verifica numéricamente.
 Tiempos en milisegundos.
+
+Con ``b`` la secuencia lleva gradientes de difusión, y la señal de cada tejido se
+multiplica por ``exp(-b·ADC)``: el movimiento del agua entre los dos gradientes
+deshace parte de la fase que el primero puso. Se aplica como factor porque la
+señal es proporcional a la magnetización de partida, así que atenuar la
+transversal durante el eco y partir de menos magnetización dan lo mismo.
 """
 
 from __future__ import annotations
@@ -13,7 +19,8 @@ import numpy as np
 
 from ..materials.mri import FAT_FRACTION, MRI
 
-__all__ = ["FAT_FRACTION", "SEQUENCES", "Sequence", "resolve", "signal", "tissue_signal"]
+__all__ = ["FAT_FRACTION", "SEQUENCES", "Sequence", "attenuation", "resolve", "signal", "tissue_signal",
+           "unweighted"]
 
 
 @dataclass(frozen=True)
@@ -28,6 +35,7 @@ class Sequence:
     flip_deg: float = 90.0
     fat_sat: bool = False
     fat_sat_residual: float = 0.05
+    b: float = 0.0  # peso de difusión (s/mm²); 0 es sin gradientes de difusión
 
 
 SEQUENCES: dict[str, Sequence] = {
@@ -41,7 +49,23 @@ SEQUENCES: dict[str, Sequence] = {
     "GRE": Sequence("Eco de gradiente T2*", "GRE", tr=30.0, te=5.0, flip_deg=20.0),
     # Eco ultracorto: el hueso cortical (T2* < 1 ms) deja de ser negro
     "UTE": Sequence("UTE (eco ultracorto)", "GRE", tr=10.0, te=0.05, flip_deg=10.0),
+    # Difusión: espín-eco con gradientes a los dos lados del 180°, y la grasa fuera para que no doble la imagen
+    "DWI": Sequence("Difusión (b = 1000)", "SE", tr=4000.0, te=80.0, fat_sat=True, b=1000.0),
 }
+
+
+def attenuation(adc, b: float) -> np.ndarray:
+    """Lo que queda de la señal con ``b`` (s/mm²) en un tejido de ``adc`` (1e-3 mm²/s)."""
+    return np.exp(-b * np.asarray(adc, dtype=float) * 1e-3)
+
+
+def unweighted(seq: Sequence) -> Sequence:
+    """La misma secuencia sin gradientes de difusión.
+
+    Marca el nivel de ruido de la imagen: la bobina, el ancho de banda y el número de lecturas no cambian al pesar la
+    difusión, así que el ruido es el mismo y lo que baja es la señal.
+    """
+    return seq if not seq.b else replace(seq, b=0.0)
 
 
 def resolve(seq: Sequence | str, b0: float) -> Sequence:
@@ -52,9 +76,14 @@ def resolve(seq: Sequence | str, b0: float) -> Sequence:
     return seq
 
 
-def signal(pd, t1, t2, t2s, seq: Sequence):
-    """Magnitud de la señal (unidades arbitrarias, PD del agua = 1)."""
+def signal(pd, t1, t2, t2s, seq: Sequence, adc=None):
+    """Magnitud de la señal (unidades arbitrarias, PD del agua = 1).
+
+    Con ``adc`` (1e-3 mm²/s) y una secuencia con ``b``, la señal lleva además la pérdida por difusión.
+    """
     pd, t1, t2, t2s = (np.asarray(v, dtype=float) for v in (pd, t1, t2, t2s))
+    if seq.b and adc is not None:
+        pd = pd * attenuation(adc, seq.b)
     if seq.kind == "SE":
         long = 1 - 2 * np.exp(-(seq.tr - seq.te / 2) / t1) + np.exp(-seq.tr / t1)
         return pd * long * np.exp(-seq.te / t2)
@@ -71,7 +100,7 @@ def signal(pd, t1, t2, t2s, seq: Sequence):
 def tissue_signal(tissue: str, seq: Sequence | str, b0: float = 1.5) -> float:
     seq = resolve(seq, b0)
     pd, t1, t2, t2s = MRI[tissue].at_field(b0)
-    s = float(signal(pd, t1, t2, t2s, seq))
+    s = float(signal(pd, t1, t2, t2s, seq, MRI[tissue].adc))
     if seq.fat_sat:
         ff = FAT_FRACTION.get(tissue, 0.0)
         s *= 1 - ff * (1 - seq.fat_sat_residual)

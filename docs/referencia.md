@@ -1012,10 +1012,11 @@ resonancia edema { cuerpo: pierna, secuencia: STIR, campo: 3 T }
 | Parámetro | Qué se escribe | Por defecto | Qué es |
 |---|---|---|---|
 | `cuerpo` | cuerpo o seccion | obligatorio | Lo que se examina. |
-| `secuencia` | T1 · T2 · PD · PD_FS · T2_FS · STIR · GRE · UTE | T1 | Contraste: T1 y PD para la anatomía, T2, STIR y las de grasa suprimida (FS) para el edema, GRE y UTE para el hueso. |
+| `secuencia` | T1 · T2 · PD · PD_FS · T2_FS · STIR · GRE · UTE · DWI | T1 | Contraste: T1 y PD para la anatomía, T2, STIR y las de grasa suprimida (FS) para el edema, GRE y UTE para el hueso, DWI para el agua que se mueve. |
 | `campo` | T | 1.5 T | Campo magnético (mínimo 0.05, máximo 10). |
 | `voxel` | mm | 0.4 mm | Tamaño de píxel (mínimo 0.05, máximo 10). |
 | `senal_ruido` | número | 40 | Relación señal a ruido en el músculo; 0 = sin ruido (mínimo 0, máximo 1e+06). |
+| `difusion` | s/mm2 | 1000 en la secuencia DWI, y nada en las demás | El valor b: cuánto pesan los gradientes de difusión, que apagan al tejido por el que el agua se mueve (la señal cae con exp(-b·ADC)); con él sale también «adc» (mínimo 0, máximo 10000). |
 | `motor` | ecuacion · bloch | ecuacion | «ecuacion» usa la señal de cada tejido; «bloch» simula los espines, con los artefactos de susceptibilidad y desplazamiento químico. |
 | `trayectoria` | cartesiana · radial · espiral | cartesiana, y radial en UTE | Cómo se recorre la lectura con «bloch»: la cartesiana desplaza la grasa; la radial y la espiral la emborronan, y con pocos disparos dejan rayas. |
 | `disparos` | entero | los que llenan la imagen, o 16 espirales | Radios o espirales de esas dos lecturas (mínimo 1, máximo 5000). |
@@ -1034,6 +1035,7 @@ resonancia edema { cuerpo: pierna, secuencia: STIR, campo: 3 T }
 |---|---|
 | `.imagen` | La imagen de resonancia |
 | `.velocidad` | La de la sangre, con «velocidad_maxima» |
+| `.adc` | El mapa de difusión, con «difusion» o la secuencia DWI |
 
 ### `calentamiento`
 
@@ -1341,7 +1343,7 @@ resonancia_3d craneo { cuerpo: cabeza, secuencia: T2, orientacion: sagital }
 | Parámetro | Qué se escribe | Por defecto | Qué es |
 |---|---|---|---|
 | `cuerpo` | cuerpo_3d o segmento_3d | obligatorio | Lo que se examina. |
-| `secuencia` | T1 · T2 · PD · PD_FS · T2_FS · STIR · GRE · UTE | T1 | Contraste, como en «resonancia». |
+| `secuencia` | T1 · T2 · PD · PD_FS · T2_FS · STIR · GRE · UTE · DWI | T1 | Contraste, como en «resonancia». |
 | `campo` | T | 1.5 T | Campo magnético, de los pies a la cabeza (mínimo 0.05, máximo 10). |
 | `orientacion` | transversal · coronal · sagital | transversal | La de los cortes. |
 | `modo` | cortes · volumen | cortes | «cortes», uno a uno, o «volumen», todo a la vez y con vóxeles más finos. |
@@ -1350,6 +1352,7 @@ resonancia_3d craneo { cuerpo: cabeza, secuencia: T2, orientacion: sagital }
 | `separacion` | mm | 0 mm | Hueco entre un corte y el siguiente (mínimo 0, máximo 100). |
 | `corte` | mm | el centro, o la fractura | Coordenada del corte que enseña «imagen»: x en los transversales, y en los sagitales, z en los coronales. |
 | `senal_ruido` | número | 40 | Relación señal a ruido en el músculo; 0 = sin ruido (mínimo 0, máximo 1e+06). |
+| `difusion` | s/mm2 | 1000 en la secuencia DWI, y nada en las demás | El valor b, como en «resonancia»: con él sale también «adc» (mínimo 0, máximo 10000). |
 | `motor` | ecuacion · bloch | ecuacion | «ecuacion» usa la señal de cada tejido; «bloch» simula los espines, con el perfil del corte, la grasa desplazada y el campo que deforman los tejidos y el aire. |
 | `ancho_banda` | Hz | 130 Hz, o lo que quepa en el eco | Velocidad de lectura por píxel: más alta, menos desplazamiento de la grasa (mínimo 1, máximo 100000). |
 | `susceptibilidad` | verdadero o falso | sí, con «bloch» | Si los tejidos y el aire deforman el campo. |
@@ -1370,6 +1373,7 @@ resonancia_3d craneo { cuerpo: cabeza, secuencia: T2, orientacion: sagital }
 | `.imagen` | El corte más cercano a «corte» |
 | `.campo` | Cuánto se desvía el campo en cada punto (con «bloch») |
 | `.velocidad` | La de la sangre en ese corte, con «velocidad_maxima» |
+| `.adc` | El mapa de difusión del corte, con «difusion» o la secuencia DWI |
 
 Cada corte se calcula como si se adquiriera solo, salvo con «interferencia». El eco ultracorto (UTE) no deja tiempo para elegir un corte: con «bloch» necesita «modo: volumen».
 

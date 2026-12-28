@@ -470,6 +470,51 @@ exacta del tejido (`python benchmarks/mri_validation.py --only g`):
 Antebrazo, malla de 0.2 mm y vóxel de 0.4 mm, un hilo: cartesiana 0.4 s, radial 12 s
 (393 diámetros), espiral 18 s (16 de 19 ms), UTE radial 14 s (786 radios).
 
+### (h) Difusión
+
+La secuencia `DWI` (eco de espín con TR 4000, TE 80 y grasa suprimida, b = 1000 s/mm²)
+y el parámetro `difusion` de `resonancia` y `resonancia_3d` pesan la señal de cada
+tejido con exp(−b·ADC), con el `adc` de la tabla de
+[propiedades](propiedades.md#coeficiente-de-difusión-aparente-1e-3-mm²s). El mapa de
+ADC (`adc_map`) sale de dos adquisiciones, una con peso y otra sin él, como en el
+equipo: el simulador hace las dos, cada una con su ruido.
+
+Lo que queda de la señal de cada tejido (`python benchmarks/mri_validation.py --only h`):
+
+| tejido | ADC | b = 500 | b = 1000 | b = 2000 |
+|---|---|---|---|---|
+| `csf` | 3.20 | 0.202 | 0.041 | 0.002 |
+| `gray_matter` | 0.85 | 0.654 | 0.427 | 0.183 |
+| `white_matter` | 0.70 | 0.705 | 0.497 | 0.247 |
+| `muscle` | 1.40 | 0.497 | 0.247 | 0.061 |
+| `liver` | 1.28 | 0.527 | 0.278 | 0.077 |
+| `fat` | 0.25 | 0.882 | 0.779 | 0.607 |
+| `cortical_bone` | 0.10 | 0.951 | 0.905 | 0.819 |
+
+Así, en la DWI el líquido cefalorraquídeo queda en el 4 % de lo que da sin peso
+mientras el cerebro conserva la mitad: es el contraste al revés del T2, que es
+justo para lo que se usa.
+
+ADC recuperado de dos imágenes de un fantoma de bandas de 11 mm, vóxel de 1 mm,
+midiendo la mediana del interior de cada banda:
+
+| S/R | b | `muscle` (1.40) | `csf` (3.20) | `liver` (1.28) |
+|---|---|---|---|---|
+| sin ruido | 0 → 1000 | 1.33 | 3.20 | 1.24 |
+| sin ruido | 0 → 2000 | 1.36 | 3.18 | 1.26 |
+| sin ruido | 500 → 1500 | 1.38 | 3.19 | 1.29 |
+| 40 | 0 → 1000 | 1.35 | 3.20 | 1.27 |
+| 40 | 0 → 2000 | 1.37 | 3.17 | 1.27 |
+| 20 | 0 → 1000 | 1.36 | 3.19 | 1.28 |
+| 20 | 0 → 2000 | 1.37 | 3.15 | 1.28 |
+
+El error es del 1-5 %, y viene del k-space recortado (los bordes de la banda se
+mezclan con el aire, y a b alto la señal que queda es poca). Con ruido el mapa
+empeora poco porque sólo se mide donde la imagen sin peso tiene señal, pero se ve
+la caída del LCR a b = 2000 y S/R 20 (3.15), que es el sesgo de Rice: la magnitud
+no baja de su suelo de ruido, así que el ADC medido se queda corto. Donde el
+cociente sale negativo el mapa queda a cero, como en el equipo.
+
 ## 4. En tres dimensiones
 
 `mri_volume` (`mri/volume.py`, y `resonancia_3d` en el lenguaje) da cortes en
@@ -589,6 +634,13 @@ Un equipo mide ese mapa con ruido; aquí es el verdadero.
   ≈ agua; corrección de Lorentz isótropa (discutible en tejidos anisótropos);
   error de discretización con B0 oblicuo a la malla (tabla (d)).
 - **Bobina**: modelo de la espira en su eje, no Biot-Savart.
+- **Difusión**: un solo exponencial isótropo por tejido. No hay dirección de
+  gradientes ni tensor (nada de DTI, FA ni tractografía), ni el doble
+  compartimento de la perfusión (IVIM) a b bajo, ni curvatura a b alto
+  (kurtosis), ni intercambio entre tejidos vecinos. Los gradientes no se
+  simulan: se aplica la atenuación, así que no aparecen ni el TE que exige un b
+  alto ni la distorsión de la lectura EPI con la que se adquiere la difusión en
+  un equipo real. El ADC no depende de la temperatura.
 - **No se ha comparado con KomaMRI ni JEMRIS**, que no se pueden instalar en el
   entorno. Sí con MRzeroCore, a una parte por millón en la señal de seis
   secuencias, y con Sycomore en un pulso con forma ([cruzada_rm](cruzada_rm.md)).

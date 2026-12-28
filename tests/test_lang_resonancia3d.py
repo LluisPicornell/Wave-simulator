@@ -5,6 +5,7 @@ import pytest
 
 from wavesim.lang import SceneError, Session
 from wavesim.lang.values import Image, Volume
+from wavesim.materials.mri import MRI
 from wavesim.mri import tissue_signal
 
 LIMB = "cuerpo_3d miembro { region: antebrazo, resolucion: 3 mm }\n"
@@ -105,6 +106,26 @@ resonancia_3d vasos = sola con { secuencia: GRE, flujo: 20 cm/s, velocidad_maxim
     assert isinstance(velocity, Image) and velocity.vmax == 0.5 and np.abs(velocity.data).max() > 0.1
     with pytest.raises(SceneError, match="velocidad_maxima"):
         session.names["sola"].get("velocidad")
+
+
+def test_la_difusion_apaga_el_agua_y_devuelve_su_mapa(session):
+    """Con «difusion», el líquido se apaga y «adc» sale con el coeficiente de cada tejido."""
+    session.run(LIMB + """
+resonancia_3d plano { cuerpo: miembro, secuencia: T2, voxel: 3 mm, senal_ruido: 0 }
+resonancia_3d pesada { cuerpo: miembro, secuencia: T2, difusion: 1000 s/mm2, voxel: 3 mm, senal_ruido: 0 }
+""")
+    plain, weighted = (session.names[n].data["image"] for n in ("plano", "pesada"))
+    assert weighted.max() < 0.5 * plain.max(), "con los gradientes de difusión queda menos señal"
+    adc = session.names["pesada"].data["adc"]
+    assert adc.shape == plain.shape and np.all(adc >= 0.0)
+    seen = adc[adc > 0]
+    # donde el T2 tiene señal hay sobre todo grasa y médula, que es lo que menos difunde, y algo de músculo
+    assert MRI["fat"].adc <= np.median(seen) <= MRI["muscle"].adc
+    assert np.percentile(seen, 98) < MRI["water"].adc, "y no hay agua libre en un antebrazo"
+    cut = session.names["pesada"].get("adc")
+    assert isinstance(cut, Image) and "ADC" in cut.label
+    with pytest.raises(SceneError, match="sale con «difusion»"):
+        session.names["plano"].get("adc")
 
 
 def test_the_estimate_is_shown_before_running(session):

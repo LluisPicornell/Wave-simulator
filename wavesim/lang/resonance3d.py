@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 
 from ..core.grid3d import Grid3D
-from ..mri import SEQUENCES, mri_volume, noncartesian, resolve
+from ..mri import SEQUENCES, adc_map, mri_volume, noncartesian, resolve
 from ..mri.volume import PLANES, slice_centers
 from .bodies import MM, outlines
 from .context import Estimate
@@ -38,6 +40,12 @@ class Resonance3D(Simulation3D):
             if a[k] and not self.bloch:
                 raise _param_error(f"«{k}» necesita simular los espines", k, "Añade «motor: bloch».")
         self.spins = spin_options(a)
+        self.sequence = resolve(a["secuencia"], a["campo"])
+        if a["difusion"] is not None:
+            self.sequence = replace(self.sequence, b=a["difusion"])
+        if self.sequence.b and a["velocidad_maxima"]:
+            raise _param_error("la difusión y el contraste de fase no caben en la misma lectura", "difusion",
+                               "Haz dos simulaciones.")
         if self.bloch and a["secuencia"] == "UTE" and not self.slab:
             raise _param_error("en UTE no da tiempo a elegir un corte", "secuencia", "Usa «modo: volumen».")
         for k, why in (("separacion", "un volumen no deja huecos"), ("interferencia", "un volumen no tiene vecinos"),
@@ -81,26 +89,36 @@ class Resonance3D(Simulation3D):
             # espines
             each = 1.5e-8 * (across + down) / grid.dx + 4e-10 * cells + 1.6e-10 * tries * across * down / self.voxel**2
             seconds += samples * (images * shots * each + 6e-9 * grid.size * planes)
-        if a["velocidad_maxima"]:
+        if a["velocidad_maxima"] or self.sequence.b:  # el mapa de ADC necesita la lectura sin peso de difusión
             seconds *= 2
+        weight = f", b = {self.sequence.b:.0f} s/mm²" if self.sequence.b else ""
         return Estimate(float(seconds), 1.0, grid.size * (100 if self.bloch else 40) / 1e6,
                         f"{a['secuencia']}, {a['campo']:.3g} T, {many} de {self.thickness / MM:.3g} mm, píxel de "
-                        f"{self.voxel / MM:.2g} mm")
+                        f"{self.voxel / MM:.2g} mm{weight}")
 
     def compute(self, progress) -> dict:
         a, body = self.args, self.body.volume
-        try:
-            r = mri_volume(body, a["secuencia"], a["campo"], self.voxel, self.thickness, a["separacion"] * MM,
-                           self.plane, "volume" if self.slab else "slices", a["senal_ruido"],
-                           np.random.default_rng(a["semilla_ruido"]), "bloch" if self.bloch else "analytic",
-                           susceptibility=a["susceptibilidad"] is not False, crosstalk=a["interferencia"],
-                           progress=progress, **self.spins)
+
+        def scan(seq, seed, report):
+            return mri_volume(body, seq, a["campo"], self.voxel, self.thickness, a["separacion"] * MM,
+                              self.plane, "volume" if self.slab else "slices", a["senal_ruido"],
+                              np.random.default_rng(seed), "bloch" if self.bloch else "analytic",
+                              susceptibility=a["susceptibilidad"] is not False, crosstalk=a["interferencia"],
+                              progress=report, **self.spins)
+
+        try:  # la lectura sin peso lleva su propio ruido: en el equipo son dos adquisiciones distintas
+            r = scan(self.sequence, a["semilla_ruido"], progress)
+            plain = (scan(replace(self.sequence, b=0.0), a["semilla_ruido"] + 1, progress)
+                     if self.sequence.b else None)
         except ValueError as e:  # tiempos que no caben en la secuencia
             raise SceneError(str(e)) from None
         n = int(np.argmin(np.abs(getattr(r, self.normal) - self.at)))
         flat = getattr(body, f"slice_{self.normal}")(float(getattr(r, self.normal)[n]))
-        return {"image": r.magnitude, "x": r.x, "y": r.y, "z": r.z, "slice": n, "outlines": outlines(flat),
-                "top": float(np.percentile(r.magnitude, 99.5)), "field": r.field_hz, "velocity": r.velocity}
+        out = {"image": r.magnitude, "x": r.x, "y": r.y, "z": r.z, "slice": n, "outlines": outlines(flat),
+               "top": float(np.percentile(r.magnitude, 99.5)), "field": r.field_hz, "velocity": r.velocity}
+        if plain is not None:
+            out["adc"] = adc_map(plain.magnitude, r.magnitude, self.sequence.b)
+        return out
 
     def _cut(self, data: np.ndarray, *args, name: str, **kwargs) -> Image:
         d = self.data
@@ -137,6 +155,11 @@ class Resonance3D(Simulation3D):
         return self._cut(velocity_shown(d["velocity"], d["image"], d["top"]), "velocidad [m/s]", name="velocidad",
                          cmap="campo", vmin=-venc, vmax=venc)
 
+    def prop_adc(self) -> Image:
+        if "adc" not in self.data:
+            raise SceneError("el mapa de difusión sale con «difusion» o con la secuencia DWI")
+        return self._cut(self.data["adc"], "ADC [1e-3 mm²/s]", name="difusión", vmin=0.0, vmax=3.5)
+
     def prop_campo(self) -> Volume:
         if self.data["field"] is None:
             raise SceneError("el campo sólo se calcula con «motor: bloch» y «susceptibilidad: verdadero»")
@@ -161,6 +184,8 @@ class Resonance3D(Simulation3D):
           "z en los coronales", "mm", auto="el centro, o la fractura"),
     Param("senal_ruido", "cantidad", "relación señal a ruido en el músculo; 0 = sin ruido", default=40.0, low=0.0,
           high=1e6),
+    Param("difusion", "cantidad", "el valor b, como en «resonancia»: con él sale también «adc»", "s/mm2", low=0.0,
+          high=1e4, auto="1000 en la secuencia DWI, y nada en las demás"),
     Param("motor", "opcion", "«ecuacion» usa la señal de cada tejido; «bloch» simula los espines, con el perfil del "
           "corte, la grasa desplazada y el campo que deforman los tejidos y el aire", default="ecuacion",
           options=("ecuacion", "bloch")),
@@ -174,7 +199,8 @@ class Resonance3D(Simulation3D):
 ], example="resonancia_3d craneo { cuerpo: cabeza, secuencia: T2, orientacion: sagital }", properties={
     "volumen": "el volumen entero, para recorrerlo", "imagen": "el corte más cercano a «corte»",
     "campo": "cuánto se desvía el campo en cada punto (con «bloch»)",
-    "velocidad": "la de la sangre en ese corte, con «velocidad_maxima»"},
+    "velocidad": "la de la sangre en ese corte, con «velocidad_maxima»",
+    "adc": "el mapa de difusión del corte, con «difusion» o la secuencia DWI"},
     notes="Cada corte se calcula como si se adquiriera solo, salvo con «interferencia». El eco ultracorto (UTE) no "
           "deja tiempo para elegir un corte: con «bloch» necesita «modo: volumen».")
 def _build_resonance_3d(args: Args, ctx, name):

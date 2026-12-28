@@ -1,8 +1,11 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
 from wavesim.core.grid import Grid2D
-from wavesim.mri import SEQUENCES, bloch, mri_scan, resolve, signal, tissue_signal
+from wavesim.materials.mri import MRI
+from wavesim.mri import SEQUENCES, adc_map, bloch, mri_scan, resolve, signal, tissue_signal
 from wavesim.phantoms import RingFracture, cross_section_limb
 from wavesim.phantoms.phantom import TISSUE_INDEX, Phantom
 
@@ -28,6 +31,49 @@ def test_inversion_recovery_equation_matches_bloch():
 def test_stir_nulls_fat_and_shows_edema(b0):
     assert tissue_signal("fat", "STIR", b0) < 0.02 * tissue_signal("muscle", "STIR", b0)
     assert tissue_signal("edema", "STIR", b0) > 1.5 * tissue_signal("marrow", "STIR", b0)
+
+
+def test_la_difusion_apaga_cada_tejido_por_su_adc():
+    """La señal cae con exp(-b·ADC): el líquido se va y el cerebro se queda."""
+    for tissue in ("csf", "white_matter", "liver", "fat"):
+        plain = tissue_signal(tissue, replace(SEQUENCES["DWI"], b=0.0))
+        weighted = tissue_signal(tissue, SEQUENCES["DWI"])
+        want = np.exp(-1000.0 * MRI[tissue].adc * 1e-3)
+        assert weighted / plain == pytest.approx(want, rel=1e-9)
+    # el contraste de la difusión: a b = 1000 el agua libre se va y el cerebro pasa a ser lo más brillante
+    at_1000 = {t: tissue_signal(t, "DWI") for t in ("csf", "white_matter", "gray_matter", "muscle")}
+    assert at_1000["csf"] < 0.3 * at_1000["white_matter"], "el líquido cefalorraquídeo se apaga"
+    assert tissue_signal("csf", "T2") > 2 * tissue_signal("white_matter", "T2"), "y en T2 es al revés"
+    assert at_1000["gray_matter"] > at_1000["white_matter"] > at_1000["muscle"]
+
+
+def test_el_mapa_de_adc_devuelve_el_coeficiente_de_cada_tejido():
+    """De dos imágenes con distinto peso sale el ADC de la tabla, que es como se mide en el equipo."""
+    g = Grid2D.from_size(40e-3, 40e-3, 0.5e-3, x0=-20e-3, z0=0.0)
+    lab = np.full(g.shape, TISSUE_INDEX["air"], np.int16)
+    X, Z = g.meshgrid()
+    bands = {"muscle": (-18e-3, -6e-3), "csf": (-5e-3, 5e-3), "liver": (6e-3, 18e-3)}
+    for tissue, (x0, x1) in bands.items():
+        lab[(X >= x0) & (X < x1) & (Z > 5e-3) & (Z < 35e-3)] = TISSUE_INDEX[tissue]
+    ph = Phantom(g, lab)
+    images = [mri_scan(ph, replace(SEQUENCES["DWI"], b=b), voxel=1e-3, snr=0, texture=0).magnitude
+              for b in (0.0, 1000.0)]
+    adc = adc_map(*images, 1000.0, floor=0.02)
+    x = np.linspace(-20e-3, 20e-3, adc.shape[1])
+    for tissue, (x0, x1) in bands.items():
+        inside = (x >= x0 + 3e-3) & (x < x1 - 3e-3)
+        assert np.median(adc[:, inside]) == pytest.approx(MRI[tissue].adc, rel=0.05), f"el ADC de {tissue}"
+    assert np.all(adc >= 0.0), "el equipo no enseña difusión negativa"
+    with pytest.raises(ValueError, match="más peso de difusión"):
+        adc_map(images[0], images[1], 0.0)
+
+
+def test_sin_peso_de_difusion_nada_cambia():
+    """Las secuencias de siempre no llevan gradientes de difusión, así que dan lo que daban."""
+    for name in ("T1", "T2", "STIR", "GRE", "UTE"):
+        assert SEQUENCES[name].b == 0.0
+    assert tissue_signal("liver", "T2") == pytest.approx(
+        float(signal(*MRI["liver"].at_field(1.5), SEQUENCES["T2"], MRI["liver"].adc)))
 
 
 def test_cortical_bone_dark_except_ute():

@@ -33,6 +33,7 @@ ningún valor se salga de lo que difieren entre sí las medidas.
 - Absorción y dispersión de la luz: salen de la composición de cada tejido, y entre personas y estudios varían un factor
   de dos.
 - Las estimaciones declaradas: fascia, periostio, callo, hematoma, edema y contenido digestivo.
+- Difusión: sólo se han contrastado siete tejidos (tabla al final); los demás `adc` son estimaciones.
 
 ## Impedancia de contacto de los electrodos
 
@@ -185,3 +186,26 @@ los 0.003-0.03 Ω·m² con los que se probó la [impedancia](eit.md).
 |---|---|---|---|---|
 | `vitreous` | 0.59 | 0.6 | -1.7 % | [PMC10334839](https://pmc.ncbi.nlm.nih.gov/articles/PMC10334839/) |
 | `lens` | 0.4 | 0.4 | +0.0 % | [PMC10334839](https://pmc.ncbi.nlm.nih.gov/articles/PMC10334839/) |
+
+### Coeficiente de difusión aparente (1e-3 mm²/s)
+
+Es el `adc` de `wavesim/materials/mri.py`, a la temperatura del cuerpo, y lo usan la secuencia DWI y el mapa de ADC
+([difusión](rm.md#h-difusión)).
+
+| Tejido | wavesim | Publicado | Diferencia | Fuente |
+|---|---|---|---|---|
+| `liver` | 1.28 | 1.28 | +0.0 % | [PMC4731347](https://pmc.ncbi.nlm.nih.gov/articles/PMC4731347/) |
+| `kidney` | 1.94 | 1.94 | +0.0 % | [PMC4731347](https://pmc.ncbi.nlm.nih.gov/articles/PMC4731347/) |
+| `pancreas` | 1.60 | 1.60 | +0.0 % | [PMC4731347](https://pmc.ncbi.nlm.nih.gov/articles/PMC4731347/) |
+| `spleen` | 0.85 | 0.85 | +0.0 % | [PMC4731347](https://pmc.ncbi.nlm.nih.gov/articles/PMC4731347/) |
+| `white_matter` | 0.70 | 0.70 | +0.0 % | [AJNR 23:1586](https://www.ajnr.org/content/23/9/1586) |
+| `gray_matter` | 0.85 | 0.75-0.89 | dentro | [AJNR 23:1586](https://www.ajnr.org/content/23/9/1586) |
+| `csf` | 3.20 | 3.36 | -4.8 % | [AJNR 23:1586](https://www.ajnr.org/content/23/9/1586) |
+
+La revisión de [PMC4731347](https://pmc.ncbi.nlm.nih.gov/articles/PMC4731347/) reúne los ADC publicados de órganos sanos
+fuera del cráneo; de ahí salen hígado, riñón, páncreas y bazo. Los del cerebro son los de Helenius et al. (AJNR 23:1586,
+2002), que mide 0.89 en la sustancia gris cortical, 0.75 en la profunda y 3.36 en el líquido de los ventrículos; se usa
+0.85 para `gray_matter`, entre las dos materias grises, y 3.20 para `csf`, entre ese 3.36 y el 3.0 del agua libre a 37 °C.
+El músculo (1.40) se apoya en el margen de 1.3-1.5 que se publica para el esquelético en reposo, y el resto de tejidos son
+estimaciones: hueso cortical y diente casi no difunden (0.10), la grasa y la médula poco (0.25-0.30), el edema y la sangre
+se acercan al agua (1.6-1.7) y los líquidos libres (orina, humor vítreo) van con el agua.
