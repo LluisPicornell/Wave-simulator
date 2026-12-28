@@ -27,7 +27,8 @@ class Param:
     en ``unit``), ``punto_3d`` (``[x, y, z]``), ``objeto`` (un componente de los tipos ``types``), ``material``,
     ``organo`` (una palabra: la comprueba el componente, que sabe qué hay en su cuerpo) o ``valor`` (cualquier cosa).
     ``many``: una lista de ellos. ``repeat``: se puede escribir varias veces y se acumula. ``auto`` explica qué pasa
-    si no se da y no hay valor por defecto. ``advanced``: la interfaz lo esconde hasta que se pide.
+    si no se da y no hay valor por defecto. ``advanced``: la interfaz lo esconde hasta que se pide. ``starter``: no es
+    obligatorio, pero sin ninguno como él el componente no vale, así que los formularios lo ponen al crearlo.
     """
 
     name: str
@@ -44,6 +45,7 @@ class Param:
     repeat: bool = False
     auto: str = ""
     advanced: bool = False
+    starter: bool = False
 
     @property
     def key(self) -> str:

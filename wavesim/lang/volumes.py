@@ -177,21 +177,27 @@ def _build_ball(args: Args, ctx, name):
     Param("desde", "punto_3d", "centro de una cara [x, y, z]", "mm", required=True),
     Param("hasta", "punto_3d", "centro de la otra", "mm", required=True),
     Param("radio", "cantidad", "radio", "mm", required=True, low=0.1, high=500.0),
+    Param("hueco", "cantidad", "radio del agujero, para un tubo o un blanco en anillo", "mm", low=0.1, high=500.0,
+          auto="macizo"),
     *_SOLID,
 ], example="cilindro clavo { desde: [560, 85, 160] mm, hasta: [800, 100, 158] mm, radio: 6 mm, "
             "material: hueso_cortical }")
 def _build_rod(args: Args, ctx, name):
     a, b = (MM * np.array(args[k]) for k in ("desde", "hasta"))
     axis, r = b - a, args["radio"] * MM
+    hole = 0.0 if args["hueco"] is None else args["hueco"] * MM
     span = float(np.linalg.norm(axis))
     if not span:
         raise SceneError("las dos caras del cilindro están en el mismo sitio", param="hasta")
+    if hole >= r:
+        raise SceneError("el agujero tiene que ser más estrecho que el cilindro", param="hueco")
     axis = axis / span
 
     def inside(x, y, z):
         d = (x - a[0], y - a[1], z - a[2])
         along = d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2]
-        return (along >= 0) & (along <= span) & (d[0] ** 2 + d[1] ** 2 + d[2] ** 2 - along ** 2 <= r * r)
+        out = d[0] ** 2 + d[1] ** 2 + d[2] ** 2 - along ** 2
+        return (along >= 0) & (along <= span) & (out <= r * r) & ((out >= hole * hole) if hole else True)
 
     return Solid("cilindro", args, inside, 0.5 * (a + b), 0.5 * span + r)
 

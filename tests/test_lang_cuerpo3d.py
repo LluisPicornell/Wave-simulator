@@ -56,6 +56,21 @@ def test_body_draws_what_it_is_told(session):
     assert "corazon" not in body.region_names()
 
 
+def test_un_cilindro_hueco_es_un_tubo(session):
+    session.run("cuerpo_3d tripa { region: abdomen, resolucion: 4 mm\n"
+                "  cilindro diana { desde: [1060, 0, 170] mm, hasta: [1100, 0, 170] mm, radio: 24 mm, hueco: 12 mm,\n"
+                "                    material: glandula } }")
+    ph = session.names["tripa"].volume
+    ring, cell = ph.masks["diana"], ph.grid.dx
+    assert ring.sum() * cell ** 3 == pytest.approx(np.pi * (0.024 ** 2 - 0.012 ** 2) * 0.040, rel=0.1)
+    k, j, _ = np.nonzero(ring)
+    away = np.hypot(ph.grid.y[j], ph.grid.z[k] - 0.170)
+    assert away.min() >= 0.012 and away.max() <= 0.024
+    with pytest.raises(SceneError, match="más estrecho"):
+        session.run("cuerpo_3d t { region: abdomen, cilindro { desde: [1060, 0, 170] mm, hasta: [1100, 0, 170] mm,\n"
+                    "  radio: 10 mm, hueco: 10 mm, material: glandula } }")
+
+
 def test_cylinder_fracture_and_intact_body(session):
     session.run("""
     cuerpo_3d rota { region: pierna, resolucion: 3 mm
@@ -525,3 +540,79 @@ def test_las_laminas_necesitan_un_blanco(session):
         session.run("cuerpo_3d limpio { region: abdomen, resolucion: 8 mm }\n"
                     "dosis d { cuerpo: limpio, particulas: 1e3\n"
                     "  haz { energia: 6 MeV, campo: [60, 60] mm, laminas: 10 mm } }")
+
+
+# --------------------------------------------------------------------------
+# Planificación y dosis biológica
+# --------------------------------------------------------------------------
+_PLAN = ("dosis {name} {{ cuerpo: vientre, particulas: 1e5, sesiones: 30\n"
+         "  para giro en [0, 90, 180, 270] grados {{ haz {{ energia: 10 MeV, angulo: giro, campo: [60, 60] mm }} }}\n"
+         "  {goals} }}")
+
+
+def test_los_objetivos_reparten_la_intensidad_y_salen_sus_tablas(session):
+    """El blanco recibe de media lo pedido, el riñón de detrás cumple un tope que conformando no se cumple, y se ven
+    los segmentos."""
+    session.run(BELLY)
+    session.run_line(_PLAN.format(name="plan", goals="objetivo { organo: tumor, dosis: 60 Gy }\n"
+                                                     "  objetivo { organo: rinon, maxima: 15 Gy, media: 8 Gy }"))
+    session.run_line("dosis conformado { cuerpo: vientre, particulas: 1e5\n"
+                     "  para giro en [0, 90, 180, 270] grados {\n"
+                     "    haz { energia: 10 MeV, angulo: giro, campo: [60, 60] mm, laminas: 10 mm, conformar: tumor }\n"
+                     "  } }")
+    plan, flat = (session.names[n] for n in ("plan", "conformado"))
+    dose, regions = plan.data["dose"], plan.data["regions"]
+    assert regions["tumor"][0] == pytest.approx(60.0, rel=1e-3)
+    conformed = 60.0 * flat.data["regions"]["kidney"][0] / flat.data["regions"]["tumor"][0]
+    assert regions["kidney"][0] < 8.0 < conformed  # media del riñón: la pedida, y la de conformar sin más
+    session.run_line("sea objetivos = plan.objetivos")
+    session.run_line("sea segmentos = plan.segmentos")
+    rows = session.names["objetivos"].args["fila"]
+    assert [(row[0], row[1]) for row in rows] == [("tumor", "60 Gy"), ("rinon", "máx. 15 Gy, media 8 Gy")]
+    assert rows[0][2].value == pytest.approx(60.0, rel=1e-3)
+    beams = session.names["segmentos"].args["fila"]
+    assert {row[0] for row in beams} <= {f"a {a}°" for a in (0, 90, 180, 270)} and len(beams) >= 2
+    assert all(row[1] >= 1 and row[2] > 0 for row in beams)
+    # la dosis biológica: 60 Gy en 30 sesiones con α/β = 10 son 60; donde llega menos, la biológica es menor
+    biological = plan._biological()
+    lump = plan.volume.masks["tumor"]
+    assert biological[lump] == pytest.approx(dose[lump] * (dose[lump] / 30 + 10.0) / 12.0, rel=1e-5)
+    elsewhere = (plan.volume.labels == TISSUE_INDEX["fat"]) & ~lump & (dose > 0)
+    # fuera del blanco α/β = 3
+    assert biological[elsewhere] == pytest.approx(dose[elsewhere] * (dose[elsewhere] / 30 + 3.0) / 5.0, rel=1e-5)
+    session.run_line("sea tabla_organos = plan.organos")
+    assert session.names["tabla_organos"].args["columnas"][-1] == "media en EQD2"
+    session.run_line("sea biologica = plan.eqd2")
+    assert session.names["biologica"].data.max() > 0
+
+
+@pytest.mark.parametrize("inside, message", [
+    ("haz { }, objetivo { organo: tumor }", "di qué se le pide"),
+    ("haz { }, objetivo { organo: tumor, dosis: 60 Gy, maxima: 10 Gy }", "un blanco lleva"),
+    ("haz { }, objetivo { organo: rinon, maxima: 10 Gy }", "falta el blanco"),
+    ("haz { }, objetivo { organo: zanahoria, dosis: 60 Gy }", "no es ningún órgano"),
+    ("prescrita: 2 Gy, haz { }, objetivo { organo: tumor, dosis: 60 Gy }", "la ponen los objetivos"),
+    ("haz { proteger: rinon, laminas: 5 mm }, objetivo { organo: tumor, dosis: 60 Gy }", "lo decide el optimizador"),
+    ("haz { peso: 2 }, objetivo { organo: tumor, dosis: 60 Gy }", "lo decide el optimizador"),
+    ("haz { campo: 60 mm }, objetivo { organo: tumor, dosis: 60 Gy }", "campo rectangular"),
+    ("fuente { nucleido: F18 }, objetivo { organo: tumor, dosis: 60 Gy }", "aquí hay una fuente"),
+    ("fuente { nucleido: F18 }, sesiones: 5", "las sesiones son de los haces"),
+    ("haz { }, niveles: 5", "es del optimizador"),
+    ("haz { }, alfa_beta: 3 Gy", "es para la dosis biológica"),
+])
+def test_planes_imposibles_en_el_lenguaje(session, inside, message):
+    with pytest.raises(SceneError, match=message):
+        session.run(BELLY + f"dosis d {{ cuerpo: vientre, particulas: 1e3, {inside} }}")
+
+
+@pytest.mark.parametrize("inside, shown, message", [
+    ("haz { }", "eqd2", "en cuántas sesiones"),
+    ("sesiones: 5, haz { }", "eqd2", "necesita la dosis en gray"),
+    ("sesiones: 5, prescrita: 2 Gy, haz { }, haz { particula: protones, energia: 100 MeV }", "eqd2",
+     "protones y otros haces"),
+    ("haz { }", "objetivos", "no lleva ningún"),
+    ("haz { }", "segmentos", "no lleva ningún"),
+])
+def test_lo_que_una_dosis_sin_plan_no_puede_dar(session, inside, shown, message):
+    with pytest.raises(SceneError, match=message):
+        session.run(BELLY + f"dosis d {{ cuerpo: vientre, particulas: 1e3, {inside} }}\nsea x = d.{shown}")

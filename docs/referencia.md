@@ -7,7 +7,7 @@ Todas las instrucciones, con sus parámetros, unidades y valores por defecto. Pa
 - [Sentencias](#sentencias)
 - [Anatomía](#anatomía): [`material`](#material), [`fractura`](#fractura), [`cuerpo`](#cuerpo), [`segmento_3d`](#segmento_3d), [`fractura_3d`](#fractura_3d), [`cuerpo_3d`](#cuerpo_3d), [`seccion`](#seccion)
 - [Formas](#formas): [`circulo`](#circulo), [`elipse`](#elipse), [`rectangulo`](#rectangulo), [`poligono`](#poligono), [`linea`](#linea), [`capa`](#capa), [`anillo`](#anillo), [`esfera`](#esfera), [`cilindro`](#cilindro)
-- [Equipo](#equipo): [`sonda`](#sonda), [`emisor`](#emisor), [`receptor`](#receptor), [`tubo`](#tubo), [`electrodos`](#electrodos), [`lampara`](#lampara), [`fotodetector`](#fotodetector), [`sonda_matricial`](#sonda_matricial), [`electrodo`](#electrodo), [`cinturon`](#cinturon), [`dipolo`](#dipolo), [`ranura`](#ranura), [`antena`](#antena), [`haz`](#haz), [`fuente`](#fuente), [`transductor`](#transductor)
+- [Equipo](#equipo): [`sonda`](#sonda), [`emisor`](#emisor), [`receptor`](#receptor), [`tubo`](#tubo), [`electrodos`](#electrodos), [`lampara`](#lampara), [`fotodetector`](#fotodetector), [`sonda_matricial`](#sonda_matricial), [`electrodo`](#electrodo), [`cinturon`](#cinturon), [`dipolo`](#dipolo), [`ranura`](#ranura), [`antena`](#antena), [`haz`](#haz), [`objetivo`](#objetivo), [`fuente`](#fuente), [`transductor`](#transductor)
 - [Simulaciones](#simulaciones): [`ecografia`](#ecografia), [`onda`](#onda), [`microondas`](#microondas), [`impedancia`](#impedancia), [`luz`](#luz), [`radiografia`](#radiografia), [`tac`](#tac), [`radiografia_3d`](#radiografia_3d), [`tac_3d`](#tac_3d), [`resonancia`](#resonancia), [`calentamiento`](#calentamiento), [`penetracion`](#penetracion), [`luz_3d`](#luz_3d), [`ecografia_3d`](#ecografia_3d), [`impedancia_3d`](#impedancia_3d), [`microondas_3d`](#microondas_3d), [`dosis`](#dosis), [`onda_3d`](#onda_3d), [`resonancia_3d`](#resonancia_3d)
 - [Resultados](#resultados): [`grafica`](#grafica), [`tabla`](#tabla), [`comparacion`](#comparacion)
 - [Funciones](#funciones)
@@ -414,6 +414,7 @@ cilindro clavo { desde: [560, 85, 160] mm, hasta: [800, 100, 158] mm, radio: 6 m
 | `desde` | [x, y, z] en mm | obligatorio | Centro de una cara [x, y, z]. |
 | `hasta` | [x, y, z] en mm | obligatorio | Centro de la otra. |
 | `radio` | mm | obligatorio | Radio (mínimo 0.1, máximo 500). |
+| `hueco` | mm | macizo | Radio del agujero, para un tubo o un blanco en anillo (mínimo 0.1, máximo 500). |
 | `material` | material | obligatorio | De qué está hecha. |
 | `solo_dentro` | verdadero o falso | verdadero | Pinta sólo dentro de la piel. |
 
@@ -706,7 +707,25 @@ haz { energia: 6 MeV, angulo: 90 grados, campo: [60, 40] mm }
 | `campo_maximo` | mm | 400 mm | El campo mayor que abre el cabezal, por donde se reparte la fuga (mínimo 10, máximo 2000). |
 | `peso` | número | 1 | Parte de las partículas que lleva, respecto a los otros haces (mínimo 0, máximo 1e+06). |
 
-Va dentro de «dosis». Con protones: «haz { particula: protones, energia: 150 MeV, meseta: 40 mm }». Los fotones del acelerador salen del frenado en wolframio, filtrados como en uno real. Con «laminas» y «proteger», el haz da varios segmentos y la fluencia de cada punto es la suma de los que lo ven; los pesos de los segmentos salen de «deja_pasar», no de un optimizador.
+Va dentro de «dosis». Con protones: «haz { particula: protones, energia: 150 MeV, meseta: 40 mm }». Los fotones del acelerador salen del frenado en wolframio, filtrados como en uno real. Con «laminas» y «proteger», el haz da varios segmentos y la fluencia de cada punto es la suma de los que lo ven; los pesos de los segmentos salen de «deja_pasar». Para que los decida un optimizador, pon «objetivo» en la dosis.
+
+### `objetivo`
+
+Lo que se le pide al reparto de la intensidad: la dosis de un blanco o el tope de un órgano.
+
+```onda
+objetivo { organo: higado, dosis: 50 Gy }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `organo` | órgano o lesión | obligatorio | Órgano o lesión. |
+| `dosis` | Gy | no es un blanco | Dosis que tiene que recibir, pareja: es un blanco (mínimo 0.001, máximo 1000). |
+| `maxima` | Gy | sin tope | Tope que no debe pasar ninguna parte (mínimo 0, máximo 1000). |
+| `media` | Gy | sin tope | Tope de su dosis media (mínimo 0, máximo 1000). |
+| `importancia` | número | 1 | Cuánto pesa frente a los demás objetivos (mínimo 0, máximo 1000). |
+
+Va dentro de «dosis». Con objetivos, un optimizador reparte la intensidad de cada haz con sus láminas (IMRT paso a paso). Hace falta al menos un blanco, con «dosis»; un órgano que proteger lleva «maxima» o «media», como «objetivo { organo: medula_espinal, maxima: 20 Gy }».
 
 ### `fuente`
 
@@ -1298,10 +1317,14 @@ dosis tratamiento {
 | `particulas_reales` | número | se usa la dosis prescrita | Partículas que salen de los haces, en lugar de la dosis prescrita (mínimo 1). |
 | `mostrar_organos` | lista de: órgano o lesión | las lesiones y los que más dosis reciben | Órganos y lesiones del histograma y de la tabla. |
 | `mesa` | verdadero o falso | falso | Pone debajo del paciente la mesa del aparato, dos láminas de fibra de carbono con espuma en medio, que quitan parte de lo que entra por detrás. |
+| `sesiones` | número | no se calcula | En cuántas sesiones iguales se da la dosis, para saber la biológica («eqd2») (mínimo 1, máximo 100). |
+| `alfa_beta` | Gy | 10 Gy | Α/β del tumor, para la dosis biológica: 10 en la mayoría; 1.5 en la próstata (mínimo 0.5, máximo 30). |
+| `niveles` | número | 8 | Con «objetivo», escalones de intensidad de cada haz: con más, más segmentos (mínimo 1, máximo 30). |
+| `pincel` | mm | el ancho de las láminas | Con «objetivo», largo de cada trozo de lámina cuya intensidad se decide (mínimo 1, máximo 50). |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
 | `calculo` | procesador · grafica | procesador | En el procesador o en la tarjeta gráfica, que pide «pip install wavesim[gpu]». |
 
-Dentro lleva: `haz`, un haz; con varios, se suman (uno o varios); `fuente`, un radiofármaco o unas semillas.
+Dentro lleva: `haz`, un haz; con varios, se suman (uno o varios); `fuente`, un radiofármaco o unas semillas; `objetivo`, lo que se pide: la dosis de un blanco o el tope de un órgano; con ellos, un optimizador reparte la intensidad de cada haz (uno o varios).
 
 | Propiedad | Qué da |
 |---|---|
@@ -1315,9 +1338,12 @@ Dentro lleva: `haz`, un haz; con varios, se suman (uno o varios); `fuente`, un r
 | `.media` | Dosis media del cuerpo |
 | `.maxima` | La más alta |
 | `.error` | Error estadístico de cada celda |
+| `.eqd2` | Con «sesiones», la dosis biológica: la que haría lo mismo en sesiones de 2 Gy |
+| `.objetivos` | Con «objetivo», tabla de lo que se pedía y lo que sale |
+| `.segmentos` | Con «objetivo», segmentos y unidades de monitor de cada haz |
 | `.higado` | Dosis media de un órgano o de una lesión, con su nombre |
 
-Monte Carlo de fotones, electrones, positrones y protones, contrastado con Geant4. Con protones no se siguen los neutrones. La dosis es la física: no cuenta la eficacia biológica de cada partícula. Es una herramienta para aprender e investigar, no para planificar un tratamiento.
+Monte Carlo de fotones, electrones, positrones y protones, contrastado con Geant4. Con protones no se siguen los neutrones. «volumen» es la dosis física; «eqd2» cuenta cuántas sesiones son y, en los protones, su eficacia de 1.1. Es una herramienta para aprender e investigar, no para planificar un tratamiento.
 
 ### `onda_3d`
 

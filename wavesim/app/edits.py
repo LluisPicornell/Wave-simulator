@@ -190,7 +190,7 @@ def _example_params(spec: Component) -> dict[str, str]:
 
 
 def _snippet(spec: Component, defined: dict[str, list[str]], name: str) -> str:
-    """Código de un componente nuevo con lo obligatorio relleno."""
+    """Código de un componente nuevo con lo que necesita para valer relleno."""
     example, lines = _example_params(spec), []
 
     def value_for(p: Param) -> str | None:
@@ -200,7 +200,7 @@ def _snippet(spec: Component, defined: dict[str, list[str]], name: str) -> str:
         return example.get(p.name)
 
     for p in spec.params:
-        value = value_for(p) if p.required else None
+        value = value_for(p) if p.required or p.starter else None
         if value:
             lines.append(f"{p.name}: {value}")
     for child in spec.children:

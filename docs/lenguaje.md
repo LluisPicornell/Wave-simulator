@@ -329,6 +329,29 @@ dosis queda inclinada; 10 mm de cobre la inclinan unos 30°. Con `proteger`, ade
 segmentos para que detrás de un órgano llegue sólo `deja_pasar`: lo que ese órgano gana lo paga en parte la cobertura
 del blanco, así que conviene mirar el histograma ([validación](validacion/particulas.md#varios-segmentos-por-haz)).
 
+Con `objetivo` es al revés: se dice qué dosis se quiere y un optimizador reparte la intensidad de cada haz (IMRT paso a
+paso). Cada `objetivo` es un blanco (`dosis`) o un órgano que proteger (`maxima`, `media`), y `importancia` dice cuánto
+pesa. La dosis del primer blanco queda escalada para que de media reciba la suya; `.objetivos` enseña lo que se pedía y
+lo que sale, y `.segmentos`, las unidades de monitor de cada haz. Con `sesiones`, `.eqd2` es la dosis biológica y las
+tablas de órganos llevan su media ([validación](validacion/particulas.md#intensidad-modulada-con-objetivos)). El
+`cilindro` con `hueco` sirve para dibujar un blanco en anillo.
+
+```onda
+cuerpo_3d tripa {
+  region: abdomen
+  resolucion: 5 mm
+  cilindro diana { desde: [1105, 0, 182] mm, hasta: [1135, 0, 182] mm, radio: 24 mm, hueco: 11 mm, material: glandula }
+}
+dosis plan {
+  cuerpo: tripa
+  sesiones: 30
+  para giro en [0, 72, 144, 216, 288] grados { haz { energia: 10 MeV, angulo: giro, campo: [80, 80] mm } }
+  objetivo { organo: diana, dosis: 60 Gy }
+  objetivo { organo: medula_espinal, maxima: 45 Gy, importancia: 2 }
+}
+mostrar plan.objetivos, plan.segmentos, plan.eqd2
+```
+
 ```onda
 cuerpo_3d tripa {
   region: abdomen

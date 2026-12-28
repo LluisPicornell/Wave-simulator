@@ -31,6 +31,15 @@ _TISSUE_LABELS = {key: name for name, key in TISSUE_NAMES.items()}
 #: Segundos de un hilo por partícula, medidos en el abdomen con celdas de 3 mm: base y lo que se añade por MeV.
 _COST = {"foton": (3e-6, 2.5e-7), "electron": (6e-6, 1.4e-6), "positron": (9e-6, 1.4e-6), "proton": (1e-5, 2.2e-7)}
 _DECAY_COST = 4e-6
+#: α/β (Gy) con el que se calcula la dosis biológica: 3 para los efectos tardíos y 2 en el sistema nervioso central y el
+#: riñón (Fowler, «21 years of Biologically Effective Dose», Br J Radiol 2010, PMC3473681). El de los tumores y las
+#: lesiones lo pone «alfa_beta».
+_ALPHA_BETA = 3.0
+_LOW_ALPHA_BETA = ("gray_matter", "white_matter", "cerebellum", "brainstem", "spinal_cord", "kidney")
+#: Eficacia biológica de los protones respecto a los fotones, la que se usa en la clínica.
+_PROTON_RBE = 1.1
+#: Ancho de las láminas (mm) con «objetivo» si el haz no dice otro.
+_PLAN_LEAF = 10.0
 
 
 # --------------------------------------------------------------------------
@@ -91,7 +100,8 @@ _DECAY_COST = 4e-6
     notes="Va dentro de «dosis». Con protones: «haz { particula: protones, energia: 150 MeV, meseta: 40 mm }». Los "
           "fotones del acelerador salen del frenado en wolframio, filtrados como en uno "
           "real. Con «laminas» y «proteger», el haz da varios segmentos y la fluencia de cada punto es la suma de los "
-          "que lo ven; los pesos de los segmentos salen de «deja_pasar», no de un optimizador.")
+          "que lo ven; los pesos de los segmentos salen de «deja_pasar». Para que los decida un optimizador, pon "
+          "«objetivo» en la dosis.")
 def _build_beam(args: Args, ctx, name):
     if len(args["campo"]) > 2:
         raise _param_error("«campo» son uno o dos números", "campo")
@@ -123,6 +133,26 @@ def _build_beam(args: Args, ctx, name):
         raise _param_error("«deja_pasar» dice cuánto llega a lo protegido", "deja_pasar",
                            "Escribe «proteger» con el órgano o la lesión a la que se le quita haz.")
     return SceneObject("haz", args)
+
+
+@component("objetivo", "Equipo", "Lo que se le pide al reparto de la intensidad: la dosis de un blanco o el tope de un "
+           "órgano.", [
+    Param("organo", "organo", "órgano o lesión", required=True),
+    Param("dosis", "cantidad", "dosis que tiene que recibir, pareja: es un blanco", "Gy", low=1e-3, high=1e3,
+          auto="no es un blanco", starter=True),
+    Param("maxima", "cantidad", "tope que no debe pasar ninguna parte", "Gy", low=0.0, high=1e3, auto="sin tope"),
+    Param("media", "cantidad", "tope de su dosis media", "Gy", low=0.0, high=1e3, auto="sin tope"),
+    Param("importancia", "cantidad", "cuánto pesa frente a los demás objetivos", default=1.0, low=0.0, high=1e3),
+], example="objetivo { organo: higado, dosis: 50 Gy }",
+    notes="Va dentro de «dosis». Con objetivos, un optimizador reparte la intensidad de cada haz con sus láminas (IMRT "
+          "paso a paso). Hace falta al menos un blanco, con «dosis»; un órgano que proteger lleva «maxima» o «media», "
+          "como «objetivo { organo: medula_espinal, maxima: 20 Gy }».")
+def _build_goal(args: Args, ctx, name):
+    if args["dosis"] is not None and (args["maxima"] is not None or args["media"] is not None):
+        raise _param_error("un blanco lleva «dosis»; un órgano que proteger, «maxima» o «media»", "dosis")
+    if args["dosis"] is None and args["maxima"] is None and args["media"] is None:
+        raise SceneError("di qué se le pide: «dosis» si es un blanco, o «maxima» o «media» si hay que protegerlo")
+    return SceneObject("objetivo", args)
 
 
 @component("fuente", "Equipo", "Radionúclido dentro del cuerpo: un radiofármaco en un órgano, o semillas.", [
@@ -173,6 +203,14 @@ def _outline(beam: pt.Beam, phantom: Phantom3D) -> list[list[tuple[float, float,
     return [[tuple(round(float(1e3 * v), 2) for v in p) for p in line] for line in out]
 
 
+def _angle(direction: tuple[float, float, float]) -> str:
+    """El giro del brazo que da esa dirección, o el vector si no está en el plano en el que gira."""
+    x, y, z = direction
+    if abs(x) > 1e-9:
+        return f"[{x:.2g}, {y:.2g}, {z:.2g}]"
+    return f"a {np.degrees(np.arctan2(-y, z)) % 360:.0f}°"
+
+
 # --------------------------------------------------------------------------
 # Simulación
 # --------------------------------------------------------------------------
@@ -191,7 +229,7 @@ class Dose(Simulation3D):
 
     def prepare(self) -> None:
         a = self.args
-        self.beams, sources = a.of_type("haz"), a.of_type("fuente")
+        self.beams, sources, self.goals = a.of_type("haz"), a.of_type("fuente"), a.of_type("objetivo")
         if bool(self.beams) == bool(sources):
             raise SceneError("una «dosis» lleva haces o una fuente dentro, y sólo una de las dos cosas",
                              hint="Por ejemplo: «haz { energia: 6 MeV }».")
@@ -208,8 +246,44 @@ class Dose(Simulation3D):
             self._key(name, None)
         for name in a["mostrar_organos"] or ():
             self._key(name, "mostrar_organos")
+        self._check_plan()
         self.beam_list = [self._beam_data(b) for b in self.beams]
-        self.absolute = self.inner is not None or a["prescrita"] is not None or a["particulas_reales"] is not None
+        self.absolute = (self.inner is not None or a["prescrita"] is not None or a["particulas_reales"] is not None
+                         or bool(self.goals))
+
+    def _check_plan(self) -> None:
+        """Lo que no cuadra entre los objetivos, los haces y la dosis biológica."""
+        a = self.args
+        if a.given("alfa_beta") and a["sesiones"] is None:
+            raise _param_error("«alfa_beta» es para la dosis biológica", "alfa_beta", "Pon también «sesiones».")
+        if a["sesiones"] is not None and self.inner is not None:
+            raise _param_error("las sesiones son de los haces: la dosis de una fuente llega de continuo", "sesiones")
+        if not self.goals:
+            for name in ("niveles", "pincel"):
+                if a.given(name):
+                    raise _param_error(f"«{name}» es del optimizador, y aquí no hay ningún «objetivo»", name)
+            return
+        if self.inner is not None:
+            raise SceneError("los objetivos reparten la intensidad de unos haces, y aquí hay una fuente",
+                             self.goals[0].span)
+        for name in ("prescrita", "punto", "particulas_reales"):
+            if a[name] is not None:
+                raise _param_error("con «objetivo», la dosis la ponen los objetivos", name, f"Quita «{name}».")
+        if not any(g.args["dosis"] is not None for g in self.goals):
+            raise SceneError("falta el blanco: a algún «objetivo» hay que darle «dosis»", self.goals[0].span)
+        for goal in self.goals:
+            try:
+                self._key(goal.args["organo"], None)
+            except SceneError as e:
+                raise e.at(goal.span) from None
+        for beam in self.beams:
+            for name in ("peso", "proteger", "deja_pasar"):
+                if beam.args.given(name):
+                    raise SceneError(f"con «objetivo», «{name}» lo decide el optimizador", beam.span,
+                                     f"Quita «{name}».")
+            if len(beam.args["campo"]) != 2:
+                raise SceneError("el optimizador reparte con láminas, que van en un campo rectangular", beam.span,
+                                 "Escribe «campo» con dos números, el largo y el ancho.")
 
     # --- nombres ------------------------------------------------------------
     def _key(self, name: str, param: str | None) -> str:
@@ -256,10 +330,10 @@ class Dose(Simulation3D):
                        distance * MM or None, a["dispersion"] / 100.0, a["mancha"] * MM, a["fuga"] / 100.0,
                        (most, most) if len(field) == 2 else most, MM * a["cuna"],
                        0 if a["cuna_eje"] == "largo" else 1, _FILTERS[a["cuna_material"]])
-        if not a["laminas"]:
+        if not a["laminas"] and not self.goals:
             return beam, 1.0
-        beam = pt.conform(beam, self._target(a, phantom, b["span"]), MM * a["laminas"], MM * a["margen"],
-                          a["transmision"] / 100.0)
+        beam = pt.conform(beam, self._target(a, phantom, b["span"]), MM * (a["laminas"] or _PLAN_LEAF),
+                          MM * a["margen"], a["transmision"] / 100.0)
         if a["proteger"] is None:
             return beam, 1.0
         key = self._key(a["proteger"], "proteger")
@@ -288,6 +362,10 @@ class Dose(Simulation3D):
 
     def _target(self, a: Args, phantom: Phantom3D, span) -> np.ndarray:
         """Centros de las celdas del blanco al que se ajustan las láminas (m)."""
+        if a["conformar"] is None and self.goals:  # todos los blancos a la vez
+            return np.concatenate([self._points(self._key(g.args["organo"], None), phantom, span,
+                                                "así que no hay a qué dar dosis")
+                                   for g in self.goals if g.args["dosis"] is not None])
         if a["conformar"] is not None:
             key = self._key(a["conformar"], "conformar")
         elif getattr(self.body, "solids", None):
@@ -336,8 +414,10 @@ class Dose(Simulation3D):
             each, what = _DECAY_COST, self.inner.args["nucleido"]
         rate = _threads() ** 0.9 if HAS_NUMBA else 1.0 / PYTHON_SLOWDOWN
         cells = self.body.cells
-        return Estimate(n * each + cells * 16 * 4e-9, rate, cells * 8 * (6 + 2 * _threads()) / 1e6,
-                        f"{n:.2g} partículas, {what}, {cells / 1e6:.1f} millones de celdas{self.device()}")
+        rounds = 2 if self.goals else 1  # otras tantas para medir la dosis de cada pincel
+        return Estimate(rounds * n * each + cells * 16 * 4e-9, rate, cells * 8 * (6 + 2 * _threads()) / 1e6,
+                        f"{n:.2g} partículas, {what}, {cells / 1e6:.1f} millones de celdas"
+                        f"{', con optimización' if self.goals else ''}{self.device()}")
 
     def _decays(self) -> float:
         a = self.inner.args
@@ -346,9 +426,64 @@ class Dose(Simulation3D):
         return pt.decays(_NUCLIDES[a["nucleido"]], activity, a["captacion"] / 100.0, hours["eliminacion"],
                          hours["tiempo"])
 
+    def _optimized(self, phantom: Phantom3D, progress) -> tuple[pt.MultiBeam, list[tuple[str, int, float]]]:
+        """Los haces con la intensidad repartida y, de cada uno, ángulo, segmentos y unidades de monitor."""
+        a = self.args
+        beams = [self._beam(b, phantom)[0] for b in self.beam_list]
+        goals = []
+        for g in self.goals:
+            key = self._key(g.args["organo"], None)
+            self._points(key, phantom, g.span, "así que no se le puede pedir nada")
+            asked = {english: g.args[name] for name, english in (("dosis", "dose"), ("maxima", "maximum"),
+                                                                 ("media", "mean"))}
+            goals.append(pt.Goal(region_mask(phantom, (key,)), weight=g.args["importancia"], **asked))
+        width = None if a["pincel"] is None else MM * a["pincel"]
+        try:
+            planned = pt.optimize_beams(phantom, beams, goals, a["particulas"], width=width, levels=int(a["niveles"]),
+                                        seed=a["semilla_ruido"], backend=self.backend, progress=progress)
+        except ValueError as e:
+            raise SceneError(str(e), self.goals[0].span) from None
+        used = {beam.direction for beam in planned}
+        for beam in beams:
+            if beam.direction not in used:
+                self.warn(f"al haz {_angle(beam.direction)} no le toca nada: el reparto sale mejor sin él")
+        report = [(_angle(b.direction), len(b.segments), sum(s.weight for s in b.segments)) for b in planned]
+        return pt.MultiBeam(tuple(planned), tuple(b.flux() for b in planned)), report
+
+    def _achieved(self, phantom: Phantom3D, dose: np.ndarray, noise: float
+                  ) -> list[tuple[str, str, float, float, float]]:
+        """De cada objetivo, lo que se pedía y lo que recibe: media, 95 % y 2 %; y avisa de lo que no se cumple."""
+        rows, hint = [], ""
+        if noise > 0.05:  # el ruido ensancha el histograma: baja el 95 % y sube el 2 %
+            hint = f". Parte puede ser ruido, que es del {100 * noise:.0f} % por celda: prueba con más «particulas»"
+        for g in self.goals:
+            a = g.args
+            key = self._key(a["organo"], None)
+            values = dose[region_mask(phantom, (key,))]
+            mean, d95, d2 = float(values.mean()), float(np.quantile(values, 0.05)), float(np.quantile(values, 0.98))
+            name = self._name(key)
+            if a["dosis"] is not None:
+                asked = f"{a['dosis']:g} Gy"
+                if d95 < 0.9 * a["dosis"]:
+                    self.warn(f"«{name}» no queda bien cubierto: el 95 % recibe {d95:.3g} Gy de {a['dosis']:g}. "
+                              f"Sube su «importancia», añade haces o relaja los topes{hint}")
+            else:
+                asked = ", ".join(text for text in (a["maxima"] is not None and f"máx. {a['maxima']:g} Gy",
+                                                    a["media"] is not None and f"media {a['media']:g} Gy") if text)
+                if a["maxima"] is not None and d2 > 1.1 * a["maxima"]:
+                    self.warn(f"«{name}» pasa su tope: el 2 % de él recibe {d2:.3g} Gy o más, y se pedían "
+                              f"{a['maxima']:g} como mucho{hint}")
+                if a["media"] is not None and mean > 1.05 * a["media"]:
+                    self.warn(f"«{name}» recibe {mean:.3g} Gy de media, y se pedían {a['media']:g} como mucho")
+            rows.append((name, asked, mean, d95, d2))
+        return rows
+
     def compute(self, progress) -> dict:
         a, phantom = self.args, self.volume
-        source = self._source(phantom)
+        if self.goals:
+            source, plan = self._optimized(phantom, progress)
+        else:
+            source, plan = self._source(phantom), None
         result = pt.simulate_dose(phantom, source, a["particulas"], seed=a["semilla_ruido"], backend=self.backend,
                                   progress=progress)
         if not result.dose.any():
@@ -361,6 +496,10 @@ class Dose(Simulation3D):
         at = self.body.center if self.inner is not None else source.beams[0].target
         if self.inner is not None:
             number = self._decays()
+        elif self.goals:  # el primer blanco recibe de media lo que pide
+            goal = next(g for g in self.goals if g.args["dosis"] is not None)
+            mask = region_mask(phantom, (self._key(goal.args["organo"], None),))
+            number = goal.args["dosis"] / float(result.dose[mask].mean())
         elif a["prescrita"] is not None:
             point = at if a["punto"] is None else tuple(MM * v for v in a["punto"])
             reference, noise_there = result.dose_at(point, max(5e-3, phantom.grid.dx))
@@ -382,7 +521,8 @@ class Dose(Simulation3D):
             at = (g.x[i], g.y[j], g.z[k])
         return {"dose": dose, "error": result.error.astype(np.float32), "regions": regions, "noise": noise,
                 "at": tuple(float(v) for v in at), "depth": self._depth(source, phantom, dose),
-                "spread": self._spread(phantom, dose, regions), "deposited": result.deposited}
+                "spread": self._spread(phantom, dose, regions), "deposited": result.deposited, "plan": plan,
+                "goals": self._achieved(phantom, dose, noise) if self.goals else None}
 
     def _depth(self, source, phantom: Phantom3D, dose: np.ndarray) -> dict | None:
         """Dosis en el eje del primer haz, desde la piel."""
@@ -461,6 +601,57 @@ class Dose(Simulation3D):
         return Volume(self.data["dose"], ph.grid, self.quantity, self.dim, self.titled("dosis"), "calor", 0.0,
                       self._picture_max(), ph.labels, shown_masks(ph), self.data["at"], isinstance(self.body, Body3D))
 
+    def _biological(self) -> np.ndarray:
+        """La dosis en EQD2: la que haría lo mismo dada en sesiones de 2 Gy."""
+        a = self.args
+        if a["sesiones"] is None:
+            raise SceneError("la dosis biológica depende de en cuántas sesiones se dé",
+                             hint="Pon «sesiones» en la dosis, por ejemplo «sesiones: 30».")
+        if not self.absolute:
+            raise SceneError("la dosis biológica necesita la dosis en gray",
+                             hint="Pon «prescrita», «particulas_reales» u «objetivo».")
+        kinds = {b["kind"] for b in self.beam_list}
+        if "proton" in kinds and kinds != {"proton"}:
+            raise SceneError("con protones y otros haces a la vez no se sabe qué parte de la dosis es de cada uno",
+                             hint="Calcula por separado la dosis de los protones.")
+        ph = self.volume
+        alpha_beta = np.full(ph.grid.shape, _ALPHA_BETA)
+        if isinstance(self.body, Body3D):
+            alpha_beta[region_mask(ph, _LOW_ALPHA_BETA)] = 2.0
+        targets = [s.name for s in getattr(self.body, "solids", []) if s.name]
+        targets += [self._key(g.args["organo"], None) for g in self.goals if g.args["dosis"] is not None]
+        if targets:
+            alpha_beta[region_mask(ph, tuple(targets))] = a["alfa_beta"]
+        relative = _PROTON_RBE if kinds == {"proton"} else 1.0
+        return pt.eqd2(relative * self.data["dose"], a["sesiones"], alpha_beta).astype(np.float32)
+
+    def prop_eqd2(self) -> Volume:
+        ph = self.volume
+        dose = self._biological()
+        return Volume(dose, ph.grid, "EQD2", DOSE, self.titled("dosis biológica"), "calor", 0.0,
+                      float(np.quantile(dose[dose > 0], 0.999)), ph.labels, shown_masks(ph), self.data["at"],
+                      isinstance(self.body, Body3D))
+
+    def _table(self, columns: tuple, rows: list, title: str) -> SceneObject:
+        from .analysis import Table
+
+        return Table("tabla", Args({"columnas": columns, "fila": tuple(rows), "titulo": self.titled(title)}, {}, []))
+
+    def prop_objetivos(self) -> SceneObject:
+        rows = self.data["goals"]
+        if rows is None:
+            raise SceneError("esta dosis no lleva ningún «objetivo»")
+        return self._table(("órgano", "se pide", "media", "95 % recibe", "2 % recibe"),
+                           [(name, asked, *(make(v, DOSE) for v in got)) for name, asked, *got in rows],
+                           "lo que se pedía y lo que sale")
+
+    def prop_segmentos(self) -> SceneObject:
+        plan = self.data["plan"]
+        if plan is None:
+            raise SceneError("los segmentos salen del optimizador: esta dosis no lleva ningún «objetivo»")
+        return self._table(("haz", "segmentos", "unidades de monitor"),
+                           [(angle, count, round(units, 2)) for angle, count, units in plan], "segmentos por haz")
+
     def prop_error(self) -> Volume:
         ph = self.volume
         error = np.where(self.data["dose"] > 0.1 * self._picture_max(), 100.0 * self.data["error"], 0.0)
@@ -515,8 +706,6 @@ class Dose(Simulation3D):
                       self.titled("histograma dosis-volumen"))
 
     def prop_organos(self) -> SceneObject:
-        from .analysis import Table
-
         d = self.data
         unit = "" if self.absolute else " [%]"
         keys = self._chosen() if self.args["mostrar_organos"] else list(d["spread"])
@@ -527,8 +716,12 @@ class Dose(Simulation3D):
             rows.append((self._name(k), Quantity(s["volume"], tuple(3 * v for v in LENGTH)), make(mean, self.dim),
                          make(s["d95"], self.dim), make(s["d2"], self.dim), 100.0 * error))
         head = ("órgano", "volumen", f"media{unit}", f"95 % recibe{unit}", f"2 % recibe{unit}", "error de la media [%]")
-        return Table("tabla", Args({"columnas": head, "fila": tuple(rows),
-                                    "titulo": self.titled("dosis en los órganos")}, {}, []))
+        if self.args["sesiones"] is not None and self.absolute:  # y la media de la dosis biológica de cada uno
+            biological = self._biological()
+            head += ("media en EQD2",)
+            rows = [(*row, make(float(biological[region_mask(self.volume, (k,))].mean()), DOSE))
+                    for row, k in zip(rows, keys)]
+        return self._table(head, rows, "dosis en los órganos")
 
 
 @component("dosis", "Simulaciones", "Dosis de radiación en el cuerpo, siguiendo una a una las partículas.", [
@@ -544,6 +737,14 @@ class Dose(Simulation3D):
           auto="las lesiones y los que más dosis reciben"),
     Param("mesa", "logico", "pone debajo del paciente la mesa del aparato, dos láminas de fibra de carbono con "
           "espuma en medio, que quitan parte de lo que entra por detrás", default=False),
+    Param("sesiones", "cantidad", "en cuántas sesiones iguales se da la dosis, para saber la biológica («eqd2»)",
+          low=1.0, high=100.0, auto="no se calcula"),
+    Param("alfa_beta", "cantidad", "α/β del tumor, para la dosis biológica: 10 en la mayoría; 1.5 en la próstata", "Gy",
+          default=10.0, low=0.5, high=30.0, advanced=True),
+    Param("niveles", "cantidad", "con «objetivo», escalones de intensidad de cada haz: con más, más segmentos",
+          default=8.0, low=1.0, high=30.0, advanced=True),
+    Param("pincel", "cantidad", "con «objetivo», largo de cada trozo de lámina cuya intensidad se decide", "mm",
+          low=1.0, high=50.0, auto="el ancho de las láminas", advanced=True),
     _NOISE_SEED, DEVICE,
 ], example="""dosis tratamiento {
   cuerpo: vientre
@@ -556,11 +757,16 @@ class Dose(Simulation3D):
     "organos": "tabla con la dosis de cada órgano", "profundidad": "dosis en el eje del primer haz, desde la piel",
     "transversal": "corte por el centro", "sagital": "corte por el centro", "coronal": "corte por el centro",
     "media": "dosis media del cuerpo", "maxima": "la más alta", "error": "error estadístico de cada celda",
+    "eqd2": "con «sesiones», la dosis biológica: la que haría lo mismo en sesiones de 2 Gy",
+    "objetivos": "con «objetivo», tabla de lo que se pedía y lo que sale",
+    "segmentos": "con «objetivo», segmentos y unidades de monitor de cada haz",
     "higado": "dosis media de un órgano o de una lesión, con su nombre"},
     children=(Child("haz", "un haz; con varios, se suman", starter=True),
-              Child("fuente", "un radiofármaco o unas semillas", many=False)),
+              Child("fuente", "un radiofármaco o unas semillas", many=False),
+              Child("objetivo", "lo que se pide: la dosis de un blanco o el tope de un órgano; con ellos, un "
+                    "optimizador reparte la intensidad de cada haz")),
     notes="Monte Carlo de fotones, electrones, positrones y protones, contrastado con Geant4. Con protones no se "
-          "siguen los neutrones. La dosis es la física: no cuenta la eficacia biológica de cada partícula. Es una "
-          "herramienta para aprender e investigar, no para planificar un tratamiento.")
+          "siguen los neutrones. «volumen» es la dosis física; «eqd2» cuenta cuántas sesiones son y, en los protones, "
+          "su eficacia de 1.1. Es una herramienta para aprender e investigar, no para planificar un tratamiento.")
 def _build_dose(args: Args, ctx, name):
     return Dose("dosis", args, ctx, name)

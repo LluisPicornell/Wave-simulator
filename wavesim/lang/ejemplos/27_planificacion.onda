@@ -1,0 +1,53 @@
+# Repartir la intensidad
+# Un tumor que rodea la médula espinal: conformando los haces, parte de la médula se lleva la misma dosis que el
+# tumor, unos 60 Gy; con objetivos, un optimizador reparte la intensidad y la deja por debajo de su tope.
+
+cuerpo_3d vientre {
+  region: abdomen
+  resolucion: 5 mm
+  # un anillo de 3 cm de largo con la médula dentro del agujero
+  cilindro tumor {
+    desde: [1105, 0, 182] mm, hasta: [1135, 0, 182] mm, radio: 24 mm, hueco: 11 mm
+    material: glandula
+  }
+}
+
+# Siete haces con las láminas ajustadas al tumor, todos con la misma intensidad
+dosis conformado {
+  cuerpo: vientre
+  prescrita: 60 Gy
+  punto: [1120, 0, 165] mm
+  sesiones: 30
+  particulas: 8e6
+  para giro en [0, 51, 103, 154, 206, 257, 309] grados {
+    haz { energia: 10 MeV, angulo: giro, campo: [80, 80] mm, laminas: 5 mm }
+  }
+}
+
+# Los mismos haces con objetivos: el optimizador decide qué deja pasar cada trozo de cada lámina
+dosis planificado {
+  cuerpo: vientre
+  sesiones: 30
+  particulas: 8e6
+  para giro en [0, 51, 103, 154, 206, 257, 309] grados {
+    haz { energia: 10 MeV, angulo: giro, campo: [80, 80] mm, laminas: 5 mm }
+  }
+  objetivo { organo: tumor, dosis: 60 Gy, importancia: 2 }
+  objetivo { organo: medula_espinal, maxima: 45 Gy, importancia: 3 }
+  objetivo { organo: rinon, media: 12 Gy }
+}
+
+mostrar planificado.objetivos, planificado.segmentos
+mostrar conformado.volumen, planificado.volumen
+mostrar conformado.histograma, planificado.histograma
+
+tabla reparto {
+  columnas: ["", "conformado", "planificado"]
+  fila: ["tumor", conformado.tumor, planificado.tumor]
+  fila: ["médula espinal", conformado.medula_espinal, planificado.medula_espinal]
+  fila: ["riñones", conformado.rinon, planificado.rinon]
+  fila: ["todo el abdomen", conformado.media, planificado.media]
+}
+mostrar reparto
+# Con «2 % recibe», la parte que más dosis se lleva de cada órgano, y la dosis biológica de 30 sesiones
+mostrar conformado.organos, planificado.organos
