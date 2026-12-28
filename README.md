@@ -336,7 +336,9 @@ them can carry a `chasis` behind it, a phone's board or an appliance's case: in 
 resistance changes by what image theory says, within 0.4 % on a fine mesh; with `pared` the case is hollow, and in
 metal it behaves on the outside exactly like the solid box; and with `permitividad` and `conductividad` it is made of a
 lossy material, which attenuates within 3-11 % of what the three-layer solution says. `giro` tilts it and `ranura`
-cuts openings in it: a slot in a plate resonates within 2-3 % of its complementary dipole, as Babinet requires. A
+cuts openings in it: a slot in a plate resonates within 2-3 % of its complementary dipole, as Babinet requires.
+`pieza` puts the board, the battery or the display next to it, and the exposure table says how much of what the antenna
+delivers stays in the case, in each part and in the patch's substrate (inside a lossy box the sums close to 0.4 %). A
 phone-like antenna of 0.25 W at 900 MHz, 2 cm from the ear, leaves
 1.0 W/kg averaged over 10 g, half of the public limit. See `docs/validacion/microondas3d.md`.
 
@@ -369,7 +371,7 @@ docs/           guides, language reference, comparison and validation results
 
 ## Validation
 
-`pytest` (1674 tests) compares each solver
+`pytest` (1689 tests) compares each solver
 with analytic solutions and checks the phantoms and datasets. The scripts in
 `benchmarks/` repeat the comparisons at higher resolution and write their
 tables to [`docs/validacion/`](docs/validacion/) (one document per topic, with
@@ -556,11 +558,12 @@ those tools, without needing to install them.
 - **Maxwell**: 2D has both polarizations, but broadband is TM only, and with the field in
   the plane the error on curved surfaces is twice the other one's (9 % against 3 % with 20
   cells per wavelength). In 3D, one frequency per run, axis-aligned dipoles, loops (of one or several turns) and
-  patches (whose substrate is lossless) as the
+  patches as the
   only antennas, the chassis is a straight box, a rounded-corner one or an elliptical
   section, solid or walled, of perfect metal or of a
   material with few losses (in real metal the current enters far less than one cell), with
-  straight slots and turned about one axis only, what stays in a lossy case is counted nowhere,
+  straight slots, the parts inside are solid boxes of one material each, everything snaps to an
+  even number of cells, what stays in the device is given as a total per part and not as its heating,
   and bodies 10-20 cells in radius absorb 5-17 % too much (half of it the
   staircase of the surface, half the mesh against the wave). In 2D the broadband plane-wave
   source must sit in a homogeneous region, and the field error outside the bone cylinder
@@ -600,7 +603,7 @@ those tools, without needing to install them.
 
 - Complete the cross-validation: SimSonic or elastic k-Wave for bone.
 - Time the GPU backend on a real card and extend it to high-frequency B-mode images.
-- FEM in EIT; in the Maxwell chassis, what goes inside a device (board, battery, shields).
+- FEM in EIT.
 - A real female atlas and a child one, with their own organs (today they are
   reached by scaling the man's); training the neural network (PyTorch) on the
   generated datasets.

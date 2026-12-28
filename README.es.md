@@ -337,7 +337,9 @@ delante de una chapa, la resistencia del dipolo cambia en lo que dice la teoría
 finas; con `pared` la carcasa es hueca, y de metal da por fuera lo mismo que la maciza; y con `permitividad` y
 `conductividad` es de un material con pérdidas, que atenúa dentro de un 3-11 % de lo que dicen las tres capas. Con
 `giro` se inclina y con `ranura` se le abren huecos: una ranura en una chapa resuena a un 2-3 % de su dipolo
-complementario, como pide Babinet.
+complementario, como pide Babinet. Con `pieza` van a su lado la placa, la batería o la pantalla, y la tabla de
+exposición dice cuánto de lo que entrega la antena se queda en la carcasa, en cada pieza y en el sustrato del parche
+(dentro de una caja con pérdidas las cuentas cuadran al 0.4 %).
 Una antena como la de un móvil, de 0.25 W a
 900 MHz y a 2 cm de la oreja,
 deja 1.0 W/kg de media en 10 g, la mitad del límite para el público. Ver
@@ -372,7 +374,7 @@ docs/           guías, referencia del lenguaje, comparativa y resultados de val
 
 ## Validación
 
-`pytest` (1674 tests) compara cada solver con
+`pytest` (1689 tests) compara cada solver con
 soluciones analíticas y comprueba los fantomas y los datasets. Los benchmarks
 de `benchmarks/` repiten las comparaciones con más resolución y escriben sus
 tablas en [`docs/validacion/`](docs/validacion/) (un documento por tema, con
@@ -558,11 +560,11 @@ esas herramientas, sin necesidad de instalarlas.
 - **Maxwell**: en 2D están las dos polarizaciones, pero la de banda ancha sólo en TM, y con
   el campo en el plano el error con superficies curvas dobla al de la otra (9 % frente a
   3 % con 20 celdas por longitud de onda). En 3D, una frecuencia en cada cálculo, dipolos y
-  espiras (de una o varias vueltas) y parches alineados con los ejes como únicas antenas (el sustrato del parche, sin
-  pérdidas), el chasis es una caja recta, de cantos redondeados o de sección elíptica, maciza o de paredes, de metal
-  perfecto o de un material con pocas pérdidas
-  (en un metal de verdad la corriente entra mucho menos que una celda), con ranuras rectas y girado sólo alrededor de
-  un eje, lo que se queda en una carcasa con pérdidas no lo cuenta nadie, y los cuerpos de 10-20 celdas de radio
+  espiras (de una o varias vueltas) y parches alineados con los ejes como únicas antenas, el chasis es una caja recta,
+  de cantos redondeados o de sección elíptica, maciza o de paredes, de metal perfecto o de un material con pocas
+  pérdidas (en un metal de verdad la corriente entra mucho menos que una celda) y con ranuras rectas, las piezas de
+  dentro son cajas macizas de un material cada una, todo se ajusta a un número par de celdas, de lo que se queda en el
+  aparato se da el total de cada pieza pero no su calentamiento, y los cuerpos de 10-20 celdas de radio
   absorben un 5-17 % de más (la mitad es la escalera de la superficie y la otra mitad, la
   malla frente a la onda). En 2D, la fuente de onda plana de banda ancha debe estar en una
   zona homogénea, y el error de campo fuera del cilindro de hueso se queda en ~0.8 % sin
@@ -603,7 +605,7 @@ esas herramientas, sin necesidad de instalarlas.
 
 - Completar la comparación cruzada: SimSonic o k-Wave elástico para el hueso.
 - Medir la GPU en una tarjeta de verdad y llevar a ella los B-mode a frecuencias altas.
-- FEM en EIT; en el chasis de Maxwell, lo que va dentro de un aparato (placa, batería, pantallas).
+- FEM en EIT.
 - Un atlas de mujer y otro de niño de verdad, con sus órganos (ahora se llega a
   ellos escalando el del hombre); entrenamiento de la red neuronal (PyTorch)
   sobre los datasets generados.

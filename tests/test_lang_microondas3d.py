@@ -190,6 +190,32 @@ def test_la_carcasa_avisa_cuando_la_malla_no_le_llega(session):
     assert metal.ok and any("metal perfecto" in text for text, _ in metal.warnings)
 
 
+@needs_numba
+def test_lo_que_se_queda_en_el_aparato(session):
+    """Carcasa, batería y sustrato con pérdidas salen en la tabla con su parte; la pieza de metal, que no, se ve."""
+    session.run(HEAD + """
+microondas_3d movil {
+  cuerpo: cabeza, frecuencia: 900 MHz, resolucion: 6 mm
+  antena {
+    punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 40 mm, potencia: 0.25 W
+    tipo: parche, sustrato: 4.4, perdidas: 0.02, altura: 12 mm
+    chasis: [144, 72, 24] mm, pared: 6 mm, permitividad: 2.8, conductividad: 0.05 S/m, giro: [0, 0, 15] grados
+    pieza bateria { tamano: [60, 36, 12] mm, centro: [-30, 0, 0] mm, permitividad: 12, conductividad: 1.5 S/m }
+    pieza { tamano: [36, 36, 0] mm, centro: [30, 0, 0] mm }
+  }
+}
+""")
+    rows = _rows(session, "movil.exposicion")
+    names = [name for name in rows if name.startswith("potencia que se queda en")]
+    assert names == [f"potencia que se queda en {what}" for what in ("la carcasa", "la pieza «bateria»",
+                                                                     "el sustrato")]
+    watts = [rows[name][0].value for name in names]
+    assert all(w > 0 for w in watts) and sum(watts) + session.names["movil"].data["absorbed"] < 0.25
+    drawn = {b.label: b.lines for b in session.names["movil"].get("sar").beams}
+    assert set(drawn) == {"antena", "chasis", "piezas"}
+    assert len({tuple(edge) for edge in drawn["piezas"]}) == 12 + 4  # las aristas de la batería y las de la chapa
+
+
 @pytest.mark.parametrize("inside, message", [
     ("antena { detras: 5 mm }", "eso es del chasis"),
     ("antena { pared: 2 mm }", "eso es del chasis"),
@@ -211,6 +237,16 @@ def test_la_carcasa_avisa_cuando_la_malla_no_le_llega(session):
     ("antena { eje: ancho, chasis: [120, 60, 20] mm, ranura { tamano: [0, 0, 0] mm } }", "tres lados"),
     ("antena { eje: ancho, chasis: [120, 60, 20] mm, ranura { tamano: [10, 10, 0] mm, centro: [500, 0, 0] mm } }",
      "no corta el chasis"),
+    ("antena { eje: ancho, pieza { tamano: [20, 20, 0] mm } }", "las piezas van con un chasis"),
+    ("antena { eje: ancho, chasis: [120, 60, 40] mm, pieza { tamano: [0, 0, 0] mm } }", "tres lados"),
+    ("antena { eje: ancho, chasis: [120, 60, 40] mm, pieza pila { tamano: [40, 20, 10] mm, permitividad: 3 } }",
+     "«pila» es de material y necesita más de una celda"),
+    ("antena { eje: ancho, chasis: [120, 60, 40] mm, giro: [30, 0, 0] grados, pieza { tamano: [40, 20, 0] mm } }",
+     "la pieza 1 es una chapa"),
+    ("antena { eje: ancho, chasis: [120, 60, 40] mm, giro: [10, 20] grados }", "un ángulo, o tres"),
+    ("antena { eje: ancho, chasis: [120, 60, 40] mm, giro: [0, 0, 10] grados, eje_giro: fondo }", "con tres ángulos"),
+    ("antena { eje: ancho, perdidas: 0.02 }", "eso es de un parche"),
+    ("antena { tipo: parche, eje: ancho, perdidas: 0.02 }", "entre el parche y la masa hay aire"),
 ])
 def test_lo_que_no_cuadra_en_el_parche(session, inside, message):
     with pytest.raises(SceneError, match=message):

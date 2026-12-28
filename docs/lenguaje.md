@@ -481,8 +481,9 @@ mostrar eco.volumen, eco.tejidos
 
 `microondas_3d` calcula cuánta potencia absorbe el cuerpo de una onda de radio o de microondas. Sin más, la onda llega de
 lejos: `angulo` dice por dónde, `polarizacion` hacia dónde apunta el campo eléctrico e `intensidad` cuánta potencia trae.
-Con una `antena` dentro, sale de un dipolo, de una espira o de un parche cercanos a la piel (`tipo`); la espira puede dar varias `vueltas`, como una bobina impresa, el parche lleva su plano de masa y su sonda, y cualquiera de ellas puede llevar detrás un `chasis`, que es de metal macizo salvo que se le ponga `pared`, y entonces es una carcasa hueca, o `permitividad` y `conductividad`, y entonces es una carcasa de ese material en vez de metal; con `forma` deja de ser una caja recta y pasa a tener los cantos redondeados, como un móvil, o sección de tubo. Con `giro` se inclina alrededor del eje que diga `eje_giro` (sin él, en su plano),
-y con bloques `ranura` se le cortan ranuras y ventanas. `sar_10g` y `exposicion` dan lo que limitan las normas
+Con una `antena` dentro, sale de un dipolo, de una espira o de un parche cercanos a la piel (`tipo`); la espira puede dar varias `vueltas`, como una bobina impresa, el parche lleva su plano de masa y su sonda, y cualquiera de ellas puede llevar detrás un `chasis`, que es de metal macizo salvo que se le ponga `pared`, y entonces es una carcasa hueca, o `permitividad` y `conductividad`, y entonces es una carcasa de ese material en vez de metal; con `forma` deja de ser una caja recta y pasa a tener los cantos redondeados, como un móvil, o sección de tubo. Con `giro` se inclina alrededor del eje que diga `eje_giro` (sin él, en su plano) o, con tres ángulos, alrededor de x, de y y de z,
+y con bloques `ranura` se le cortan ranuras y ventanas. Con bloques `pieza` van a su lado la placa, la batería o la pantalla,
+y `exposicion` dice cuánto de lo que entrega la antena se queda en cada cosa del aparato. `sar_10g` y `exposicion` dan lo que limitan las normas
 ([validación](validacion/microondas3d.md)).
 
 ```onda
@@ -499,6 +500,14 @@ microondas_3d inclinado = movil con {
   }
 }
 mostrar inclinado.sar_10g
+microondas_3d por_dentro = movil con {
+  antena {
+    chasis: [120, 20, 64] mm, detras: 5 mm, pared: 5 mm, permitividad: 3, conductividad: 0.02 S/m
+    pieza placa { tamano: [56, 0, 56] mm, centro: [28, 0, 0] mm }
+    pieza bateria { tamano: [48, 10, 56] mm, centro: [-28, 0, 0] mm, permitividad: 12, conductividad: 1.5 S/m }
+  }
+}
+mostrar por_dentro.exposicion
 ```
 
 `impedancia_3d` reparte corriente entre electrodos puestos en la piel. Con un `cinturon` alrededor del tronco o de una
