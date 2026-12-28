@@ -20,6 +20,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
+from ..core.morphology import parabolic_profile
 from ..core.progress import Progress, report
 from ..phantoms.phantom import TISSUE_INDEX, Phantom
 from .medium import ElasticMedium, elastic_medium
@@ -67,25 +68,6 @@ class BloodFlow:
         return c0 * prf / (4.0 * f0)
 
 
-def _depth(mask: np.ndarray) -> np.ndarray:
-    """Distancia euclídea, en celdas, de cada celda de ``mask`` a la de fuera más cercana (0 fuera).
-
-    Es la transformada de distancia separable: primero el eje 0 columna a columna y luego la envolvente de los
-    cuadrados, que es exacta. El borde del array cuenta como exterior.
-    """
-    nz, nx = mask.shape
-    near = np.where(np.pad(mask, 1), float(nz + nx), 0.0)
-    for _ in range(2):  # dos pasadas, una en cada sentido, dan la distancia a lo largo del eje 0
-        for k in range(1, near.shape[0]):
-            np.minimum(near[k], near[k - 1] + 1.0, out=near[k])
-        near = near[::-1]
-    rows, square = np.arange(near.shape[0]), near**2
-    out = np.empty(near.shape)
-    for k in range(near.shape[0]):
-        out[k] = np.min(square + (rows[:, None] - k) ** 2, axis=0)
-    return np.sqrt(out)[1:-1, 1:-1]
-
-
 def flow_fraction(phantom: Phantom, flow: BloodFlow) -> np.ndarray:
     """Parte de ``speed`` que lleva cada celda: 1 en el eje del vaso y 0 en la pared."""
     inside = phantom.labels == TISSUE_INDEX[flow.tissue]
@@ -93,10 +75,7 @@ def flow_fraction(phantom: Phantom, flow: BloodFlow) -> np.ndarray:
         raise ValueError(f"el fantoma no tiene {flow.tissue}: no hay nada que se mueva")
     if flow.profile == "tapon":
         return inside.astype(np.float32)
-    deep = _depth(inside)
-    radius = float(deep.max()) + 0.5  # la pared pasa por media celda antes de la primera de sangre
-    part = (deep + 0.5) / radius
-    return np.where(inside, part * (2.0 - part), 0.0).astype(np.float32)  # v(r) = vmax (1 - (r/R)^2)
+    return parabolic_profile(inside)
 
 
 def moved_noise(phantom: Phantom, flow: BloodFlow, delay: float, fraction: np.ndarray | None = None) -> np.ndarray:

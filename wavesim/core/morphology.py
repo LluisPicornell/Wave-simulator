@@ -5,15 +5,15 @@ from __future__ import annotations
 import numpy as np
 
 
-def distance_inside(mask: np.ndarray, reach: int) -> np.ndarray:
+def distance_inside(mask: np.ndarray, reach: int, axes: tuple[int, ...] = (0, 1, 2)) -> np.ndarray:
     """Distancia, en celdas, de cada celda de ``mask`` a la celda de fuera más cercana.
 
     Es exacta hasta ``reach`` celdas y vale ``reach + 1`` más adentro. Fuera de la máscara vale 0. El borde del array
-    cuenta como exterior.
+    cuenta como exterior. ``axes``: a lo largo de qué ejes se mide; con dos, la distancia dentro de cada plano.
     """
     far = float((reach + 1) ** 2)
     d2 = np.where(np.pad(mask, 1), far, 0.0).astype(np.float32)
-    for axis in range(3):  # la distancia euclídea al cuadrado se separa por ejes
+    for axis in axes:  # la distancia euclídea al cuadrado se separa por ejes
         best = d2.copy()
         for step in range(1, reach + 1):
             for sign in (1, -1):
@@ -24,6 +24,25 @@ def distance_inside(mask: np.ndarray, reach: int) -> np.ndarray:
                     np.minimum(best[tuple(dst)], d2[tuple(src)] + step * step, out=best[tuple(dst)])
         d2 = best
     return np.sqrt(np.minimum(d2, far))[1:-1, 1:-1, 1:-1]
+
+
+def parabolic_profile(mask: np.ndarray) -> np.ndarray:
+    """Parte de la velocidad del eje, ``1 - (r/R)²``, que lleva cada celda de un vaso ``mask`` (0 fuera).
+
+    Es el perfil de Poiseuille. La distancia a la pared, que está a media celda de la última de dentro, se mide en los
+    dos primeros ejes, los de la sección del vaso (o, en un corte a lo largo, el de su ancho). Un vaso que sale del
+    fantoma no acaba ahí: el borde no es pared. ``R`` es la mayor de esas distancias, la misma para todos los vasos:
+    los finos van algo más despacio.
+    """
+    full = mask[..., None] if mask.ndim == 2 else mask
+    if not full.any():
+        return np.zeros(mask.shape, np.float32)
+    # cota del radio del mayor círculo que cabe, también si el borde corta un vaso por la mitad
+    reach = int(np.sqrt(2 * full.sum(axis=(0, 1)).max())) + 2
+    wide = np.pad(full, ((reach, reach), (reach, reach), (0, 0)), mode="edge")
+    deep = distance_inside(wide, reach, axes=(0, 1))[reach:-reach, reach:-reach]
+    part = (deep - 0.5) / (float(deep.max()) - 0.5)
+    return np.where(full, part * (2.0 - part), 0.0).astype(np.float32).reshape(mask.shape)
 
 
 def flood(free: np.ndarray, seed: np.ndarray) -> np.ndarray:

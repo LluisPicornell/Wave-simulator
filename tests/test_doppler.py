@@ -46,6 +46,17 @@ def test_el_perfil_de_poiseuille_va_de_cero_en_la_pared_a_uno_en_el_eje():
     assert np.array_equal(flat, blood.astype(np.float32))
 
 
+@pytest.mark.parametrize("angle, along", [(0.0, 0), (90.0, 1)])
+def test_el_perfil_varia_a_lo_ancho_del_vaso_y_no_a_lo_largo(angle, along):
+    """Un vaso vertical y otro horizontal que salen de la imagen: el borde no es pared."""
+    phantom, flow, *_ = _vessel(angle, radius=1e-3, profile="poiseuille")
+    part = flow_fraction(phantom, flow)
+    assert np.ptp(part, axis=along).max() == 0.0
+    across = part.take(0, axis=along)
+    assert across.max() == pytest.approx(1.0)
+    assert across[across > 0].mean() == pytest.approx(2 / 3, abs=0.02)
+
+
 def test_lo_que_se_mueve_es_solo_la_sangre():
     """Fuera del vaso el moteado se queda clavado, y dentro cambia pero conserva su fuerza."""
     phantom, flow, *_ = _vessel(30.0)
