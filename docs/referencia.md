@@ -672,6 +672,13 @@ haz { energia: 6 MeV, angulo: 90 grados, campo: [60, 40] mm }
 | `meseta` | mm | una sola energía | Sólo con protones: varias energías para que la dosis sea pareja en los últimos milímetros del alcance (mínimo 1, máximo 400). |
 | `dispersion` | % | 0 % | Desviación típica de la energía (mínimo 0, máximo 20). |
 | `mancha` | mm | 0 mm | Desviación típica del punto del que sale cada partícula (mínimo 0, máximo 50). |
+| `cuna` | mm | 0 mm | Cuña del cabezal: el metal que pone en un borde del campo, que de ahí baja a nada en el de enfrente, así que la dosis queda inclinada; en negativo, engorda hacia el otro lado (mínimo -200, máximo 200). |
+| `cuna_eje` | largo · traves | largo | Por qué eje del campo engorda la cuña. |
+| `cuna_material` | cobre · wolframio · aluminio | cobre | De qué es la cuña. |
+| `laminas` | mm | 0 mm | Ancho de las láminas del colimador, que recortan el campo a la forma que tiene el blanco visto desde la fuente; sin ellas, el campo es el rectángulo entero (mínimo 0, máximo 50). |
+| `conformar` | órgano o lesión | la lesión, o la fractura si la hay | Órgano o lesión al que se ajustan las láminas. |
+| `margen` | mm | 5 mm | Lo que las láminas abren de más alrededor del blanco (mínimo 0, máximo 100). |
+| `transmision` | % | 2 % | Lo que pasa por las láminas cerradas, en parte de lo que pasa por la abertura; en un colimador real, del 1.5 al 2 % (mínimo 0, máximo 10). |
 | `fuga` | % | 0 % | Radiación que se cuela por el colimador, en parte de la que hay dentro del campo; la norma deja hasta 0.2 % en un acelerador clínico (mínimo 0, máximo 10). |
 | `campo_maximo` | mm | 400 mm | El campo mayor que abre el cabezal, por donde se reparte la fuga (mínimo 10, máximo 2000). |
 | `peso` | número | 1 | Parte de las partículas que lleva, respecto a los otros haces (mínimo 0, máximo 1e+06). |

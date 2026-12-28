@@ -10,7 +10,18 @@ dosis fotones {
   cuerpo: vientre
   prescrita: 2 Gy
   particulas: 4e6
-  para giro en [0, 120, 240] grados { haz { energia: 10 MeV, angulo: giro, campo: 40 mm } }
+  para giro en [0, 120, 240] grados { haz { energia: 10 MeV, angulo: giro, campo: [40, 40] mm } }
+}
+
+# El mismo plan con las láminas del colimador puestas: recortan las esquinas de cada campo, que el tumor no ocupa,
+# y el resto del vientre se lleva menos para la misma dosis en él
+dosis conformado {
+  cuerpo: vientre
+  prescrita: 2 Gy
+  particulas: 4e6
+  para giro en [0, 120, 240] grados {
+    haz { energia: 10 MeV, angulo: giro, campo: [40, 40] mm, laminas: 5 mm, margen: 5 mm }
+  }
 }
 
 # La energía se elige para que los protones se paren justo detrás del tumor, y «meseta» reparte la dosis en su grosor
@@ -21,15 +32,15 @@ dosis protones {
   haz { particula: protones, energia: 140 MeV, meseta: 40 mm, angulo: 270 grados, campo: 40 mm }
 }
 
-mostrar fotones, protones
+mostrar fotones, conformado, protones
 mostrar fotones.profundidad, protones.profundidad
 
 tabla reparto {
-  columnas: ["", "fotones", "protones"]
-  fila: ["tumor", fotones.tumor, protones.tumor]
-  fila: ["hígado", fotones.higado, protones.higado]
-  fila: ["riñones", fotones.rinon, protones.rinon]
-  fila: ["médula espinal", fotones.medula_espinal, protones.medula_espinal]
-  fila: ["todo el abdomen", fotones.media, protones.media]
+  columnas: ["", "fotones", "con láminas", "protones"]
+  fila: ["tumor", fotones.tumor, conformado.tumor, protones.tumor]
+  fila: ["hígado", fotones.higado, conformado.higado, protones.higado]
+  fila: ["riñones", fotones.rinon, conformado.rinon, protones.rinon]
+  fila: ["médula espinal", fotones.medula_espinal, conformado.medula_espinal, protones.medula_espinal]
+  fila: ["todo el abdomen", fotones.media, conformado.media, protones.media]
 }
 mostrar reparto

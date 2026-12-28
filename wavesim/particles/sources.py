@@ -7,13 +7,14 @@ las coordenadas del fantoma.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import lru_cache
 
 import numpy as np
 
 from ..phantoms.limb3d import Phantom3D
 from ._transport import ELECTRON, PHOTON, POSITRON, PROTON
-from .atoms import ENERGY, MEC2, N_A, atomic_data, photon_cross_sections
+from .atoms import ENERGY, MEC2, N_A, atomic_data, compound, photon_cross_sections
 from .nuclides import Radionuclide, beta_spectrum, radionuclide
 
 PARTICLES = {"foton": PHOTON, "electron": ELECTRON, "positron": POSITRON, "proton": PROTON}
@@ -103,6 +104,18 @@ def spread_out_peak(energy: float, width: float, layers: int | None = None) -> E
     return EnergySpectrum((ranges / a) ** (1.0 / p), weight / weight.sum())
 
 
+#: Metales con los que se filtra el haz en el cabezal: los que hay en las tablas de rayos X.
+FILTERS = ("copper", "tungsten", "aluminum")
+
+
+@lru_cache(maxsize=len(FILTERS))
+def _attenuation(material: str) -> np.ndarray:
+    """Lo que atenúa un metal del cabezal, en 1/m, para cada energía de ``ENERGY``."""
+    metal = compound(material)
+    section = np.array([sum(photon_cross_sections(int(z)).values()) for z in metal.z])  # cm² por átomo
+    return 100.0 * metal.density * (metal.n @ section)  # cm²/g · g/cm³ · 100 cm/m
+
+
 def _basis(direction) -> np.ndarray:
     """Matriz de filas ``(a, b, w)``: ``w`` es la dirección y ``a`` y ``b``, los ejes del campo."""
     w = np.asarray(direction, float)
@@ -142,6 +155,16 @@ class Beam:
     - ``leakage``: fuga del colimador, la fluencia que llega fuera del campo dividida por la de dentro; sale repartida
       por ``leakage_field``, el campo mayor que abre el cabezal (m en el isocentro). La norma IEC 60601-2-1 deja
       hasta 0.002 en los aceleradores de uso clínico. No se endurece el espectro al atravesar el blindaje.
+    - ``wedge``: cuña del cabezal, el metal que pone en el borde grueso del campo (m). De ahí baja a nada en el borde
+      de enfrente, así que la dosis queda inclinada; como cubre el campo entero, el mismo valor inclina igual sea cual
+      sea el campo, como hacen las cuñas motorizadas. ``wedge_axis``: el eje del campo por el que engorda, 0 el primero
+      y 1 el segundo. En positivo engorda hacia donde ese eje crece, y la dosis sube hacia el otro lado; en negativo,
+      al revés. ``wedge_material``: uno de ``FILTERS``. Cada energía se
+      atenúa lo suyo, así que el haz sale endurecido; lo que la cuña dispersa hacia el campo no se cuenta.
+    - ``leaves``: apertura ``(de, a)`` de cada lámina del colimador multiláminas, en el segundo eje del campo (m en el
+      isocentro). Se apilan por el primero, cada una de ``leaf_width`` de ancho, centradas en el eje, y el campo de las
+      mordazas las recorta. ``leaf_transmission``: lo que pasa por donde están cerradas, en parte de lo que pasa por la
+      abertura; en un acelerador real, de 0.015 a 0.02.
     """
 
     energy: float | EnergySpectrum
@@ -154,6 +177,12 @@ class Beam:
     spot: float = 0.0
     leakage: float = 0.0
     leakage_field: tuple[float, float] | float = 0.4
+    wedge: float = 0.0
+    wedge_axis: int = 0
+    wedge_material: str = "copper"
+    leaves: tuple[tuple[float, float], ...] | None = None
+    leaf_width: float = 0.01
+    leaf_transmission: float = 0.0
 
     per = "partícula"
 
@@ -171,6 +200,29 @@ class Beam:
             raise ValueError("leakage_field, el campo mayor del cabezal, tiene que ser positivo")
         if self.leakage and self._area(self.leakage_field) < self._area(self.field):
             raise ValueError("el campo mayor del cabezal no puede ser menor que el del haz")
+        if self.wedge_axis not in (0, 1):
+            raise ValueError("wedge_axis es 0 (el primer eje del campo) o 1 (el segundo)")
+        if self.wedge:
+            if self.particle != "foton":
+                raise ValueError("la cuña filtra fotones; a las demás partículas las pararía")
+            if abs(self.wedge) > 0.2:
+                raise ValueError("wedge es el metal de la cuña en el borde grueso: hasta 0.2 m")
+            if self.wedge_material not in FILTERS:
+                raise ValueError(f"no hay cuñas de '{self.wedge_material}' (hay de {', '.join(FILTERS)})")
+            if self._width(self.wedge_axis) <= 0:
+                raise ValueError("la cuña necesita un campo: sin él no hay a lo ancho de qué engordar")
+        if self.leaves is not None:
+            if not self.leaves:
+                raise ValueError("leaves necesita la apertura de al menos una lámina")
+            if any(len(pair) != 2 or pair[1] < pair[0] for pair in self.leaves):
+                raise ValueError("cada lámina es (de, a), con «a» al menos tan grande como «de»")
+            if self.leaf_width <= 0:
+                raise ValueError("leaf_width, el ancho de cada lámina, tiene que ser positivo")
+            if not 0.0 <= self.leaf_transmission <= 0.1:
+                raise ValueError("leaf_transmission es lo que pasa por las láminas cerradas: de 0 a 0.1")
+            if not np.ndim(self.field) or min(np.asarray(self.field, float)) <= 0:
+                raise ValueError("las láminas van dentro de un campo rectangular: «field» son sus dos lados")
+            self._boxes()  # que se vea al montar el haz, no al tirar la primera partícula, si no abren nada
 
     @staticmethod
     def _area(field) -> float:
@@ -178,6 +230,85 @@ class Beam:
         if np.ndim(field):
             return float(np.prod(np.asarray(field, float)))
         return float(0.25 * np.pi * field ** 2)
+
+    def _width(self, axis: int) -> float:
+        """Lo que mide el campo en uno de sus dos ejes (m): el lado, o el diámetro si es redondo."""
+        return float(np.asarray(self.field, float)[axis] if np.ndim(self.field) else self.field)
+
+    def _bands(self) -> list[tuple[tuple[float, float], tuple[float, float]]]:
+        """Por cada lámina que las mordazas dejan ver, lo que ocupa y lo que abre, recortados por ellas (m).
+
+        Una lámina cerrada abre un hueco de anchura cero, donde se tocan las dos mitades.
+        """
+        half = 0.5 * np.asarray(self.field, float)
+        edge = 0.5 * len(self.leaves) * self.leaf_width
+        out = []
+        for i, (low, high) in enumerate(self.leaves):
+            band = (max(i * self.leaf_width - edge, -half[0]), min((i + 1) * self.leaf_width - edge, half[0]))
+            if band[1] <= band[0]:
+                continue  # esta lámina se queda fuera de lo que abren las mordazas
+            gap = (max(low, -half[1]), min(high, half[1]))
+            if gap[1] <= gap[0]:
+                shut = float(np.clip(0.5 * (low + high), -half[1], half[1]))
+                gap = (shut, shut)
+            out.append((band, gap))
+        return out
+
+    def _boxes(self) -> tuple[np.ndarray, np.ndarray]:
+        """Rectángulos por los que sale el haz y la parte de la fluencia que cruza cada uno.
+
+        Uno por lámina abierta y los dos trozos cerrados de cada lámina, si dejan pasar algo. Las esquinas van en los
+        dos ejes del campo (m): ``[[bajo, bajo], [alto, alto]]``.
+        """
+        half = 0.5 * np.asarray(self.field, float)
+        boxes, share = [], []
+        for band, gap in self._bands():
+            if gap[1] > gap[0]:
+                boxes.append([[band[0], gap[0]], [band[1], gap[1]]])
+                share.append(1.0)
+            if self.leaf_transmission:
+                for low, high in ((-half[1], gap[0]), (gap[1], half[1])):
+                    if high > low:
+                        boxes.append([[band[0], low], [band[1], high]])
+                        share.append(self.leaf_transmission)
+        if not boxes:
+            raise ValueError("las láminas y las mordazas no dejan ninguna abertura")
+        return np.array(boxes), np.array(share)
+
+    def aperture(self) -> list[np.ndarray]:
+        """Contorno escalonado de lo que abren las láminas, a la altura de ``target`` y en coordenadas del cuerpo (m).
+
+        Un contorno por cada grupo de láminas abiertas seguidas; sin láminas, ninguno.
+        """
+        if self.leaves is None:
+            return []
+        axes, out, group = _basis(self.direction), [], []
+        for band, gap in [*self._bands(), ((0.0, 0.0), (0.0, 0.0))]:  # el último cierra el grupo que quede abierto
+            if gap[1] > gap[0]:
+                group.append((band, gap))
+                continue
+            if group:  # de ida por el lado de abajo, lámina a lámina, y de vuelta por el de arriba
+                side = [point for at, hole in group for point in ([at[0], hole[0]], [at[1], hole[0]])]
+                side += [point for at, hole in reversed(group) for point in ([at[1], hole[1]], [at[0], hole[1]])]
+                out.append(np.array(side) @ axes[:2] + np.asarray(self.target, float))
+            group = []
+        return out
+
+    def _through_leaves(self, n: int, rng: np.random.Generator) -> tuple[np.ndarray, float]:
+        """Puntos repartidos por las aberturas de las láminas, y la fluencia que suman (m²)."""
+        boxes, share = self._boxes()
+        flux = np.prod(boxes[:, 1] - boxes[:, 0], axis=1) * share
+        pick = rng.choice(len(boxes), n, p=flux / flux.sum())
+        corner, size = boxes[pick, 0], boxes[pick, 1] - boxes[pick, 0]
+        return corner + rng.random((n, 2)) * size, float(flux.sum())
+
+    def _through_wedge(self, across: np.ndarray, energy: np.ndarray) -> np.ndarray:
+        """Parte de los fotones que cruza la cuña en cada punto del campo."""
+        half = 0.5 * self._width(self.wedge_axis)
+        thin = -half if self.wedge > 0 else half  # el borde en el que la cuña no tiene espesor
+        thickness = abs(self.wedge) * np.clip(np.abs(thin - across) / (2.0 * half), 0.0, 1.0)
+        mu = np.interp(np.log(energy), np.log(ENERGY), _attenuation(self.wedge_material))
+        return np.exp(-mu * thickness)
 
     def _spread_over(self, n: int, rng: np.random.Generator, field) -> np.ndarray:
         """Puntos repartidos por el campo, en los dos ejes de través (m)."""
@@ -188,11 +319,14 @@ class Beam:
 
     def sample(self, n: int, rng: np.random.Generator, phantom: Phantom3D) -> np.ndarray:
         axes = _basis(self.direction)
-        across = self._spread_over(n, rng, self.field)
+        if self.leaves is None:
+            across, inside = self._spread_over(n, rng, self.field), self._area(self.field)
+        else:
+            across, inside = self._through_leaves(n, rng)
         if self.leakage:
             # Cada partícula sale por el campo o por la fuga, con el mismo peso: así la fluencia de fuera del
             # campo queda en la parte pedida de la de dentro, sin que unas partículas pesen más que otras.
-            ratio = self.leakage * self._area(self.leakage_field) / max(self._area(self.field), 1e-12)
+            ratio = self.leakage * self._area(self.leakage_field) / max(inside, 1e-12)
             leaked = rng.random(n) < ratio / (1.0 + ratio)
             across[leaked] = self._spread_over(int(leaked.sum()), rng, self.leakage_field)
         aim = across @ axes[:2]
@@ -212,7 +346,21 @@ class Beam:
             energy = np.full(n, float(self.energy))
         if self.spread:
             energy = np.maximum(energy * (1.0 + self.spread * rng.normal(size=n)), ENERGY[0])
-        return _rows(PARTICLES[self.particle], energy, origin, going, 1.0, phantom)
+        # La cuña no para fotones: les baja el peso, y como cada energía se atenúa lo suyo, el haz sale endurecido
+        weight = self._through_wedge(across[:, self.wedge_axis], energy) if self.wedge else 1.0
+        return _rows(PARTICLES[self.particle], energy, origin, going, weight, phantom)
+
+    def project(self, points) -> np.ndarray:
+        """Dónde se ve cada punto del cuerpo (m) en el plano del campo, en sus dos ejes (m)."""
+        axes = _basis(self.direction)
+        at = np.asarray(points, float).reshape(-1, 3) - np.asarray(self.target, float)
+        across = at @ axes[:2].T
+        if self.distance is None:
+            return across
+        depth = at @ axes[2]
+        if np.any(depth <= -self.distance):
+            raise ValueError("hay blanco por detrás de la fuente del haz")
+        return across * (self.distance / (self.distance + depth))[:, None]
 
     def border(self, points: int = 24) -> tuple[np.ndarray, np.ndarray]:
         """Puntos del borde del campo a la altura de ``target`` (m) y la dirección con la que los cruza el haz.
@@ -228,6 +376,29 @@ class Beam:
         aim = across @ axes[:2]
         going = np.broadcast_to(axes[2], aim.shape) if self.distance is None else aim + self.distance * axes[2]
         return aim + np.asarray(self.target, float), going / np.linalg.norm(going, axis=1, keepdims=True)
+
+
+def conform(beam: Beam, target, width: float, margin: float = 0.005, transmission: float = 0.02) -> Beam:
+    """El mismo haz con las láminas puestas sobre lo que se ve del blanco desde la fuente.
+
+    ``target``: los puntos del blanco (m, uno por fila), como los centros de las celdas de una lesión. ``width`` es el
+    ancho de cada lámina y ``margin``, lo que se abre de más alrededor del blanco, los dos medidos en el isocentro.
+    Cada lámina se abre de lado a lado de lo que ve de él, así que un blanco cóncavo visto de canto sale cubierto.
+    """
+    seen = beam.project(target)
+    if not len(seen):
+        raise ValueError("el blanco no tiene ninguna celda que conformar")
+    if width <= 0:
+        raise ValueError("el ancho de las láminas tiene que ser positivo")
+    reach = float(np.abs(seen[:, 0]).max()) + margin
+    count = max(int(np.ceil(2.0 * reach / width)), 1)
+    edge = 0.5 * count * width
+    leaves = []
+    for i in range(count):
+        low, high = i * width - edge, (i + 1) * width - edge
+        here = seen[(seen[:, 0] >= low - margin) & (seen[:, 0] <= high + margin), 1]
+        leaves.append((float(here.min()) - margin, float(here.max()) + margin) if len(here) else (0.0, 0.0))
+    return replace(beam, leaves=tuple(leaves), leaf_width=width, leaf_transmission=transmission)
 
 
 def gantry(angle: float) -> tuple[float, float, float]:

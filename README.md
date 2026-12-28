@@ -32,7 +32,7 @@ need about 10¹⁰ points per millimetre).
 | **Low frequency** (< 10 MHz) | Quasi-static regime div(σ* ∇φ) = 0 with Gabriel's complex admittivity, ideal electrodes or the **complete electrode model (CEM)**, one-step difference reconstruction or **Gauss-Newton** (Tikhonov, Laplacian, NOSER, TV), **GREIT** trained on each body, multigrid preconditioner (EIT). **In 3D** (`QuasiStaticSolver3D`), on the whole body: tomography with one or more electrode rings, the field of electrical stimulation in each tissue, ECG and EEG of a dipole, muscle with fibres. | `wavesim.em.quasistatic`, `quasistatic3d`, `eit`, `multigrid` |
 | **Terahertz, IR, visible, UV** | Light transport: diffusion, ballistic attenuation and **photon Monte Carlo** (MCML/MCX style, Fresnel, optional time resolution, Numba). **In 3D** (`simulate_light`), on the whole body: laser, LED or fibre, and skin detectors with the path and time of flight of the light. | `wavesim.em.optics`, `montecarlo`, `montecarlo3d` |
 | **X-rays and gamma** (10 keV-10 MeV) | Beer-Lambert with NIST/ICRU-44 data, tube spectrum with K lines, heel effect and Al/Cu filters; parallel or fan beam (FBP with full rotation or short scan, OS-SART with TV) and cone beam on 3D segments or the whole body (2D radiograph and FDK); Monte Carlo scatter (Compton with S(x,Z), Rayleigh) and its correction in CT (`scatter_correction`), both in the 2D slice and in the cone beam, with an anti-scatter grid; detector with MTF and noise; beam hardening, Poisson noise. | `wavesim.em.xray`, `fanbeam`, `conebeam`, `xray_scatter`, `cone_scatter`, `xray_detector` |
-| **Radiotherapy and nuclear medicine** | 3D Monte Carlo of photons, electrons, positrons and protons with coupled transport, in the whole body: linac beams, spread-out proton peaks, 22 radionuclides in an organ or in seeds; organ doses and histograms. | `wavesim.particles` |
+| **Radiotherapy and nuclear medicine** | 3D Monte Carlo of photons, electrons, positrons and protons with coupled transport, in the whole body: linac beams with a wedge and a leaf collimator that shapes itself to the target, spread-out proton peaks, 22 radionuclides in an organ or in seeds; organ doses and histograms. | `wavesim.particles` |
 | **Magnetic resonance** | Two engines: analytic signal equations (default, instantaneous) or **spatial Bloch** (`engine="bloch"`) with isochromats: fat chemical shift, susceptibility B0 field, T2*, surface coil and k-space noise; Cartesian, radial or spiral readout, with off-resonance correction; breathing and other motion, flowing blood and its velocity by phase contrast. T1, T2, PD-FS, STIR, GRE and UTE sequences. **In 3D** (`mri_volume`), on the whole body: multi-slice with a selective pulse, with or without cross-talk between neighbours, or a volume with two phase encodings, in any orientation, with the three-dimensional dipole field of susceptibility. | `wavesim.mri` |
 | **Heating** | Heat deposited by ultrasound (what the viscoelastic model itself dissipates, P and S waves) and microwaves (SAR), Pennes equation with per-tissue perfusion, in 2D and 3D, CEM43 thermal dose, perfusion that responds to temperature, Arrhenius coagulation and boiling. | `wavesim.thermal` |
 
@@ -367,7 +367,7 @@ docs/           guides, language reference, comparison and validation results
 
 ## Validation
 
-`pytest` (1577 tests) compares each solver
+`pytest` (1600 tests) compares each solver
 with analytic solutions and checks the phantoms and datasets. The scripts in
 `benchmarks/` repeat the comparisons at higher resolution and write their
 tables to [`docs/validacion/`](docs/validacion/) (one document per topic, with
@@ -543,7 +543,10 @@ those tools, without needing to install them.
   ions. The treatment couch can be added (`mesa: verdadero`, it takes 2.8 % away at 6 MV),
   but it is flat and uniform, with no rails or spine support; the collimator defines the
   field and passes the leakage it is given (`fuga: 0.2 %`, spread evenly over the head's
-  field), but there are no wedges or free-form fields. It is physical dose,
+  field). Leaves shape the field to the target (`laminas: 10 mm`) and a wedge tilts the dose
+  (`cuna: 10 mm` of copper, about 30°), but both only attenuate: they do not scatter, each
+  leaf edge is straight and vertical, and there is no second segment per beam with which to
+  modulate the intensity. It is physical dose,
   without biological effectiveness, and must not be used to plan a person's treatment.
 - **Maxwell**: 2D has both polarizations, but broadband is TM only, and with the field in
   the plane the error on curved surfaces is twice the other one's (9 % against 3 % with 20

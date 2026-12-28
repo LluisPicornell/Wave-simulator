@@ -1,11 +1,13 @@
 """Transporte de fotones, electrones, positrones y protones y dosis en 3D (``wavesim.particles``)."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
 from wavesim.core.grid3d import Grid3D
 from wavesim.particles import (Beam, EnergySpectrum, MultiBeam, OrganSource, PointSource, Precision, _transport as tr,
-                               decays, from_tube, gantry, linac_spectrum, precision_for, simulate_dose)
+                               conform, decays, from_tube, gantry, linac_spectrum, precision_for, simulate_dose)
 from wavesim.particles.atoms import ENERGY, MEC2, compound, photon_coefficients
 from wavesim.particles.tables import build_tables
 from wavesim.phantoms import TISSUE_INDEX
@@ -254,3 +256,107 @@ def test_annihilation_photons_leave_with_the_right_energy():
     assert n == 2
     assert stack[:2, 1] == pytest.approx([MEC2, MEC2])
     assert stack[0, 5:8] == pytest.approx(-stack[1, 5:8])
+
+
+def field_points(beam, n=200_000, seed=1):
+    """Dónde cruza cada partícula el plano del isocentro, en los dos ejes del campo (m)."""
+    phantom = block((20, 20, 20), 0.02)
+    g = phantom.grid
+    corner = np.array([g.x0, g.y0, g.z0]) - 0.5 * g.dx
+    p = beam.sample(n, np.random.default_rng(seed), phantom)
+    at = 0.01 * p[:, 2:5] + corner  # las filas llevan la posición en cm desde la esquina de la malla
+    step = (beam.target[2] - at[:, 2]) / p[:, 7]
+    return np.stack([at[:, k] + step * p[:, 5 + k] - beam.target[k] for k in (0, 1)], axis=1), p[:, 8]
+
+
+def test_las_laminas_recortan_el_campo_y_dejan_pasar_lo_que_se_les_dice():
+    """Cada lámina abre lo suyo dentro de las mordazas, y por donde están cerradas pasa «leaf_transmission»."""
+    leaves = ((-0.03, 0.03), (-0.01, 0.04), (0.0, 0.0))  # la última, cerrada
+    beam = Beam(1.0, (0.0, 0.0, 0.2), field=(0.06, 0.1), leaves=leaves, leaf_width=0.02, leaf_transmission=0.05)
+    at, _ = field_points(beam)
+    assert np.abs(at[:, 0]).max() <= 0.03 + 1e-6  # tres láminas de 20 mm
+    opening = None
+    for i, (low, high) in enumerate(leaves):
+        band = (at[:, 0] >= 0.02 * i - 0.03) & (at[:, 0] < 0.02 * (i + 1) - 0.03)
+        here = at[band, 1]
+        gap = (here > low + 1e-9) & (here < high - 1e-9)
+        # la fluencia por unidad de superficie es la misma en todas las aberturas y la pedida por donde están cerradas
+        if high > low:
+            inside = gap.sum() / (high - low)
+            opening = opening if opening is not None else inside
+            assert inside == pytest.approx(opening, rel=0.05)
+            assert (~gap).sum() / (0.1 - (high - low)) == pytest.approx(0.05 * opening, rel=0.15)
+        else:
+            assert len(here) / 0.1 == pytest.approx(0.05 * opening, rel=0.15)
+    beyond = Beam(1.0, (0.0, 0.0, 0.2), field=(0.06, 0.02), leaves=leaves, leaf_width=0.02)
+    at, _ = field_points(beyond, 20_000)
+    assert np.abs(at[:, 1]).max() <= 0.01 + 1e-6  # las mordazas recortan lo que abren las láminas
+
+
+def test_las_laminas_se_ajustan_a_lo_que_se_ve_del_blanco():
+    """``conform`` abre cada lámina de lado a lado de la sombra del blanco, con su margen."""
+    beam = Beam(1.0, (0.0, 0.0, 0.2), field=(0.1, 0.1), distance=1.0)
+    x, y, z = np.meshgrid(*[np.linspace(-0.02, 0.02, 9)] * 3, indexing="ij")
+    ball = np.stack([x.ravel(), y.ravel(), z.ravel() + 0.2], axis=1)
+    ball = ball[np.linalg.norm(ball - [0.0, 0.0, 0.2], axis=1) <= 0.0201]
+    shaped = conform(beam, ball, 0.01, margin=0.005, transmission=0.0)
+    assert shaped.leaf_width == 0.01 and len(shaped.leaves) == 5  # 40 mm de blanco y 5 de margen a cada lado
+    widest = max(high - low for low, high in shaped.leaves)
+    assert widest == pytest.approx(0.05, rel=0.05)  # el diámetro y los dos márgenes
+    # las de los extremos ven menos blanco, aunque el margen las abra también a lo largo
+    assert shaped.leaves[0][1] - shaped.leaves[0][0] < 0.9 * widest
+    at, _ = field_points(shaped)
+    assert np.abs(at).max() <= 0.027
+    far = np.linalg.norm(at, axis=1) > 0.03
+    assert far.mean() == pytest.approx(0.0, abs=0.02)  # casi nada cae fuera de la sombra con su margen
+    with pytest.raises(ValueError):
+        conform(beam, np.empty((0, 3)), 0.01)
+    with pytest.raises(ValueError):
+        conform(beam, ball, 0.0)
+
+
+def test_la_cuna_atenua_el_haz_segun_el_metal_que_le_pone_delante():
+    """El peso de cada fotón es ``exp(-mu·espesor)``, con el espesor que tiene la cuña donde sale."""
+    metal = compound("copper")
+    thick = 0.01
+    mu = 100.0 * metal.density * photon_coefficients(metal)["total"]  # 1/m del cobre a cada energía
+    beam = Beam(1.0, (0.0, 0.0, 0.2), field=(0.08, 0.08), wedge=thick)
+    at, weight = field_points(beam, 40_000)
+    at_1mev = np.interp(0.0, np.log(ENERGY), mu)  # como el código, interpolado en logaritmos
+    here = at_1mev * thick * (0.5 + at[:, 0] / 0.08)  # nada en el borde de -x y todo en el de +x
+    assert weight == pytest.approx(np.exp(-here), rel=1e-6)
+    assert weight.mean() == pytest.approx((1.0 - np.exp(-at_1mev * thick)) / (at_1mev * thick), rel=0.01)
+    other = Beam(1.0, (0.0, 0.0, 0.2), field=(0.08, 0.08), wedge=-thick, wedge_axis=1)
+    at, weight = field_points(other, 40_000)
+    assert weight == pytest.approx(np.exp(-at_1mev * thick * (0.5 - at[:, 1] / 0.08)), rel=1e-6)
+
+
+def test_la_cuna_endurece_el_espectro_del_acelerador():
+    """Los fotones blandos se atenúan más, así que los que quedan son más duros."""
+    beam = Beam(linac_spectrum(6), (0.0, 0.0, 0.2), field=(0.1, 0.1))
+    phantom = block((20, 20, 20), 0.02)
+    plain = beam.sample(80_000, np.random.default_rng(2), phantom)
+    mean = np.average(plain[:, 1], weights=plain[:, 8])
+    harder = []
+    for thick in (0.01, 0.04):
+        rows = replace(beam, wedge=thick).sample(80_000, np.random.default_rng(2), phantom)
+        harder.append(np.average(rows[:, 1], weights=rows[:, 8]))
+    assert mean < harder[0] < harder[1]
+    assert harder[1] / mean == pytest.approx(1.12, rel=0.05)  # 40 mm de cobre suben la energía media un 12 %
+
+
+@pytest.mark.parametrize("bad", [
+    lambda: Beam(1.0, (0, 0, 0), field=(0.1, 0.1), wedge=0.01, particle="electron"),
+    lambda: Beam(1.0, (0, 0, 0), field=(0.1, 0.1), wedge=0.3),
+    lambda: Beam(1.0, (0, 0, 0), field=(0.1, 0.1), wedge=0.01, wedge_material="lead"),
+    lambda: Beam(1.0, (0, 0, 0), field=(0.1, 0.1), wedge=0.01, wedge_axis=2),
+    lambda: Beam(1.0, (0, 0, 0), field=0.0, wedge=0.01),
+    lambda: Beam(1.0, (0, 0, 0), field=(0.1, 0.1), leaves=()),
+    lambda: Beam(1.0, (0, 0, 0), field=(0.1, 0.1), leaves=((0.02, -0.02),)),
+    lambda: Beam(1.0, (0, 0, 0), field=(0.1, 0.1), leaves=((-0.02, 0.02),), leaf_width=0.0),
+    lambda: Beam(1.0, (0, 0, 0), field=(0.1, 0.1), leaves=((-0.02, 0.02),), leaf_transmission=0.5),
+    lambda: Beam(1.0, (0, 0, 0), field=0.1, leaves=((-0.02, 0.02),)),
+])
+def test_cunas_y_laminas_imposibles(bad):
+    with pytest.raises(ValueError):
+        bad()
