@@ -122,6 +122,51 @@ def _cells(phantom: Phantom3D) -> tuple[np.ndarray, list[str]]:
     return lookup[phantom.labels], phantom.present_tissues()
 
 
+class Transporter:
+    """Un fantoma preparado para seguir partículas en él: materiales, tablas y, si se pide, la tarjeta gráfica.
+
+    Llamado con unas partículas da la energía (MeV) que dejan en cada celda, la suma de todas.
+    """
+
+    def __init__(self, phantom: Phantom3D, precision: Precision | None = None, backend: str = "auto"):
+        if backend not in ("auto", "gpu"):
+            raise ValueError(f"backend desconocido '{backend}' (use 'auto' o 'gpu')")
+        if backend != "gpu" and not tr.HAS_NUMBA:
+            warnings.warn("sin Numba el transporte de partículas va cientos de veces más despacio: `pip install "
+                          "wavesim[fast]`", RuntimeWarning, stacklevel=3)
+        grid = phantom.grid
+        precision = precision or precision_for(grid.dx)
+        self.cells, keys = _cells(phantom)
+        self.tables = build_tables(keys, precision=precision)
+        self.h = np.full(3, 100.0 * grid.dx)
+        self.size = self.h * np.array([grid.nx, grid.ny, grid.nz])
+        self.cuts = np.array([precision.photon_cut, precision.electron_cut])
+        self.card = None
+        if backend == "gpu":
+            from ._opencl_transport import Transport
+
+            self.card = Transport(self.tables, self.cells, self.size, self.h, self.cuts)
+
+    def __call__(self, particles: np.ndarray, seed: int, first: int) -> np.ndarray:
+        """``first``: número de la primera partícula, del que sale el azar de cada una."""
+        particles = np.ascontiguousarray(particles)
+        if self.card is not None:
+            return self.card.run(particles, seed, first)
+        energy = np.zeros(self.cells.shape)
+        with np.errstate(over="ignore"):  # sin Numba, el generador de azar desborda a propósito
+            tr.run_batch(particles, seed, first, self.tables, self.cells, self.size, self.h, energy, self.cuts)
+        return energy
+
+    def mass(self) -> np.ndarray:
+        """Masa de cada celda (kg)."""
+        return (1e-3 * self.h.prod() * self.tables.density)[self.cells]
+
+    @property
+    def at_once(self) -> int:
+        """Cuántos lotes conviene seguir a la vez."""
+        return 1 if self.card is not None else _threads()
+
+
 def simulate_dose(phantom: Phantom3D, source: Source, histories: float = 1e6, *, precision: Precision | None = None,
                   seed: int = 0, batches: int = 16, progress: Progress = False, backend: str = "auto") -> DoseResult:
     """Sigue ``histories`` partículas de ``source`` por el fantoma.
@@ -136,43 +181,23 @@ def simulate_dose(phantom: Phantom3D, source: Source, histories: float = 1e6, *,
     """
     if batches < 2:
         raise ValueError("hacen falta al menos 2 lotes para estimar el error")
-    if backend not in ("auto", "gpu"):
-        raise ValueError(f"backend desconocido '{backend}' (use 'auto' o 'gpu')")
-    on_card = backend == "gpu"
-    if not on_card and not tr.HAS_NUMBA:
-        warnings.warn("sin Numba el transporte de partículas va cientos de veces más despacio: `pip install "
-                      "wavesim[fast]`", RuntimeWarning, stacklevel=2)
     start = time.perf_counter()
-    grid = phantom.grid
-    precision = precision or precision_for(grid.dx)
-    cells, keys = _cells(phantom)
-    tables = build_tables(keys, precision=precision)
-    h = np.full(3, 100.0 * grid.dx)
-    size = h * np.array([grid.nx, grid.ny, grid.nz])
-    cuts = np.array([precision.photon_cut, precision.electron_cut])
+    transport = Transporter(phantom, precision, backend)
+    cells = transport.cells
     each = max(int(np.ceil(histories / batches)), 1)
     labels, names = _regions(phantom)
     labels = labels.ravel()
     marked = {k: np.flatnonzero(m) for k, m in phantom.masks.items() if m.any()}
-    if on_card:
-        from ._opencl_transport import Transport
-
-        card = Transport(tables, cells, size, h, cuts)
 
     def run(batch: int) -> tuple[np.ndarray, float]:
-        particles = np.ascontiguousarray(source.sample(each, np.random.default_rng([seed, batch]), phantom))
-        if on_card:
-            energy = card.run(particles, seed, batch * each)
-        else:
-            energy = np.zeros(cells.shape)
-            with np.errstate(over="ignore"):  # sin Numba, el generador de azar desborda a propósito
-                tr.run_batch(particles, seed, batch * each, tables, cells, size, h, energy, cuts)
+        particles = source.sample(each, np.random.default_rng([seed, batch]), phantom)
+        energy = transport(particles, seed, batch * each)
         given = particles[:, 1] + 2.0 * MEC2 * (particles[:, 0] == tr.POSITRON)  # al pararse, el positrón se aniquila
         return energy / each, float((given * particles[:, 8]).sum()) / each
 
     first, second = np.zeros(cells.shape), np.zeros(cells.shape)
     by_region, emitted = [], 0.0
-    together = 1 if on_card else _threads()
+    together = transport.at_once
     for begin in range(0, batches, together):
         report(progress, begin, batches)
         items = range(begin, min(begin + together, batches))
@@ -187,10 +212,9 @@ def simulate_dose(phantom: Phantom3D, source: Source, histories: float = 1e6, *,
     variance = np.maximum(second / batches - mean ** 2, 0.0) / (batches - 1)
     with np.errstate(divide="ignore", invalid="ignore"):
         error = np.where(mean > 0, np.sqrt(variance) / mean, 0.0)
-    volume = h.prod()
-    mass = 1e-3 * volume * tables.density  # kg por celda de cada material
-    mass_of_region = np.concatenate([np.bincount(labels, weights=mass[cells].ravel(), minlength=len(names)),
-                                     [mass[cells.ravel()[inside]].sum() for inside in marked.values()]])
+    mass = transport.mass()
+    mass_of_region = np.concatenate([np.bincount(labels, weights=mass.ravel(), minlength=len(names)),
+                                     [mass.ravel()[inside].sum() for inside in marked.values()]])
     names = [*names, *marked]
     per_region = np.array(by_region)
     regions = {}
@@ -199,7 +223,7 @@ def simulate_dose(phantom: Phantom3D, source: Source, histories: float = 1e6, *,
         average = values.mean()
         spread = values.std(ddof=1) / np.sqrt(batches) / average if average > 0 else 0.0
         regions[names[i]] = (float(average * MEV_TO_J / mass_of_region[i]), float(spread))
-    return DoseResult(phantom, mean * MEV_TO_J / mass[cells], error, regions, source.per, each * batches,
+    return DoseResult(phantom, mean * MEV_TO_J / mass, error, regions, source.per, each * batches,
                       float(mean.sum() / emitted), time.perf_counter() - start)
 
 
