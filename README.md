@@ -127,7 +127,7 @@ mostrar pierna, eco, rm
 
 ```bash
 wavesim ejecutar scene.onda      # run it from the terminal
-wavesim ejemplos                 # twenty-six ready-made scenes
+wavesim ejemplos                 # twenty-eight ready-made scenes
 wavesim ayuda ecografia          # every parameter of an instruction
 ```
 
@@ -371,7 +371,7 @@ docs/           guides, language reference, comparison and validation results
 
 ## Validation
 
-`pytest` (1689 tests) compares each solver
+`pytest` (1730 tests) compares each solver
 with analytic solutions and checks the phantoms and datasets. The scripts in
 `benchmarks/` repeat the comparisons at higher resolution and write their
 tables to [`docs/validacion/`](docs/validacion/) (one document per topic, with
@@ -418,7 +418,9 @@ risks). Summary of what was measured:
 - **Radiation** ([particulas](docs/validacion/particulas.md)): total energy within 0.5 % of Geant4 for
   photons and electrons and within 1 % for protons; proton range within 0.3 mm.
 - **Whole body** ([cuerpo_entero](docs/validacion/cuerpo_entero.md)): 1.72 m and 70.7 kg against the 1.76 m and
-  73 kg of the ICRP reference man; organ masses in a table, with the ones that do not match.
+  73 kg of the ICRP reference man; organ masses in a table, with the ones that do not match. With `edad` and
+  `sexo`, the twelve reference persons come out with their height and muscle, mass within 1.1 % and organs
+  within 3 % (7 % for the newborn's brain).
 - **Ultrasound imaging** ([imagen_ultrasonido](docs/validacion/imagen_ultrasonido.md)):
   lateral FWHM within 13 % of theory; axial FWHM of a point scatterer within −2 to
   +5 % of theory once it is treated as the line it is in 2D (+6 to +13 % otherwise);
@@ -501,14 +503,15 @@ those tools, without needing to install them.
   speed varies by 5 % and attenuation by up to 50 %.
 - **Whole body**: the anatomy is [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/)
   (© The Database Center for Life Science, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) in 2 mm
-  cells: one adult man of 1.72 m and 70.7 kg. His size, the fat under his skin,
-  the length of his legs and the size of his head can be changed, and breasts can
-  be added (`estatura`, `anchura`, `grasa`, `piernas`, `cabeza`, `mamas`): 63 to
-  87 kg without touching muscle or bone, a 1.10 m 21 kg child at 5.1 heads tall,
-  or a 1.63 m 58.7 kg woman with 900 g of breast. What is inside is still his:
-  there is no female pelvis or uterus, and a child's organs do not change their
-  proportions to each other. The numbers are yours to choose: there are no growth
-  tables here. Muscles, thyroid and lung were incomplete and had to be inferred.
+  cells: one adult man of 1.72 m and 70.7 kg. `edad` and `sexo` give the ICRP 89
+  reference person, newborn to adult, with its height, mass, proportions, muscle
+  and the mass of each organ (uterus, ovaries and breasts in a woman), and size,
+  fat and proportions can also be set by hand (`estatura`, `anchura`, `grasa`,
+  `piernas`, `cabeza`, `mamas`). The shapes are still one man's: the woman's pelvis
+  is his, a child's bones have no growth cartilage and its tissues take adult
+  properties. Skin is one cell thick and weighs too much (214 g in the newborn
+  against a reference of 175). Muscles, thyroid and lung were incomplete and had
+  to be inferred.
 - **Attenuation**: with 2 mechanisms (default) the error is < 2 % in the pulse
   band (±0.5-1.8 f₀); for very broadband pulses use `n_mechanisms=3`. With
   1 mechanism, the previous default, it reaches ~14 %. With `y = 2` and very
@@ -604,6 +607,6 @@ those tools, without needing to install them.
 - Complete the cross-validation: SimSonic or elastic k-Wave for bone.
 - Time the GPU backend on a real card and extend it to high-frequency B-mode images.
 - FEM in EIT.
-- A real female atlas and a child one, with their own organs (today they are
-  reached by scaling the man's); training the neural network (PyTorch) on the
-  generated datasets.
+- Female and child anatomies built from their own images (today the man's is
+  deformed to reference measurements); training the neural network (PyTorch) on
+  the generated datasets.

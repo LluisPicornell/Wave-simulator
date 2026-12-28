@@ -574,7 +574,8 @@ class Microwaves3D(Simulation3D):
         weight = np.bincount(ph.labels.ravel(), r.density.ravel(), n) * self.dx**3
         out["tissues"] = (np.bincount(ph.labels.ravel(), heat.ravel(), n) * self.dx**3, weight)
         # Una extremidad suelta, o un segmento, son todo brazo o pierna
-        out["limbs"] = limb_cells(self.grid, solid) if self.whole and not REGIONS[self.body.region].paired else solid
+        trunk = self.whole and not REGIONS[self.body.region].paired
+        out["limbs"] = limb_cells(self.grid, solid, **self.body.limb_marks()) if trunk else solid
         return out
 
     def _instant(self, r: ExposureField, power: float) -> np.ndarray:

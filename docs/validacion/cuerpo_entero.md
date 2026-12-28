@@ -75,7 +75,8 @@ altura, que la médula vaya por dentro del canal y que las fracturas corten el h
 ## Complexiones
 
 El atlas es un hombre de 1.72 m y 70.7 kg. Con `Build` (`estatura`, `anchura` y `grasa` en `cuerpo_3d`) se le cambia
-la talla y el grosor de la grasa, sin otro atlas; las proporciones y las mamas van en el apartado siguiente:
+la talla y el grosor de la grasa, sin otro atlas; las proporciones y las mamas van en el apartado siguiente, y las
+personas de referencia por edad y sexo, en el que le sigue:
 
 - La talla estira el cuerpo entero, huesos y vísceras incluidos: son las mismas proporciones a otro tamaño. La masa
   va como `estatura · anchura²`.
@@ -141,19 +142,71 @@ de cada fila lleva además el error que mete remuestrear el cuerpo entero a 4 mm
 `tests/test_complexion.py` comprueba que cada factor cambia sólo lo suyo, que la estatura pedida sale entera, que las
 mamas pesan lo que se pide y que nada de esto deja tejido al aire.
 
+## Personas de referencia
+
+Con `edad` y `sexo` en `cuerpo_3d` (en Python, `person_build(person(edad, sexo), ...)`) no hace falta poner las medidas
+a mano: salen de la persona de referencia de la publicación 89 de la ICRP, que está en `phantoms/icrp89.py` para el
+recién nacido, 1, 5, 10 y 15 años y el adulto. Entre dos edades se interpola en línea recta.
+
+```
+cuerpo_3d nina { edad: 5, sexo: mujer }
+cuerpo_3d cabeza_de_nino { region: cabeza, edad: 10 }
+```
+
+La publicación no es de acceso libre. Los valores se han leído en dos artículos abiertos que la reproducen: la talla, la
+masa y las medidas, en la tabla 2 de Lee et al. 2010 (PMC2800036); las masas de los órganos y del músculo, en la tabla
+4 de Wayson et al. 2018 (PMC6343858) y, para timo, pulmones con su sangre, ojos, próstata, útero y mama, en la tabla 5
+del primero. La talla sentado y el perímetro de la cabeza vienen en ese artículo de encuestas antropométricas, no de la
+publicación.
+
+A partir del atlas se hace, en este orden:
+
+1. Las piernas, según la relación entre la talla sentado y la de pie, y la cabeza, según su perímetro.
+2. La talla, y la anchura que hace que el cuerpo pese lo que pesa la referencia.
+3. En una mujer, se quitan los genitales externos y la próstata y se ponen el útero, detrás de la vejiga, y los
+   ovarios a sus lados. Son bolas del volumen de referencia, no su forma.
+4. Cada víscera crece o mengua por capas hasta su masa. Crece hacia el músculo y la grasa que tiene al lado (el
+   encéfalo, hacia el líquido cefalorraquídeo) y mengua dejando grasa.
+5. El músculo se rebaja por el lado de la grasa, o crece hacia ella, hasta el de la referencia.
+6. Las mamas, desde los 15 años.
+
+Medido en el cuerpo entero con celdas de 2 mm:
+
+| persona | talla (m) | masa (kg) | entrepierna | músculo (kg) | grasa (kg) |
+|---|---|---|---|---|---|
+| recién nacido | 0.51 | 3.5 | 31 % | 0.8 | 1.2 |
+| 1 año | 0.76 | 10.0 | 33 % | 1.9 | 3.8 |
+| 5 años | 1.09 | 19.0 | 42 % | 5.6 | 6.1 |
+| 10 años, niño / niña | 1.38 | 32.2 / 32.1 | 44 / 45 % | 11.0 | 10.0 / 9.9 |
+| 15 años, chico / chica | 1.67 / 1.61 | 56.6 / 53.6 | 44 / 45 % | 24.0 / 17.0 | 14.3 / 19.1 |
+| hombre | 1.76 | 73.4 | 45 % | 29.0 | 21.2 |
+| mujer | 1.63 | 60.6 | 45 % | 17.5 | 23.4 |
+
+Las tallas y el músculo son los de la tabla de referencia, la masa del cuerpo se queda a un 1.1 % como mucho y las
+vísceras, a menos de un 3 % de la suya, salvo el encéfalo del recién nacido, que no cabe entero en el cráneo del atlas encogido (354 g de 380). La etiqueta
+«mama» es sólo la glándula; la mitad de la masa de cada mama que se añade es grasa. La grasa no se ajusta a ninguna
+referencia: es lo que hace falta para que salga el peso.
+
+Sin `edad` ni `sexo`, el cuerpo es el del atlas. `sexo: hombre` a secas ya no lo es: es el hombre de referencia, de
+1.76 m y 73 kg, con los riñones, el páncreas y el corazón de su tamaño. Si además se da `estatura`, `anchura`,
+`piernas`, `cabeza` o `mamas`, mandan sobre los de la referencia. Las fracturas, las regiones, los cortes y los límites
+entre tronco y extremidades siguen al cuerpo deformado.
+
 ## Límites
 
-- Es **una persona**: un hombre joven y delgado, al que se le pueden cambiar la talla, la grasa, el largo de las
-  piernas y el tamaño de la cabeza, y al que se le pueden poner mamas (ver arriba). Lo de dentro sigue siendo suyo: no
-  hay pelvis de mujer ni útero, los órganos de un niño no cambian de proporción entre ellos (el encéfalo de un niño
-  pequeño pesa casi lo que el de un adulto, y aquí encoge con el resto) y el reparto de grasa es el mismo para todos.
-  Los riñones, el páncreas y la pared del corazón son más pequeños que los de referencia.
-- Las proporciones **las pone quien simula**: aquí no hay tablas de crecimiento que digan cuánto mide la pierna o la
-  cabeza a cada edad. Lo que se da es la medida del atlas (entrepierna al 45 % de la estatura, 7.5 estaturas por
-  cabeza) para poder partir de ella.
-- La talla baja hasta la mitad de la del atlas, o sea 86 cm, que es un niño de año y medio. Más abajo no, y a esas
-  tallas cada órgano es ya de pocas celdas.
+- La anatomía es la de **una persona**, un hombre joven y delgado. Las demás se hacen deformando la suya: la pelvis de
+  una mujer es la de un hombre, los huesos de un niño no tienen cartílagos de crecimiento ni fontanelas, el intestino,
+  los vasos y la piel cambian sólo con la talla, y la grasa va donde el atlas ya la tenía.
+- Los tejidos de un niño se toman con las propiedades de los de un adulto. En los de verdad hay más agua y menos hueso
+  mineralizado, lo que cambia sobre todo las propiedades dieléctricas y las acústicas.
+- La referencia da unas pocas edades, y entre ellas la interpolación lineal no sigue el estirón de la pubertad. No hay
+  dispersión entre personas: para otra talla u otro peso hay que dar `estatura`, `anchura` o `grasa`.
+- Sin `edad` ni `sexo`, los riñones, el páncreas y la pared del corazón son más pequeños que los de referencia.
+- La piel es en todos una capa de una celda, así que pesa de más, y más cuanto más pequeño es el cuerpo: 214 g en el
+  recién nacido (referencia 175), 1.07 kg a los 5 años (570 g), 3.35 kg en la mujer (2.3 kg) y 3.87 kg en el hombre
+  (3.3 kg). Las corticales de un niño pequeño salen también más gruesas de lo que les toca.
 - El pulmón pesa de más porque se le da la densidad media de IT'IS (0.39 g/cm³). La referencia, muy inspirado, es 0.26.
+  En una persona de referencia tiene la masa de la tabla, y por eso ocupa menos de lo que le toca.
 - El líquido cefalorraquídeo ocupa 0.8 l y un adulto tiene unos 0.15. El encéfalo de BodyParts3D es menor que su cráneo
   y el hueco se ha repartido entre la corteza y el líquido.
 - A 2 mm una cortical fina (costillas, cráneo, muñeca) ocupa una sola celda, y la piel también. Con `dx` menor los

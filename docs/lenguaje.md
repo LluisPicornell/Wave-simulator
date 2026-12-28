@@ -140,10 +140,22 @@ hueso):
 cuerpo_3d paciente { region: abdomen, estatura: 1600 mm, anchura: 106 %, grasa: 12 mm }
 ```
 
-Y las proporciones, en el cuerpo entero, con `piernas` (largo de la entrepierna al suelo, que en el atlas está al
-45 % de la estatura), `cabeza` (tamaño de la cabeza, con el cuello de transición) y `mamas` (lo que pesan las dos
-juntas: el atlas es un hombre y no las tiene). Los números los pone quien simula; estos dan un cuerpo de 1.10 m y
-21 kg, con la cabeza casi del tamaño de la de un adulto, y una mujer de 1.63 m y 58.7 kg:
+Para un niño o una mujer basta con `edad` (años) y `sexo` (`hombre` o `mujer`): la talla, el peso, las proporciones,
+el músculo y la masa de cada órgano son los de la persona de referencia de la ICRP 89, y una mujer lleva útero, ovarios
+y mamas. Valen con cualquier `region`, y lo que además se diga (`estatura`, `anchura`...) manda sobre la referencia:
+
+```
+cuerpo_3d nina { edad: 5, sexo: mujer }
+cuerpo_3d cabeza_de_nino { region: cabeza, edad: 10 }
+cuerpo_3d alta { sexo: mujer, estatura: 1750 mm }
+```
+
+Con qué se ha hecho cada cosa y qué no cambia, en [cuerpo entero](validacion/cuerpo_entero.md).
+
+Las proporciones también se pueden poner a mano, en el cuerpo entero, con `piernas` (largo de la entrepierna al suelo,
+que en el atlas está al 45 % de la estatura), `cabeza` (tamaño de la cabeza, con el cuello de transición) y `mamas` (lo
+que pesan las dos juntas: el atlas es un hombre y no las tiene). Estos números dan un cuerpo de 1.10 m y 21 kg, con la
+cabeza casi del tamaño de la de un adulto, y una mujer de 1.63 m y 58.7 kg:
 
 ```
 cuerpo_3d nino { estatura: 1100 mm, anchura: 65 %, piernas: 80 %, cabeza: 145 % }

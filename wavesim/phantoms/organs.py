@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ..materials import xray
+
 
 @dataclass(frozen=True)
 class Organ:
@@ -68,7 +70,21 @@ ORGANS: tuple[Organ, ...] = (
     Organ("tongue", "lengua y paladar", "muscle"),
     Organ("pituitary", "hipófisis y epífisis", "gland"),
     Organ("breast", "mama (glándula)", "gland", False),  # la pone ``build.add_breasts``
+    Organ("uterus", "útero", "muscle", False),  # éste y el ovario los pone ``build.make_female``
+    Organ("ovary", "ovario", "gland", False),
 )
 
 #: Clave del órgano -> número en el atlas.
 ORGAN_INDEX: dict[str, int] = {o.key: i for i, o in enumerate(ORGANS)}
+
+
+def density(tissue: str) -> float:
+    """Densidad de un tejido en kg/m³, la de los rayos X; las mezclas, por volumen."""
+    if tissue in xray.VOLUME_MIXTURES:
+        return sum(f * density(k) for k, f in xray.VOLUME_MIXTURES[tissue])
+    return 1000.0 * xray.DENSITY_G_CM3[tissue]
+
+
+def organ_density(key: str) -> float:
+    """Densidad en kg/m³ del tejido con el que se simula un órgano."""
+    return density(ORGANS[ORGAN_INDEX[key]].tissue)

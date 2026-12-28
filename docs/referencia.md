@@ -210,7 +210,7 @@ fractura_3d { hueso: tibia, hueco: 3 mm, inclinacion: 30 grados }
 
 ### `cuerpo_3d`
 
-El cuerpo entero de un hombre adulto en tres dimensiones, o una parte, al que se le pueden cambiar la talla, la grasa y las proporciones.
+El cuerpo entero de un hombre adulto en tres dimensiones, o una parte; con «edad» y «sexo», el de la persona de referencia de la ICRP 89, y se le pueden cambiar la talla, la grasa y las proporciones.
 
 ```onda
 cuerpo_3d vientre {
@@ -223,9 +223,11 @@ cuerpo_3d vientre {
 |---|---|---|---|
 | `region` | cuerpo · cabeza · cuello · tronco · torax · abdomen · pelvis · hombro · brazo · codo · antebrazo · mano · muslo · rodilla · pierna · tobillo · pie | cuerpo | Qué parte del cuerpo. |
 | `lado` | izquierda · derecha | izquierda | El lado, en las regiones que están repetidas. |
+| `edad` | número | adulto | Años de la persona de referencia de la ICRP 89: su talla, su masa, las proporciones de piernas y cabeza y la masa de sus órganos; entre 0, 1, 5, 10, 15 y adulto se interpola (mínimo 0, máximo 120). |
+| `sexo` | hombre · mujer | hombre | Hombre o mujer de la persona de referencia; la mujer, con útero, ovarios y mamas en vez de próstata y genitales externos. |
 | `resolucion` | mm | 2 mm, o la que deje unos 4 millones de celdas | Tamaño de celda; por debajo de 2 mm los contornos se suavizan, pero no hay más detalle (mínimo 0.2, máximo 10). |
-| `estatura` | mm | 1720 mm, la del atlas | Lo que mide de pies a cabeza; estira el cuerpo entero, huesos incluidos, sin tocar el reparto que dejen «piernas» y «cabeza» (mínimo 860, máximo 3440). |
-| `anchura` | % | 100 % | Ancho y espesor, en parte de los del atlas; la masa va con el cuadrado (mínimo 50, máximo 200). |
+| `estatura` | mm | 1720 mm, la del atlas, o la de la edad y el sexo | Lo que mide de pies a cabeza; estira el cuerpo entero, huesos incluidos, sin tocar el reparto que dejen «piernas» y «cabeza» (mínimo 430, máximo 3440). |
+| `anchura` | % | 100 % | Ancho y espesor, en parte de los del atlas; la masa va con el cuadrado (mínimo 25, máximo 200). |
 | `grasa` | mm | 0 mm | Grasa que se añade debajo de la piel, o se quita si es negativa; sólo donde el atlas ya tiene grasa, así que no engorda la cara ni los dedos (mínimo -100, máximo 100). |
 | `piernas` | % | 100 % | Largo de las piernas, de la entrepierna al suelo, en parte del que tiene el atlas; un niño las tiene más cortas en proporción, y el tronco no cambia (mínimo 50, máximo 200). |
 | `cabeza` | % | 100 % | Tamaño de la cabeza en parte del que tiene el atlas; un niño la tiene mayor en proporción, y el cuello hace de transición (mínimo 50, máximo 200). |

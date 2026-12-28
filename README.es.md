@@ -130,7 +130,7 @@ mostrar pierna, eco, rm
 
 ```bash
 wavesim ejecutar escena.onda     # ejecutarla desde la terminal
-wavesim ejemplos                 # veintiséis escenas ya hechas
+wavesim ejemplos                 # veintiocho escenas ya hechas
 wavesim ayuda ecografia          # todos los parámetros de una instrucción
 ```
 
@@ -374,7 +374,7 @@ docs/           guías, referencia del lenguaje, comparativa y resultados de val
 
 ## Validación
 
-`pytest` (1689 tests) compara cada solver con
+`pytest` (1730 tests) compara cada solver con
 soluciones analíticas y comprueba los fantomas y los datasets. Los benchmarks
 de `benchmarks/` repiten las comparaciones con más resolución y escriben sus
 tablas en [`docs/validacion/`](docs/validacion/) (un documento por tema, con
@@ -418,7 +418,9 @@ riesgos). Resumen de lo medido:
   hueso, a ≤ 0.3 % de la solución exacta.
 - **Cuerpo entero** ([cuerpo_entero](docs/validacion/cuerpo_entero.md)): 1.72 m y 70.7 kg frente a los
   1.76 m y 73 kg del hombre de referencia de la ICRP; las masas de los órganos,
-  en una tabla, con las que no cuadran.
+  en una tabla, con las que no cuadran. Con «edad» y «sexo», las doce personas de
+  referencia salen con su talla y su músculo, la masa a un 1.1 % y las vísceras a un
+  3 % (el encéfalo del recién nacido, a un 7 %).
 - **Radiación** ([particulas](docs/validacion/particulas.md)): energía total a ≤ 0.5 % de Geant4 con
   fotones y electrones, y a ≤ 1 % con protones; alcance de los protones a ≤ 0.3 mm.
 - **Imagen de ultrasonido** ([imagen_ultrasonido](docs/validacion/imagen_ultrasonido.md)):
@@ -502,15 +504,15 @@ esas herramientas, sin necesidad de instalarlas.
   varían un 5 % en velocidad del sonido y hasta un 50 % en atenuación.
 - **Cuerpo entero**: la anatomía es la de [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/)
   (© The Database Center for Life Science, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), en celdas
-  de 2 mm: un hombre adulto de 1.72 m y 70.7 kg. Se le pueden cambiar la talla, la
-  grasa de debajo de la piel, el largo de las piernas y el tamaño de la cabeza, y
-  se le pueden poner mamas («estatura», «anchura», «grasa», «piernas», «cabeza»,
-  «mamas»): de 63 a 87 kg sin tocar músculo ni hueso, un niño de 1.10 m y 21 kg
-  con 5.1 estaturas por cabeza, o una mujer de 1.63 m y 58.7 kg con 900 g de mama.
-  Lo de dentro sigue siendo del atlas: no hay pelvis de mujer ni útero, y los
-  órganos de un niño no cambian de proporción entre ellos. Las medidas las pone
-  quien simula: aquí no hay tablas de crecimiento. Los músculos, el tiroides y el
-  pulmón no venían completos y se dedujeron.
+  de 2 mm: un hombre adulto de 1.72 m y 70.7 kg. Con «edad» y «sexo» sale la persona de
+  referencia de la ICRP 89, del recién nacido al adulto, con su talla, su peso, sus
+  proporciones y la masa de su músculo y de cada víscera (útero, ovarios y mamas en una
+  mujer), y a mano se le cambian la talla, la grasa y las proporciones («estatura»,
+  «anchura», «grasa», «piernas», «cabeza», «mamas»). Las formas siguen siendo las de un
+  solo hombre: la pelvis de la mujer es la suya, los huesos de un niño no tienen
+  cartílagos de crecimiento y sus tejidos se toman con las propiedades de los del adulto.
+  La piel, de una celda, pesa de más (214 g en el recién nacido, con 175 de referencia).
+  Los músculos, el tiroides y el pulmón no venían completos y se dedujeron.
 - **Atenuación**: con 2 mecanismos (por defecto) el error es < 2 % en la banda
   del pulso (±0.5-1.8 f₀); en pulsos de banda muy ancha usar `n_mechanisms=3`.
   Con 1 mecanismo, el valor anterior, llega a ~14 %. Con `y = 2` y pérdidas muy
@@ -606,6 +608,6 @@ esas herramientas, sin necesidad de instalarlas.
 - Completar la comparación cruzada: SimSonic o k-Wave elástico para el hueso.
 - Medir la GPU en una tarjeta de verdad y llevar a ella los B-mode a frecuencias altas.
 - FEM en EIT.
-- Un atlas de mujer y otro de niño de verdad, con sus órganos (ahora se llega a
-  ellos escalando el del hombre); entrenamiento de la red neuronal (PyTorch)
-  sobre los datasets generados.
+- Anatomías de mujer y de niño hechas a partir de imágenes suyas (ahora se deforma
+  la del hombre hasta las medidas de referencia); entrenamiento de la red neuronal
+  (PyTorch) sobre los datasets generados.

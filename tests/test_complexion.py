@@ -1,12 +1,16 @@
-"""Complexiones del cuerpo entero: talla y grasa bajo la piel."""
+"""Complexiones del cuerpo entero: talla, grasa, proporciones y personas de referencia."""
+
+from functools import lru_cache
 
 import numpy as np
 import pytest
 
 from wavesim.core.morphology import grow
 from wavesim.lang.session import Session
-from wavesim.phantoms.body3d import body_phantom, region_organs
-from wavesim.phantoms.build import ATLAS_HEIGHT, Build, add_breasts, reshape_fat, reshape_parts, stretch
+from wavesim.phantoms.body3d import body_phantom, limb_cells, load_atlas, region_organs
+from wavesim.phantoms.build import (ATLAS_HEIGHT, ORGAN_GROUPS, Build, add_breasts, person_build, reshape_fat,
+                                    reshape_parts, stretch)
+from wavesim.phantoms.icrp89 import person
 from wavesim.phantoms.organs import ORGAN_INDEX
 
 
@@ -70,7 +74,7 @@ def test_ninguna_complexion_deja_al_aire_lo_que_va_por_dentro():
 
 
 def test_complexiones_imposibles():
-    for bad in (dict(height=0.4), dict(width=2.5), dict(fat=0.2), dict(height=3.0)):
+    for bad in (dict(height=0.2), dict(width=2.5), dict(fat=0.2), dict(height=3.0)):
         with pytest.raises(ValueError):
             Build(**bad)
     assert Build().plain and not Build(fat=0.001).plain
@@ -174,7 +178,7 @@ def test_las_proporciones_y_las_mamas_no_dejan_nada_al_aire():
 
 
 def test_proporciones_imposibles():
-    for bad in (dict(legs=0.4), dict(head=2.5), dict(breasts=-1.0), dict(breasts=6.0)):
+    for bad in (dict(legs=0.2), dict(head=2.5), dict(breasts=-1.0), dict(breasts=6.0)):
         with pytest.raises(ValueError):
             Build(**bad)
     with pytest.raises(ValueError, match="pulmón"):
@@ -198,3 +202,136 @@ cuerpo_3d mujer { region: torax, resolucion: 8 mm, mamas: 900 g }
                       ("cuerpo_3d x { region: cabeza, cabeza: 120 % }", "«cabeza»")):
         errors = Session().check(bad + "\nmostrar x.tamano\n").errors
         assert any(says in e.message for e in errors), (bad, errors)
+
+
+def test_la_persona_de_referencia_sale_de_la_tabla_y_entre_edades_se_interpola():
+    man, woman = person(), person(sex="mujer")
+    assert (man.height, man.mass, woman.height, woman.mass) == pytest.approx((1.76, 73.0, 1.63, 60.0))
+    assert person(7.5).height == pytest.approx(0.5 * (1.09 + 1.38))
+    assert person(80.0).organs == man.organs
+    assert "testis" in man.organs and not {"uterus", "ovary", "breast"} & set(man.organs)
+    assert {"uterus", "ovary", "breast"} <= set(woman.organs) and "testis" not in woman.organs
+    for bad in (dict(sex="otro"), dict(age=-1.0)):
+        with pytest.raises(ValueError):
+            person(**bad)
+
+
+def built(age: float, sex: str) -> Build:
+    grid, atlas = load_atlas()
+    return person_build(person(age, sex), atlas, grid)
+
+
+@pytest.fixture(scope="module")
+def reference():
+    """Cuerpo entero de una persona de referencia; cada uno se hace una sola vez."""
+    return lru_cache(maxsize=None)(lambda age, sex: body_phantom("cuerpo", build=built(age, sex)))
+
+
+@pytest.mark.parametrize("age, sex", [(0.0, "hombre"), (5.0, "mujer"), (20.0, "mujer"), (20.0, "hombre")])
+def test_el_cuerpo_de_referencia_mide_pesa_y_tiene_los_organos_de_la_tabla(reference, age, sex):
+    who, body = person(age, sex), reference(age, sex)
+    assert stature(body) == pytest.approx(who.height, abs=0.01)
+    masses = body.organ_masses()
+    assert sum(masses.values()) == pytest.approx(who.mass, rel=0.02)
+    for key, kilos in who.organs.items():
+        if key == "breast":
+            continue  # la etiqueta «breast» es sólo la glándula; el total se comprueba con las mamas
+        got = sum(masses.get(k, 0.0) for k in ORGAN_GROUPS.get(key, (key,)))
+        # el encéfalo del recién nacido no cabe entero en su cabeza: se queda sin líquido donde crecer
+        assert got == pytest.approx(kilos, rel=0.08 if (key, age) == ("brain", 0.0) else 0.03), key
+    air = body.organs == ORGAN_INDEX["outside"]
+    deep = ~air & (body.organs != ORGAN_INDEX["skin"]) & (body.organs != ORGAN_INDEX["fat"])
+    assert not (deep & grow(air, 1)).any(), "queda tejido al aire"
+
+
+def test_la_mujer_no_tiene_genitales_de_hombre_y_si_utero_ovarios_y_mamas(reference):
+    body = reference(20.0, "mujer")
+    there = set(body.present_organs())
+    assert {"uterus", "ovary", "breast"} <= there and not {"penis", "testis", "prostate"} & there
+    uterus, bladder = (np.argwhere(body.organ_mask(k)).mean(axis=0) for k in ("uterus", "bladder"))  # (z, y, x)
+    assert abs(body.grid.y[int(round(uterus[1]))]) < 0.01  # en la línea media
+    assert uterus[0] > bladder[0]  # detrás de la vejiga
+
+
+def test_las_regiones_de_un_nino_son_las_suyas():
+    """La cabeza de un niño es más pequeña que la de un adulto y lleva su encéfalo entero."""
+    adult = body_phantom("cabeza", dx=0.004)
+    child = body_phantom("cabeza", dx=0.004, build=built(5.0, "hombre"))
+    assert child.grid.nx < 0.95 * adult.grid.nx and child.grid.ny < adult.grid.ny
+    brain = sum(child.organ_masses().get(k, 0.0) for k in ORGAN_GROUPS["brain"])
+    assert brain == pytest.approx(person(5.0).organs["brain"], rel=0.05)
+
+
+def test_la_edad_y_el_sexo_del_lenguaje_llegan_al_cuerpo():
+    session = Session()
+    session.run("""
+cuerpo_3d nina { edad: 5, sexo: mujer, resolucion: 8 mm }
+cuerpo_3d alta { sexo: mujer, estatura: 1750 mm, resolucion: 8 mm }
+cuerpo_3d roto {
+  edad: 5, region: pierna
+  fractura_3d { hueso: tibia, hueco: 6 mm }
+}
+mostrar alta.utero
+""")
+    nina, alta, roto = (session.names[k] for k in ("nina", "alta", "roto"))
+    assert stature(nina.volume) == pytest.approx(1.09, abs=0.02)
+    assert stature(alta.volume) == pytest.approx(1.75, abs=0.02)
+    assert nina.volume.meta["build"]["female"] and "penis" not in nina.volume.present_organs()
+    assert roto.volume.masks["fracture"].sum() > 20  # la fractura va al hueso del niño, no a donde el del adulto
+    for bad, says in (("cuerpo_3d x { edad: 130 }", "«edad»"), ("cuerpo_3d x { sexo: otro }", "«sexo»")):
+        errors = Session().check(bad + "\nmostrar x.tamano\n").errors
+        assert any(says in e.message for e in errors), (bad, errors)
+
+
+def test_los_cortes_y_los_puntos_de_un_organo_siguen_al_cuerpo_con_su_complexion():
+    """Un corte o un «cuerpo.higado» salen del cuerpo ya deformado, no del atlas."""
+    session = Session()
+    session.run("""
+cuerpo_3d alto { region: cabeza, estatura: 2200 mm }
+cuerpo_3d normal { region: cabeza }
+seccion corte { cuerpo: alto, plano: sagital }
+seccion referencia { cuerpo: normal, plano: sagital }
+""")
+    tall, plain = (session.names[k] for k in ("alto", "normal"))
+    assert session.names["corte"].depth == pytest.approx(session.names["referencia"].depth, rel=0.05)
+    assert session.names["corte"].width > 1.15 * session.names["referencia"].width
+    point = [v.value for v in tall.get("cerebelo")]
+    where = [int(round((v - a[0]) / tall.native.dx)) for v, a in
+             zip(point, (tall.native.x, tall.native.y, tall.native.z))]
+    assert tall.organs[tuple(where[::-1])] == ORGAN_INDEX["cerebellum"]
+    assert point[0] > plain.get("cerebelo")[0].value  # está más arriba, como la cabeza
+
+
+def test_los_brazos_y_las_piernas_de_un_nino_se_separan_del_tronco_por_su_sitio():
+    """La entrepierna y la anchura que se usan para los límites de brazos y piernas son las suyas."""
+    session = Session()
+    session.run("cuerpo_3d nino { edad: 5, resolucion: 6 mm }")
+    child = session.names["nino"]
+    marks = child.limb_marks()
+    assert 0.40 < marks["crotch"] < 0.55 and marks["wide"] == pytest.approx(0.63, abs=0.03)
+    ph = child.volume
+    solid = ~ph.mask("air")
+    limbs = limb_cells(ph.grid, solid, **marks)
+    share = {k: float(limbs[ph.organ_mask(k)].mean()) for k in ("liver", "lung", "bladder")}
+    assert max(share.values()) < 0.02, share  # las vísceras son del tronco
+    hands = np.abs(ph.grid.y) > 0.15  # lo de más afuera son los brazos
+    assert limbs[:, hands, :][solid[:, hands, :]].mean() > 0.95
+
+
+@pytest.mark.parametrize("extra", ("estatura: 1500 mm", "estatura: 1900 mm", "edad: 5"))
+def test_la_fractura_sigue_al_hueso_cuando_el_cuerpo_cambia_de_talla(extra):
+    """Una fractura al 40 % de la tibia cae a la misma parte de la pierna, mida lo que mida."""
+    session = Session()
+    session.run(f"""
+cuerpo_3d atlas {{ region: pierna, fractura_3d {{ hueso: tibia, posicion: 40 %, hueco: 6 mm }} }}
+cuerpo_3d otro {{ region: pierna, {extra}, fractura_3d {{ hueso: tibia, posicion: 40 %, hueco: 6 mm }} }}
+""")
+
+    def along(name: str) -> float:
+        """Altura de la fractura en parte del largo de la pierna."""
+        ph = session.names[name].volume
+        leg = ph.grid.x[np.nonzero((ph.organs != 0).any(axis=(0, 1)))[0]]
+        crack = ph.grid.x[np.nonzero(ph.masks["fracture"].any(axis=(0, 1)))[0]]
+        return float((crack.mean() - leg[0]) / (leg[-1] - leg[0]))
+
+    assert along("otro") == pytest.approx(along("atlas"), abs=0.02)

@@ -1,0 +1,30 @@
+# Un niño y un adulto
+# El mismo móvil junto a la cabeza de un adulto y de un niño de 5 años, las personas de referencia de la ICRP 89, y
+# cómo son una mujer y una niña.
+
+cuerpo_3d adulto { region: cabeza }
+cuerpo_3d nino { region: cabeza, edad: 5 }
+mostrar adulto, nino
+
+# 900 MHz y un cuarto de vatio a 2 cm de la oreja izquierda: la antena apunta al tronco del encéfalo de cada uno.
+# Aquí la media en lo simulado es un 37 % mayor en el niño (48 frente a 35 mW/kg), pero la SAR en 10 g, que es la que
+# limitan las normas, sale algo menor (0.90 frente a 0.99 W/kg). No es una regla: depende de dónde quede la antena y de
+# cuánta grasa y músculo tenga delante, y los tejidos del niño se toman con las propiedades del adulto
+microondas_3d movil_adulto {
+  cuerpo: adulto
+  frecuencia: 900 MHz
+  antena { punto: adulto.tronco_encefalico, angulo: 90 grados, distancia: 20 mm, potencia: 0.25 W }
+}
+microondas_3d movil_nino = movil_adulto con {
+  cuerpo: nino
+  antena { punto: nino.tronco_encefalico, angulo: 90 grados, distancia: 20 mm, potencia: 0.25 W }
+}
+mostrar movil_adulto.sar_10g, movil_nino.sar_10g
+mostrar movil_adulto.exposicion, movil_nino.exposicion, movil_adulto.tejidos, movil_nino.tejidos
+
+# Una mujer adulta y una niña de 10 años, enteras: con «sexo» y «edad» cambian la talla, el peso, las proporciones y la
+# masa de cada órgano
+cuerpo_3d mujer { sexo: mujer, resolucion: 6 mm }
+cuerpo_3d nina { sexo: mujer, edad: 10, resolucion: 6 mm }
+mostrar mujer, nina
+mostrar mujer.organos
