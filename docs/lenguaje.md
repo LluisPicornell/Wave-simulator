@@ -534,6 +534,19 @@ microondas_3d por_dentro = movil con {
 mostrar por_dentro.exposicion
 ```
 
+`impedancia` rodea un corte con electrodos y, con un cuerpo sano como `referencia`, reconstruye dónde ha cambiado la
+impedancia. Con `calculo: elementos` el potencial se calcula con elementos finitos, sobre triángulos que siguen el
+contorno y con electrodos de la anchura exacta, en vez de con diferencias finitas sobre los píxeles. Sobre estos cuerpos
+los dos métodos se parecen, así que sirve para comprobar que un resultado no depende de cuál se use
+([validación](validacion/eit.md)).
+
+```onda
+cuerpo pierna { anatomia: pierna, fractura { hueco: 1.5 mm, hematoma: 2 mm } }
+impedancia tomografia { cuerpo: pierna, referencia: pierna.intacto }
+impedancia comprobacion = tomografia con { calculo: elementos }
+mostrar tomografia.reconstruccion, comprobacion.reconstruccion
+```
+
 `impedancia_3d` reparte corriente entre electrodos puestos en la piel. Con un `cinturon` alrededor del tronco o de una
 extremidad, y un cuerpo sano como `referencia`, reconstruye dónde cambia la impedancia. Con `electrodo` sueltos da el campo
 que llega a cada tejido. Con un `dipolo` dentro, lo que captan los electrodos: un electrocardiograma o un

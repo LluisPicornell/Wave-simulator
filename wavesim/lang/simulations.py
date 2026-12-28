@@ -18,6 +18,8 @@ from ..em.cone_scatter import ConeScatter
 from ..em.fanbeam import FanGeometry
 from ..em.fdtd_tm import recommended_dx
 from ..em.eit import reconstruct_greit
+from ..em.fem import (fem_sensitivity, mesh_phantom, ring_arcs, simulate_fem, surface_arcs,
+                      triangle_admittivity)
 from ..em.quasistatic import surface_electrodes
 from ..em.spectrum import column_layers, through_transmission_db
 from ..em.xray_scatter import ScatterOptions
@@ -864,10 +866,15 @@ class Impedance(Simulation):
 
     def estimate(self) -> Estimate:
         cells, bodies = self.body.cells(self.dx), 1 if self.args["referencia"] is None else 2
+        detail = f"{self.args['frecuencia']:.3g} kHz, {self.e['numero']} electrodos, "
+        if self.args["calculo"] == "elementos":
+            nodes = 0.75 * cells  # triángulos de lado una celda, sin contar el aire que rodea al cuerpo
+            seconds = bodies * 3.2e-7 * nodes**1.5  # la solución directa por bloques, medida en una pierna
+            return Estimate(seconds * RATES["cuasiestatico"], RATES["cuasiestatico"], nodes**1.5 * 32 / 1e6,
+                            detail + f"{nodes / 1e3:.2g} mil nodos")
         return Estimate(float(cells) * self.e["numero"] * bodies * 45, _rate("cuasiestatico"),
                         cells * 16 * (self.e["numero"] * bodies + 20) / 1e6,
-                        f"{self.args['frecuencia']:.3g} kHz, {self.e['numero']} electrodos, {cells / 1e6:.2g} millones "
-                        "de celdas")
+                        detail + f"{cells / 1e6:.2g} millones de celdas")
 
     def equipment(self) -> list[Marker]:
         ph = self.body.phantom(self.body.view_dx, outside="air")
@@ -876,25 +883,37 @@ class Impedance(Simulation):
         return [Marker(str(k + 1), [(float(x) * 1e3, float(z) * 1e3)]) for k, (x, z) in enumerate(electrodes.centers)]
 
     def _solve(self, body: Body):
+        """El corte, sus tensiones, el potencial y la densidad de corriente de la inyección pedida, y su jacobiano."""
         ph = body.phantom(self.dx, self.warn, "air")
-        place = ring_electrodes if body.cross else surface_electrodes
-        electrodes = place(ph, self.e["numero"], self.e["ancho"] * MM)
-        solver = QuasiStaticSolver(ph, self.args["frecuencia"] * 1e3)
-        return ph, simulate_eit(solver, electrodes, self.e["corriente"] * 1e-3, contact_impedance=self.e["contacto"])
+        f, frame = self.args["frecuencia"] * 1e3, self.args["inyeccion"] - 1
+        current, contact = self.e["corriente"] * 1e-3, self.e["contacto"]
+        factor = max(int(round(3e-3 / self.dx)), 1)
+        number, width = self.e["numero"], self.e["ancho"] * MM
+        if self.args["calculo"] == "elementos":
+            mesh = mesh_phantom(ph, self.dx)
+            try:
+                electrodes = (ring_arcs if body.cross else surface_arcs)(mesh, number, width)
+            except ValueError as e:
+                raise _param_error(str(e), "electrodos") from None
+            fem = simulate_fem(mesh, triangle_admittivity(mesh, ph, f), electrodes, current, contact)
+            phi, density = fem.on_pixels(frame, ph.grid.x, ph.grid.z)
+            return ph, fem.voltages, phi.real, density, lambda: fem_sensitivity(fem, ph, factor)
+        electrodes = (ring_electrodes if body.cross else surface_electrodes)(ph, number, width)
+        eit = simulate_eit(QuasiStaticSolver(ph, f), electrodes, current, contact_impedance=contact)
+        tissue, field = eit.solver.tissue, eit.fields[frame]
+        phi = np.where(tissue, field.real, np.nan)
+        density = np.where(tissue, eit.solver.current_density_magnitude(field), np.nan)
+        return ph, eit.voltages, phi, density, lambda: sensitivity_matrix(eit, factor=factor)
 
     def compute(self, progress) -> dict:
-        ph, eit = self._solve(self.body)
+        ph, voltages, phi, density, _ = self._solve(self.body)
         progress(0.5)
-        k = self.args["inyeccion"] - 1
-        phi, tissue = eit.fields[k], eit.solver.tissue
-        out = {"v": eit.voltages, "phi": np.where(tissue, phi.real, np.nan),
-               "j": np.where(tissue, eit.solver.current_density_magnitude(phi), np.nan), "x": ph.grid.x, "z": ph.grid.z,
-               "outlines": outlines(ph)}
+        out = {"v": voltages, "phi": phi, "j": density, "x": ph.grid.x, "z": ph.grid.z, "outlines": outlines(ph)}
         if self.args["referencia"] is not None:
-            _, ref = self._solve(self.args["referencia"])
+            _, healthy, _, _, jacobian = self._solve(self.args["referencia"])
             progress(0.8)
-            sens = sensitivity_matrix(ref, factor=max(int(round(3e-3 / self.dx)), 1))
-            dv = eit.voltages - ref.voltages
+            sens = jacobian()
+            dv = voltages - healthy
             if self.args["metodo"] == "greit":
                 try:
                     values = reconstruct_greit(sens, dv, noise_figure=self.args["cifra_ruido"])
@@ -905,7 +924,7 @@ class Impedance(Simulation):
             change = sens.to_image(values, np.nan)
             cell = sens.factor * self.dx
             g = ph.grid
-            out.update(v_ref=ref.voltages, change=change,
+            out.update(v_ref=healthy, change=change,
                        cx=g.x0 - g.dx / 2 + (np.arange(change.shape[1]) + 0.5) * cell,
                        cz=g.z0 - g.dx / 2 + (np.arange(change.shape[0]) + 0.5) * cell)
         return out
@@ -955,6 +974,10 @@ class Impedance(Simulation):
           types=_BODIES, auto="sin comparar"),
     Param("inyeccion", "entero", "electrodo desde el que se enseña la corriente", default=1, low=1, high=64,
           advanced=True),
+    Param("calculo", "opcion", "cómo se calcula el potencial: «diferencias» finitas sobre los píxeles del corte, o "
+          "«elementos» finitos, con triángulos que siguen el contorno y electrodos de la anchura exacta. Sobre estos "
+          "cuerpos, dibujados en píxeles, ninguno es más exacto: sirven para comprobar uno con otro",
+          default="diferencias", options=("diferencias", "elementos"), advanced=True),
     Param("metodo", "opcion", "cómo se reconstruye la tomografía: «greit» se entrena con el cuerpo de referencia y da "
           "una imagen limpia y pareja; «noser» afina más, con ondas y puntos sueltos alrededor", default="greit",
           options=("greit", "noser")),

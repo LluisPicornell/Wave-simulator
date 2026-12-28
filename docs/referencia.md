@@ -912,6 +912,7 @@ impedancia z { cuerpo: rota, referencia: rota.intacto, frecuencia: 50 kHz }
 | `frecuencia` | kHz | 50 kHz | Frecuencia de la corriente (mínimo 0.01, máximo 10000). |
 | `referencia` | cuerpo o seccion | sin comparar | Cuerpo sano con el que comparar: se reconstruye dónde cambia la impedancia. |
 | `inyeccion` | entero | 1 | Electrodo desde el que se enseña la corriente (mínimo 1, máximo 64). |
+| `calculo` | diferencias · elementos | diferencias | Cómo se calcula el potencial: «diferencias» finitas sobre los píxeles del corte, o «elementos» finitos, con triángulos que siguen el contorno y electrodos de la anchura exacta. Sobre estos cuerpos, dibujados en píxeles, ninguno es más exacto: sirven para comprobar uno con otro. |
 | `metodo` | greit · noser | greit | Cómo se reconstruye la tomografía: «greit» se entrena con el cuerpo de referencia y da una imagen limpia y pareja; «noser» afina más, con ondas y puntos sueltos alrededor. |
 | `suavizado` | número | 0.01 | Regularización de «noser»: más alto, más borroso y más estable (mínimo 1e-08, máximo 100). |
 | `cifra_ruido` | número | 1, o el doble del mínimo que admita el cuerpo | Cuánto ruido deja pasar «greit»: más alta, más nitidez y más ruido (mínimo 0.001, máximo 100). |

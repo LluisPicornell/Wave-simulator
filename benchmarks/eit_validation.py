@@ -6,9 +6,11 @@ Uso (desde la raíz del repositorio, con ``NUMBA_NUM_THREADS=1`` si hay otros pr
 
     python benchmarks/eit_validation.py analytic   # disco homogéneo frente a las soluciones analíticas  (~5 s)
     python benchmarks/eit_validation.py disc       # inclusión en un disco: un paso frente a Gauss-Newton  (~50 s)
-    python benchmarks/eit_validation.py leg        # pierna con fractura, ideal frente a CEM            (~40 s)
+    python benchmarks/eit_validation.py leg        # pierna con fractura, ideal frente a CEM            (~6 min)
     python benchmarks/eit_validation.py greit      # la misma pierna: un paso frente a GREIT con 20 ruidos  (~10 s)
-    python benchmarks/eit_validation.py            # las cuatro
+    python benchmarks/eit_validation.py noise      # Gauss-Newton con otros tamaños y ruidos  (~10 min)
+    python benchmarks/eit_validation.py elements   # elementos finitos frente a diferencias finitas  (~15 s)
+    python benchmarks/eit_validation.py            # las seis
 """
 
 from __future__ import annotations
@@ -23,7 +25,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from wavesim.core.grid import Grid2D  # noqa: E402
 from wavesim.em import (  # noqa: E402
-    QuasiStaticSolver, Sensitivity, quasistatic, reconstruct_difference, ring_electrodes, simulate_eit,
+    QuasiStaticSolver, Sensitivity, quasistatic, reconstruct_difference, ring_electrodes, sensitivity_matrix,
+    simulate_eit,
+)
+from wavesim.em.fem import (  # noqa: E402
+    fem_sensitivity, mesh_level, mesh_phantom, ring_arcs, simulate_fem, triangle_admittivity,
 )
 from wavesim.em.eit import (  # noqa: E402
     EITModel, add_noise, coarsen_phantom, disc_cem_series, disc_point_voltage, gauss_newton, greit_matrix,
@@ -176,9 +182,9 @@ def disc_reconstruction(snr=70.0, n_noise=5, z_c=0.02):
 
 
 # --------------------------------------------------------------------------
-def leg(snr=70.0):
+def leg(snr=70.0, n_noise=10):
     print(f"## C. Pierna con fractura anular (hematoma y edema), 16 electrodos de 8 mm, datos 0.5 mm, modelo 1 mm, "
-          f"SNR {snr:.0f} dB\n")
+          f"SNR {snr:.0f} dB, mediana de {n_noise} ruidos\n")
     healthy = cross_section_limb("pierna", None, dx=0.5e-3, seed=3)
     broken = cross_section_limb("pierna", RingFracture(angle_deg=0.0), dx=0.5e-3, seed=3)
     elf = ring_electrodes(healthy, 16, 8e-3)
@@ -196,7 +202,7 @@ def leg(snr=70.0):
           f"{broken.masks['hematoma'].sum() * 0.25:.1f} mm²; celdas con cambio de tejido en la malla de "
           f"reconstrucción: {changed.sum()}\n")
     print("| electrodo / contacto | modelo de reconstrucción | método | cambio máx. de una tensión (%) | "
-          "error del máximo (mm) | error de posición GREIT (mm) | AR | RES |")
+          "error del máximo (mm), mediana (percentil 90) | error de posición GREIT (mm) | AR | RES |")
     print("|---|---|---|---|---|---|---|---|")
     runs = {"ideal": None, "CEM z_c = 0.003": 0.003, "CEM z_c = 0.03": 0.03}
     data = {}
@@ -210,25 +216,31 @@ def leg(snr=70.0):
     models = {n: EITModel(rec0, F, elr, factor=3, current=CURRENT, contact_impedance=z) for n, z in runs.items()}
     for dname, mname in pairs:
         a, b = data[dname]
-        rng = np.random.default_rng(0)
-        an, bn = add_noise(a, snr, rng), add_noise(b, snr, rng)
         change = (np.abs(b - a) / np.abs(a)).max() * 100
         model = models[mname]
         _, jac = model.forward(np.zeros(model.n_params), jacobian=True)
         sens = Sensitivity(jac, model._coarse_shape, model.factor, model.active)
-        imgs = {
-            "un paso": np.where(model.tissue, model.to_fine(reconstruct_difference(sens, bn - an, 1e-2)), 0.0),
-            "GN NOSER": gauss_newton(model, bn, "noser", 3e-2, 8, data_ref=an).image(),
-            "GN Laplaciano": gauss_newton(model, bn, "laplaciano", 3e-2, 8, data_ref=an).image(),
-        }
-        for k, img in imgs.items():
-            s = np.sign(truth[model.tissue].sum()) or 1.0
-            i = np.argmax(np.where(model.tissue, s * img, -np.inf))
-            pk = np.array([x.ravel()[i], z.ravel()[i]])
-            m = greit_metrics(img, truth, model.tissue, g)
-            label = dname if dname == mname else f"{dname} (datos)"
-            print(f"| {label} | {mname} | {k} | {change:.2f} | {np.hypot(*(pk - c_true)) * 1e3:.1f} | "
-                  f"{m.position_error * 1e3:.1f} | {m.amplitude:.2f} | {m.resolution:.3f} |", flush=True)
+        results: dict[str, list] = {}
+        for seed in range(n_noise):
+            rng = np.random.default_rng(seed)
+            an, bn = add_noise(a, snr, rng), add_noise(b, snr, rng)
+            imgs = {
+                "un paso": np.where(model.tissue, model.to_fine(reconstruct_difference(sens, bn - an, 1e-2)), 0.0),
+                "GN NOSER": gauss_newton(model, bn, "noser", 3e-2, 8, data_ref=an).image(),
+                "GN Laplaciano": gauss_newton(model, bn, "laplaciano", 3e-2, 8, data_ref=an).image(),
+            }
+            for k, img in imgs.items():
+                s = np.sign(truth[model.tissue].sum()) or 1.0
+                i = np.argmax(np.where(model.tissue, s * img, -np.inf))
+                pk = np.array([x.ravel()[i], z.ravel()[i]])
+                m = greit_metrics(img, truth, model.tissue, g)
+                results.setdefault(k, []).append((np.hypot(*(pk - c_true)) * 1e3, m.position_error * 1e3, m.amplitude,
+                                                  m.resolution))
+        label = dname if dname == mname else f"{dname} (datos)"
+        for k, v in results.items():
+            mid, p90 = np.median(v, 0), np.percentile(v, 90, 0)
+            print(f"| {label} | {mname} | {k} | {change:.2f} | {mid[0]:.1f} ({p90[0]:.1f}) | {mid[1]:.1f} | "
+                  f"{mid[2]:.2f} | {mid[3]:.3f} |", flush=True)
 
 
 def greit(n_noise=20, zc=0.03):
@@ -266,6 +278,133 @@ def greit(n_noise=20, zc=0.03):
                       flush=True)
 
 
+def noise_study(n_noise=10, z_c=0.02):
+    """El apartado B con otros tamaños de inclusión y niveles de ruido, para los regularizadores que salen mejor."""
+    print("## E. Gauss-Newton según el tamaño de la inclusión y el ruido: "
+          f"media de tres posiciones y {n_noise} ruidos\n")
+    positions = ((0.0, 0.0), (8e-3, 5e-3), (13e-3, 0.0))
+    fine0 = disc(0.5e-3)
+    elf = ring_electrodes(fine0, 16, 3e-3)
+    v0 = simulate_eit(QuasiStaticSolver(fine0, F), elf, CURRENT, contact_impedance=z_c).voltages
+    rec = disc(1e-3)
+    model = EITModel(rec, F, ring_electrodes(rec, 16, 3e-3), factor=3, current=CURRENT, contact_impedance=z_c)
+    print("Error de posición (mm) y, entre paréntesis, |1 - AR|:\n")
+    print("| radio (mm) | SNR (dB) | GN Tikhonov | GN Laplaciano | GN TV | GN NOSER |")
+    print("|---|---|---|---|---|---|")
+    for radius in (2e-3, 4e-3, 6e-3):
+        data = []
+        for cx, cz in positions:
+            inc = (cx, cz, radius, "blood")
+            v1 = simulate_eit(QuasiStaticSolver(disc(0.5e-3, inc), F), elf, CURRENT, contact_impedance=z_c).voltages
+            data.append((v1, _truth(model, inc)))
+        for snr in (60.0, 70.0, 80.0):
+            cells = []
+            for reg in ("tikhonov", "laplaciano", "tv", "noser"):
+                out = []
+                for v1, truth in data:
+                    for seed in range(n_noise):
+                        rng = np.random.default_rng(seed)
+                        v0n, v1n = add_noise(v0, snr, rng), add_noise(v1, snr, rng)
+                        image = gauss_newton(model, v1n, reg, 3e-2, 8, data_ref=v0n).image()
+                        m = greit_metrics(image, truth, model.tissue, rec.grid)
+                        out.append((m.position_error * 1e3, abs(1.0 - m.amplitude)))
+                mean = np.mean(out, axis=0)
+                cells.append(f"{mean[0]:.2f} ({mean[1]:.2f})")
+            print(f"| {radius * 1e3:.0f} | {snr:.0f} | " + " | ".join(cells) + " |", flush=True)
+
+
+def _layered_exact(theta, frames, meas, radius, skin_width, width, core, skin, modes=4000):
+    """Disco con una capa exterior y electrodos de corriente uniforme: ``u(R) = sum T_n J_n``."""
+    n = np.arange(1, modes + 1)
+    mu = (skin - core) / (skin + core)
+    rho = ((radius - skin_width) / radius) ** (2 * n)
+    transfer = radius / (skin * n) * (1 + mu * rho) / (1 - mu * rho)
+    spread = np.sinc(n * width / (2 * radius) / np.pi)
+    out = []
+    for p, (a, b) in zip(frames, meas):
+        q = (p + 1) % len(theta)
+        waves = (np.cos(n * (theta[a] - theta[p])) - np.cos(n * (theta[a] - theta[q]))
+                 - np.cos(n * (theta[b] - theta[p])) + np.cos(n * (theta[b] - theta[q])))
+        out.append(CURRENT / (np.pi * radius) * np.sum(transfer * spread**2 * waves))
+    return np.array(out)
+
+
+def elements():
+    """Diferencias finitas y elementos finitos frente a una solución exacta, y uno contra otro en la pierna."""
+    radius, skin_width, width, count = 0.04, 1.5e-3, 8e-3, 16
+    core, skin = quasistatic.admittivity("muscle", F), quasistatic.admittivity("skin", F)
+    theta = 2 * np.pi * np.arange(count) / count
+
+    def error(voltages, at, frames, meas):
+        exact = _layered_exact(at, frames, meas, radius, skin_width, width, core, skin)
+        return np.linalg.norm(voltages - exact) / np.linalg.norm(exact) * 100
+
+    print("## F. Elementos finitos: disco de 40 mm con 1.5 mm de piel, 16 electrodos de 8 mm sin impedancia\n")
+    print("Error de la norma de las tensiones (%) frente a la serie exacta:\n")
+    print("| celda del fantoma o malla (mm) | diferencias finitas | elementos, contorno exacto | "
+          "elementos desde píxeles, malla igual a la celda | ídem, malla doble |")
+    print("|---|---|---|---|---|")
+    for dx in (1e-3, 0.5e-3, 0.25e-3):
+        ph = disc(dx, radius=radius)
+        r = np.hypot(*ph.grid.meshgrid())
+        ph.labels[:] = np.where(r < radius - skin_width, TISSUE_INDEX["muscle"],
+                                np.where(r < radius, TISSUE_INDEX["skin"], TISSUE_INDEX["water"]))
+        el = ring_electrodes(ph, count, width)
+        fd = simulate_eit(QuasiStaticSolver(ph, F), el, CURRENT)
+        row = [error(fd.voltages, angles(el), fd.frames, fd.meas)]
+        mesh = mesh_level(lambda x, z: np.hypot(x, z) - radius, (-radius, radius), (-radius, radius), dx)
+        sigma = np.where(np.linalg.norm(mesh.centroids(), axis=1) < radius - skin_width, core, skin)
+        res = simulate_fem(mesh, sigma, ring_arcs(mesh, count, width), CURRENT)
+        row.append(error(res.voltages, theta, res.frames, res.meas))
+        for h in (dx, 2 * dx):
+            mesh = mesh_phantom(ph, h)
+            res = simulate_fem(mesh, triangle_admittivity(mesh, ph, F), ring_arcs(mesh, count, width), CURRENT)
+            row.append(error(res.voltages, theta, res.frames, res.meas))
+        print(f"| {dx * 1e3:.2f} | " + " | ".join(f"{v:.2f}" for v in row) + " |", flush=True)
+
+    healthy = cross_section_limb("pierna", None, dx=0.5e-3, seed=3)
+    broken = cross_section_limb("pierna", RingFracture(angle_deg=0.0), dx=0.5e-3, seed=3)
+    print("\nPierna fracturada: GREIT con datos de un método y entrenado con el otro (70 dB, mediana de 20 ruidos)\n")
+    print("| datos | entrenamiento | error del máximo (mm) | contacto |")
+    print("|---|---|---|---|")
+    x, z = healthy.grid.meshgrid()
+    hm = broken.masks["hematoma"]
+    target = np.array([x[hm].mean(), z[hm].mean()])
+    g = healthy.grid
+    for z_c in (0.03, None):
+        solved, jacobian = {}, {}
+        for name in ("diferencias", "elementos"):
+            out = []
+            for ph in (healthy, broken):
+                if name == "diferencias":
+                    res = simulate_eit(QuasiStaticSolver(ph, F), ring_electrodes(ph, 16, 8e-3), CURRENT,
+                                       contact_impedance=z_c)
+                else:
+                    mesh = mesh_phantom(ph, ph.grid.dx)
+                    res = simulate_fem(mesh, triangle_admittivity(mesh, ph, F), ring_arcs(mesh, 16, 8e-3), CURRENT, z_c)
+                out.append(res)
+            solved[name] = out
+            jacobian[name] = (sensitivity_matrix(out[0], 6) if name == "diferencias"
+                              else fem_sensitivity(out[0], healthy, 6))
+        for data, (a, b) in solved.items():
+            for train, sens in jacobian.items():
+                trained = greit_matrix(sens)
+                errors = []
+                for seed in range(20):
+                    rng = np.random.default_rng(seed)
+                    dv = add_noise(b.voltages, 70.0, rng) - add_noise(a.voltages, 70.0, rng)
+                    image = sens.to_image(trained @ np.concatenate([dv.real, dv.imag]), 0.0)
+                    j, i = np.unravel_index(np.argmax(np.abs(image)), image.shape)
+                    cell = sens.factor * g.dx
+                    found = np.array([g.x0 - g.dx / 2 + (i + 0.5) * cell, g.z0 - g.dx / 2 + (j + 0.5) * cell])
+                    errors.append(np.linalg.norm(found - target) * 1e3)
+                print(f"| {data} | {train} | {np.median(errors):.1f} | {z_c if z_c else 'ideal'} |", flush=True)
+        first, second = (b.voltages - a.voltages for a, b in solved.values())
+        gap = np.linalg.norm(first - second) / np.linalg.norm(first) * 100
+        print(f"\nContacto {z_c}: el cambio de las tensiones por la fractura difiere un {gap:.1f} % "
+              "entre los dos métodos\n")
+
+
 if __name__ == "__main__":
     part = sys.argv[1] if len(sys.argv) > 1 else "all"
     if part in ("analytic", "all"):
@@ -279,3 +418,9 @@ if __name__ == "__main__":
         print()
     if part in ("greit", "all"):
         greit()
+        print()
+    if part in ("noise", "all"):
+        noise_study()
+        print()
+    if part in ("elements", "all"):
+        elements()

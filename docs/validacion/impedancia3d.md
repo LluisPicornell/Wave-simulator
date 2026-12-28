@@ -80,6 +80,12 @@ que son un cociente o un cambio, como la tomografía, dependen mucho menos de es
 **Corazón.** Un dipolo de 6.4 mA·mm hacia abajo y a la izquierda deja 1.1 mV en la derivación II, que es lo habitual en un
 adulto. No es una comprobación, porque la fuerza del dipolo se ha elegido; dice qué orden de magnitud hay que poner.
 
+**Qué parte es del cálculo y cuál del cuerpo.** Las celdas del cálculo son siempre el doble de las del cuerpo, y eso
+apenas pesa: en un antebrazo y una pierna dibujados a 1.5 mm, calcular a 3 mm en vez de a 1.5 cambia la resistencia un
+0.1-1 % (dibujados a 3 mm, un 3.5-5 %). Lo que baja al afinar en la tabla es sobre todo el dibujo del cuerpo en
+vóxeles, así que no se corrige en el solver: se probó promediar de otras tres formas la conductancia entre celdas y las
+tres salían peor a 3 mm.
+
 ## Tomografía
 
 GREIT se entrena con cada cuerpo, como en 2D, con un objetivo en el centro de cada bloque. En un tanque de 5 cm de radio

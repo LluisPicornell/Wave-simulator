@@ -106,28 +106,29 @@ por defecto es 3e-2. El criterio de discrepancia no es aplicable aquí (el error
 ruido); la curva L da λ ≈ 1.8e-2 (adimensional) y resultados equivalentes a λ = 3e-2. La imagen absoluta (arranque
 homogéneo) funciona pero es la peor en posición y deformación (SD 0.24): depende del error de modelo (geometría y
 electrodos). Las diferencias entre
-regularizadores se midieron con una sola configuración de ruido (70 dB) y λ fijado a mano (3e-2), sin ajustar cada uno.
+regularizadores de esta tabla son a 70 dB y con λ fijado a mano (3e-2), sin ajustar cada uno; con otros ruidos y tamaños,
+en el apartado 6.
 
 ## 3. Caso de la pierna (`cross_section_limb`, fractura anular con hematoma y edema)
 
-Datos en 0.5 mm (200×200), 16 electrodos de 8 mm, SNR 70 dB; reconstrucción en 1 mm (fantoma submuestreado), mismo
-protocolo de diferencias, λ = 3e-2 (NOSER) o 3e-2 (Laplaciano), 8 iteraciones. Hematoma real: centro (−3.2, −38.9) mm,
+Datos en 0.5 mm (200×200), 16 electrodos de 8 mm, SNR 70 dB, 10 realizaciones de ruido; reconstrucción en 1 mm
+(fantoma submuestreado), mismo protocolo de diferencias, λ = 3e-2 (NOSER) o 3e-2 (Laplaciano), 8 iteraciones. Hematoma real: centro (−3.2, −38.9) mm,
 12.2 mm² (≈ 4 mm de diámetro). Cambio máximo de una tensión por la fractura: 41 %.
 
-| datos (electrodo) | modelo | método | error del píxel máximo (mm) | AR | RES |
+| datos (electrodo) | modelo | método | error del píxel máximo (mm): mediana (percentil 90) | AR | RES |
 |---|---|---|---|---|---|
-| ideal | ideal | un paso | 7.2 | 0.00 | 0.152 |
-| ideal | ideal | GN NOSER | 8.4 | 0.69 | 0.084 |
-| ideal | ideal | GN Laplaciano | 2.0 | 0.08 | 0.188 |
-| CEM 0.003 | CEM 0.003 | un paso | 7.2 | 0.00 | 0.141 |
-| CEM 0.003 | CEM 0.003 | GN NOSER | 8.4 | 0.91 | 0.084 |
-| CEM 0.003 | CEM 0.003 | GN Laplaciano | 4.3 | 0.08 | 0.180 |
-| CEM 0.03 | CEM 0.03 | un paso | 7.2 | 0.00 | 0.141 |
-| CEM 0.03 | CEM 0.03 | GN NOSER | 8.4 | 0.91 | 0.084 |
-| CEM 0.03 | CEM 0.03 | GN Laplaciano | 4.3 | 0.07 | 0.184 |
-| CEM 0.03 | ideal (desajuste) | un paso | 27.4 | 0.01 | 0.114 |
-| CEM 0.03 | ideal (desajuste) | GN NOSER | 27.4 | 0.87 | 0.085 |
-| CEM 0.03 | ideal (desajuste) | GN Laplaciano | 4.3 | 0.08 | 0.187 |
+| ideal | ideal | un paso | 7.2 (7.2) | 0.00 | 0.149 |
+| ideal | ideal | GN NOSER | 8.4 (8.4) | 0.85 | 0.084 |
+| ideal | ideal | GN Laplaciano | 4.3 (4.3) | 0.08 | 0.184 |
+| CEM 0.003 | CEM 0.003 | un paso | 7.2 (7.2) | 0.00 | 0.141 |
+| CEM 0.003 | CEM 0.003 | GN NOSER | 8.4 (8.4) | 0.88 | 0.084 |
+| CEM 0.003 | CEM 0.003 | GN Laplaciano | 4.3 (4.3) | 0.08 | 0.180 |
+| CEM 0.03 | CEM 0.03 | un paso | 7.2 (7.2) | 0.00 | 0.141 |
+| CEM 0.03 | CEM 0.03 | GN NOSER | 8.4 (8.4) | 0.88 | 0.084 |
+| CEM 0.03 | CEM 0.03 | GN Laplaciano | 4.3 (4.3) | 0.07 | 0.180 |
+| CEM 0.03 | ideal (desajuste) | un paso | 27.4 (27.4) | 0.01 | 0.107 |
+| CEM 0.03 | ideal (desajuste) | GN NOSER | 27.4 (27.4) | 0.85 | 0.085 |
+| CEM 0.03 | ideal (desajuste) | GN Laplaciano | 4.3 (4.3) | 0.08 | 0.184 |
 
 Lectura honesta:
 
@@ -139,11 +140,12 @@ Lectura honesta:
   un modelo de reconstrucción ideal con datos CEM falla en el máximo del paso lineal y del NOSER (27 mm, un artefacto de borde), mientras
   que el Laplaciano resiste (4.3 mm).
 - **Localización del hematoma.** El paso lineal da 7.2 mm de error del píxel máximo (el ejemplo `10_impedancia_eit.py`
-  daba ~6 mm con otra malla); GN con NOSER no mejora (8.4 mm: el máximo cae en el borde). GN con Laplaciano da 2.0–4.3 mm, mejor,
-  pero con una sola configuración de ruido y sin replicar, así que no es una cifra firme. Con el hematoma de ~4 mm y celdas de
+  daba ~6 mm con otra malla); GN con NOSER no mejora (8.4 mm: el máximo cae en el borde). GN con Laplaciano da 4.3 mm, mejor, y
+  en los diez ruidos (el percentil 90 coincide con la mediana: aquí no decide el ruido, sino el modelo). Una versión
+  anterior de esta tabla, con un solo ruido, daba 2.0 mm con electrodos ideales. Con el hematoma de ~4 mm y celdas de
   reconstrucción de 3 mm, el límite físico es de unos pocos mm.
 - **Métricas GREIT en este caso.** El «objetivo» (todas las celdas que cambian de tejido: hematoma, edema, hueco de la
-  fractura) tiene contrastes de signos mezclados y el AR (0.00–0.91) y el error GREIT que imprime el benchmark no son
+  fractura) tiene contrastes de signos mezclados y el AR (0.00–0.88) y el error GREIT que imprime el benchmark no son
   interpretables como en el disco; por eso la tabla sólo recoge el error del píxel máximo, el AR y RES.
 
 ## 4. GREIT entrenado con el cuerpo (`greit_matrix`)
@@ -172,9 +174,67 @@ queda en un cuarto del máximo; con NOSER hay manchas falsas más intensas que l
 borrosa: la fractura de 4 mm sale como una mancha de unos 17 mm a media altura. Por eso el lenguaje de escenas usa GREIT por defecto
 (`metodo: noser` vuelve al paso lineal). Es una sola fractura en una sola pierna, y los datos salen del mismo programa.
 
+## 5. Elementos finitos (`wavesim/em/fem.py`, `calculo: elementos`)
+
+Segunda forma de resolver la misma ecuación, con el mismo CEM y el mismo patrón adyacente. La malla son triángulos
+equiláteros del tamaño de un píxel; los nodos cercanos al contorno se mueven hasta él y los triángulos que lo cruzan se
+recortan (*isosurface stuffing*, Labelle y Shewchuk 2007, en dos dimensiones). El contorno de un fantoma es el de la
+máscara de tejido suavizada un píxel, y cada triángulo toma la media geométrica de la admitividad en siete de sus puntos.
+El sistema se resuelve de forma directa, por bloques tridiagonales, sólo con NumPy: en la pierna de 100 mm (29 000 nodos)
+tarda unos 2 s y sirve para todos los electrodos a la vez.
+
+**Contorno exacto.** En el disco homogéneo del apartado 1, con electrodos de 2 mm y z_c entre 0.003 y 0.3, el error de la
+norma frente a la serie del CEM es de 0.4-0.5 % con triángulos de 1 mm y 0.13-0.14 % con 0.5 mm (diferencias finitas:
+0.67 % con 0.5 mm).
+
+**Desde píxeles**, que es como se usa con los cuerpos (`python benchmarks/eit_validation.py elements`). Disco de 40 mm con
+1.5 mm de piel, 16 electrodos de 8 mm sin impedancia; error de la norma de las tensiones frente a la serie exacta del
+disco en dos capas (%):
+
+| celda del fantoma o malla (mm) | diferencias finitas | elementos, contorno exacto | elementos desde píxeles |
+|---|---|---|---|
+| 1.00 | 2.55 | 0.87 | 1.85 |
+| 0.50 | 1.43 | 0.30 | 1.59 |
+| 0.25 | 0.80 | 0.22 | 1.16 |
+
+La ventaja de los elementos finitos está en el contorno exacto. Con un cuerpo dibujado en píxeles **no son mejores**: la
+forma de la piel ya está perdida antes de mallar. Con una malla del doble que la celda salen peor (1.6-2 %, y el cambio de
+las tensiones por una fractura llegaba a diferir un 21 % entre los dos métodos), por eso la malla es del tamaño del píxel.
+
+**Pierna fracturada** (datos en 0.5 mm, 16 electrodos de 8 mm): el cambio de las tensiones por la fractura difiere un 10 %
+entre los dos métodos, con contacto de 0.03 ohm·m² o sin él. Es el orden del error de malla de esa cantidad, que es una
+diferencia pequeña entre dos cálculos. GREIT señala la fractura a 2.4 mm en las ocho combinaciones de datos y
+entrenamiento (un método u otro en cada lado), mediana de 20 ruidos a 70 dB.
+
+Sólo hay elementos finitos en 2D. En 3D harían falta tetraedros y, con un cuerpo en vóxeles, el mismo resultado se
+repetiría.
+
+## 6. Ruido y tamaño de la inclusión
+
+El disco del apartado 2 con inclusiones de sangre de 2, 4 y 6 mm de radio en tres posiciones (centro, intermedia y a
+13 mm) y ruido de 60, 70 y 80 dB, media de 10 realizaciones en cada caso; los mismos λ y 8 iteraciones para todos
+(`python benchmarks/eit_validation.py noise`). Error de posición en mm y, entre paréntesis, |1 − AR|:
+
+| radio (mm) | SNR (dB) | GN Tikhonov | GN Laplaciano | GN TV | GN NOSER |
+|---|---|---|---|---|---|
+| 2 | 60 | 0.33 (0.33) | 0.57 (0.30) | 0.35 (0.28) | 4.14 (0.29) |
+| 2 | 70 | 0.30 (0.32) | 0.58 (0.29) | 0.22 (0.27) | 2.89 (0.30) |
+| 2 | 80 | 0.30 (0.32) | 0.58 (0.29) | 0.21 (0.27) | 2.83 (0.30) |
+| 4 | 60 | 0.18 (0.27) | 0.34 (0.19) | 0.25 (0.12) | 2.67 (0.48) |
+| 4 | 70 | 0.15 (0.27) | 0.33 (0.19) | 0.24 (0.12) | 2.63 (0.48) |
+| 4 | 80 | 0.15 (0.27) | 0.33 (0.19) | 0.24 (0.12) | 2.62 (0.48) |
+| 6 | 60 | 0.48 (0.22) | 0.29 (0.10) | 0.22 (0.05) | 2.58 (0.18) |
+| 6 | 70 | 0.48 (0.22) | 0.26 (0.10) | 0.21 (0.05) | 2.60 (0.18) |
+| 6 | 80 | 0.48 (0.22) | 0.24 (0.10) | 0.21 (0.05) | 2.57 (0.18) |
+
+Tikhonov, Laplaciano y TV localizan a 0.15-0.6 mm en todos los casos y TV es la que mejor conserva la amplitud; NOSER se
+queda en 2.6-4.1 mm, por los fallos de la periferia del apartado 2. De 60 a 80 dB apenas cambia nada: en este disco manda
+el error de modelo entre las dos mallas, no el ruido.
+
 ## Limitaciones y pendientes
 
-- Sólo electrodos de contacto con ancho nominal y patrón adyacente, sin FEM. En volumen: [impedancia3d](impedancia3d.md).
-- El GN se probó con λ fijo (3e-2), 70 dB y un tamaño de inclusión; la elección automática del parámetro es la curva L y la
-  discrepancia sólo aplica si el error de modelo es menor que el ruido.
-- Caso de la pierna: una realización de ruido y una fractura; no se repite con otras semillas.
+- Sólo electrodos de contacto con ancho nominal y patrón adyacente; los elementos finitos, sólo en 2D. En volumen:
+  [impedancia3d](impedancia3d.md).
+- El GN se prueba con λ fijo (3e-2); la elección automática del parámetro es la curva L y la discrepancia sólo aplica si
+  el error de modelo es menor que el ruido.
+- Caso de la pierna: una sola fractura en una sola pierna.
