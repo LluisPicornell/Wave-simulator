@@ -869,6 +869,7 @@ Dentro lleva: `emisor`, fuente de la onda (uno o varios); `receptor`, punto de m
 | `.pelicula` | La onda propagándose |
 | `.senales` | Lo que mide cada receptor: senales[1] o senales["nombre"] |
 | `.presion_maxima` | Presión máxima en cada punto |
+| `.indice_mecanico` | Presión máxima en MPa entre la raíz de la frecuencia (la más baja de los emisores) en MHz; pasa de 1.9, el límite de la FDA, donde la presión negativa podría cavitar un tejido con burbujas |
 | `.absorcion` | Energía que cada pulso deja en los tejidos (J/m³) o, en onda continua, potencia (W/m³) |
 
 Los bordes absorben la onda. El modelo es bidimensional. Con «no_lineal» la malla resuelve hasta el segundo armónico; el hueso sigue siendo lineal.
@@ -1122,6 +1123,7 @@ calentamiento fisioterapia {
 | `densidad` | W/m2 | 10 W/m2 | Densidad de potencia de las microondas (mínimo 0). |
 | `conveccion` | W/m2/K | 10 W/m2/K | Calor que se lleva el aire de la piel (mínimo 0.1). |
 | `riego` | variable · fijo | variable | «variable»: la sangre que llega sube con la temperatura y se para donde el tejido se coagula, y el agua hierve a 100 °C; «fijo»: el riego de reposo y nada cambia. |
+| `coagulacion` | tejido · higado | tejido | Parámetros de Arrhenius de la coagulación: «tejido»: los propios de la piel, el músculo y la grasa y los del hígado en los demás; «higado»: los del hígado en todos (lo que hacía la versión anterior). |
 | `resolucion` | mm | 0.25 mm; con «onda_3d», un sexto de la longitud de onda y como mucho 1 mm | Tamaño de celda, que nunca es menor que el de la onda (mínimo 0.02, máximo 5). |
 
 | Propiedad | Qué da |
@@ -1131,6 +1133,7 @@ calentamiento fisioterapia {
 | `.dosis` | Minutos equivalentes a 43 °C; se suele tomar como indicio de daño irreversible 240 en el músculo y 16 en el hueso |
 | `.curva` | Temperatura del punto más caliente en el tiempo |
 | `.necrosis` | Parte del tejido que queda coagulada, de 0 a 1 (Arrhenius); sirve para la ablación, por encima de 45 °C |
+| `.carbonizado` | 1 donde el tejido pasa de 200 °C, y se seca y se quema; 0 en los demás |
 
 Ecuación de Pennes: conducción más el calor que se lleva la sangre. Con «riego: variable» la sangre responde al calor, el tejido coagulado deja de recibirla y el agua hierve a 100 °C. Con un origen en 3D el resultado es un volumen. En dos dimensiones el calor no escapa hacia los lados del plano, así que en exposiciones largas sale algo más de lo real.
 
@@ -1396,6 +1399,7 @@ Dentro lleva: `transductor`, la fuente.
 | `.eje` | Presión en el eje del haz, y la que habría en agua |
 | `.resumen` | Tabla con la presión, el tamaño y el desplazamiento del foco |
 | `.intensidad` | En W/cm² |
+| `.indice_mecanico` | Presión máxima en MPa entre la raíz de la frecuencia en MHz; pasa de 1.9, el límite de la FDA, donde la presión negativa podría cavitar un tejido con burbujas |
 | `.absorcion` | Potencia que se queda en los tejidos (W/m³); es lo que usa «calentamiento» |
 | `.corte` | La presión en el corte por el foco |
 | `.pelicula` | La onda propagándose en ese corte |

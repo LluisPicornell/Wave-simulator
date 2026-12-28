@@ -84,6 +84,23 @@ asentado.
 - **Cuánto cambian las celdas cortadas.** Con el cráneo en escalera salen 237 kPa en el punto elegido y 252 kPa en el
   máximo.
 
+## Seguridad: índice mecánico
+
+`onda_3d` y `onda` dan el índice mecánico `MI = p / √f` (p, el máximo de la presión en MPa; f, la frecuencia central en
+MHz) en cada punto, como propiedad `indice_mecanico`, y avisan si pasa de 1.9. Ese 1.9 es el límite de la FDA para
+todo menos el ojo, y el nivel que el consenso de ITRUSST ([arXiv:2311.05359](https://arxiv.org/abs/2311.05359)) da por
+riesgo no significativo para la estimulación transcraneal si no hay agentes de contraste. Con el índice de diagnóstico
+la presión se mide en agua y se reduce 0.3 dB/cm/MHz; aquí es la que sale de la simulación, con su atenuación y su
+hueso, que es lo que ITRUSST llama MItc y recomienda calcular con modelos numéricos.
+
+Dos precisiones. La presión es el máximo del valor absoluto, no el de la presión negativa: igual en una onda simétrica
+(la lineal) y mayor en una con armónicos, así que sale por exceso. Y 1.9 no es un umbral de cavitación medido; los
+experimentos con ultrasonido focalizado dan mucho más (hasta MI > 3.7 con 246 kHz), y las burbujas previas lo bajan.
+Este modelo no tiene burbujas ni simula la cavitación: sólo dice dónde la presión pasa del límite.
+
+`tests/test_seguridad_ultrasonido.py` y `tests/test_lang_onda3d.py` comprueban la fórmula, la escala con la
+presión y la frecuencia, y el aviso.
+
 ## Límites
 
 - **Lineal.** No hay armónicos. En agua empiezan a contar por encima de unos megapascales en el foco.

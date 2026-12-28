@@ -70,6 +70,19 @@ def test_results_have_the_right_shape_and_units(session):
     names = [row[0] for row in wave.get("resumen").args["fila"]]
     assert "índice mecánico" in names and "presión más alta en hueso" in names
     assert len(wave.get("foco")) == 3
+    # el índice mecánico es la presión en MPa entre la raíz de la frecuencia en MHz (150 kHz)
+    index = wave.get("indice_mecanico")
+    soft = wave._soft()
+    assert isinstance(index, Volume) and index.patient
+    assert index.data[soft].max() == pytest.approx(1e-6 * wave.data["pressure"][soft].max() / np.sqrt(0.15), rel=1e-5)
+    assert dict(wave.get("resumen").args["fila"])["índice mecánico"] == pytest.approx(index.data[soft].max(), rel=1e-5)
+
+
+def test_the_mechanical_index_over_the_limit_warns(tmp_path):
+    said: list[str] = []
+    s = Session(tmp_path, lambda kind, data: said.append(data["text"]) if kind == "aviso" else None)
+    s.run(SCENE.replace("presion: 50 kPa", "presion: 4000 kPa"))
+    assert any("índice mecánico llega a" in text and "1.9" in text for text in said)
 
 
 def test_the_pressure_in_water_is_the_rayleigh_integral(session):

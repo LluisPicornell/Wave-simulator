@@ -200,9 +200,10 @@ Brechas de la primera redacción, con su estado actual:
   [cruzada_termico](validacion/cruzada_termico.md)). k-Wave lo hace también, con el
   calor calculado como en una onda plana salvo que se programe otra cosa; aquí sale
   de la disipación del modelo, ondas S incluidas, y el tejido responde al calor
-  (riego que sube, coagulación de Arrhenius y meseta de ebullición), que el módulo
-  térmico de k-Wave no trae.
-- **Cavitación, planificación de terapias y transductores reales: abierta.**
+  (riego que sube, coagulación de Arrhenius por tejido, meseta de ebullición y
+  marca de carbonización), que el módulo térmico de k-Wave no trae.
+- **Cavitación, planificación de terapias y transductores reales: abierta.** Sólo hay el
+  índice mecánico, que avisa donde la presión pasa del límite de 1.9; no hay burbujas.
 - **Hueso trabecular desde µCT** (SimSonic): abierta; wavesim lo trata como
   medio efectivo (con red trabecular dibujada en el modo realista).
 - **Validación publicada y revisada por pares: abierta.** k-Wave, Field II,

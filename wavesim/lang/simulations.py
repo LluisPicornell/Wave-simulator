@@ -30,11 +30,12 @@ from ..mri import resolve as resolve_sequence
 from ..particles._transport import HAS_NUMBA
 from ..phantoms import Phantom
 from ..phantoms.limb3d import Phantom3D
-from ..thermal import BODY_TEMPERATURE, BOILING, simulate_heating
+from ..thermal import ARRHENIUS_A, ARRHENIUS_E, BODY_TEMPERATURE, BOILING, CARBONIZATION, simulate_heating
 from ..ultrasound import LinearArray, simulate_scan
 from ..ultrasound.beamforming import BEAMFORMERS
 from ..ultrasound.doppler import BloodFlow, flow_medium, gate_spectrum, velocity_map
 from ..ultrasound.elastic_fdtd import ElasticSolver, Receiver, Source
+from ..ultrasound.safety import MECHANICAL_LIMIT, mechanical_index
 from .bodies import MM, Body, Segment, outlines
 from .context import Context, Estimate
 from .errors import SceneError
@@ -719,8 +720,14 @@ class Wave(Simulation):
         res = solver.run(nt, snapshot_every=max(nt // MOVIE_FRAMES, 1), snapshot_field=_FIELDS[self.args["campo"]][0],
                          snapshot_decimate=_movie_step(ph), track_heat=True, heat_from=first, progress=progress)
         heat = _inner(res.heat, BORDER) / ((nt - first) * solver.dt if self.continuous else 1.0)
+        peak = _inner(res.peak_pressure, BORDER)
+        index = float(mechanical_index(peak.max(), self.f_min))
+        if index > MECHANICAL_LIMIT:
+            self.warn(f"el índice mecánico llega a {index:.2f}, por encima de {MECHANICAL_LIMIT} (el límite de la FDA "
+                      "y el nivel de riesgo no significativo de ITRUSST): ahí la presión negativa podría cavitar un "
+                      "tejido con burbujas, que este modelo no simula")
         return {**_movie_data(ph, res.snapshots, res.snapshot_times, BORDER), "t": res.t,
-                "peak": _inner(res.peak_pressure, BORDER), "heat": heat, "gx": g.x[BORDER:-BORDER],
+                "peak": peak, "heat": heat, "gx": g.x[BORDER:-BORDER],
                 "gz": g.z[BORDER:-BORDER],
                 "traces": [res.traces[str(k)][0] for k in range(len(self.sensors))], "outlines": outlines(ph)}
 
@@ -741,6 +748,11 @@ class Wave(Simulation):
         d = self.data
         return Image(d["peak"], d["gx"], d["gz"], "presión máxima", PRESSURE, self.titled("presión máxima"), "calor",
                      outlines=d["outlines"])
+
+    def prop_indice_mecanico(self) -> Image:
+        d = self.data
+        return Image(mechanical_index(d["peak"], self.f_min), d["gx"], d["gz"], "índice mecánico", NONE,
+                     self.titled("índice mecánico"), "calor", outlines=d["outlines"])
 
     def prop_absorcion(self) -> Image:
         d = self.data
@@ -776,7 +788,9 @@ class Wave(Simulation):
   receptor detras { posicion: [0, 40] mm }
 }""", properties={
     "pelicula": "la onda propagándose", "senales": "lo que mide cada receptor: senales[1] o senales[\"nombre\"]",
-    "presion_maxima": "presión máxima en cada punto",
+    "presion_maxima": "presión máxima en cada punto", "indice_mecanico": "presión máxima en MPa entre la raíz de la "
+    "frecuencia (la más baja de los emisores) en MHz; pasa de 1.9, el límite de la FDA, donde la presión negativa "
+    "podría cavitar un tejido con burbujas",
     "absorcion": "energía que cada pulso deja en los tejidos (J/m³) o, en onda continua, potencia (W/m³)"},
     children=(Child("emisor", "fuente de la onda", starter=True), Child("receptor", "punto de medida")),
     notes="Los bordes absorben la onda. El modelo es bidimensional. Con «no_lineal» la malla resuelve hasta el "
@@ -1689,12 +1703,17 @@ class Heating(Simulation):
             power = origin.data["sar"] * rho * 2 * 376.73 * self.density
         r = simulate_heating(ph, self.duty * power, self.args["duracion"], self.args["enfriamiento"],
                              convection=self.args["conveccion"], dx=self.group * origin.dx,
-                             response=self.args["riego"] == "variable", progress=progress)
-        if r.peak.max() > BOILING:
+                             response=self.args["riego"] == "variable",
+                             damage=(ARRHENIUS_A, ARRHENIUS_E) if self.args["coagulacion"] == "higado" else None,
+                             progress=progress)
+        if r.charred.any():
+            self.warn(f"hay tejido que pasa de {CARBONIZATION:.0f} °C: queda marcado en «carbonizado», pero conduce "
+                      "el calor igual que antes y el vapor ni se mueve ni empuja")
+        elif r.peak.max() > BOILING:
             self.warn("pasa de 100 °C: el agua hierve, y más allá de la meseta el modelo se queda corto porque "
-                      "el vapor no se mueve ni empuja y el tejido no se carboniza")
+                      "el vapor no se mueve ni empuja")
         out = {"peak": r.peak, "dose": r.dose, "t": r.t, "hottest": r.hottest, "point": r.hottest_point,
-               "necrosis": r.necrosis}
+               "necrosis": r.necrosis, "charred": r.charred.astype(float)}
         if self.solid:
             n = self.group
             thin = tuple(slice(n // 2, n // 2 + n * (size - 1) + 1, n) for size in r.grid.shape)
@@ -1723,6 +1742,9 @@ class Heating(Simulation):
     def prop_necrosis(self) -> Image:
         return self._image(self.data["necrosis"], "fracción coagulada", "tejido muerto")
 
+    def prop_carbonizado(self) -> Image:
+        return self._image(self.data["charred"], "carbonizado (1 = sí)", "tejido carbonizado")
+
     def prop_curva(self) -> Curve:
         d = self.data
         where = ", ".join(f"{1e3 * v:.{0 if self.solid else 3}{'f' if self.solid else 'g'}}" for v in d["point"])
@@ -1745,6 +1767,9 @@ class Heating(Simulation):
     Param("riego", "opcion", "«variable»: la sangre que llega sube con la temperatura y se para donde el tejido se "
           "coagula, y el agua hierve a 100 °C; «fijo»: el riego de reposo y nada cambia", default="variable",
           options=("variable", "fijo")),
+    Param("coagulacion", "opcion", "parámetros de Arrhenius de la coagulación: «tejido»: los propios de la piel, el "
+          "músculo y la grasa y los del hígado en los demás; «higado»: los del hígado en todos (lo que hacía la "
+          "versión anterior)", default="tejido", options=("tejido", "higado"), advanced=True),
     Param("resolucion", "cantidad", "tamaño de celda, que nunca es menor que el de la onda", "mm", low=0.02, high=5.0,
           auto="0.25 mm; con «onda_3d», un sexto de la longitud de onda y como mucho 1 mm", advanced=True),
 ], example="""calentamiento fisioterapia {
@@ -1755,7 +1780,7 @@ class Heating(Simulation):
     "aumento": "lo mismo, como aumento", "dosis": "minutos equivalentes a 43 °C; se suele tomar como indicio de "
     "daño irreversible 240 en el músculo y 16 en el hueso", "curva": "temperatura del punto más caliente en el tiempo",
     "necrosis": "parte del tejido que queda coagulada, de 0 a 1 (Arrhenius); sirve para la ablación, por encima "
-    "de 45 °C"},
+    "de 45 °C", "carbonizado": "1 donde el tejido pasa de 200 °C, y se seca y se quema; 0 en los demás"},
     notes="Ecuación de Pennes: conducción más el calor que se lleva la sangre. Con «riego: variable» la sangre "
           "responde al calor, el tejido coagulado deja de recibirla y el agua hierve a 100 °C. Con un origen en 3D "
           "el resultado es un volumen. En dos dimensiones el calor no escapa hacia los lados del plano, así que en "

@@ -32,7 +32,7 @@ malla exigiría unos 10¹⁰ puntos por milímetro).
 | **Rayos X y gamma** (10 keV-10 MeV) | Beer-Lambert con NIST/ICRU-44, espectro de tubo con líneas K, efecto ánodo y filtros de Al/Cu; haz paralelo o en abanico (FBP con vuelta completa o *short scan*, OS-SART con TV) y haz cónico sobre segmentos 3D o el cuerpo entero (radiografía 2D y FDK); radiación dispersa por Monte Carlo (Compton con S(x,Z), Rayleigh) y su corrección en el TAC (`scatter_correction`), en el corte y en el haz cónico, con rejilla antidifusora; detector con MTF y ruido; endurecimiento del haz, ruido de Poisson. | `wavesim.em.xray`, `fanbeam`, `conebeam`, `xray_scatter`, `cone_scatter`, `xray_detector` |
 | **Radioterapia y medicina nuclear** | Monte Carlo 3D de fotones, electrones, positrones y protones con el transporte acoplado, en el cuerpo entero: haces de acelerador con cuña y colimador de láminas que se ajusta al blanco, intensidad modulada con un optimizador que cumple objetivos por órgano, dosis biológica (EQD2), protones con meseta, 22 radionúclidos en un órgano o en semillas; dosis por órgano e histogramas. | `wavesim.particles` |
 | **Resonancia magnética** | Dos motores: ecuaciones de señal analíticas (por defecto, instantáneo) o **Bloch espacial** (`engine="bloch"`) con isocromatos: desplazamiento químico de la grasa, campo B0 por susceptibilidad, T2*, bobina de superficie y ruido en k-space; lectura cartesiana, radial, espiral o eco-planar, con corrección del campo en radial y espiral; respiración y otros movimientos, sangre que corre con perfil parabólico y su velocidad por contraste de fase. Secuencias T1, T2, DP-FS, STIR, GRE, UTE y DWI, con mapa de ADC de dos pesos de difusión y, si se pide, perfusión (IVIM), curtosis y la dirección de las fibras del músculo. **En 3D** (`mri_volume`), sobre el cuerpo entero: varios cortes con pulso selectivo, con o sin interferencia entre vecinos, o un volumen con doble codificación de fase, en cualquier orientación, con el campo dipolar de la susceptibilidad en las tres dimensiones. | `wavesim.mri` |
-| **Calentamiento** | Calor que dejan el ultrasonido (lo que disipa el propio modelo viscoelástico, con ondas P y S) y las microondas (SAR), ecuación de Pennes con riego por tejido, en 2D y en 3D, dosis térmica CEM43, riego que responde a la temperatura, coagulación de Arrhenius y ebullición. | `wavesim.thermal` |
+| **Calentamiento** | Calor que dejan el ultrasonido (lo que disipa el propio modelo viscoelástico, con ondas P y S) y las microondas (SAR), ecuación de Pennes con riego por tejido, en 2D y en 3D, dosis térmica CEM43, riego que responde a la temperatura, coagulación de Arrhenius por tejido, ebullición y carbonización, e índice mecánico del ultrasonido. | `wavesim.thermal` |
 
 ### Tejidos
 
@@ -398,7 +398,8 @@ riesgos). Resumen de lo medido:
   aún es débil.
 - **Calentamiento** ([termico](docs/validacion/termico.md)): calor del ultrasonido
   a ≤ 1 % del flujo neto de energía (también en hueso, con ondas S); ecuación de
-  Pennes a ≤ 0.3 % de tres soluciones exactas, a ≤ 1 % en 3D y a 0.03 % de FiPy.
+  Pennes a ≤ 0.3 % de tres soluciones exactas, a ≤ 1 % en 3D y a 0.03 % de FiPy (con la coagulación del músculo);
+  la de la piel y la grasa sólo se comprueba contra su fórmula, no contra medidas.
 - **Anisotropía** ([anisotropia](docs/validacion/anisotropia.md)): velocidades
   qP y qSV frente a Christoffel a ≤ 0.1 %.
 - **Estabilidad** ([estabilidad](docs/validacion/estabilidad.md)): la cortical
@@ -415,7 +416,8 @@ riesgos). Resumen de lo medido:
   moteado es 1.01 ± 0.04 veces el de Born.
 - **Ultrasonido focalizado** ([ultrasonido_focalizado](docs/validacion/ultrasonido_focalizado.md)):
   foco en agua a ≤ 0.4 % de la integral de Rayleigh y, detrás de una placa de
-  hueso, a ≤ 0.3 % de la solución exacta.
+  hueso, a ≤ 0.3 % de la solución exacta. El índice mecánico (`indice_mecanico`, aviso a 1.9) sólo se comprueba contra
+  su fórmula.
 - **Cuerpo entero** ([cuerpo_entero](docs/validacion/cuerpo_entero.md)): 1.72 m y 70.7 kg frente a los
   1.76 m y 73 kg del hombre de referencia de la ICRP; las masas de los órganos,
   en una tabla, con las que no cuadran. Con «edad» y «sexo», las doce personas de
@@ -541,8 +543,10 @@ esas herramientas, sin necesidad de instalarlas.
 - **Calentamiento**: con una onda 2D el calor no sale del plano y el aumento tiende a pecar
   por exceso; la absorción se toma igual a la atenuación. El riego sube con la temperatura y
   se para donde el tejido coagula, pero cuánto sube es aproximado; la coagulación usa los
-  parámetros del hígado para todos los tejidos. Por encima de la meseta de ebullición el vapor
-  no se mueve, el tejido no se carboniza y no hay cavitación. Sin contrastar con medidas en
+  parámetros de Arrhenius de la piel, el músculo y la grasa (el de la grasa, de un solo artículo de modelado,
+  es el menos firme) y los del hígado en los demás tejidos. Por encima de la meseta de ebullición el vapor
+  no se mueve y el tejido carbonizado (más de 200 °C) sólo se marca, conduce igual. No se simula la
+  cavitación: el índice mecánico sólo avisa si pasa de 1.9. Sin contrastar con medidas en
   personas (sí con FiPy).
 - **Ultrasonido focalizado**: lineal y en onda continua; el transductor no refleja
   y cada hueso tiene una velocidad fija. Detrás de un hueso curvo, con 6 celdas por longitud de onda,

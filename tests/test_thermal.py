@@ -14,7 +14,8 @@ from wavesim.materials.thermal import THERMAL
 from wavesim.materials.tissues import TISSUES
 from wavesim.phantoms.phantom import TISSUE_INDEX, Phantom
 from wavesim.materials.thermal import water_fraction
-from wavesim.thermal import arrhenius_rate, cem43_rate, simulate_heating, vasodilation
+from wavesim.thermal import (ARRHENIUS_A, ARRHENIUS_E, CARBONIZATION, GAS_CONSTANT, arrhenius_rate, cem43_rate,
+                             simulate_heating, vasodilation)
 from wavesim.ultrasound.elastic_fdtd import ElasticSolver
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
@@ -97,6 +98,52 @@ def test_coagulacion_y_ebullicion():
     assert at(1.3 * (warm + boiling)) > 150.0
 
 
+def test_coagulacion_propia_de_cada_tejido():
+    """Piel, músculo y grasa usan sus parámetros de Arrhenius y los demás los del hígado (validacion/termico.md)."""
+    for key, (a, e) in (("skin", (3.1e98, 6.28e5)), ("muscle", (2.94e39, 2.596e5)), ("fat", (4.43e16, 1.30e5))):
+        assert THERMAL[key].damage == (a, e)
+        t = np.array([50.0, 60.0, 90.0])
+        np.testing.assert_allclose(arrhenius_rate(t, a, e), a * np.exp(-e / (GAS_CONSTANT * (t + 273.15))))
+    for key in ("liver", "gray_matter", "kidney", "heart", "cortical_bone"):
+        assert THERMAL[key].damage is None
+    t50 = np.array([50.0])
+    np.testing.assert_allclose(arrhenius_rate(t50), arrhenius_rate(t50, ARRHENIUS_A, ARRHENIUS_E))
+    # el tiempo hasta Ω = 1 a 50 y a 60 °C que sale de cada conjunto
+    seconds = {k: 1 / arrhenius_rate(np.array([50.0, 60.0]), *THERMAL[k].damage) for k in ("skin", "muscle", "fat")}
+    assert 900 < seconds["skin"][0] < 1200 and 0.5 < seconds["skin"][1] < 2      # Henriques: 17 min y 1 s
+    assert 250 < seconds["muscle"][0] < 400 and 10 < seconds["muscle"][1] < 25
+    assert seconds["fat"][0] > 3600                                              # la grasa casi no coagula a 50 °C
+
+    # con la misma potencia, con los parámetros propios y con los del hígado: la piel y la grasa se coagulan mucho menos
+    g = Grid2D(3, 3, 1e-3, 0.0, 0.0)
+    power = np.full(g.shape, 1e6)
+    for key, own_dead in (("skin", 0.07), ("fat", 0.13), ("liver", 0.14)):
+        ph = Phantom(g, np.full(g.shape, TISSUE_INDEX[key], np.uint8))
+        own = simulate_heating(ph, power, 120.0)
+        forced = simulate_heating(ph, power, 120.0, damage=(ARRHENIUS_A, ARRHENIUS_E))
+        assert own.necrosis.mean() == pytest.approx(own_dead, abs=0.02)
+        assert forced.necrosis.mean() > own.necrosis.mean() - 1e-9
+        if key == "liver":
+            np.testing.assert_allclose(own.necrosis, forced.necrosis)
+        else:
+            assert forced.necrosis.mean() > 0.85
+
+
+def test_carbonizacion():
+    """Pasados los 200 °C el tejido seco queda marcado; sin llegar a ellos, no, y el aire nunca."""
+    g = Grid2D(3, 3, 1e-3, 0.0, 0.0)
+    labels = np.full(g.shape, TISSUE_INDEX["muscle"], np.uint8)
+    labels[:, 0] = TISSUE_INDEX["air"]
+    ph = Phantom(g, labels)
+    hot = simulate_heating(ph, np.full(g.shape, 4e7), 200.0)
+    assert hot.peak.max() > CARBONIZATION and hot.charred[:, 1:].all() and not hot.charred[:, 0].any()
+    cool = simulate_heating(ph, np.full(g.shape, 4e5), 200.0)
+    assert cool.peak.max() < CARBONIZATION and not cool.charred.any()
+    # llega a 100 °C y se queda en la meseta: hace falta secar el agua antes de pasar de 200
+    boiling = simulate_heating(ph, np.full(g.shape, 4e7), 30.0)
+    assert 100.0 <= boiling.peak.max() < CARBONIZATION and not boiling.charred.any()
+
+
 def test_dosis_termica():
     np.testing.assert_allclose(cem43_rate(np.array([42.0, 43.0, 44.0, 46.0])), [0.25, 1.0, 2.0, 8.0])
     g = Grid2D(4, 4, 1e-3, 0.0, 0.0)
@@ -173,6 +220,24 @@ def test_calentamiento_con_pulsos_y_con_microondas(session):
         a, b = (session.names[n].get("aumento").data.max() for n in (low, high))
         assert a > 0 and b == pytest.approx(ratio * a, rel=1e-3)
     assert session.names["c1"].get("curva").y[0] == pytest.approx(37.0)
+
+
+def test_coagulacion_por_tejido_y_carbonizacion_en_el_lenguaje(session):
+    """«coagulacion: higado» da los parámetros del hígado al músculo; sobre 200 °C el tejido sale «carbonizado»."""
+    said, silent = [], session.emit
+    session.emit = lambda kind, data: said.append(data["text"]) if kind == "aviso" else None
+    dead = {}
+    for how in ("tejido", "higado"):
+        session.run(wave("senal: continua, amplitud: 400 kPa")
+                    + f"calentamiento c {{ origen: w, duracion: 30 s, coagulacion: {how} }}\n")
+        dead[how] = session.names["c"].get("necrosis").data.max()
+    # a 52 °C el músculo tarda unos 4 min en coagularse y el hígado unos 40 s: en 30 s, entre 3 y 6 veces menos
+    assert 0.02 < dead["tejido"] < 0.08 and 3 < dead["higado"] / dead["tejido"] < 6
+    assert session.names["c"].get("carbonizado").data.max() == 0 and not any("200" in text for text in said)
+    session.run(wave("senal: continua, amplitud: 3000 kPa") + "calentamiento c { origen: w, duracion: 30 s }\n")
+    assert session.names["c"].get("carbonizado").data.max() == 1
+    assert any("pasa de 200 °C" in text for text in said)
+    session.emit = silent
 
 
 @pytest.mark.parametrize("signal, options, message", [

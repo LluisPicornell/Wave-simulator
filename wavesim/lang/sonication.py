@@ -15,6 +15,7 @@ from ..phantoms import Phantom
 from ..phantoms.limb3d import CutCells
 from ..phantoms.organs import ORGAN_INDEX
 from ..ultrasound.focused import Transducer, settling_time, simulate_focused
+from ..ultrasound.safety import MECHANICAL_LIMIT, mechanical_index
 from .bodies import MM, outlines
 from .context import Estimate
 from .errors import SceneError
@@ -197,14 +198,20 @@ class Sonication(Simulation3D):
         step = _movie_step(flat)
         inner = (slice(_BORDER, -_BORDER),) * 3
         axis, water = self._along(r)
-        return {**_movie_data(flat, [f[::step, ::step] for f in r.frames], r.times, _BORDER), "normal": normal,
-                "outlines": outlines(flat), "labels": ph.labels[inner].copy(),
-                "masks": {name: m[inner].copy() for name, m in shown_masks(ph).items()},
-                "outside": (ph.organs == ORGAN_INDEX["outside"])[inner],
-                "pressure": r.pressure[inner].astype(np.float32), "heat": r.heat[inner].astype(np.float32),
-                "axis": axis, "water": water, "phases": r.phases,
-                "grid": Grid3D(*(n - 2 * _BORDER for n in (g.nx, g.ny, g.nz)), g.dx,
-                               *(float(a[_BORDER]) for a in (g.x, g.y, g.z)))}
+        out = {**_movie_data(flat, [f[::step, ::step] for f in r.frames], r.times, _BORDER), "normal": normal,
+               "outlines": outlines(flat), "labels": ph.labels[inner].copy(),
+               "masks": {name: m[inner].copy() for name, m in shown_masks(ph).items()},
+               "outside": (ph.organs == ORGAN_INDEX["outside"])[inner],
+               "pressure": r.pressure[inner].astype(np.float32), "heat": r.heat[inner].astype(np.float32),
+               "axis": axis, "water": water, "phases": r.phases,
+               "grid": Grid3D(*(n - 2 * _BORDER for n in (g.nx, g.ny, g.nz)), g.dx,
+                              *(float(a[_BORDER]) for a in (g.x, g.y, g.z)))}
+        index = float(mechanical_index(out["pressure"][self._soft(out)].max(initial=0.0), self.frequency))
+        if index > MECHANICAL_LIMIT:
+            self.warn(f"el índice mecánico llega a {index:.2f} en el tejido blando, por encima de {MECHANICAL_LIMIT} "
+                      "(el límite de la FDA y el nivel de riesgo no significativo de ITRUSST): ahí la presión negativa "
+                      "podría cavitar un tejido con burbujas, que este modelo no simula")
+        return out
 
     def _flat(self, ph, normal: str, cut) -> Phantom:
         """Corte de ``ph`` por el foco, con los ejes de ``_PLANES``."""
@@ -224,9 +231,10 @@ class Sonication(Simulation3D):
         return {"s": s, "p": _sample(r.pressure, self.grid, points)}, water
 
     # --- resultados ---------------------------------------------------------
-    def _soft(self) -> np.ndarray:
+    def _soft(self, d: dict | None = None) -> np.ndarray:
         """Celdas de tejido blando a menos de ``margen`` del foco pedido: donde se busca el máximo."""
-        d, g = self.data, self.data["grid"]
+        d = self.data if d is None else d
+        g = d["grid"]
         soft = np.array([ACOUSTIC[k].c_s == 0 and k != "air" for k in tissue_keys()])[d["labels"]] & ~d["outside"]
         r2 = sum((a - f) ** 2 for a, f in zip(np.meshgrid(g.z, g.y, g.x, indexing="ij", sparse=True), self.focus[::-1]))
         near = soft & (r2 <= (self.args["margen"] * MM) ** 2)
@@ -254,6 +262,10 @@ class Sonication(Simulation3D):
     def prop_intensidad(self) -> Volume:
         w = 1e-4 * self._intensity()
         return self._volume(w, "intensidad [W/cm²]", "intensidad", top=float(w[self._soft()].max()))
+
+    def prop_indice_mecanico(self) -> Volume:
+        index = mechanical_index(self.data["pressure"], self.frequency)
+        return self._volume(index, "índice mecánico", "índice mecánico", top=float(index[self._soft()].max()))
 
     def prop_absorcion(self) -> Volume:
         q = self.data["heat"]
@@ -311,7 +323,7 @@ class Sonication(Simulation3D):
                 ("largo del foco a −6 dB", make(self._width(at, self.way, peak), LENGTH)),
                 ("ancho del foco a −6 dB", make(float(across), LENGTH)),
                 ("intensidad en el máximo [W/cm²]", 1e-4 * float(self._intensity()[kk, jj, ii])),
-                ("índice mecánico", 1e-6 * peak / np.sqrt(1e-6 * self.frequency))]
+                ("índice mecánico", float(mechanical_index(peak, self.frequency)))]
         if bone.any():
             rows.append(("presión más alta en hueso", make(float(d["pressure"][bone].max()), PRESSURE)))
         rows = [(name, "más de lo simulado" if isinstance(v, Quantity) and np.isinf(v.value) else v)
@@ -349,6 +361,8 @@ def _sample(a: np.ndarray, g: Grid3D, points: np.ndarray) -> np.ndarray:
 }""", properties={
     "presion": "amplitud de la presión sobre la anatomía", "eje": "presión en el eje del haz, y la que habría en agua",
     "resumen": "tabla con la presión, el tamaño y el desplazamiento del foco", "intensidad": "en W/cm²",
+    "indice_mecanico": "presión máxima en MPa entre la raíz de la frecuencia en MHz; pasa de 1.9, el límite de la FDA, "
+    "donde la presión negativa podría cavitar un tejido con burbujas",
     "absorcion": "potencia que se queda en los tejidos (W/m³); es lo que usa «calentamiento»",
     "corte": "la presión en el corte por el foco", "pelicula": "la onda propagándose en ese corte",
     "foco": "punto [x, y, z] del tejido blando con más presión"},
