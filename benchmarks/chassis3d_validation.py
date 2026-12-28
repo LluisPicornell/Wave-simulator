@@ -6,6 +6,7 @@ Uso (desde la raíz del repositorio; necesita Numba):
     python benchmarks/chassis3d_validation.py --case carcasa   # hueca frente a maciza (~25 s)
     python benchmarks/chassis3d_validation.py --case capas     # lámina con pérdidas (~1 min)
     python benchmarks/chassis3d_validation.py --case envuelta  # dipolo dentro de una carcasa (~40 s)
+    python benchmarks/chassis3d_validation.py --case forma     # cantos redondeados y cilindro (~2 min)
 
 Las tablas de la sección «La carcasa» de ``docs/validacion/microondas3d.md`` salen de aquí.
 
@@ -14,6 +15,8 @@ Las tablas de la sección «La carcasa» de ``docs/validacion/microondas3d.md`` 
 2. ``capas``: onda plana contra una lámina de material con pérdidas de tres profundidades de piel de grueso. El campo
    dentro se compara con la solución exacta de la incidencia normal sobre una capa entre aire y aire.
 3. ``envuelta``: el mismo dipolo metido en una carcasa de plástico hueca, al aire, con pérdidas y sin hueco.
+4. ``forma``: lo que ocupa un chasis redondeado y uno cilíndrico frente a la cuenta exacta, y lo que le cambian a la
+   antena que tienen delante.
 """
 
 import argparse
@@ -26,7 +29,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from wavesim.core.grid3d import Grid3D  # noqa: E402
-from wavesim.em.maxwell3d import C0, EPS0, MU0, Chassis, Dipole, MaxwellSolver3D, PlaneWave  # noqa: E402
+from wavesim.em.maxwell3d import (C0, EPS0, MU0, Chassis, Dipole, MaxwellSolver3D,  # noqa: E402
+                                  PlaneWave, _chassis_cells)
 from wavesim.phantoms.limb3d import Phantom3D  # noqa: E402
 from wavesim.phantoms.phantom import TISSUE_INDEX  # noqa: E402
 
@@ -139,7 +143,54 @@ def case_envuelta() -> None:
           f"{dx * 1e3:.0f} mm.")
 
 
-CASES = {"carcasa": case_carcasa, "capas": case_capas, "envuelta": case_envuelta}
+def case_forma() -> None:
+    """Chasis con forma: lo que ocupa frente a la cuenta exacta, y lo que cambia en la antena."""
+    print("\n## El chasis con forma")
+    side = (0.1, 0.05, 0.03)
+    corner = 0.012
+    print("\n| Celda | Redondeado medido | Redondeado exacto | Cilindro medido | Cilindro exacto |")
+    print("|---|---|---|---|---|")
+    for dx in (0.008, 0.004, 0.002, 0.001):
+        counts = tuple(int(round(s / dx)) for s in side)
+        real = tuple(n * dx for n in counts)  # los lados que caben en celdas enteras
+        rounded = _chassis_cells(counts, "rounded", corner / dx, 0).sum() * dx**3
+        cylinder = _chassis_cells(counts, "cylinder", 0.0, 0).sum() * dx**3
+        want_round = (real[0] * real[1] - (4.0 - np.pi) * corner**2) * real[2]
+        want_cyl = 0.25 * np.pi * real[1] * real[2] * real[0]
+        print(f"| {1e3 * dx:.0f} mm | {1e6 * rounded:.2f} cm³ ({100 * (rounded / want_round - 1):+.1f} %) | "
+              f"{1e6 * want_round:.2f} cm³ | {1e6 * cylinder:.2f} cm³ "
+              f"({100 * (cylinder / want_cyl - 1):+.1f} %) | {1e6 * want_cyl:.2f} cm³ |")
+    print(f"\nCaja de {1e3 * side[0]:.0f} x {1e3 * side[1]:.0f} x {1e3 * side[2]:.0f} mm con cantos de "
+          f"{1e3 * corner:.0f} mm.")
+
+    wave = C0 / F
+    dx = 0.005
+    n = int(round(1.8 * wave / dx))
+    ph = _air(n, n, dx)
+    box = (0.5 * wave, 0.25 * wave, 0.08 * wave)
+    deep = -0.1 * wave - 0.5 * box[2]
+    at = (0.0, 0.0, deep)
+    arm = 0.5 * box[1] - 0.02  # el dipolo, a lo largo del borde del chasis, como la antena de un móvil
+    shapes = (("caja", "box", 0.0, None), ("cantos de 10 mm", "rounded", 0.01, None),
+              ("cantos de 20 mm", "rounded", 0.02, None), ("cantos de 36 mm", "rounded", 0.036, None),
+              ("cilindro", "cylinder", 0.0, None), ("cantos de 20 mm, hueco", "rounded", 0.02, 0.02))
+    print("\n| Chasis | Resistencia | Reactancia | Potencia de entrada | Sombra |")
+    print("|---|---|---|---|---|")
+    for name, shape, corner, wall in shapes:
+        solver = MaxwellSolver3D(ph, F)
+        out = solver.run(Dipole((0.0, arm, 0.0), 0.5 * wave, axis=0), tol=2e-3, max_periods=60,
+                         chassis=Chassis(at, box, wall=wall, shape=shape, corner=corner))
+        plane = int(round((deep - 0.5 * box[2] - 0.25 * wave - ph.grid.z0) / dx))  # a un cuarto de onda por detrás
+        shade = float(np.sqrt(np.mean(np.abs(out.edges[:, plane]) ** 2)))
+        print(f"| {name} | {out.impedance.real:.1f} Ω | {out.impedance.imag:+.1f} Ω | "
+              f"{1e3 * out.input_power:.3f} mW | {1e3 * shade:.2f} mV/m |")
+    print(f"\nDipolo de {0.5 * wave * 1e3:.0f} mm a 1 GHz pegado al borde, celdas de {dx * 1e3:.0f} mm, chasis de "
+          f"{box[0] * 1e3:.0f} x {box[1] * 1e3:.0f} x {box[2] * 1e3:.0f} mm a un décimo de onda. La sombra es el "
+          f"campo medio en el plano que queda un cuarto de onda por detrás, con 1 V en la fuente.")
+
+
+CASES = {"carcasa": case_carcasa, "capas": case_capas, "envuelta": case_envuelta,
+         "forma": case_forma}
 
 
 def main() -> None:

@@ -644,6 +644,8 @@ antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia
 | `chasis` | [x, y, z] en mm | sin chasis | Chapa o caja de metal detrás de la antena, como la placa de masa de un móvil: sus lados a lo largo, a lo ancho y de fondo, y un cero deja una chapa plana. |
 | `detras` | mm | dos celdas | A cuánto de la antena queda la cara de delante del chasis (mínimo 0, máximo 1000). |
 | `pared` | mm | macizo | En el chasis, el grosor de sus paredes: deja hueco lo de dentro, que es lo que importa si lleva material o si algo va metido ahí (mínimo 0.01, máximo 1000). |
+| `forma` | caja · redondeada · cilindro | caja | Qué forma tiene el chasis dentro de la caja que dan sus lados: «caja» es la caja recta, «redondeada» le redondea los cantos de la cara mayor, como un móvil, y «cilindro» le da sección de elipse, como un tubo o una lata. |
+| `cantos` | mm | la décima parte del lado menor de la cara | En un chasis redondeado, el radio con el que se redondean sus cantos (mínimo 0.01, máximo 500). |
 | `permitividad` | número | 1 | En el chasis, la permitividad de su material: con ella, o con «conductividad», el chasis deja de ser metal y pasa a ser una carcasa de ese material (mínimo 1, máximo 100). |
 | `conductividad` | S/m | 0 S/m | En el chasis, lo que conduce su material: un plástico cargado ronda 0.1 y el metal de verdad no se modela así, porque su piel es mucho más fina que una celda (mínimo 0, máximo 10000). |
 | `potencia` | W | 1 W | La que entrega la antena: lo que radia y lo que absorbe el cuerpo (mínimo 0, máximo 100000). |

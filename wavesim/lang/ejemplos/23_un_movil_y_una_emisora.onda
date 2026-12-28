@@ -19,7 +19,13 @@ microondas_3d con_chasis = movil con {
 microondas_3d con_carcasa = movil con {
   antena { chasis: [100, 50, 24] mm, detras: 4 mm, pared: 6 mm, permitividad: 3, conductividad: 0.02 S/m }
 }
-mostrar con_chasis.sar_10g, con_carcasa.sar_10g
+
+# Con los cantos redondeados, como los de un móvil de verdad, al campo le cuesta menos rodear el chasis y la SAR sube
+# de 0.60 a 0.64 W/kg
+microondas_3d con_cantos = movil con {
+  antena { chasis: [100, 50, 6] mm, detras: 4 mm, forma: redondeada, cantos: 20 mm }
+}
+mostrar con_chasis.sar_10g, con_carcasa.sar_10g, con_cantos.sar_10g
 
 # Media hora de llamada: la sangre se lleva el calor y la temperatura apenas sube dos décimas
 calentamiento llamada { origen: movil, duracion: 1800 s }

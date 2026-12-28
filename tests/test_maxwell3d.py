@@ -2,6 +2,7 @@
 
 import importlib.util
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -10,7 +11,8 @@ import pytest
 from wavesim.core.grid3d import Grid3D
 from wavesim.em.analytic import mie_sphere
 from wavesim.em.maxwell3d import (C0, EPS0, HAS_NUMBA, MU0, Chassis, Dipole, Loop, MaxwellSolver3D, Patch,
-                                  PlaneWave, _chassis_walls, _wire_edges, spiral_wire, tissue_permittivities)
+                                  PlaneWave, _chassis_cells, _chassis_solid, _wire_edges, spiral_wire,
+                                  tissue_permittivities)
 from wavesim.em.sar import averaged_sar
 from wavesim.phantoms.limb3d import Phantom3D
 from wavesim.phantoms.phantom import TISSUE_INDEX
@@ -229,8 +231,71 @@ def test_la_carcasa_hueca_solo_llena_sus_paredes():
         solver._chassis(Chassis((0.0, 0.0, 0.0), tuple(0.01 * n for n in size), wall=wall))
         hollow = sum(f - int(np.count_nonzero(b)) for f, b in zip(free, solver.b))
         assert solid - hollow == want, "la pared no deja libre justo lo de dentro"
-    assert len(_chassis_walls([(0, 10), (0, 8), (0, 6)], 1)) == 6, "la carcasa son sus seis caras"
-    assert _chassis_walls([(0, 10), (0, 8), (0, 2)], 1) == [[(0, 10), (0, 8), (0, 2)]], "sin hueco, una caja sola"
+    hollow_cells = _chassis_cells((10, 8, 6), "box", 0.0, 1)
+    assert np.count_nonzero(hollow_cells) == 10 * 8 * 6 - 8 * 6 * 4, "la carcasa son sus seis caras"
+    assert np.all(_chassis_cells((10, 8, 2), "box", 0.0, 1)), "sin hueco, una caja maciza"
+
+
+def test_el_chasis_con_forma_ocupa_lo_que_dice_la_cuenta():
+    """El volumen de la forma escalonada se acerca al exacto conforme la malla se afina."""
+    side = (0.1, 0.05, 0.03)
+    corner = 0.012
+    off = []
+    for dx in (0.004, 0.001):
+        counts = tuple(int(round(s / dx)) for s in side)
+        real = tuple(n * dx for n in counts)
+        rounded = _chassis_cells(counts, "rounded", corner / dx, 0).sum() * dx**3
+        cylinder = _chassis_cells(counts, "cylinder", 0.0, 0).sum() * dx**3
+        off.append((rounded / ((real[0] * real[1] - (4.0 - np.pi) * corner**2) * real[2]) - 1,
+                    cylinder / (0.25 * np.pi * real[1] * real[2] * real[0]) - 1))
+    assert all(abs(v) < 0.07 for v in off[0]), "con celdas de 4 mm, a menos de un 7 % de la cuenta exacta"
+    assert all(abs(v) < 0.01 for v in off[1]), "y con celdas de 1 mm, a menos de un 1 %"
+    assert all(abs(fine) < abs(coarse) for fine, coarse in zip(off[1], off[0])), "afinar la malla acerca"
+
+
+def test_la_pared_de_un_chasis_con_forma_no_tiene_agujeros():
+    """El hueco es la forma encogida, así que la pared mantiene su grosor también donde la pieza se curva."""
+    counts, wall = (40, 24, 16), 3
+    for shape, corner in (("box", 0.0), ("rounded", 6.0), ("cylinder", 0.0)):
+        solid = _chassis_solid(counts, shape, corner)
+        hollow = _chassis_cells(counts, shape, corner, wall)
+        hole = solid & ~hollow
+        assert np.any(hole), "la carcasa tiene hueco"
+        for axis in range(3):  # desde el hueco, cada camino hacia fuera cruza pared
+            for step in (1, -1):
+                moved = np.roll(hole, step, axis=axis)
+                assert not np.any(moved & ~solid), f"el hueco de {shape} asoma por el eje {axis}"
+        near = np.zeros_like(hole)
+        for axis in range(3):
+            for step in (1, -1):
+                near |= np.roll(hole, step, axis=axis)
+        assert np.all(hollow[near & ~hole]), "lo que rodea al hueco es pared"
+
+
+@needs_numba
+def test_la_carcasa_con_forma_apantalla_igual_hueca_que_maciza():
+    """Dentro de un conductor perfecto no hay campo, así que por fuera las dos tienen que dar lo mismo."""
+    g, labels = _cube(44, 0.01)
+    box = Chassis((0.0, 0.0, -0.05), (0.2, 0.12, 0.04), shape="rounded", corner=0.02)
+    out = [MaxwellSolver3D(Phantom3D(g, labels), F).run(Dipole((0.0, 0.0, 0.0), 0.15, axis=0), tol=3e-3,
+                                                        max_periods=40, chassis=replace(box, wall=wall))
+           for wall in (None, 0.02)]
+    assert out[1].impedance.real == pytest.approx(out[0].impedance.real, rel=1e-3)
+    assert np.allclose(out[1].edges, out[0].edges, atol=1e-6 * np.abs(out[0].edges).max())
+
+
+def test_formas_de_chasis_imposibles():
+    """Lo que no se puede pedir: una forma que no existe, cantos sin redondeo, y cantos que no caben."""
+    g, labels = _cube(40, 0.01)
+    bad = ((Chassis((0.0, 0.0, 0.0), (0.1, 0.06, 0.02), shape="estrella"), "forma de 'estrella'"),
+           (Chassis((0.0, 0.0, 0.0), (0.1, 0.06, 0.02), corner=0.01), "sólo lo redondeado"),
+           (Chassis((0.0, 0.0, 0.0), (0.1, 0.06, 0.02), shape="rounded"), "necesita el radio"),
+           (Chassis((0.0, 0.0, 0.0), (0.1, 0.06, 0.02), shape="rounded", corner=0.04), "más radio que la mitad"),
+           (Chassis((0.0, 0.0, 0.0), (0.1, 0.06, 0.0), shape="cylinder"), "una celda en cada lado"))
+    for box, message in bad:
+        solver = MaxwellSolver3D(Phantom3D(g, labels), F)
+        with pytest.raises(ValueError, match=message):
+            solver._chassis(box)
 
 
 def test_el_chasis_de_material_deja_el_sustrato_del_parche_y_el_hueco_de_la_fuente():

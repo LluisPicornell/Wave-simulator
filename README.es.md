@@ -370,7 +370,7 @@ docs/           guías, referencia del lenguaje, comparativa y resultados de val
 
 ## Validación
 
-`pytest` (1600 tests) compara cada solver con
+`pytest` (1611 tests) compara cada solver con
 soluciones analíticas y comprueba los fantomas y los datasets. Los benchmarks
 de `benchmarks/` repiten las comparaciones con más resolución y escriben sus
 tablas en [`docs/validacion/`](docs/validacion/) (un documento por tema, con
@@ -554,8 +554,10 @@ esas herramientas, sin necesidad de instalarlas.
   el campo en el plano el error con superficies curvas dobla al de la otra (9 % frente a
   3 % con 20 celdas por longitud de onda). En 3D, una frecuencia en cada cálculo, dipolos y
   espiras (de una o varias vueltas) y parches alineados con los ejes como únicas antenas (el sustrato del parche, sin
-  pérdidas), el chasis es una caja recta, maciza o de paredes, de metal perfecto o de un material con pocas pérdidas
-  (en un metal de verdad la corriente entra mucho menos que una celda), lo que se queda en una carcasa con pérdidas no
+  pérdidas), el chasis es una caja recta, de cantos redondeados o de sección elíptica, maciza o de paredes, de metal
+  perfecto o de un material con pocas pérdidas
+  (en un metal de verdad la corriente entra mucho menos que una celda), su caja no gira ni se le abren ranuras, lo que
+  se queda en una carcasa con pérdidas no
   lo cuenta nadie, y los cuerpos de 10-20 celdas de radio
   absorben un 5-17 % de más (la mitad es la escalera de la superficie y la otra mitad, la
   malla frente a la onda). En 2D, la fuente de onda plana de banda ancha debe estar en una
@@ -596,7 +598,7 @@ esas herramientas, sin necesidad de instalarlas.
 
 - Completar la comparación cruzada: SimSonic o k-Wave elástico para el hueso.
 - Medir la GPU en una tarjeta de verdad y llevar a ella los B-mode a frecuencias altas.
-- FEM en EIT; carcasas con forma (no sólo cajas rectas) en el chasis de Maxwell.
+- FEM en EIT; en el chasis de Maxwell, ranuras y cajas giradas (ya hay cantos redondeados y cilindros).
 - Un atlas de mujer y otro de niño de verdad, con sus órganos (ahora se llega a
   ellos escalando el del hombre); entrenamiento de la red neuronal (PyTorch)
   sobre los datasets generados.

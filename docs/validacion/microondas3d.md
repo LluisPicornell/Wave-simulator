@@ -211,6 +211,58 @@ dipolo dentro de una caja de 186 x 60 x 60 mm con pared de 5 mm):
 Una pared de 5 mm es λ/60: desplaza la impedancia menos del 10 %, que es lo que se espera de tan poco dieléctrico, y
 las pérdidas se la bajan. Esta parte no está contrastada con medidas ni con otro programa.
 
+## La forma
+
+`forma` saca al chasis de la caja recta: `redondeada` le redondea los cantos de la cara mayor con el radio que diga
+`cantos`, como los de un móvil, y `cilindro` le da sección de elipse en el plano de los dos lados menores, como un
+tubo o una lata. La caja que dan sus lados sigue siendo la que envuelve la pieza, y la malla escalona lo que se
+curva.
+
+Lo primero es que la forma sea la pedida. La tabla compara lo que ocupan las celdas con la cuenta exacta de un
+rectángulo redondeado (`L·W − (4 − π)·r²` por el grosor) y de un cilindro elíptico (`π/4·a·b·L`), en una caja de
+100 x 50 x 30 mm con cantos de 12 mm (`benchmarks/chassis3d_validation.py --case forma`):
+
+| Celda | Redondeado medido | Redondeado exacto | Cilindro medido | Cilindro exacto |
+|---|---|---|---|---|
+| 8 mm | 147.46 cm³ (+2.8 %) | 143.50 cm³ | 122.88 cm³ (+6.1 %) | 115.81 cm³ |
+| 4 mm | 151.55 cm³ (+1.3 %) | 149.64 cm³ | 128.00 cm³ (+6.1 %) | 120.64 cm³ |
+| 2 mm | 146.16 cm³ (−0.1 %) | 146.29 cm³ | 119.60 cm³ (+1.5 %) | 117.81 cm³ |
+| 1 mm | 146.16 cm³ (−0.1 %) | 146.29 cm³ | 118.40 cm³ (+0.5 %) | 117.81 cm³ |
+
+La forma converge a la exacta, y el cilindro necesita más celdas porque toda su superficie es curva. Con celdas de la
+mitad del radio de los cantos, el escalonado ya deja la pieza dentro del 3 %; con celdas mayores que el radio, el
+canto redondeado no se distingue del recto y el programa avisa.
+
+La pared hueca es la misma forma encogida, no la erosión de la de fuera, así que mantiene su grosor también donde la
+pieza se curva. Eso se comprueba por donde importa: dentro de un conductor perfecto no hay campo, así que una
+carcasa redondeada hueca tiene que portarse por fuera exactamente igual que la maciza, y así sale, hasta el último
+dígito de la impedancia y del campo en cada celda.
+
+Lo que la forma le cambia a la antena se mide con un dipolo de 150 mm a 1 GHz pegado al borde del chasis, como la
+antena de un móvil, con un chasis de 150 x 75 x 24 mm a un décimo de onda y celdas de 5 mm. La sombra es el campo
+medio en el plano que queda un cuarto de onda por detrás:
+
+| Chasis | Resistencia | Reactancia | Potencia de entrada | Sombra |
+|---|---|---|---|---|
+| caja | 28.8 Ω | +75.0 Ω | 1.217 mW | 307.6 mV/m |
+| cantos de 10 mm | 28.3 Ω | +74.6 Ω | 1.209 mW | 315.1 mV/m |
+| cantos de 20 mm | 27.5 Ω | +74.0 Ω | 1.197 mW | 329.4 mV/m |
+| cantos de 36 mm | 25.2 Ω | +71.3 Ω | 1.173 mW | 391.0 mV/m |
+| cilindro | 30.8 Ω | +76.4 Ω | 1.246 mW | 309.2 mV/m |
+| cantos de 20 mm, hueco | 27.5 Ω | +74.0 Ω | 1.197 mW | 329.4 mV/m |
+
+El canto redondo deja pasar más: la sombra sube un 2 % con cantos de 10 mm, un 7 % con 20 y un 27 % con 36, que es
+el máximo que cabe en esa cara. La resistencia de entrada acompaña, un 12 % abajo en el caso extremo, porque el metal
+de detrás no es sólo una pantalla: también carga la antena. En el móvil del ejemplo 23 pasa lo mismo y en la misma
+medida: con el chasis de 100 x 50 x 6 mm a 4 mm de la antena, la SAR en 10 g sube de 0.598 a 0.610 W/kg con cantos de
+10 mm (+2 %) y a 0.644 con 20 (+8 %). El cilindro apenas cambia nada (0.564 a 0.568 W/kg en un chasis de 12 mm de
+fondo): su cara de delante sigue siendo igual de ancha, y lo que pierde lo pierde por los lados. No conviene leerlo
+como una regla general, porque con la potencia de la antena fija la forma mueve a la vez lo que radia y lo que
+aparta.
+
+Esta parte no está contrastada con medidas ni con otro programa: lo que se comprueba aquí es la geometría, que es lo
+único que añade la forma, sobre una física que ya se contrasta en las secciones anteriores.
+
 ## Frente a gprMax
 
 Un dipolo de media onda delante de una cubeta plana con un líquido que imita a los tejidos de la cabeza, que es el montaje
@@ -250,8 +302,9 @@ menos.
   900 MHz tiene unas 20; un dedo necesita `resolucion` más fina.
 - La SAR en 10 g usa cubos de unos 21 mm. Con celdas de más de 10 mm sólo es orientativa.
 - Las antenas son el dipolo recto, la espira cuadrada de una o varias vueltas y el parche sobre su plano de masa,
-  todas alineadas con los ejes, y su metal es perfecto. El chasis es una caja recta, maciza o con paredes de un grosor,
-  también alineada con los ejes: no hay carcasas con forma, ni pantallas, ni baterías.
+  todas alineadas con los ejes, y su metal es perfecto. El chasis es una caja recta, de cantos redondeados o de
+  sección elíptica, maciza o con paredes de un grosor, y su caja va alineada con los ejes: no gira, no se le abren
+  ranuras ni ventanas, y dentro no hay ni pantallas ni baterías ni placa.
 - El metal de verdad no se modela con `conductividad`. En el acero la corriente entra una centésima de milímetro a
   1 GHz, mucho menos que una celda, así que para metal sale mejor el conductor perfecto, que es lo que hay sin tocar
   nada. `conductividad` es para carcasas que pierden poco: plásticos cargados, fibra de carbono, materiales que

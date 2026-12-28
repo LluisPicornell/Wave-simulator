@@ -367,7 +367,7 @@ docs/           guides, language reference, comparison and validation results
 
 ## Validation
 
-`pytest` (1600 tests) compares each solver
+`pytest` (1611 tests) compares each solver
 with analytic solutions and checks the phantoms and datasets. The scripts in
 `benchmarks/` repeat the comparisons at higher resolution and write their
 tables to [`docs/validacion/`](docs/validacion/) (one document per topic, with
@@ -552,8 +552,10 @@ those tools, without needing to install them.
   the plane the error on curved surfaces is twice the other one's (9 % against 3 % with 20
   cells per wavelength). In 3D, one frequency per run, axis-aligned dipoles, loops (of one or several turns) and
   patches (whose substrate is lossless) as the
-  only antennas, the chassis is a straight box, solid or walled, of perfect metal or of a
-  material with few losses (in real metal the current enters far less than one cell), what
+  only antennas, the chassis is a straight box, a rounded-corner one or an elliptical
+  section, solid or walled, of perfect metal or of a
+  material with few losses (in real metal the current enters far less than one cell), its box
+  neither turns nor takes slots, what
   stays in a lossy case is counted nowhere,
   and bodies 10-20 cells in radius absorb 5-17 % too much (half of it the
   staircase of the surface, half the mesh against the wave). In 2D the broadband plane-wave
@@ -593,7 +595,7 @@ those tools, without needing to install them.
 
 - Complete the cross-validation: SimSonic or elastic k-Wave for bone.
 - Time the GPU backend on a real card and extend it to high-frequency B-mode images.
-- FEM in EIT; shaped cases (not just straight boxes) in the Maxwell chassis.
+- FEM in EIT; slots and turned boxes in the Maxwell chassis (rounded corners and cylinders are in).
 - A real female atlas and a child one, with their own organs (today they are
   reached by scaling the man's); training the neural network (PyTorch) on the
   generated datasets.
