@@ -153,6 +153,27 @@ SHAPES = ("box", "rounded", "cylinder")
 
 
 @dataclass(frozen=True)
+class Slot:
+    """Una ranura o ventana cortada en un chasis.
+
+    ``size`` y ``center`` van en los ejes del chasis y desde su centro, así que giran con él. Un lado de cero atraviesa
+    el chasis de lado a lado. Se ajusta a las celdas, con una como poco en cada sentido.
+    """
+
+    size: tuple[float, float, float]
+    center: tuple[float, float, float] = (0.0, 0.0, 0.0)
+
+
+def _rotation(turn: float, axis: int) -> np.ndarray:
+    """Matriz que gira ``turn`` grados alrededor de ``axis`` (0 = x): de los ejes de la pieza a los de la malla."""
+    c, s = np.cos(np.radians(turn)), np.sin(np.radians(turn))
+    u, v = (axis + 1) % 3, (axis + 2) % 3
+    out = np.eye(3)
+    out[[u, v, u, v], [u, v, v, u]] = c, c, -s, s
+    return out
+
+
+@dataclass(frozen=True)
 class Chassis:
     """Chapa, caja o carcasa al lado de la antena: el chasis de un móvil, un reflector o la caja de un aparato.
 
@@ -170,6 +191,9 @@ class Chassis:
     donde los redondea un móvil, y ``"cylinder"`` le da sección de elipse en el plano de los dos menores, que es
     como está puesto un tubo o una lata. La pared hueca sigue la forma, y la malla la escalona: con celdas de más
     de la mitad del radio, el canto redondeado apenas se distingue del recto.
+
+    ``turn`` lo gira esos grados alrededor de su centro y del eje ``turn_axis``, también escalonado; una chapa sin
+    grosor sólo puede girar en su plano. ``slots``: las ranuras o ventanas que se le cortan.
     """
 
     center: tuple[float, float, float]
@@ -179,6 +203,19 @@ class Chassis:
     conductivity: float = 0.0  # S/m
     shape: str = "box"  # box, rounded o cylinder
     corner: float = 0.0  # radio de los cantos redondeados (m)
+    turn: float = 0.0  # grados
+    turn_axis: int = 2  # 0 = x, 1 = y, 2 = z
+    slots: tuple[Slot, ...] = ()
+
+    @property
+    def rotation(self) -> np.ndarray:
+        """De los ejes del chasis a los de la malla."""
+        return _rotation(self.turn, self.turn_axis)
+
+    @property
+    def half_extent(self) -> np.ndarray:
+        """Medias anchuras de la caja alineada con la malla en la que cabe, ya girado (m)."""
+        return np.abs(self.rotation) @ (0.5 * np.asarray(self.size, float))
 
     @property
     def metal(self) -> bool:
@@ -186,46 +223,79 @@ class Chassis:
         return self.permittivity == 1.0 and self.conductivity == 0.0
 
 
-def _chassis_solid(counts: tuple[int, int, int], shape: str, corner: float) -> np.ndarray:
-    """Las celdas que llena una forma maciza dentro de una caja de ``counts`` celdas, en el orden [z][y][x].
+def _from_center(block: tuple[int, int, int], rotation: np.ndarray | None = None) -> list[np.ndarray]:
+    """Del centro de un bloque de ``block`` celdas (x, y, z) a cada una, en celdas y en los ejes de la pieza.
+
+    Con ``rotation`` la pieza está girada, y las posiciones se ven desde ella. Las tres componentes se difunden a la
+    forma [z][y][x] del bloque.
+    """
+    away = [np.arange(n).reshape([n if m == along else 1 for m in (2, 1, 0)]) + 0.5 * (1 - n)
+            for along, n in enumerate(block)]
+    if rotation is None:
+        return away
+    return [sum(rotation[grid, own] * away[grid] for grid in range(3)) for own in range(3)]
+
+
+def _chassis_solid(counts: tuple[int, int, int], shape: str, corner: float,
+                   away: list[np.ndarray] | None = None) -> np.ndarray:
+    """Las celdas que llena una forma maciza que cabe en una caja de ``counts`` celdas, en el orden [z][y][x].
 
     ``corner`` es el radio del redondeo en celdas. Las esquinas se redondean en el plano de los dos lados mayores,
     que es por donde las redondea un móvil, y el cilindro tiene su sección en el plano de los dos menores, que es
     como está puesto un tubo: así ninguna de las dos formas necesita que se le diga además por dónde va su eje.
+    ``away``: dónde está cada celda del bloque (``_from_center``), si no es la propia caja sin girar.
     """
-    whole = counts[::-1]  # la máscara va en el orden de la malla
+    away = _from_center(counts) if away is None else away
     middle = [0.5 * n for n in counts]
-    away = [np.arange(n).reshape([n if m == axis else 1 for m in (2, 1, 0)]) + 0.5 - half
-            for axis, (n, half) in enumerate(zip(counts, middle))]  # del centro de cada celda al de la caja
+    inside = np.ones(np.broadcast_shapes(*(a.shape for a in away)), bool)
+    for at, half in zip(away, middle):
+        inside &= np.abs(at) <= half + 1e-9
     if shape == "box":
-        return np.ones(whole, bool)
+        return inside
     order = sorted(range(3), key=lambda axis: counts[axis])
     if shape == "cylinder":
         one, two = order[0], order[1]  # los dos lados menores: la sección del tubo
         if min(middle[one], middle[two]) <= 0.0:
             raise ValueError("el cilindro necesita por lo menos una celda en los dos lados de su sección")
-        section = (away[one] / middle[one]) ** 2 + (away[two] / middle[two]) ** 2 <= 1.0
-        return np.broadcast_to(section, whole).copy()
+        return inside & ((away[one] / middle[one]) ** 2 + (away[two] / middle[two]) ** 2 <= 1.0)
     one, two = order[1], order[2]  # los dos lados mayores: la cara que se redondea
     if corner <= 0.0:
-        return np.ones(whole, bool)
+        return inside
     reach = [max(half - corner, 0.0) for half in middle]
     out = [np.maximum(np.abs(away[axis]) - reach[axis], 0.0) for axis in (one, two)]
-    return np.broadcast_to(out[0] ** 2 + out[1] ** 2 <= corner ** 2, whole).copy()
+    return inside & (out[0] ** 2 + out[1] ** 2 <= corner ** 2)
 
 
-def _chassis_cells(counts: tuple[int, int, int], shape: str, corner: float, wall: int) -> np.ndarray:
-    """Las celdas del chasis: su forma, menos el hueco que deja una pared de ``wall`` celdas.
+def _slot_range(center: float, size: float) -> tuple[int, int]:
+    """De qué celda a qué celda, desde el centro del chasis, corta una ranura; las dos medidas van en celdas."""
+    wide = max(int(round(size)), 1)
+    low = int(round(center - 0.5 * wide))
+    return low, low + wide
+
+
+def _chassis_cells(counts: tuple[int, int, int], shape: str, corner: float, wall: int,
+                   away: list[np.ndarray] | None = None, slots: Sequence = ()) -> np.ndarray:
+    """Las celdas del chasis: su forma, menos el hueco que deja una pared de ``wall`` celdas y menos las ranuras.
 
     El hueco es la misma forma encogida, no la erosión de la de fuera: así las paredes tienen el grosor pedido
     también donde la pieza se curva, y el interior de una caja sale igual que las seis caras de siempre.
+    ``slots``: ``(centro, tamaño)`` de cada ranura, en celdas.
     """
-    solid = _chassis_solid(counts, shape, corner)
-    if wall <= 0 or min(counts) <= 2 * wall:  # tan gruesa que no deja hueco
-        return solid
-    hole = _chassis_solid(tuple(n - 2 * wall for n in counts), shape, corner - wall)
-    solid[(slice(wall, -wall),) * 3] &= ~hole
-    return solid
+    away = _from_center(counts) if away is None else away
+    solid = _chassis_solid(counts, shape, corner, away)
+    if wall > 0 and min(counts) > 2 * wall:  # si no, es tan gruesa que no deja hueco
+        solid &= ~_chassis_solid(tuple(n - 2 * wall for n in counts), shape, corner - wall, away)
+    left = solid.copy()
+    for center, size in slots:
+        cut = np.ones_like(solid)
+        for at, middle, wide in zip(away, center, size):
+            if wide:  # con cero, de lado a lado
+                low, high = _slot_range(middle, wide)
+                cut &= (at >= low - 1e-9) & (at < high - 1e-9)
+        if not np.any(solid & cut):
+            raise ValueError("una ranura no corta el chasis por ningún sitio: revisa su centro y su tamaño")
+        left &= ~cut
+    return left
 
 
 def _chassis_edges(cells: np.ndarray, size: tuple[int, int, int]) -> np.ndarray:
@@ -572,17 +642,29 @@ class MaxwellSolver3D:
             raise ValueError("un chasis con forma necesita por lo menos una celda en cada lado")
         if box.shape == "rounded" and box.corner > 0.5 * sorted(box.size)[1]:
             raise ValueError("los cantos no pueden tener más radio que la mitad del lado que redondean")
+        if box.turn_axis not in (0, 1, 2):
+            raise ValueError("el chasis gira alrededor del eje 0, 1 o 2 (x, y o z)")
+        if any(len(s.size) != 3 or min(s.size) < 0 or max(s.size) <= 0 for s in box.slots):
+            raise ValueError("cada ranura son tres lados que no sean negativos, y alguno mayor que cero")
         middle = [int(round((c - o) / g.dx + 0.5)) for c, o in zip(box.center, (g.x0, g.y0, g.z0))]
-        ends = [(m - h, m + h) for m, h in zip(middle, (int(round(0.5 * s / g.dx)) for s in box.size))]
+        half = [int(round(0.5 * s / g.dx)) for s in box.size]
+        if box.turn % 180.0 and min(half) == 0 and half[box.turn_axis]:
+            raise ValueError("una chapa sin grosor sólo puede girar en su plano: el eje del giro es el de su lado de "
+                             "cero")
+        turned = box.rotation
+        reach = [int(np.ceil(v - 1e-6)) for v in np.abs(turned) @ half]  # sin girar, las mismas medias anchuras
+        ends = [(m - r, m + r) for m, r in zip(middle, reach)]
         if any(lo <= self.npml + 1 or hi >= n - self.npml - 2 for (lo, hi), n in zip(ends, sizes)):
             raise ValueError("el chasis se sale de la malla: hay que ampliar la región")
         if not box.metal and any(hi == lo for lo, hi in ends):
             raise ValueError("el chasis de material necesita una celda de grueso por lo menos: una chapa sin grosor "
                              "sólo vale de metal")
-        inside = self._gap is not None and all(lo <= self._gap[3 - m] <= hi for m, (lo, hi) in enumerate(ends))
         wall = max(int(round(box.wall / g.dx)), 1) if box.wall is not None else 0
-        cells = _chassis_cells(tuple(max(hi - lo, 1) for lo, hi in ends), box.shape, box.corner / g.dx, wall)
-        if inside and (box.wall is None or box.metal):
+        slots = [(np.asarray(s.center, float) / g.dx, np.asarray(s.size, float) / g.dx) for s in box.slots]
+        away = _from_center(tuple(max(2 * r, 1) for r in reach), turned if box.turn else None)
+        cells = _chassis_cells(tuple(max(2 * h, 1) for h in half), box.shape, box.corner / g.dx, wall, away, slots)
+        covered = self._gap is not None and self._covers_gap(box, turned, middle, half, slots)
+        if covered and (box.wall is None or box.metal and not box.slots):
             raise ValueError("el chasis tapa el hueco de la fuente de la antena" if box.wall is None else
                              "la antena queda encerrada en una caja de metal, de la que no saldría nada")
         vacuum = EPS0 / self.dt
@@ -594,6 +676,10 @@ class MaxwellSolver3D:
             if not np.all(np.isclose(free, 1.0, atol=1e-3) | np.isclose(free, 0.0, atol=1e-3)):
                 raise ValueError("el chasis toca el cuerpo")
             if box.metal:
+                if self._gap is not None and self._gap[0] == along:  # escalonado, puede asomar fuera de su contorno
+                    at = tuple(self._gap[3 - m] - ends[m][0] for m in (2, 1, 0))
+                    if all(0 <= i < n for i, n in zip(at, touch.shape)) and touch[at]:
+                        raise ValueError("el chasis tapa el hueco de la fuente de la antena")
                 here_a, here_b = self.a[spot], self.b[spot]  # vistas: lo que se marca aquí queda marcado en la malla
                 here_a[touch] = here_b[touch] = 0.0
         if not box.metal:  # el material se pone por celdas, para que las caras salgan igual que las de un tejido
@@ -607,6 +693,19 @@ class MaxwellSolver3D:
             self.a[metal] = self.b[metal] = 0.0
             if hole is not None:
                 self.a[hole[0]], self.b[hole[0]] = hole[1], hole[2]
+
+    def _covers_gap(self, box: Chassis, turned: np.ndarray, middle: list[int], half: list[int], slots: list) -> bool:
+        """Si el hueco de la fuente cae dentro del contorno del chasis, y no en una de sus ranuras."""
+        along = self._gap[0]
+        away = np.array([self._gap[3 - m] - middle[m] for m in range(3)], float)  # del centro al vértice del hueco
+        if np.any(np.abs(away @ turned) > np.array(half) + 1e-9):
+            return False
+        away[along] += 0.5  # el medio de su arista, que es lo que tiene que quedar dentro de una ranura
+        for center, size in slots:
+            if all(not wide or _slot_range(c, wide)[0] - 1e-9 <= at <= _slot_range(c, wide)[1] + 1e-9
+                   for at, c, wide in zip(away @ turned, center, size)):
+                return False
+        return True
 
     # --- marcha --------------------------------------------------------------------------------------------------
     def _advance(self, step: int, drive: _Drive) -> None:
@@ -679,5 +778,5 @@ class MaxwellSolver3D:
         return out
 
 
-__all__ = ["Chassis", "Dipole", "ExposureField", "Loop", "MaxwellSolver3D", "Patch", "PlaneWave", "spiral_wire",
-           "tissue_permittivities"]
+__all__ = ["Chassis", "Dipole", "ExposureField", "Loop", "MaxwellSolver3D", "Patch", "PlaneWave", "Slot",
+           "spiral_wire", "tissue_permittivities"]

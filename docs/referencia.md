@@ -7,7 +7,7 @@ Todas las instrucciones, con sus parámetros, unidades y valores por defecto. Pa
 - [Sentencias](#sentencias)
 - [Anatomía](#anatomía): [`material`](#material), [`fractura`](#fractura), [`cuerpo`](#cuerpo), [`segmento_3d`](#segmento_3d), [`fractura_3d`](#fractura_3d), [`cuerpo_3d`](#cuerpo_3d), [`seccion`](#seccion)
 - [Formas](#formas): [`circulo`](#circulo), [`elipse`](#elipse), [`rectangulo`](#rectangulo), [`poligono`](#poligono), [`linea`](#linea), [`capa`](#capa), [`anillo`](#anillo), [`esfera`](#esfera), [`cilindro`](#cilindro)
-- [Equipo](#equipo): [`sonda`](#sonda), [`emisor`](#emisor), [`receptor`](#receptor), [`tubo`](#tubo), [`electrodos`](#electrodos), [`lampara`](#lampara), [`fotodetector`](#fotodetector), [`sonda_matricial`](#sonda_matricial), [`electrodo`](#electrodo), [`cinturon`](#cinturon), [`dipolo`](#dipolo), [`antena`](#antena), [`haz`](#haz), [`fuente`](#fuente), [`transductor`](#transductor)
+- [Equipo](#equipo): [`sonda`](#sonda), [`emisor`](#emisor), [`receptor`](#receptor), [`tubo`](#tubo), [`electrodos`](#electrodos), [`lampara`](#lampara), [`fotodetector`](#fotodetector), [`sonda_matricial`](#sonda_matricial), [`electrodo`](#electrodo), [`cinturon`](#cinturon), [`dipolo`](#dipolo), [`ranura`](#ranura), [`antena`](#antena), [`haz`](#haz), [`fuente`](#fuente), [`transductor`](#transductor)
 - [Simulaciones](#simulaciones): [`ecografia`](#ecografia), [`onda`](#onda), [`microondas`](#microondas), [`impedancia`](#impedancia), [`luz`](#luz), [`radiografia`](#radiografia), [`tac`](#tac), [`radiografia_3d`](#radiografia_3d), [`tac_3d`](#tac_3d), [`resonancia`](#resonancia), [`calentamiento`](#calentamiento), [`penetracion`](#penetracion), [`luz_3d`](#luz_3d), [`ecografia_3d`](#ecografia_3d), [`impedancia_3d`](#impedancia_3d), [`microondas_3d`](#microondas_3d), [`dosis`](#dosis), [`onda_3d`](#onda_3d), [`resonancia_3d`](#resonancia_3d)
 - [Resultados](#resultados): [`grafica`](#grafica), [`tabla`](#tabla), [`comparacion`](#comparacion)
 - [Funciones](#funciones)
@@ -617,6 +617,21 @@ dipolo { punto: [1260, 30, 100] mm, momento: [-5, 4, 0] mA·mm }
 
 Va dentro de «impedancia_3d». En este cuerpo, una derivación II de 1 mV corresponde a unos 6 mA·mm en el corazón. En la corteza, 0.01 mA·mm (10 nA·m) dejan alrededor de 1 µV en la piel.
 
+### `ranura`
+
+Una ranura o ventana cortada en el chasis de la antena: una rejilla, el hueco de un botón o el corte que separa los tramos del marco de un móvil.
+
+```onda
+ranura { tamano: [60, 5, 0] mm, centro: [0, 20, 0] mm }
+```
+
+| Parámetro | Qué se escribe | Por defecto | Qué es |
+|---|---|---|---|
+| `tamano` | [x, y, z] en mm | obligatorio | Lo que se corta, en los mismos tres sentidos que «chasis»: a lo largo, a lo ancho y de fondo; un cero lo atraviesa de lado a lado. |
+| `centro` | [x, y, z] en mm | [0, 0, 0] mm | Dónde, contado desde el centro del chasis y en sus mismos ejes: si el chasis gira, la ranura gira con él. |
+
+Va dentro de «antena», junto a «chasis», y puede haber varias. Se ajusta a las celdas, con una como poco en cada sentido.
+
 ### `antena`
 
 Antena cerca del cuerpo: un hilo de media onda con la fuente en el centro, una espira cuadrada de una o varias vueltas, que es como son las bobinas de resonancia y los lectores sin contacto, o un parche sobre un plano de masa, que es la antena del WiFi y la de dentro de los móviles.
@@ -646,9 +661,13 @@ antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia
 | `pared` | mm | macizo | En el chasis, el grosor de sus paredes: deja hueco lo de dentro, que es lo que importa si lleva material o si algo va metido ahí (mínimo 0.01, máximo 1000). |
 | `forma` | caja · redondeada · cilindro | caja | Qué forma tiene el chasis dentro de la caja que dan sus lados: «caja» es la caja recta, «redondeada» le redondea los cantos de la cara mayor, como un móvil, y «cilindro» le da sección de elipse, como un tubo o una lata. |
 | `cantos` | mm | la décima parte del lado menor de la cara | En un chasis redondeado, el radio con el que se redondean sus cantos (mínimo 0.01, máximo 500). |
+| `giro` | grados | 0 grados | Lo que gira el chasis alrededor de su centro: la antena se queda como estaba (mínimo -360, máximo 360). |
+| `eje_giro` | largo · ancho · fondo | el de hacia donde radia la antena, que lo gira en su plano | Alrededor de qué eje gira el chasis: a lo largo del cuerpo (x), a lo ancho (y) o de delante atrás (z). |
 | `permitividad` | número | 1 | En el chasis, la permitividad de su material: con ella, o con «conductividad», el chasis deja de ser metal y pasa a ser una carcasa de ese material (mínimo 1, máximo 100). |
 | `conductividad` | S/m | 0 S/m | En el chasis, lo que conduce su material: un plástico cargado ronda 0.1 y el metal de verdad no se modela así, porque su piel es mucho más fina que una celda (mínimo 0, máximo 10000). |
 | `potencia` | W | 1 W | La que entrega la antena: lo que radia y lo que absorbe el cuerpo (mínimo 0, máximo 100000). |
+
+Dentro lleva: `ranura`, una ranura o ventana cortada en el chasis (uno o varios).
 
 Va dentro de «microondas_3d».
 

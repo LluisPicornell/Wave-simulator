@@ -458,7 +458,8 @@ mostrar eco.volumen, eco.tejidos
 
 `microondas_3d` calcula cuánta potencia absorbe el cuerpo de una onda de radio o de microondas. Sin más, la onda llega de
 lejos: `angulo` dice por dónde, `polarizacion` hacia dónde apunta el campo eléctrico e `intensidad` cuánta potencia trae.
-Con una `antena` dentro, sale de un dipolo, de una espira o de un parche cercanos a la piel (`tipo`); la espira puede dar varias `vueltas`, como una bobina impresa, el parche lleva su plano de masa y su sonda, y cualquiera de ellas puede llevar detrás un `chasis`, que es de metal macizo salvo que se le ponga `pared`, y entonces es una carcasa hueca, o `permitividad` y `conductividad`, y entonces es una carcasa de ese material en vez de metal; con `forma` deja de ser una caja recta y pasa a tener los cantos redondeados, como un móvil, o sección de tubo. `sar_10g` y `exposicion` dan lo que limitan las normas
+Con una `antena` dentro, sale de un dipolo, de una espira o de un parche cercanos a la piel (`tipo`); la espira puede dar varias `vueltas`, como una bobina impresa, el parche lleva su plano de masa y su sonda, y cualquiera de ellas puede llevar detrás un `chasis`, que es de metal macizo salvo que se le ponga `pared`, y entonces es una carcasa hueca, o `permitividad` y `conductividad`, y entonces es una carcasa de ese material en vez de metal; con `forma` deja de ser una caja recta y pasa a tener los cantos redondeados, como un móvil, o sección de tubo. Con `giro` se inclina alrededor del eje que diga `eje_giro` (sin él, en su plano),
+y con bloques `ranura` se le cortan ranuras y ventanas. `sar_10g` y `exposicion` dan lo que limitan las normas
 ([validación](validacion/microondas3d.md)).
 
 ```onda
@@ -468,6 +469,13 @@ microondas_3d movil {
   antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia: 0.25 W }
 }
 mostrar movil.sar_10g, movil.exposicion
+microondas_3d inclinado = movil con {
+  antena {
+    chasis: [100, 6, 50] mm, detras: 8 mm, giro: 30 grados, eje_giro: largo
+    ranura { tamano: [60, 0, 8] mm, centro: [0, 0, 15] mm }
+  }
+}
+mostrar inclinado.sar_10g
 ```
 
 `impedancia_3d` reparte corriente entre electrodos puestos en la piel. Con un `cinturon` alrededor del tronco o de una

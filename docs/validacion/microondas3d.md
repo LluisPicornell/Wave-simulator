@@ -263,6 +263,50 @@ aparta.
 Esta parte no está contrastada con medidas ni con otro programa: lo que se comprueba aquí es la geometría, que es lo
 único que añade la forma, sobre una física que ya se contrasta en las secciones anteriores.
 
+## El giro
+
+`giro` (`turn` en la biblioteca) gira el chasis alrededor de su centro y de un eje de la malla, escalonado como las
+formas curvas. La antena no gira con él. Girado 90 grados sale celda a celda el chasis con esos dos lados cambiados, y
+la pieza ocupa su volumen a menos de un 1 %, salvo a 45 grados justos, donde los centros caen en planos de la malla y
+puede perder una capa en diagonal (−5 % con 8 celdas de grueso).
+
+La comprobación que no depende de la malla sale de la teoría de imágenes. Una chapa grande inclinada θ sobre el eje de
+un dipolo es un espejo cuyo plano pasa a `d·cos θ` de él, así que tiene que dar lo mismo que una paralela puesta a esa
+distancia (`benchmarks/chassis3d_validation.py --case giro`; dipolo de 150 mm a 1 GHz, celdas de 10 mm, chapas
+cuadradas de 450 mm y 20 mm de grueso):
+
+| Chapa | Inclinada | Paralela a d·cos θ | Paralela a d |
+|---|---|---|---|
+| 30° a 70 mm | 107 +158j Ω | 117 +157j Ω (a 60 mm) | 148 +145j Ω |
+| 45° a 85 mm | 115 +158j Ω | 117 +157j Ω (a 60 mm) | 177 +99j Ω |
+
+A 45 grados coinciden a un 1-2 %; a 30, donde `d·cos θ` son 60.6 mm y la malla pone 60, a un 9 % en la resistencia.
+Una chapa sin grosor a 70 mm, girada 15, 30 o 45 grados en su plano, da 169 +123j Ω como sin girar, a menos de un 1 %.
+
+Una chapa de menos de dos celdas de grueso sólo puede girar en su plano: inclinada, la malla no la representa.
+
+## Las ranuras
+
+`ranura` (`Slot`) corta una caja del chasis, en sus propios ejes y desde su centro, así que gira con él; un lado de
+cero lo atraviesa de lado a lado. Se ajusta a las celdas, con una como poco. Con ella, una antena metida en una caja de
+metal ya no queda encerrada, y la fuente puede ir dentro de la ranura de una chapa, que es la antena de ranura.
+
+Ésa tiene una comprobación exacta: una ranura en una chapa infinita es la complementaria de un dipolo, y el principio
+de Babinet dice que `Z_ranura · Z_dipolo = η²/4`. En la malla un hilo resuena como si midiera cerca de una celda más
+(13 aristas de 10 mm lo hacen a 0.997 GHz, 0.43 longitudes de onda), así que la ranura de 14 celdas y una de ancho se
+compara con el hilo de 13 aristas (`--case ranura`):
+
+| Antena | 0.90 GHz | 0.97 GHz | 1.04 GHz | 1.11 GHz | Resonancia |
+|---|---|---|---|---|---|
+| hilo de 13 aristas | 51 −50j | 66 −13j | 86 +22j | 112 +56j | 0.997 GHz |
+| ranura en chapa de 45 cm | 201 +331j | 467 +231j | 425 −88j | 260 −146j | 1.021 GHz |
+| ranura en chapa de 60 cm | 184 +311j | 431 +278j | 486 −86j | 260 −180j | 1.023 GHz |
+| ranura en chapa de 75 cm | 202 +333j | 446 +221j | 443 −55j | 280 −165j | 1.026 GHz |
+
+La ranura resuena a un 2-3 % del dipolo. El producto `Z_ranura · Z_dipolo / (η²/4)`, que sería 1, sale entre 0.9 y
+1.2 en parte real y hasta 0.35 en la imaginaria de 0.97 a 1.11 GHz, y 0.7-0.75 a 0.90 GHz, con las chapas acabadas en
+lugar de infinitas.
+
 ## Frente a gprMax
 
 Un dipolo de media onda delante de una cubeta plana con un líquido que imita a los tejidos de la cabeza, que es el montaje
@@ -303,8 +347,8 @@ menos.
 - La SAR en 10 g usa cubos de unos 21 mm. Con celdas de más de 10 mm sólo es orientativa.
 - Las antenas son el dipolo recto, la espira cuadrada de una o varias vueltas y el parche sobre su plano de masa,
   todas alineadas con los ejes, y su metal es perfecto. El chasis es una caja recta, de cantos redondeados o de
-  sección elíptica, maciza o con paredes de un grosor, y su caja va alineada con los ejes: no gira, no se le abren
-  ranuras ni ventanas, y dentro no hay ni pantallas ni baterías ni placa.
+  sección elíptica, maciza o con paredes de un grosor, con ranuras rectas y girada alrededor de un solo eje; dentro no
+  hay ni pantallas ni baterías ni placa. Girado, se escalona: un borde inclinado mide lo que la malla deja.
 - El metal de verdad no se modela con `conductividad`. En el acero la corriente entra una centésima de milímetro a
   1 GHz, mucho menos que una celda, así que para metal sale mejor el conductor perfecto, que es lo que hay sin tocar
   nada. `conductividad` es para carcasas que pierden poco: plásticos cargados, fibra de carbono, materiales que

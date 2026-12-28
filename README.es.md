@@ -335,7 +335,9 @@ debajo de la fórmula de Balanis en aire y un 8-10 % con FR-4, y la sonda sigue 
 un 20 %). Cualquiera de ellas puede llevar detrás un `chasis`, la placa de un móvil o la carcasa de un aparato:
 delante de una chapa, la resistencia del dipolo cambia en lo que dice la teoría de imágenes, a un 0.4 % con celdas
 finas; con `pared` la carcasa es hueca, y de metal da por fuera lo mismo que la maciza; y con `permitividad` y
-`conductividad` es de un material con pérdidas, que atenúa dentro de un 3-11 % de lo que dicen las tres capas.
+`conductividad` es de un material con pérdidas, que atenúa dentro de un 3-11 % de lo que dicen las tres capas. Con
+`giro` se inclina y con `ranura` se le abren huecos: una ranura en una chapa resuena a un 2-3 % de su dipolo
+complementario, como pide Babinet.
 Una antena como la de un móvil, de 0.25 W a
 900 MHz y a 2 cm de la oreja,
 deja 1.0 W/kg de media en 10 g, la mitad del límite para el público. Ver
@@ -370,7 +372,7 @@ docs/           guías, referencia del lenguaje, comparativa y resultados de val
 
 ## Validación
 
-`pytest` (1627 tests) compara cada solver con
+`pytest` (1644 tests) compara cada solver con
 soluciones analíticas y comprueba los fantomas y los datasets. Los benchmarks
 de `benchmarks/` repiten las comparaciones con más resolución y escriben sus
 tablas en [`docs/validacion/`](docs/validacion/) (un documento por tema, con
@@ -556,9 +558,8 @@ esas herramientas, sin necesidad de instalarlas.
   espiras (de una o varias vueltas) y parches alineados con los ejes como únicas antenas (el sustrato del parche, sin
   pérdidas), el chasis es una caja recta, de cantos redondeados o de sección elíptica, maciza o de paredes, de metal
   perfecto o de un material con pocas pérdidas
-  (en un metal de verdad la corriente entra mucho menos que una celda), su caja no gira ni se le abren ranuras, lo que
-  se queda en una carcasa con pérdidas no
-  lo cuenta nadie, y los cuerpos de 10-20 celdas de radio
+  (en un metal de verdad la corriente entra mucho menos que una celda), con ranuras rectas y girado sólo alrededor de
+  un eje, lo que se queda en una carcasa con pérdidas no lo cuenta nadie, y los cuerpos de 10-20 celdas de radio
   absorben un 5-17 % de más (la mitad es la escalera de la superficie y la otra mitad, la
   malla frente a la onda). En 2D, la fuente de onda plana de banda ancha debe estar en una
   zona homogénea, y el error de campo fuera del cilindro de hueso se queda en ~0.8 % sin
@@ -599,7 +600,7 @@ esas herramientas, sin necesidad de instalarlas.
 
 - Completar la comparación cruzada: SimSonic o k-Wave elástico para el hueso.
 - Medir la GPU en una tarjeta de verdad y llevar a ella los B-mode a frecuencias altas.
-- FEM en EIT; en el chasis de Maxwell, ranuras y cajas giradas (ya hay cantos redondeados y cilindros).
+- FEM en EIT; en el chasis de Maxwell, lo que va dentro de un aparato (placa, batería, pantallas).
 - Un atlas de mujer y otro de niño de verdad, con sus órganos (ahora se llega a
   ellos escalando el del hombre); entrenamiento de la red neuronal (PyTorch)
   sobre los datasets generados.
