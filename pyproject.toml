@@ -14,6 +14,7 @@ dependencies = ["numpy>=1.24", "matplotlib>=3.7"]
 dev = ["pytest>=7"]
 fast = ["numba>=0.59"]
 gpu = ["pyopencl>=2023.1"]
+ml = ["torch>=2.1"]
 
 [project.scripts]
 wavesim = "wavesim.cli:main"
