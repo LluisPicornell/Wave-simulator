@@ -743,6 +743,12 @@ ecografia eco { cuerpo: pierna, frecuencia: 5 MHz, angulos: [-8, 0, 8] grados }
 | `armonico` | verdadero o falso | falso | Imagen armónica: se emite a la frecuencia dada y se escucha al doble, donde sólo está lo que genera el propio tejido (cuesta unas 30 veces más). |
 | `presion` | kPa | 1000 kPa | Presión que emite cada elemento, para la imagen armónica (mínimo 1, máximo 5000). |
 | `hueso_anisotropo` | verdadero o falso | falso | El sonido va más deprisa a lo largo del hueso. |
+| `flujo` | m/s | la sangre quieta, sólo modo B | Velocidad de la sangre en el eje del vaso, que saca además el Doppler; con el perfil parabólico es la del centro (mínimo 0.001, máximo 10). |
+| `angulo_flujo` | grados | 60 grados | Ángulo entre el haz y la sangre: 0 es de frente a la sonda y 180 de espaldas (mínimo 0, máximo 180). |
+| `perfil_flujo` | parabolico · tapon | parabolico | Parabólico, el de un tubo largo, o tapón, toda la sección a la misma velocidad. |
+| `prf` | kHz | 4 kHz | Emisiones por segundo de la tanda Doppler, que marca la velocidad máxima que se distingue (mínimo 0.1, máximo 50). |
+| `emisiones` | entero | 12 | Cuántas emisiones tiene la tanda Doppler: cada una es una simulación (mínimo 4, máximo 64). |
+| `filtro_pared` | entero | 1 | Grado del polinomio que se le quita a la tanda para borrar lo que no se mueve (mínimo 0, máximo 3). |
 | `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
 
@@ -750,11 +756,14 @@ ecografia eco { cuerpo: pierna, frecuencia: 5 MHz, angulos: [-8, 0, 8] grados }
 |---|---|
 | `.imagen` | Imagen en modo B (dB) |
 | `.amplitud` | Amplitud del eco sin comprimir |
+| `.velocidad` | Doppler color: velocidad hacia la sonda (necesita «flujo») |
+| `.potencia_flujo` | Doppler potencia: cuánto eco se mueve (necesita «flujo») |
+| `.espectro` | Doppler espectral de lo que lleva color (necesita «flujo») |
 | `.pelicula` | El pulso propagándose (primera emisión) |
 | `.presion_maxima` | Presión máxima en cada punto |
 | `.senales` | Señal que recibe cada elemento en la primera emisión |
 
-Resuelve las ondas longitudinales y transversales, con atenuación, dentro de un corte: el haz no se abre ni se enfoca fuera del plano. Con «armonico» la propagación es no lineal: cada emisión se repite con el pulso invertido y al sumar los ecos se anula la frecuencia emitida.
+Resuelve las ondas longitudinales y transversales, con atenuación, dentro de un corte: el haz no se abre ni se enfoca fuera del plano. Con «armonico» la propagación es no lineal: cada emisión se repite con el pulso invertido y al sumar los ecos se anula la frecuencia emitida. Con «flujo» el moteado de la sangre corre entre las emisiones de la tanda y la fase de los ecos da la velocidad, como en un ecógrafo: por encima de «prf» / 4 por la longitud de onda el color da la vuelta.
 
 ### `onda`
 

@@ -204,6 +204,9 @@ def test_impossible_bodies_are_explained(session):
     (CROSS + "ecografia s { cuerpo: t con { resolucion: auto }, frecuencia: 0.8 MHz, sonda { elementos: 16 } }",
      ["imagen"]),
     (SMALL + "ecografia s { cuerpo: c, frecuencia: 1 MHz, emision: sintetica, salto: 4, ruido: -40 dB }", ["imagen"]),
+    ("cuerpo a { anatomia: antebrazo, resolucion: 0.3 mm }\necografia s { cuerpo: a, frecuencia: 1.5 MHz, "
+     "profundidad: 12 mm, flujo: 0.2 m/s, emisiones: 4, sonda { elementos: 16 } }",
+     ["imagen", "velocidad", "potencia_flujo", "espectro"]),
     (SMALL + """onda s { cuerpo: c, emisor { posicion: [0, 1] mm, ancho: 6 mm, angulo: 10 grados }
         receptor r { posicion: [0, 12] mm }, receptor { posicion: [2, 12] mm, mide: velocidad_z } }""",
      ["pelicula", "presion_maxima", "senales"]),
@@ -240,6 +243,33 @@ def test_simulations_give_their_results(session, code, results):
                 assert payload["kind"] and payload["title"]
                 numbers = [a for a in view.arrays().values() if a.dtype.kind == "f"]
                 assert numbers and all(np.isfinite(a).any() for a in numbers), name
+
+
+def test_el_doppler_necesita_sangre_que_corra_y_una_tanda_de_ondas_planas(session):
+    """Los parámetros del Doppler sin flujo, las emisiones que no valen y los vasos que no se ven."""
+    arm = "cuerpo a { anatomia: antebrazo, resolucion: 0.4 mm }\n"
+    scan = "ecografia s { cuerpo: a, frecuencia: 1 MHz, profundidad: 12 mm, sonda { elementos: 12 }"
+    for code, message in (
+        (arm + scan + ", prf: 8 kHz }", "aquí la sangre está quieta"),
+        (arm + scan + ", flujo: 0.2 m/s, armonico: verdadero }", "escucha la frecuencia que emite"),
+        (arm + scan + ", flujo: 0.2 m/s, emision: sintetica }", "una tanda por línea"),
+        (arm + scan + ", flujo: 0.2 m/s, angulos: [-5, 5] grados }", "un solo ángulo"),
+        (SMALL + "ecografia s { cuerpo: c, frecuencia: 1 MHz, flujo: 0.2 m/s }", "no hay ningún vaso"),
+    ):
+        with pytest.raises(SceneError, match=message):
+            session.run(code)
+    session.run(arm + scan + " }")  # sin flujo, el modo B de siempre
+    with pytest.raises(SceneError, match="necesita sangre en movimiento"):
+        session.names["s"].get("velocidad")
+
+
+def test_la_tanda_doppler_cuesta_una_simulacion_por_emision(session):
+    arm = "cuerpo a { anatomia: antebrazo, resolucion: 0.4 mm }\n"
+    plain = session.check(arm + "ecografia s { cuerpo: a, frecuencia: 1 MHz, profundidad: 12 mm }")
+    doppler = session.check(arm + "ecografia s { cuerpo: a, frecuencia: 1 MHz, profundidad: 12 mm, "
+                                  "flujo: 0.2 m/s, emisiones: 6 }")
+    assert "6 emisión(es)" in doppler.planned[0].detail
+    assert doppler.planned[0].seconds == pytest.approx(6 * plain.planned[0].seconds, rel=1e-6)
 
 
 def test_wave_travels_at_the_speed_of_sound(session):

@@ -372,6 +372,22 @@ luz_3d frente {
 mostrar frente.fluencia, frente.detectores
 ```
 
+Con `flujo` la sangre de los vasos corre mientras se toma la imagen y la `ecografia` saca además el **Doppler**:
+`angulo_flujo` es el ángulo entre el haz y la sangre (0 es de frente a la sonda), `perfil_flujo` dice si la sección va
+entera a la misma velocidad o en parábola, y la tanda son `emisiones` ondas planas separadas por `prf`. `eco.velocidad`
+pinta en rojo lo que se acerca y en azul lo que se aleja, `eco.potencia_flujo` dónde hay sangre y `eco.espectro` a qué
+velocidades va. Por encima de la velocidad de Nyquist (`prf` por la longitud de onda, dividido entre cuatro) el color da
+la vuelta, como en un ecógrafo ([validación](validacion/doppler.md)).
+
+```onda
+cuerpo brazo { anatomia: antebrazo }
+ecografia eco {
+  cuerpo: brazo, frecuencia: 4 MHz, profundidad: 20 mm
+  flujo: 0.3 m/s, angulo_flujo: 60 grados, emisiones: 8
+}
+mostrar eco.velocidad, eco.espectro
+```
+
 `ecografia_3d` apoya una `sonda_matricial` en la piel que hay encima del punto al que `apunta` y da la imagen entera. Los
 ejes son los de la sonda: x e y a lo largo de sus lados y z en profundidad. El plano A y el B son los de una ecografía
 normal, y el C es paralelo a la sonda. `eco.tejidos` enseña qué hay de verdad en esos mismos ejes. El tiempo crece con la

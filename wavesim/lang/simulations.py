@@ -30,6 +30,7 @@ from ..phantoms.limb3d import Phantom3D
 from ..thermal import BODY_TEMPERATURE, BOILING, simulate_heating
 from ..ultrasound import LinearArray, simulate_scan
 from ..ultrasound.beamforming import BEAMFORMERS
+from ..ultrasound.doppler import BloodFlow, flow_medium, gate_spectrum, velocity_map
 from ..ultrasound.elastic_fdtd import ElasticSolver, Receiver, Source
 from .bodies import MM, Body, Segment, outlines
 from .context import Context, Estimate
@@ -230,6 +231,19 @@ def _shock_ratio(keys: list[str], f0: float, pressure: float, length: float) -> 
 
 _SHOCK = ("con esta presión y a esta distancia la onda puede llegar a formar frentes de choque, que la malla no "
           "resuelve: los armónicos altos saldrán mal. Baja la presión o la frecuencia")
+_PROFILES = {"parabolico": "poiseuille", "tapon": "tapon"}
+#: Potencia por debajo de la cual no se pinta color ni cuenta para el espectro (dB bajo el máximo), como el umbral de
+#: color de un ecógrafo.
+DOPPLER_FLOOR = 30.0
+
+
+def _shot_progress(progress, shot: int, total: int):
+    """Reparte la barra de progreso entre las emisiones de la tanda, para que no vuelva a empezar en cada una."""
+    if not progress or total == 1:
+        return progress
+    if callable(progress):
+        return lambda frac: progress((shot + frac) / total)
+    return progress if shot == 0 else False
 
 
 def _elastic_estimate(cells: int, steps: int, shots: int, detail: str) -> Estimate:
@@ -370,6 +384,36 @@ class Ultrasound(Simulation):
             raise _param_error("los ángulos son para la emisión plana", "angulos")
         if self.mode != "focused" and self.args.given("foco"):
             raise _param_error("el foco es para la emisión focalizada", "foco", "Pon «emision: focalizada».")
+        self._prepare_flow()
+
+    def _prepare_flow(self) -> None:
+        """La sangre en movimiento del Doppler: dirección, tanda y aviso si se pasa de Nyquist."""
+        a = self.args
+        self.prf = a["prf"] * 1e3
+        self.shots = a["emisiones"]
+        if a["flujo"] is None:
+            self.flow = None
+            for key in ("angulo_flujo", "perfil_flujo", "prf", "emisiones", "filtro_pared"):
+                if a.given(key):
+                    raise _param_error("eso es del Doppler, y aquí la sangre está quieta", key,
+                                       "Añade «flujo: 0.3 m/s».")
+            return
+        if self.harmonic:
+            raise _param_error("el Doppler de este simulador escucha la frecuencia que emite", "flujo",
+                               "Quita «armonico».")
+        if self.mode != "plane":
+            raise _param_error(f"la tanda Doppler son {self.shots} emisiones, y con «{a['emision']}» haría falta una "
+                               "tanda por línea", "flujo", "Pon «emision: plana».")
+        if len(self.angles) > 1:
+            raise _param_error("la tanda Doppler compone un solo ángulo", "angulos", "Deja un ángulo solo.")
+        angle = np.radians(a["angulo_flujo"])
+        way = (float(np.sin(angle)), -float(np.cos(angle)))  # 0 grados: de frente a la sonda, o sea hacia -z
+        self.flow = BloodFlow(a["flujo"], way, profile=_PROFILES[a["perfil_flujo"]])
+        axial = abs(a["flujo"] * np.cos(angle))
+        limit = self.flow.nyquist(self.f0, self.prf)
+        if axial > limit:
+            self.warn(f"la sangre va a {axial:.2g} m/s hacia la sonda y a esta frecuencia con esta prf sólo se "
+                      f"distinguen {limit:.2g} m/s: el color dará la vuelta. Sube «prf» o baja «frecuencia»")
 
     def estimate(self) -> Estimate:
         cells = int((self.x_range[1] - self.x_range[0]) / self.dx + 2 * BORDER) * int(
@@ -377,6 +421,8 @@ class Ultrasound(Simulation):
         steps = self._steps(self.body.tissue_keys())
         shots = {"plane": len(self.angles), "focused": -(-self.n // self.args["salto"]),
                  "sta": -(-self.n // self.args["salto"])}[self.mode] * (2 if self.harmonic else 1)
+        if self.flow is not None:
+            shots *= self.shots
         return _elastic_estimate(cells, steps, shots, f"{self.f0 / 1e6:.3g} MHz, {self.n} elementos, {shots} "
                                                       f"emisión(es), {cells / 1e6:.2g} millones de celdas")
 
@@ -404,18 +450,43 @@ class Ultrasound(Simulation):
                             f0=self.f0, bandwidth=self.bandwidth, amplitude=self.pressure)
         a = self.args
         steps = self._steps(ph.present_tissues())
-        scan = simulate_scan(
-            ph, self.f0, self.mode, array, angles=self.angles or (0.0,),
-            focus_depth=self.body.origin[1] + a["foco"] * MM if a["foco"] else None, line_step=a["salto"],
-            sta_step=a["salto"], max_depth=self.bottom, npml=NPML, snapshot_every=max(int(steps / MOVIE_FRAMES), 1),
-            snapshot_decimate=_movie_step(ph), tgc_db_per_cm=a["ganancia"], anisotropic_bone=a["hueso_anisotropo"],
-            beamformer=a["formador"], noise_db=a["ruido"], rng=np.random.default_rng(a["semilla_ruido"]),
-            harmonic=self.harmonic, progress=progress)
+        if self.flow is not None and "blood" not in ph.present_tissues():
+            raise _param_error("en lo que se ve no hay ningún vaso, así que no hay sangre que corra", "flujo",
+                               "Sube «profundidad», mueve la sonda con «posicion» o usa otra anatomía.")
+        shots = self.shots if self.flow is not None else 1
+        frames, scan = [], None
+        for k in range(shots):
+            # La primera emisión es la del modo B, con la sangre todavía sin mover
+            medium = flow_medium(ph, self.f0, self.flow, k / self.prf,
+                                 anisotropic_bone=a["hueso_anisotropo"]) if self.flow is not None else None
+            shot = simulate_scan(
+                ph, self.f0, self.mode, array, angles=self.angles or (0.0,),
+                focus_depth=self.body.origin[1] + a["foco"] * MM if a["foco"] else None, line_step=a["salto"],
+                sta_step=a["salto"], max_depth=self.bottom, npml=NPML, medium=medium,
+                snapshot_every=max(int(steps / MOVIE_FRAMES), 1) if k == 0 else None,
+                snapshot_decimate=_movie_step(ph), tgc_db_per_cm=a["ganancia"],
+                anisotropic_bone=a["hueso_anisotropo"], beamformer=a["formador"], noise_db=a["ruido"],
+                rng=np.random.default_rng(a["semilla_ruido"]), harmonic=self.harmonic,
+                progress=_shot_progress(progress, k, shots))
+            scan = scan or shot
+            frames.append(shot.image.iq)
         im = scan.image
         return {**_movie_data(ph, scan.snapshots, scan.snapshot_times, BORDER),
                 "envelope": im.envelope, "x": im.x, "z": im.z, "rf": scan.rf[0], "t": scan.t,
                 "peak": _inner(scan.peak_pressure, BORDER), "gx": g.x[BORDER:-BORDER], "gz": g.z[BORDER:-BORDER],
-                "outlines": _outlines_on(ph, im.x, im.z, self.probe_z), "real_outlines": outlines(ph)}
+                "outlines": _outlines_on(ph, im.x, im.z, self.probe_z), "real_outlines": outlines(ph),
+                **self._doppler(frames, im)}
+
+    def _doppler(self, frames: list, im) -> dict:
+        """Velocidad, potencia y espectro de la tanda, si hay flujo."""
+        if self.flow is None:
+            return {}
+        dop = velocity_map(np.array(frames), self.f0, self.prf, im.x, im.z, order=self.args["filtro_pared"],
+                           keep_frames=True)
+        gate = dop.power >= dop.power.max() * 10 ** (-DOPPLER_FLOOR / 10)
+        speeds, spectrum = gate_spectrum(dop, gate)
+        return {"velocity": dop.coloured(DOPPLER_FLOOR, 0.0), "flow_power": dop.power, "nyquist": dop.nyquist,
+                "speeds": speeds, "spectrum": spectrum}
 
     def prop_imagen(self) -> Image:
         d, r = self.data, self.args["rango"]
@@ -429,6 +500,34 @@ class Ultrasound(Simulation):
         d = self.data
         return Image(d["envelope"], d["x"], d["z"], "amplitud (sin normalizar)", name=self.titled("amplitud del eco"),
                      outlines=d["outlines"], apparent_depth=True)
+
+    def _flow_data(self) -> dict:
+        if self.flow is None:
+            raise SceneError("el Doppler necesita sangre en movimiento", hint="Añade «flujo: 0.3 m/s».")
+        return self.data
+
+    def prop_velocidad(self) -> Image:
+        """Doppler color: la velocidad hacia la sonda donde hay eco que se mueve."""
+        d = self._flow_data()
+        limit = d["nyquist"]
+        return Image(d["velocity"], d["x"], d["z"], "velocidad hacia la sonda [m/s]",
+                     name=self.titled("Doppler color"), cmap="campo", vmin=-limit, vmax=limit,
+                     outlines=d["outlines"], apparent_depth=True)
+
+    def prop_potencia_flujo(self) -> Image:
+        """Doppler potencia: cuánto eco en movimiento hay, sin su velocidad."""
+        d = self._flow_data()
+        power = d["flow_power"]
+        db = 10 * np.log10(np.maximum(power / (power.max() + 1e-300), 10 ** (-DOPPLER_FLOOR / 10)))
+        return Image(db, d["x"], d["z"], "potencia del flujo [dB]", name=self.titled("Doppler potencia"), cmap="calor",
+                     vmin=-DOPPLER_FLOOR, vmax=0.0, outlines=d["outlines"], apparent_depth=True)
+
+    def prop_espectro(self) -> Curve:
+        """Doppler espectral de todo lo que lleva color: cuánta señal hay a cada velocidad."""
+        d = self._flow_data()
+        power = d["spectrum"] / (d["spectrum"].max() + 1e-300)
+        return Curve(d["speeds"], power, NONE, NONE, "velocidad hacia la sonda [m/s]", "potencia",
+                     self.titled("espectro Doppler"))
 
     def prop_pelicula(self) -> Movie:
         return _movie(self.data, "presión", self.titled("propagación del pulso"))
@@ -472,14 +571,31 @@ class Ultrasound(Simulation):
           high=5000.0, auto="1000 kPa", advanced=True),
     Param("hueso_anisotropo", "logico", "el sonido va más deprisa a lo largo del hueso", default=False,
           advanced=True),
+    Param("flujo", "cantidad", "velocidad de la sangre en el eje del vaso, que saca además el Doppler; con el perfil "
+          "parabólico es la del centro", "m/s", low=0.001, high=10.0, auto="la sangre quieta, sólo modo B"),
+    Param("angulo_flujo", "cantidad", "ángulo entre el haz y la sangre: 0 es de frente a la sonda y 180 de espaldas",
+          "grados", default=60.0, low=0.0, high=180.0),
+    Param("perfil_flujo", "opcion", "parabólico, el de un tubo largo, o tapón, toda la sección a la misma velocidad",
+          default="parabolico", options=tuple(_PROFILES)),
+    Param("prf", "cantidad", "emisiones por segundo de la tanda Doppler, que marca la velocidad máxima que se "
+          "distingue", "kHz", default=4.0, low=0.1, high=50.0),
+    Param("emisiones", "entero", "cuántas emisiones tiene la tanda Doppler: cada una es una simulación", default=12,
+          low=4, high=64),
+    Param("filtro_pared", "entero", "grado del polinomio que se le quita a la tanda para borrar lo que no se mueve",
+          default=1, low=0, high=3, advanced=True),
     _RESOLUTION, _NOISE_SEED,
 ], example="ecografia eco { cuerpo: pierna, frecuencia: 5 MHz, angulos: [-8, 0, 8] grados }", properties={
     "imagen": "imagen en modo B (dB)", "amplitud": "amplitud del eco sin comprimir",
+    "velocidad": "Doppler color: velocidad hacia la sonda (necesita «flujo»)",
+    "potencia_flujo": "Doppler potencia: cuánto eco se mueve (necesita «flujo»)",
+    "espectro": "Doppler espectral de lo que lleva color (necesita «flujo»)",
     "pelicula": "el pulso propagándose (primera emisión)", "presion_maxima": "presión máxima en cada punto",
     "senales": "señal que recibe cada elemento en la primera emisión"},
     notes="Resuelve las ondas longitudinales y transversales, con atenuación, dentro de un corte: el haz no se abre "
           "ni se enfoca fuera del plano. Con «armonico» la propagación es no lineal: cada emisión se repite con el "
-          "pulso invertido y al sumar los ecos se anula la frecuencia emitida.")
+          "pulso invertido y al sumar los ecos se anula la frecuencia emitida. Con «flujo» el moteado de la sangre "
+          "corre entre las emisiones de la tanda y la fase de los ecos da la velocidad, como en un ecógrafo: por "
+          "encima de «prf» / 4 por la longitud de onda el color da la vuelta.")
 def _build_ultrasound(args: Args, ctx, name):
     return Ultrasound("ecografia", args, ctx, name)
 

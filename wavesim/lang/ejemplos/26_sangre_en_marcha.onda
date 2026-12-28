@@ -1,0 +1,27 @@
+# Sangre en marcha
+# El Doppler de un vaso del antebrazo: dónde hay flujo, hacia dónde va y a qué velocidad.
+
+cuerpo brazo { anatomia: antebrazo }
+
+# Una tanda de ondas planas: entre una y la siguiente la sangre avanza y su eco vuelve con otra fase
+ecografia eco {
+  cuerpo: brazo
+  frecuencia: 4 MHz
+  profundidad: 20 mm
+  flujo: 0.3 m/s
+  angulo_flujo: 60 grados
+  emisiones: 6
+}
+
+# Con el vaso de través no hay velocidad a lo largo del haz, aunque la sangre corra igual de deprisa
+ecografia de_lado = eco con { angulo_flujo: 90 grados }
+
+# Emitiendo más despacio, la velocidad se pasa de la de Nyquist y el color da la vuelta
+ecografia envuelta = eco con { prf: 1.5 kHz }
+
+mostrar eco.imagen como "El modo B de siempre: la sangre casi no da eco"
+mostrar eco.potencia_flujo como "Dónde hay sangre moviéndose"
+mostrar eco.velocidad como "Rojo, lo que se acerca a la sonda"
+mostrar eco.espectro como "A qué velocidades va la sangre de la puerta"
+mostrar de_lado.velocidad como "Con el vaso de través el color es ruido: de media, cero"
+mostrar envuelta.velocidad como "Con la prf baja, el centro del vaso salta a azul"
