@@ -417,8 +417,8 @@ mostrar cerebro.imagen, eco.campo
 ```
 
 En `resonancia` y en `resonancia_3d`, con `motor: bloch`, el cuerpo puede respirar o moverse (`movimiento`) y la sangre
-correr (`flujo`). Con `velocidad_maxima` se mide su velocidad. `interferencia` añade en los cortes 3D los pulsos de sus
-vecinos.
+correr (`flujo`), más deprisa en el centro del vaso que junto a la pared (`perfil_flujo: tapon` la mueve toda igual).
+Con `velocidad_maxima` se mide su velocidad. `interferencia` añade en los cortes 3D los pulsos de sus vecinos.
 
 ```onda
 cuerpo_3d vientre { region: abdomen }
@@ -431,14 +431,26 @@ mostrar respirando, sangre.velocidad
 La secuencia `DWI` pesa la señal con la difusión del agua: los líquidos se apagan y el tejido denso se queda. Con
 `difusion` se le pone otro valor b a cualquier secuencia, y entonces la simulación hace también la lectura sin peso y
 `adc` da el mapa de difusión, en 1e-3 mm²/s, igual que en el equipo
-([validación](validacion/rm.md#h-difusión)).
+([validación](validacion/rm.md#h-difusión)). `modelo_difusion: completo` añade la perfusión de los órganos y la
+curtosis del encéfalo, y `direccion_difusion` mide a lo largo de las fibras del músculo o a través de ellas.
 
 ```onda
 cuerpo_3d cabeza { region: cabeza }
 
 resonancia_3d ictus { cuerpo: cabeza, secuencia: DWI, voxel: 2 mm, grosor: 5 mm }
-resonancia_3d fuerte = ictus con { difusion: 2000 s/mm2 }
+resonancia_3d fuerte = ictus con { difusion: 2000 s/mm2, modelo_difusion: completo }
 mostrar ictus.imagen, ictus.adc, fuerte.imagen
+```
+
+Con `motor: bloch`, `trayectoria: epi` lee la imagen de un solo disparo, como se hace la difusión en un equipo: sale
+deprisa, pero la grasa se corre varios píxeles y el campo desviado deforma la imagen. Pide vóxeles de 1.5 a 3 mm.
+
+```onda
+cuerpo pierna { anatomia: pierna }
+
+resonancia normal { cuerpo: pierna, secuencia: DWI, motor: bloch, voxel: 2 mm }
+resonancia plana = normal con { trayectoria: epi }
+mostrar normal.imagen, plana.imagen
 ```
 
 `luz_3d` sigue fotones por el cuerpo desde una `lampara`: un láser, un LED o la punta de una fibra. Cada `fotodetector`

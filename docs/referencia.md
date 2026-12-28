@@ -1077,12 +1077,15 @@ resonancia edema { cuerpo: pierna, secuencia: STIR, campo: 3 T }
 | `voxel` | mm | 0.4 mm | Tamaño de píxel (mínimo 0.05, máximo 10). |
 | `senal_ruido` | número | 40 | Relación señal a ruido en el músculo; 0 = sin ruido (mínimo 0, máximo 1e+06). |
 | `difusion` | s/mm2 | 1000 en la secuencia DWI, y nada en las demás | El valor b: cuánto pesan los gradientes de difusión, que apagan al tejido por el que el agua se mueve (la señal cae con exp(-b·ADC)); con él sale también «adc» (mínimo 0, máximo 10000). |
+| `modelo_difusion` | simple · completo | simple | «simple» da un ADC a cada tejido; «completo» añade la sangre de los capilares (IVIM), que con b pequeños apaga de más a los órganos irrigados, y la curtosis del encéfalo. |
+| `direccion_difusion` | media · fibras · transversal | media | Hacia dónde va el gradiente: «media» de tres direcciones, como la imagen de un equipo; «fibras», a lo largo del miembro, o «transversal». Sólo cambia en el músculo. |
 | `motor` | ecuacion · bloch | ecuacion | «ecuacion» usa la señal de cada tejido; «bloch» simula los espines, con los artefactos de susceptibilidad y desplazamiento químico. |
-| `trayectoria` | cartesiana · radial · espiral | cartesiana, y radial en UTE | Cómo se recorre la lectura con «bloch»: la cartesiana desplaza la grasa; la radial y la espiral la emborronan, y con pocos disparos dejan rayas. |
-| `disparos` | entero | los que llenan la imagen, o 16 espirales | Radios o espirales de esas dos lecturas (mínimo 1, máximo 5000). |
-| `corregir_campo` | verdadero o falso | falso | Deshace en esas dos lecturas lo que emborrona el desvío del campo, con su mapa. |
-| `ancho_banda` | Hz | 130 Hz, y en UTE el máximo del equipo | Velocidad de lectura por píxel: más alta, menos desplazamiento de la grasa (mínimo 1, máximo 100000). |
-| `flujo` | m/s | quieta | Velocidad de la sangre a través del corte: brilla en GRE y se apaga en un espín-eco (mínimo 0, máximo 10). |
+| `trayectoria` | cartesiana · radial · espiral · epi | cartesiana, y radial en UTE | Cómo se recorre la lectura con «bloch»: la cartesiana desplaza la grasa; la radial y la espiral la emborronan, y con pocos disparos dejan rayas; «epi», la de la difusión, lo lee todo de un disparo y desplaza la imagen donde el campo se desvía. |
+| `disparos` | entero | los que llenan la imagen, o 16 espirales | Radios o espirales de «radial» y «espiral» (mínimo 1, máximo 5000). |
+| `corregir_campo` | verdadero o falso | falso | Deshace en «radial» y «espiral» lo que emborrona el desvío del campo, con su mapa. |
+| `ancho_banda` | Hz | 130 Hz; en UTE el máximo del equipo y en EPI hasta 2000 Hz | Velocidad de lectura por píxel: más alta, menos desplazamiento de la grasa (mínimo 1, máximo 100000). |
+| `flujo` | m/s | quieta | Velocidad de la sangre a través del corte, en el eje del vaso: brilla en GRE y se apaga en un espín-eco (mínimo 0, máximo 10). |
+| `perfil_flujo` | parabolico · tapon | parabolico | Parabólico, con la del centro el doble de la media, o tapón, toda la sección a la misma velocidad. |
 | `velocidad_maxima` | m/s | no se mide | Mide la velocidad de la sangre por contraste de fase, hasta este valor; por encima da la vuelta (mínimo 0.001, máximo 100). |
 | `movimiento` | respiracion · vaiven · salto | quieto | Del cuerpo durante la toma: «respiracion» mueve lo de arriba y deja quieto lo apoyado; «vaiven» y «salto» lo mueven todo. |
 | `amplitud_movimiento` | mm | 5 mm | Cuánto se mueve (mínimo 0, máximo 200). |
@@ -1419,15 +1422,18 @@ resonancia_3d craneo { cuerpo: cabeza, secuencia: T2, orientacion: sagital }
 | `separacion` | mm | 0 mm | Hueco entre un corte y el siguiente (mínimo 0, máximo 100). |
 | `corte` | mm | el centro, o la fractura | Coordenada del corte que enseña «imagen»: x en los transversales, y en los sagitales, z en los coronales. |
 | `senal_ruido` | número | 40 | Relación señal a ruido en el músculo; 0 = sin ruido (mínimo 0, máximo 1e+06). |
-| `difusion` | s/mm2 | 1000 en la secuencia DWI, y nada en las demás | El valor b, como en «resonancia»: con él sale también «adc» (mínimo 0, máximo 10000). |
+| `difusion` | s/mm2 | 1000 en la secuencia DWI, y nada en las demás | El valor b: cuánto pesan los gradientes de difusión, que apagan al tejido por el que el agua se mueve (la señal cae con exp(-b·ADC)); con él sale también «adc» (mínimo 0, máximo 10000). |
+| `modelo_difusion` | simple · completo | simple | «simple» da un ADC a cada tejido; «completo» añade la sangre de los capilares (IVIM), que con b pequeños apaga de más a los órganos irrigados, y la curtosis del encéfalo. |
+| `direccion_difusion` | media · fibras · transversal | media | Hacia dónde va el gradiente: «media» de tres direcciones, como la imagen de un equipo; «fibras», a lo largo del miembro, o «transversal». Sólo cambia en el músculo. |
 | `motor` | ecuacion · bloch | ecuacion | «ecuacion» usa la señal de cada tejido; «bloch» simula los espines, con el perfil del corte, la grasa desplazada y el campo que deforman los tejidos y el aire. |
-| `ancho_banda` | Hz | 130 Hz, o lo que quepa en el eco | Velocidad de lectura por píxel: más alta, menos desplazamiento de la grasa (mínimo 1, máximo 100000). |
+| `ancho_banda` | Hz | 130 Hz o lo que quepa en el eco; en EPI hasta 2000 Hz | Velocidad de lectura por píxel: más alta, menos desplazamiento de la grasa (mínimo 1, máximo 100000). |
 | `susceptibilidad` | verdadero o falso | sí, con «bloch» | Si los tejidos y el aire deforman el campo. |
 | `interferencia` | verdadero o falso | falso | Si los pulsos de cada corte alcanzan a sus vecinos: sin hueco entre ellos, se pierde señal. |
-| `trayectoria` | cartesiana · radial · espiral | cartesiana, y radial en UTE | Cómo se recorre la lectura con «bloch»: la cartesiana desplaza la grasa; la radial y la espiral la emborronan, y con pocos disparos dejan rayas. |
-| `disparos` | entero | los que llenan la imagen, o 16 espirales | Radios o espirales de esas dos lecturas (mínimo 1, máximo 5000). |
-| `corregir_campo` | verdadero o falso | falso | Deshace en esas dos lecturas lo que emborrona el desvío del campo, con su mapa. |
-| `flujo` | m/s | quieta | Velocidad de la sangre a través del corte: brilla en GRE y se apaga en un espín-eco (mínimo 0, máximo 10). |
+| `trayectoria` | cartesiana · radial · espiral · epi | cartesiana, y radial en UTE | Cómo se recorre la lectura con «bloch»: la cartesiana desplaza la grasa; la radial y la espiral la emborronan, y con pocos disparos dejan rayas; «epi», la de la difusión, lo lee todo de un disparo y desplaza la imagen donde el campo se desvía. |
+| `disparos` | entero | los que llenan la imagen, o 16 espirales | Radios o espirales de «radial» y «espiral» (mínimo 1, máximo 5000). |
+| `corregir_campo` | verdadero o falso | falso | Deshace en «radial» y «espiral» lo que emborrona el desvío del campo, con su mapa. |
+| `flujo` | m/s | quieta | Velocidad de la sangre a través del corte, en el eje del vaso: brilla en GRE y se apaga en un espín-eco (mínimo 0, máximo 10). |
+| `perfil_flujo` | parabolico · tapon | parabolico | Parabólico, con la del centro el doble de la media, o tapón, toda la sección a la misma velocidad. |
 | `velocidad_maxima` | m/s | no se mide | Mide la velocidad de la sangre por contraste de fase, hasta este valor; por encima da la vuelta (mínimo 0.001, máximo 100). |
 | `movimiento` | respiracion · vaiven · salto | quieto | Del cuerpo durante la toma: «respiracion» mueve lo de arriba y deja quieto lo apoyado; «vaiven» y «salto» lo mueven todo. |
 | `amplitud_movimiento` | mm | 5 mm | Cuánto se mueve (mínimo 0, máximo 200). |

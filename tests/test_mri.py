@@ -47,6 +47,36 @@ def test_la_difusion_apaga_cada_tejido_por_su_adc():
     assert at_1000["gray_matter"] > at_1000["white_matter"] > at_1000["muscle"]
 
 
+def test_el_modelo_completo_suma_la_perfusion_y_la_curtosis():
+    """Con perfusión y curtosis el ADC entre 0 y 1000 sigue siendo el de la tabla; fuera de ahí, ya no."""
+    for tissue in ("liver", "kidney", "spleen", "pancreas", "muscle", "gray_matter", "white_matter"):
+        left = MRI[tissue].diffusion_left(1000.0, "full")
+        assert -np.log(left) == pytest.approx(MRI[tissue].adc, rel=2e-3), tissue
+    liver, brain = MRI["liver"], MRI["white_matter"]
+    # con b pequeño se apaga la sangre de los capilares, que corre: el ADC sale varias veces mayor
+    assert -np.log(liver.diffusion_left(50.0, "full")) / 0.05 > 3 * liver.adc
+    # la curtosis deja más señal a b alto que la exponencial de la misma difusión inicial, y nunca vuelve a subir
+    f, _ = brain.ivim
+    start = -np.log((brain.diffusion_left(400.0, "full") / (1 - f))) / 0.4
+    assert brain.diffusion_left(3000.0, "full") > (1 - f) * np.exp(-3.0 * start)
+    curve = [brain.diffusion_left(b, "full") for b in range(0, 10001, 500)]
+    assert np.all(np.diff(curve) <= 0)
+    # sin datos de perfusión ni de curtosis, el modelo completo es el de siempre
+    assert MRI["csf"].diffusion_left(800.0, "full") == pytest.approx(MRI["csf"].diffusion_left(800.0))
+    weighted = replace(SEQUENCES["DWI"], diffusion_model="full", b=50.0)
+    assert tissue_signal("liver", weighted) < tissue_signal("liver", replace(weighted, diffusion_model="simple"))
+
+
+def test_a_lo_largo_de_las_fibras_se_difunde_mas():
+    muscle = MRI["muscle"]
+    along, across, mean = (-np.log(muscle.diffusion_left(800.0, gradient=g)) / 0.8
+                           for g in ("along", "across", "mean"))
+    assert along > mean > across and (along + 2 * across) / 3 == pytest.approx(mean)
+    assert MRI["liver"].diffusion_left(800.0, gradient="along") == MRI["liver"].diffusion_left(800.0)
+    with pytest.raises(ValueError, match="difusión desconocida"):
+        muscle.diffusion_left(800.0, gradient="oblicuo")
+
+
 def test_el_mapa_de_adc_devuelve_el_coeficiente_de_cada_tejido():
     """De dos imágenes con distinto peso sale el ADC de la tabla, que es como se mide en el equipo."""
     g = Grid2D.from_size(40e-3, 40e-3, 0.5e-3, x0=-20e-3, z0=0.0)

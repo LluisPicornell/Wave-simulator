@@ -18,6 +18,7 @@ Fuentes (valores in vivo, aproximados):
     riñón (media de corteza y médula), bazo, páncreas y próstata (aquí glándula) de de Bazelaire et al. (2004), leídos
     en los artículos abiertos que los recogen (``docs/validacion/propiedades.md``). El resto (pulmón, pared y contenido
     digestivo, diente, cristalino, vítreo, bilis) son valores representativos.
+  - Difusión más allá de un ADC (perfusión, curtosis y dirección de las fibras): ``docs/validacion/propiedades.md``.
 
 PD es la densidad protónica relativa al agua. Los tiempos están en ms a 1.5 T
 y 3 T; para otros campos se interpola en escala log-log.
@@ -37,6 +38,34 @@ class MRIProps:
     t2: tuple[float, float]  # (1.5 T, 3 T) en ms
     t2_prime_15: float = 40.0  # desfase por inhomogeneidad (T2') a 1.5 T, ms; ∝ 1/B0
     adc: float = 1.0  # coeficiente de difusión aparente, en 1e-3 mm²/s, a la temperatura del cuerpo
+    ivim: tuple[float, float] = (0.0, 0.0)  # perfusión de los capilares: (fracción f, D* en 1e-3 mm²/s)
+    kurtosis: float = 0.0  # curtosis media de la difusión, K (sin unidades)
+    along: float = 1.0  # difusión a lo largo de las fibras entre la media; a través queda (3 - along) / 2
+
+    def diffusion_left(self, b: float, model: str = "simple", gradient: str = "mean") -> float:
+        """Fracción de la señal que queda con un peso de difusión ``b`` (s/mm²).
+
+        ``gradient``: hacia dónde va respecto a las fibras: ``"mean"`` (la media de tres direcciones perpendiculares,
+        la imagen que da un equipo), ``"along"`` (a lo largo) o ``"across"`` (a través).
+
+        ``model``: ``"simple"`` es ``exp(-b·ADC)``. ``"full"`` añade la perfusión (IVIM, Le Bihan et al., Radiology
+        168:497, 1988) y la curtosis (Jensen et al., MRM 53:1432, 2005):
+        ``f·exp(-b·D*) + (1 - f)·exp(-b·D + b²·D²·K/6)``, con ``D`` elegida para que el ADC medido entre b = 0 y 1000
+        siga siendo el de la tabla. El término de la curtosis sólo vale hasta ``b = 3/(D·K)``; de ahí en adelante se
+        deja fijo.
+        """
+        ways = {"mean": 1.0, "along": self.along, "across": 0.5 * (3.0 - self.along)}
+        if gradient not in ways or model not in ("simple", "full"):
+            raise ValueError(f"difusión desconocida: model={model!r}, gradient={gradient!r}")
+        adc, u = self.adc * ways[gradient], b * 1e-3  # u en ms/µm²: u·ADC no tiene unidades
+        if model == "simple":
+            return float(np.exp(-u * adc))
+        f, fast = self.ivim
+        k = self.kurtosis
+        seen = adc + np.log1p(-f)  # lo que tiene que dar el tejido solo, sin la sangre, en b = 1000
+        d = 3.0 / k * (1.0 - np.sqrt(1.0 - 2.0 * k * seen / 3.0)) if k else seen
+        v = min(u, 3.0 / (d * k)) if k else u
+        return float(f * np.exp(-u * fast) + (1.0 - f) * np.exp(-v * d + (v * d) ** 2 * k / 6.0))
 
     def at_field(self, b0: float) -> tuple[float, float, float, float]:
         """``(PD, T1, T2, T2*)`` en ms al campo ``b0`` (teslas)."""
@@ -58,7 +87,7 @@ MRI: dict[str, MRIProps] = {
     "air": MRIProps(0.0, (1.0, 1.0), (1.0, 1.0), adc=0.0),
     "skin": MRIProps(0.7, (700.0, 850.0), (35.0, 30.0), adc=1.0),
     "fat": MRIProps(0.9, (343.0, 382.0), (58.0, 68.0), adc=0.25),
-    "muscle": MRIProps(0.8, (1130.0, 1420.0), (35.0, 32.0), adc=1.4),
+    "muscle": MRIProps(0.8, (1130.0, 1420.0), (35.0, 32.0), adc=1.4, ivim=(0.06, 20.0), along=1.29),
     "blood": MRIProps(0.85, (1441.0, 1932.0), (290.0, 275.0), adc=1.7),
     "cortical_bone": MRIProps(0.15, (200.0, 250.0), (0.5, 0.4), t2_prime_15=1.0, adc=0.1),
     "trabecular_bone": MRIProps(0.7, (370.0, 400.0), (40.0, 38.0), t2_prime_15=8.0, adc=0.5),
@@ -71,15 +100,17 @@ MRI: dict[str, MRIProps] = {
     "soft_callus": MRIProps(0.8, (1066.0, 1240.0), (42.0, 37.0), adc=1.3),
     # pulmón: poca agua y T2* de 1-2 ms por las paredes de los alveolos
     "lung": MRIProps(0.25, (1200.0, 1300.0), (40.0, 35.0), t2_prime_15=1.8, adc=1.5),
-    "liver": MRIProps(0.8, (586.0, 809.0), (46.0, 34.0), adc=1.28),
-    "kidney": MRIProps(0.85, (1189.0, 1344.0), (86.0, 78.0), adc=1.94),
-    "spleen": MRIProps(0.85, (1057.0, 1328.0), (79.0, 61.0), adc=0.85),
-    "pancreas": MRIProps(0.8, (584.0, 725.0), (46.0, 43.0), adc=1.6),
+    "liver": MRIProps(0.8, (586.0, 809.0), (46.0, 34.0), adc=1.28, ivim=(0.27, 105.0)),
+    "kidney": MRIProps(0.85, (1189.0, 1344.0), (86.0, 78.0), adc=1.94, ivim=(0.30, 52.0)),
+    "spleen": MRIProps(0.85, (1057.0, 1328.0), (79.0, 61.0), adc=0.85, ivim=(0.13, 70.0)),
+    "pancreas": MRIProps(0.8, (584.0, 725.0), (46.0, 43.0), adc=1.6, ivim=(0.26, 78.0)),
     "heart": MRIProps(0.8, (1030.0, 1471.0), (40.0, 47.0), adc=1.5),
     "gut_wall": MRIProps(0.8, (1000.0, 1300.0), (50.0, 45.0), adc=1.3),
     "gut_content": MRIProps(0.8, (900.0, 1100.0), (80.0, 70.0), t2_prime_15=10.0, adc=2.5),
-    "gray_matter": MRIProps(0.82, (1124.0, 1820.0), (95.0, 99.0), t2_prime_15=150.0, adc=0.85),
-    "white_matter": MRIProps(0.70, (884.0, 1084.0), (72.0, 69.0), t2_prime_15=150.0, adc=0.7),
+    "gray_matter": MRIProps(0.82, (1124.0, 1820.0), (95.0, 99.0), t2_prime_15=150.0, adc=0.85, ivim=(0.047, 17.0),
+                            kurtosis=0.7),
+    "white_matter": MRIProps(0.70, (884.0, 1084.0), (72.0, 69.0), t2_prime_15=150.0, adc=0.7, ivim=(0.045, 15.0),
+                             kurtosis=1.05),
     "csf": MRIProps(1.0, (4000.0, 4200.0), (2000.0, 1800.0), t2_prime_15=300.0, adc=3.2),
     "cartilage": MRIProps(0.8, (1066.0, 1240.0), (42.0, 37.0), adc=1.3),
     "tooth": MRIProps(0.1, (200.0, 250.0), (0.3, 0.25), t2_prime_15=1.0, adc=0.1),

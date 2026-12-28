@@ -231,6 +231,7 @@ def test_impossible_bodies_are_explained(session):
     (SMALL + "resonancia s { cuerpo: c, voxel: 1 mm, motor: bloch, secuencia: GRE }", ["imagen"]),
     (SMALL + "resonancia s { cuerpo: c, voxel: 1 mm, motor: bloch, secuencia: UTE, disparos: 30 }", ["imagen"]),
     (SMALL + "resonancia s { cuerpo: c, voxel: 1 mm, motor: bloch, trayectoria: espiral }", ["imagen"]),
+    (SMALL + "resonancia s { cuerpo: c, voxel: 1.5 mm, motor: bloch, secuencia: DWI, trayectoria: epi }", ["imagen"]),
     (SMALL + "penetracion s { cuerpo: c, puntos: 5 }", ["perdida"]),
 ], ids=lambda v: re.search(r"\n(\w+) s", v)[1] if isinstance(v, str) else "")
 def test_simulations_give_their_results(session, code, results):
@@ -387,6 +388,11 @@ def test_copies_are_announced_with_their_name():
     ("motor: bloch, trayectoria: espiral, ancho_banda: 200 Hz", "los gradientes del equipo"),
     ("motor: bloch, secuencia: UTE, trayectoria: cartesiana", "no cabe en una lectura cartesiana"),
     ("secuencia: DWI, motor: bloch, flujo: 0.2 m/s, velocidad_maxima: 1 m/s", "no caben en la misma lectura"),
+    ("direccion_difusion: fibras", "es de la difusión"), ("modelo_difusion: completo", "es de la difusión"),
+    ("motor: bloch, trayectoria: epi, disparos: 4", "en un solo disparo"),
+    ("motor: bloch, trayectoria: epi, corregir_campo: verdadero", "desplaza en vez de emborronar"),
+    ("motor: bloch, secuencia: UTE, trayectoria: epi", "no cabe en una lectura EPI"),
+    ("motor: bloch, perfil_flujo: tapon", "la sangre está quieta"),
 ])
 def test_resonance_options_that_do_not_go_together(session, options, message):
     with pytest.raises(SceneError, match=message) as error:
@@ -410,6 +416,29 @@ resonancia dwi { cuerpo: c, secuencia: DWI, voxel: 1 mm, senal_ruido: 0 }
     assert isinstance(session.names["dwi"].get("adc"), Image)
     with pytest.raises(SceneError, match="sale con «difusion»"):
         session.names["agua"].get("adc")
+
+
+def test_la_perfusion_apaga_de_mas_a_los_organos_irrigados_con_b_pequeno(session):
+    body = """cuerpo c { anatomia: vacio, relleno: musculo, ancho: 20 mm, profundidad: 20 mm
+  circulo viscera { centro: [0, 10] mm, radio: 5 mm, material: higado }
+}
+"""
+    scan = "{ cuerpo: c, secuencia: PD, difusion: 50 s/mm2, voxel: 1 mm, senal_ruido: 0"
+    session.run(body + f"resonancia tejido {scan} }}\nresonancia sangre {scan}, modelo_difusion: completo }}")
+    middle = (slice(8, 12), slice(8, 12))
+    plain, whole = (np.median(session.names[n].data["adc"][middle]) for n in ("tejido", "sangre"))
+    assert plain == pytest.approx(MRI["liver"].adc, rel=0.1) and whole > 3 * plain
+    assert session.names["sangre"].get("adc").vmax > session.names["tejido"].get("adc").vmax
+
+
+def test_a_lo_largo_de_las_fibras_el_musculo_difunde_mas(session):
+    body = "cuerpo c { anatomia: vacio, relleno: musculo, ancho: 20 mm, profundidad: 20 mm }\n"
+    scan = "{ cuerpo: c, secuencia: DWI, voxel: 1 mm, senal_ruido: 0, direccion_difusion:"
+    session.run(body + f"resonancia largo {scan} fibras }}\nresonancia ancho {scan} transversal }}")
+    muscle = MRI["muscle"]
+    along, across = (np.median(session.names[n].data["adc"][8:12, 8:12]) for n in ("largo", "ancho"))
+    assert along == pytest.approx(muscle.adc * muscle.along, rel=0.03)
+    assert across == pytest.approx(muscle.adc * (3 - muscle.along) / 2, rel=0.03)
 
 
 SEGMENT = ("segmento_3d t { hueso: tibia, longitud: 16 mm, resolucion: 0.8 mm, hueco: 1.6 mm, arco: 120 grados, "

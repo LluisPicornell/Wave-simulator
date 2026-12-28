@@ -24,6 +24,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
+from ..core.morphology import parabolic_profile
 from ..core.progress import Progress, report
 from ..materials.mri import FAT_FRACTION, GAMMA_BAR, MRI, SUSCEPTIBILITY_PPM
 from ..materials.tissues import tissue_keys
@@ -31,7 +32,7 @@ from ..phantoms.limb3d import Phantom3D
 from ..phantoms.phantom import TISSUE_INDEX
 from . import noncartesian as nc
 from .dynamics import Flow, Motion, velocity_from_phase
-from .sequences import Sequence, attenuation, resolve, tissue_signal, unweighted
+from .sequences import Sequence, resolve, tissue_signal, unweighted
 from .spatial import (_WATER_TISSUES, FAT_PPM, Free, Isochromats, SliceSelection, Spoil, _even, acquire,
                       cartesian_sequence, preparation, reconstruct)
 from .susceptibility import dipole_field_3d
@@ -78,26 +79,28 @@ def field_map_3d(phantom: Phantom3D, b0: float, direction="x") -> np.ndarray:
 class _Cells:
     """Isocromatos de los planos de celdas, a partir de las propiedades de cada tejido."""
 
-    def __init__(self, b0: float, chemical_shift: bool, diffusion: float = 0.0):
+    def __init__(self, b0: float, chemical_shift: bool, diffusion: Sequence | None = None):
         known = [MRI[k].at_field(b0) for k in tissue_keys()]
         self.pd, self.t1, self.t2 = (np.array([v[n] for v in known]) * f for n, f in ((0, 1.0), (1, 1e-3), (2, 1e-3)))
-        if diffusion:  # lo que se lleva el agua que se mueve, por el ADC de cada tejido
-            self.pd = self.pd * attenuation([MRI[k].adc for k in tissue_keys()], diffusion)
+        if diffusion is not None and diffusion.b:  # lo que se lleva el agua que se mueve en cada tejido
+            self.pd = self.pd * [MRI[k].diffusion_left(diffusion.b, diffusion.diffusion_model, diffusion.gradient)
+                                 for k in tissue_keys()]
         self.r2p = np.array([1e3 / (MRI[k].t2_prime_15 * 1.5 / b0) for k in tissue_keys()])
         self.fat = np.array([FAT_FRACTION.get(k, 0.0) for k in tissue_keys()])
         self.shift = 2 * np.pi * FAT_PPM * 1e-6 * GAMMA_BAR * b0
         self.chemical_shift = chemical_shift
 
-    def plane(self, labels: np.ndarray, field: np.ndarray, phase: np.ndarray, read: np.ndarray) -> list[np.ndarray]:
-        """Los ocho primeros argumentos de ``Isochromats`` y si es sangre, con ``labels[fase, lectura]`` y su ΔB0 en
-        rad/s."""
+    def plane(self, labels: np.ndarray, field: np.ndarray, phase: np.ndarray, read: np.ndarray,
+              flowing: np.ndarray) -> list[np.ndarray]:
+        """Los ocho primeros argumentos de ``Isochromats`` y su ``blood``, con ``labels[fase, lectura]``, su ΔB0 en
+        rad/s y la parte de la velocidad que lleva la sangre de cada celda."""
         columns = []
         for fat in (False, True):
             share = self.pd * (self.fat if fat else 1.0 - self.fat)
             p, r = np.nonzero(share[labels] > 0)
             k, db, off = labels[p, r], field[p, r], self.shift if fat else 0.0
             columns.append((read[r], phase[p], share[k], self.t1[k], self.t2[k], self.r2p[k],
-                            db + off * self.chemical_shift, db + off, k == TISSUE_INDEX["blood"]))
+                            db + off * self.chemical_shift, db + off, flowing[p, r]))
         return [np.concatenate(c) for c in zip(*columns)]
 
 
@@ -176,7 +179,7 @@ def mri_volume(phantom: Phantom3D, sequence: Sequence | str = "T1", b0: float = 
         trajectory = trajectory or ("radial" if seq.te < 1 else "cartesian")
         if seq.te < 1 and selection is not None:
             raise ValueError(f"{seq.name}: no da tiempo a elegir un corte; usa acquisition='volume'")
-        if correct_field and (trajectory == "cartesian" or field is None):
+        if correct_field and (trajectory in ("cartesian", "epi") or field is None):
             raise ValueError("«correct_field» es para las lecturas radial y espiral con «susceptibility»")
         if flow is not None:
             flow = replace(flow, thickness=thickness if selection is not None else normal.size * g.dx)
@@ -185,11 +188,13 @@ def mri_volume(phantom: Phantom3D, sequence: Sequence | str = "T1", b0: float = 
                          motion, flow)
         bandwidth = reader.bandwidth
         zero = np.zeros(labels.shape[1:], np.float32)
-        cells = _Cells(b0, chemical_shift, seq.b)
+        cells = _Cells(b0, chemical_shift, seq)
+        # los vasos van a lo largo de x, el eje del cuerpo: su sección está en los ejes (z, y)
+        flowing = parabolic_profile(phantom.labels == TISSUE_INDEX["blood"]).transpose(order)
 
         def plane_of(j: int) -> list[np.ndarray]:
             db = zero if field is None else 2 * np.pi * field.transpose(order)[j]
-            return cells.plane(labels[j], db, phase, read)
+            return cells.plane(labels[j], db, phase, read, flowing[j])
 
         scale = g.dx**2 / (fov[0] / n_phase * fov[1] / n_read)
         build = _slices if acquisition == "slices" else _slab
@@ -237,14 +242,14 @@ class _Reader:
                                  "da")
             self.cseq, self.path = cartesian_sequence(seq, b0, shape, fov, bandwidth, "x", selection), None
             self.shape, self.busy = shape, self.cseq.tr - self.cseq.post[-1].duration
-        elif trajectory in ("radial", "spiral"):
+        elif trajectory in ("radial", "spiral", "epi"):
             voxel = math.sqrt(fov[0] / shape[0] * fov[1] / shape[1])
-            self.path, bandwidth = nc.plan(trajectory, seq, b0, math.hypot(*fov), voxel, bandwidth, shots, selection)
+            self.path, bandwidth = nc.plan(trajectory, seq, b0, fov, voxel, bandwidth, shots, selection)
             self.shape = self.path.kx.shape
             self.busy = (preparation(seq, b0, selection)[2] + seq.te * 1e-3
                          + (self.shape[1] - self.path.echo) * self.path.dwell)
         else:
-            raise ValueError(f"trayectoria desconocida '{trajectory}' (use 'cartesian', 'radial' o 'spiral')")
+            raise ValueError(f"trayectoria desconocida '{trajectory}' (use 'cartesian', 'radial', 'spiral' o 'epi')")
         self.bandwidth = bandwidth
 
     def kspace(self, iso: Isochromats, **timing) -> np.ndarray:

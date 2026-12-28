@@ -1,4 +1,4 @@
-"""Lecturas radial y espiral del simulador de Bloch (``wavesim.mri.noncartesian``)."""
+"""Lecturas radial, espiral y eco-planar del simulador de Bloch (``wavesim.mri.noncartesian``)."""
 
 import numpy as np
 import pytest
@@ -8,7 +8,7 @@ from wavesim.materials.mri import GAMMA_BAR
 from wavesim.mri import mri_scan, spatial, tissue_signal
 from wavesim.mri import noncartesian as nc
 from wavesim.mri.sequences import resolve
-from wavesim.mri.spatial import ADC, GAMMA, BlochPhysics, Free
+from wavesim.mri.spatial import ADC, GAMMA, BlochPhysics, Free, Isochromats
 from wavesim.phantoms.phantom import TISSUE_INDEX, Phantom
 
 NONE = BlochPhysics.none()
@@ -83,6 +83,33 @@ def test_spiral_respects_the_gradient_system():
     turns, radius = np.unwrap(np.angle(k[1:])), np.abs(k[1:])
     outer, inner = np.interp([turns[-1] - 1, turns[-1] - 1 - 2 * np.pi], turns, radius)
     assert (outer - inner) / 8 == pytest.approx(2 * np.pi / 60e-3, rel=0.01)
+
+
+def test_la_epi_recorre_las_lineas_en_zigzag():
+    traj = nc.epi_trajectory((40e-3, 30e-3), 2e-3, 1000.0)
+    kx, kz = traj.kx[0].reshape(-1, traj.line), traj.kz[0].reshape(-1, traj.line)
+    assert kx.shape == (20, 16), "20 líneas en z (40 mm) de 16 muestras en x (30 mm)"
+    assert np.all(np.diff(kx[0]) > 0) and np.all(np.diff(kx[1]) < 0)
+    assert np.all(np.diff(kz[:, 0]) > 0) and np.all(kz == kz[:, :1])
+    assert traj.dwell * traj.line == pytest.approx(1e-3)
+    assert traj.kx[0, traj.echo] == 0 and traj.kz[0, traj.echo] == 0
+
+
+def test_la_epi_por_lineas_da_la_senal_de_sumar_cada_isocromato():
+    """La suma rápida (unos instantes por línea e interpolación) contra la exacta, muestra a muestra."""
+    rng = np.random.default_rng(3)
+    n = 300
+    x, z = (rng.integers(-10, 10, n) * 1e-3 for _ in range(2))
+    dw, rate = 2 * np.pi * rng.uniform(-300, 300, n), 1 / rng.uniform(0.02, 0.2, n)
+    iso = Isochromats(x, z, np.ones(n), np.ones(n), 1 / rate, dw=dw)
+    seq = resolve("T2", 1.5)
+    traj = nc.plan("epi", seq, 1.5, (30e-3, 30e-3), 2e-3)[0]
+    fast = nc.acquire(iso, seq, 1.5, traj)[0]
+    t = (np.arange(traj.kx.size) - traj.echo) * traj.dwell  # con 180°, el desfase es cero en el eco
+    slow = np.array([np.sum(np.exp(-1j * (kx * x + kz * z + dw * at) - (seq.te * 1e-3 + at) * rate))
+                     for kx, kz, at in zip(traj.kx[0], traj.kz[0], t)])
+    slow *= fast[traj.echo] / slow[traj.echo]  # la misma magnetización de partida
+    assert np.abs(fast - slow).max() < 1e-3 * np.abs(slow).max()
 
 
 def test_ute_shows_cortical_bone_without_being_asked_for_radial():

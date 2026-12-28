@@ -1398,21 +1398,37 @@ def _build_cone_tomography(args: Args, ctx, name):
 # --------------------------------------------------------------------------
 # Resonancia
 # --------------------------------------------------------------------------
-TRAJECTORIES = {"cartesiana": "cartesian", "radial": "radial", "espiral": "spiral"}
+_DIFFUSION_MODELS = {"simple": "simple", "completo": "full"}
+_GRADIENTS = {"media": "mean", "fibras": "along", "transversal": "across"}
+_DIFFUSION = [
+    Param("difusion", "cantidad", "el valor b: cuánto pesan los gradientes de difusión, que apagan al tejido por el "
+          "que el agua se mueve (la señal cae con exp(-b·ADC)); con él sale también «adc»", "s/mm2", low=0.0,
+          high=1e4, auto="1000 en la secuencia DWI, y nada en las demás"),
+    Param("modelo_difusion", "opcion", "«simple» da un ADC a cada tejido; «completo» añade la sangre de los capilares "
+          "(IVIM), que con b pequeños apaga de más a los órganos irrigados, y la curtosis del encéfalo",
+          default="simple", options=tuple(_DIFFUSION_MODELS), advanced=True),
+    Param("direccion_difusion", "opcion", "hacia dónde va el gradiente: «media» de tres direcciones, como la imagen "
+          "de un equipo; «fibras», a lo largo del miembro, o «transversal». Sólo cambia en el músculo",
+          default="media", options=tuple(_GRADIENTS), advanced=True),
+]
+TRAJECTORIES = {"cartesiana": "cartesian", "radial": "radial", "espiral": "spiral", "epi": "epi"}
 MOTIONS = {"respiracion": "breathing", "vaiven": "rigid", "salto": "jump"}
 
 _TRAJECTORY = [
     Param("trayectoria", "opcion", "cómo se recorre la lectura con «bloch»: la cartesiana desplaza la grasa; la radial "
-          "y la espiral la emborronan, y con pocos disparos dejan rayas", options=tuple(TRAJECTORIES),
+          "y la espiral la emborronan, y con pocos disparos dejan rayas; «epi», la de la difusión, lo lee todo de un "
+          "disparo y desplaza la imagen donde el campo se desvía", options=tuple(TRAJECTORIES),
           auto="cartesiana, y radial en UTE", advanced=True),
-    Param("disparos", "entero", "radios o espirales de esas dos lecturas", low=1, high=5000,
+    Param("disparos", "entero", "radios o espirales de «radial» y «espiral»", low=1, high=5000,
           auto="los que llenan la imagen, o 16 espirales", advanced=True),
-    Param("corregir_campo", "logico", "deshace en esas dos lecturas lo que emborrona el desvío del campo, con su mapa",
-          default=False, advanced=True),
+    Param("corregir_campo", "logico", "deshace en «radial» y «espiral» lo que emborrona el desvío del campo, con su "
+          "mapa", default=False, advanced=True),
 ]
 _DYNAMICS = [
-    Param("flujo", "cantidad", "velocidad de la sangre a través del corte: brilla en GRE y se apaga en un espín-eco",
-          "m/s", low=0.0, high=10.0, auto="quieta", advanced=True),
+    Param("flujo", "cantidad", "velocidad de la sangre a través del corte, en el eje del vaso: brilla en GRE y se "
+          "apaga en un espín-eco", "m/s", low=0.0, high=10.0, auto="quieta", advanced=True),
+    Param("perfil_flujo", "opcion", "parabólico, con la del centro el doble de la media, o tapón, toda la sección a la "
+          "misma velocidad", default="parabolico", options=tuple(_PROFILES), advanced=True),
     Param("velocidad_maxima", "cantidad", "mide la velocidad de la sangre por contraste de fase, hasta este valor; por "
           "encima da la vuelta", "m/s", low=1e-3, high=100.0, auto="no se mide", advanced=True),
     Param("movimiento", "opcion", "del cuerpo durante la toma: «respiracion» mueve lo de arriba y deja quieto lo "
@@ -1421,6 +1437,28 @@ _DYNAMICS = [
     Param("periodo_movimiento", "cantidad", "lo que tarda en repetirse, o cuándo ocurre el salto", "s", default=4.0,
           low=1e-3, high=1e5, advanced=True),
 ]
+
+
+def diffusion_sequence(args: Args, sequence):
+    """``sequence`` con las opciones de ``_DIFFUSION``, comprobadas."""
+    if args["difusion"] is not None:
+        sequence = replace(sequence, b=args["difusion"])
+    if not sequence.b:
+        for key in ("modelo_difusion", "direccion_difusion"):
+            if args.given(key):
+                raise _param_error(f"«{key}» es de la difusión, y esta secuencia no la pesa", key,
+                                   "Añade «difusion: 1000 s/mm2» o usa la secuencia DWI.")
+        return sequence
+    if args["velocidad_maxima"]:
+        raise _param_error("la difusión y el contraste de fase no caben en la misma lectura", "difusion",
+                           "Haz dos simulaciones.")
+    return replace(sequence, diffusion_model=_DIFFUSION_MODELS[args["modelo_difusion"]],
+                   gradient=_GRADIENTS[args["direccion_difusion"]])
+
+
+def adc_top(sequence) -> float:
+    """Tope de la escala del mapa de ADC (1e-3 mm²/s): con perfusión, los órganos irrigados suben mucho más."""
+    return 6.0 if sequence.diffusion_model == "full" else 3.5
 
 
 def spin_options(args: Args) -> dict:
@@ -1434,25 +1472,33 @@ def spin_options(args: Args) -> dict:
     path = TRAJECTORIES[args["trayectoria"] or ("radial" if ultrashort else "cartesiana")]
     if not bloch:
         return {}
-    if ultrashort and path == "cartesian":
-        raise _param_error("la secuencia UTE no cabe en una lectura cartesiana", "trayectoria",
-                           "Usa «radial» o «espiral».")
+    if ultrashort and path in ("cartesian", "epi"):
+        raise _param_error(f"la secuencia UTE no cabe en una lectura {'cartesiana' if path == 'cartesian' else 'EPI'}",
+                           "trayectoria", "Usa «radial» o «espiral».")
     if args["disparos"] is not None and path == "cartesian":
         raise _param_error("en la lectura cartesiana hay un disparo por fila de píxeles", "disparos",
                            "Usa «trayectoria: radial» o «espiral», o cambia «voxel».")
+    if args["disparos"] is not None and path == "epi":
+        raise _param_error("la EPI lee la imagen entera en un solo disparo", "disparos",
+                           "Quita «disparos»; para menos distorsión, agranda «voxel».")
     if args["ancho_banda"] is not None and path == "spiral":
         raise _param_error("la velocidad de la espiral la marcan los gradientes del equipo", "ancho_banda",
                            "Para leer más deprisa sube «disparos».")
     if args["corregir_campo"] and path == "cartesian":
         raise _param_error("la lectura cartesiana desplaza en vez de emborronar: no hay nada que deshacer",
                            "corregir_campo", "Usa «trayectoria: radial» o «espiral».")
+    if args["corregir_campo"] and path == "epi":
+        raise _param_error("la EPI desplaza en vez de emborronar, y esa corrección no lo deshace", "corregir_campo",
+                           "Para menos distorsión, agranda «voxel»; o usa «trayectoria: espiral».")
+    if args.given("perfil_flujo") and not args["flujo"]:
+        raise _param_error("eso es del flujo, y aquí la sangre está quieta", "perfil_flujo", "Añade «flujo».")
     if args["velocidad_maxima"] and not args["flujo"]:
         raise _param_error("no hay velocidad que medir con la sangre quieta", "velocidad_maxima", "Añade «flujo».")
     motion = flow = None
     if args["movimiento"]:
         motion = Motion(args["amplitud_movimiento"] * MM, args["periodo_movimiento"], MOTIONS[args["movimiento"]])
     if args["flujo"]:
-        flow = Flow(args["flujo"], args["grosor"] * MM if args["grosor"] else 5e-3)
+        flow = Flow(args["flujo"], args["grosor"] * MM if args["grosor"] else 5e-3, _PROFILES[args["perfil_flujo"]])
     return {"trajectory": path, "shots": args["disparos"], "bandwidth": args["ancho_banda"],
             "correct_field": args["corregir_campo"], "motion": motion, "flow": flow, "venc": args["velocidad_maxima"]}
 
@@ -1462,6 +1508,11 @@ def velocity_shown(velocity: np.ndarray, image: np.ndarray, top: float) -> np.nd
     return np.where(image > 0.15 * top, velocity, 0.0)
 
 
+def epi_line_seconds(cells: float) -> float:
+    """Segundos que cuesta una línea de la eco-planar (medido: se ponen al día y se reparten todos los isocromatos)."""
+    return 5e-3 + 1.1e-7 * cells
+
+
 class Resonance(Simulation):
     def prepare(self) -> None:
         self.dx = self.dx_or(0.15e-3 if not self.body.cross else 0.2e-3)
@@ -1469,12 +1520,7 @@ class Resonance(Simulation):
         self.voxel = max(a["voxel"] * MM, self.dx)
         self.bloch = a["motor"] == "bloch"
         self.spins = spin_options(a)
-        self.sequence = resolve_sequence(a["secuencia"], a["campo"])
-        if a["difusion"] is not None:
-            self.sequence = replace(self.sequence, b=a["difusion"])
-        if self.sequence.b and a["velocidad_maxima"]:
-            raise _param_error("la difusión y el contraste de fase no caben en la misma lectura", "difusion",
-                               "Haz dos simulaciones.")
+        self.sequence = diffusion_sequence(a, resolve_sequence(a["secuencia"], a["campo"]))
 
     def estimate(self) -> Estimate:
         cells, a = self.body.cells(self.dx), self.args
@@ -1492,8 +1538,11 @@ class Resonance(Simulation):
             # Medido: productos de matrices al leer y al reconstruir, y poner al día los espines en cada muestra
             tries = 4 if a["corregir_campo"] else 1  # la imagen se reconstruye una vez por tramo de la lectura
             work = traj.kx.size * (cells / 2.6e9 + tries * pixels / 4e9) + samples * cells * 4e-8
+            if traj.line:
+                work = traj.kx.size // traj.line * epi_line_seconds(cells)
+            shots = f"{traj.shots} disparos" if traj.shots > 1 else "un disparo"
             return Estimate(reads * work * RATES["resonancia"], _rate("resonancia"), cells * 400 / 1e6,
-                            f"{detail}, {traj.shots} disparos de {samples * traj.dwell * 1e3:.2g} ms")
+                            f"{detail}, {shots} de {samples * traj.dwell * 1e3:.2g} ms")
         lines = self.body.size[1] / self.voxel
         return Estimate(reads * cells * (lines * 0.6 if self.bloch else 0.5), _rate("resonancia"),
                         cells * (400 if self.bloch else 60) / 1e6, detail)
@@ -1534,8 +1583,8 @@ class Resonance(Simulation):
         d = self.data
         if "adc" not in d:
             raise SceneError("el mapa de difusión sale con «difusion» o con la secuencia DWI")
-        return Image(d["adc"], d["x"], d["z"], "ADC [1e-3 mm²/s]", name=self.titled("difusión"), vmin=0.0, vmax=3.5,
-                     outlines=d["outlines"])
+        return Image(d["adc"], d["x"], d["z"], "ADC [1e-3 mm²/s]", name=self.titled("difusión"), vmin=0.0,
+                     vmax=adc_top(self.sequence), outlines=d["outlines"])
 
 
 @component("resonancia", "Simulaciones", "Imagen de resonancia magnética.", [
@@ -1546,14 +1595,12 @@ class Resonance(Simulation):
     Param("voxel", "cantidad", "tamaño de píxel", "mm", default=0.4, low=0.05, high=10.0),
     Param("senal_ruido", "cantidad", "relación señal a ruido en el músculo; 0 = sin ruido", default=40.0, low=0.0,
           high=1e6),
-    Param("difusion", "cantidad", "el valor b: cuánto pesan los gradientes de difusión, que apagan al tejido por el "
-          "que el agua se mueve (la señal cae con exp(-b·ADC)); con él sale también «adc»", "s/mm2", low=0.0,
-          high=1e4, auto="1000 en la secuencia DWI, y nada en las demás"),
+    *_DIFFUSION,
     Param("motor", "opcion", "«ecuacion» usa la señal de cada tejido; «bloch» simula los espines, con los artefactos "
           "de susceptibilidad y desplazamiento químico", default="ecuacion", options=("ecuacion", "bloch")),
     *_TRAJECTORY,
     Param("ancho_banda", "cantidad", "velocidad de lectura por píxel: más alta, menos desplazamiento de la grasa",
-          "Hz", low=1.0, high=1e5, auto="130 Hz, y en UTE el máximo del equipo", advanced=True),
+          "Hz", low=1.0, high=1e5, auto="130 Hz; en UTE el máximo del equipo y en EPI hasta 2000 Hz", advanced=True),
     *_DYNAMICS, Param("grosor", "cantidad", "grosor del corte que cruza la sangre", "mm", default=5.0, low=0.1,
                       high=100.0, advanced=True),
     _RESOLUTION, _NOISE_SEED,

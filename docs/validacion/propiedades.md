@@ -24,6 +24,8 @@ ningún valor se salga de lo que difieren entre sí las medidas.
 - **Cristalino en microondas**: el de aquí es la corteza (permitividad 49.0 a 297 MHz); PMC10624254 usa 38.4, que parece el
   núcleo.
 - **Susceptibilidad de los órganos del abdomen**: 0.07-0.18 ppm con un error de 0.05-0.18. No se distingue del músculo.
+  En el riñón, 17 adultos sanos dan 0.04 ± 0.07 ppm el derecho y −0.06 ± 0.19 el izquierdo
+  ([PMC8492554](https://pmc.ncbi.nlm.nih.gov/articles/PMC8492554/)), así que se queda como el agua.
 
 ## Qué sigue sin contrastar
 
@@ -34,6 +36,29 @@ ningún valor se salga de lo que difieren entre sí las medidas.
   de dos.
 - Las estimaciones declaradas: fascia, periostio, callo, hematoma, edema y contenido digestivo.
 - Difusión: sólo se han contrastado siete tejidos (tabla al final); los demás `adc` son estimaciones.
+
+### Difusión más allá de un ADC
+
+Lo usa `modelo_difusion: completo` de la resonancia (`ivim`, `kurtosis` y `along` en `materials/mri.py`). La
+difusividad del tejido se deduce de modo que el ADC entre 0 y 1000 siga siendo el de la tabla de arriba.
+
+| Tejido | Sangre `f` | `D*` (1e-3 mm²/s) | Curtosis | Fuente |
+|---|---|---|---|---|
+| `muscle` en reposo | 6 % | 20 | | [PMC8841570](https://pmc.ncbi.nlm.nih.gov/articles/PMC8841570/) |
+| `liver` | 27 % | 105 | | Barbieri et al. |
+| `kidney` | 30 % | 52 | | Barbieri et al., media de corteza y médula |
+| `spleen` | 13 % | 70 | | Barbieri et al. |
+| `pancreas` | 26 % | 78 | | Barbieri et al. |
+| `gray_matter` | 4.7 % | 17 | 0.7 | [PMC7553810](https://pmc.ncbi.nlm.nih.gov/articles/PMC7553810/), [PMC3596978](https://pmc.ncbi.nlm.nih.gov/articles/PMC3596978/) |
+| `white_matter` | 4.5 % | 15 | 1.05 | [PMC7553810](https://pmc.ncbi.nlm.nih.gov/articles/PMC7553810/), [PMC3596978](https://pmc.ncbi.nlm.nih.gov/articles/PMC3596978/) |
+
+Barbieri et al., Magn Reson Med (2019), [arXiv:1903.00095](https://arxiv.org/abs/1903.00095): los valores del abdomen
+están leídos de la gráfica de su figura 3 (1.5 T), así que son aproximados. La curtosis de la sustancia gris es la de
+los núcleos profundos; la de la corteza no viene en esa tabla.
+
+En el músculo, los tres autovalores del tensor en la pantorrilla en reposo
+([PMC6424658](https://pmc.ncbi.nlm.nih.gov/articles/PMC6424658/)) dan que a lo largo de las fibras difunde 1.29 veces
+la media (`along`), y a través de ellas 0.855.
 
 ## Impedancia de contacto de los electrodos
 
