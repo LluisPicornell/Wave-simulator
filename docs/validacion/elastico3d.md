@@ -259,8 +259,9 @@ Lectura honesta:
 - La capa absorbente refleja dentro del hueso unos 10 dB más que en el tejido
   blando con la CPML (ver arriba): para ondas guiadas a lo largo de la cortical, dejar
   margen.
-- Sin speckle, porosidad, rugosidad ni modo realista en 3D; capas
-  concéntricas.
+- Sin speckle ni modo realista en 3D (canales, trabéculas dibujados); capas concéntricas. La porosidad y la rugosidad
+  del hueso son estadísticas, celda a celda (`phantoms.variability3d`, ver
+  [ultrasonido_focalizado](ultrasonido_focalizado.md#variación-del-hueso-porosidad-y-rugosidad)).
 - Caso de aplicación sólo a 0.5 MHz, isótropo y con un criterio de FAS
   concreto; falta 1 MHz y el tubo anisótropo (el benchmark admite
   `part_aplicacion(freqs=((0.5e6, 0.3e-3), (1e6, 0.2e-3)))`).

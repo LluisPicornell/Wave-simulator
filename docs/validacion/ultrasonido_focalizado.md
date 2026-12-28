@@ -101,14 +101,69 @@ Este modelo no tiene burbujas ni simula la cavitación: sólo dice dónde la pre
 `tests/test_seguridad_ultrasonido.py` y `tests/test_lang_onda3d.py` comprueban la fórmula, la escala con la
 presión y la frecuencia, y el aviso.
 
+## Variación del hueso: porosidad y rugosidad
+
+Las celdas del cuerpo miden décimas de milímetro: no resuelven un canal de Havers (50 µm) ni la rugosidad del
+periostio. Lo que se puede poner es lo que ven las celdas, que es su media, con variación estadística de un punto a otro
+(`wavesim.phantoms.variability3d`). Se piden en `onda_3d`:
+
+```onda
+cuerpo_3d cabeza { region: cabeza }
+onda_3d foco {
+  cuerpo: cabeza
+  porosidad_cortical: 3 %
+  porosidad_trabecular: 5 %
+  rugosidad_hueso: 0.3 mm
+  transductor { foco: [1655, 30, 165] mm, angulo: 90 grados, frecuencia: 250 kHz }
+}
+```
+
+- **Porosidad.** Cada celda de cortical o de hueso esponjoso lleva una fracción de poros que varía con suavidad (un
+  campo gaussiano de manchas de `correlacion_hueso`, 5 mm por defecto) en torno a la de la tabla: 5 % en la cortical y
+  80 % en el esponjoso. `porosidad_cortical: 3 %` es la desviación típica de ese campo, no su valor. El solver la
+  convierte en densidad y velocidades con el medio efectivo de `materials.porous`, el mismo que el modo realista 2D.
+  Con una desviación típica pedida de 4 puntos (3.3 tras recortar la porosidad a no menos de 0) la cortical varía un
+  1.6 % en densidad, un 3.1 % en la velocidad longitudinal y un 3.6 % en la transversal (con 2 puntos, 0.9, 1.7 y
+  2.0 %), y a más poros menos de las tres (la correlación con la porosidad sale por debajo de -0.95). Es lo que
+  antes no se podía hacer: que la velocidad del hueso cambie de un punto a otro, y con ella el foco.
+- **Rugosidad.** Una superficie rugosa de desviación típica `rugosidad_hueso` mueve la frontera dentro de las celdas
+  que corta: la parte de cada una que es hueso cambia en `rugosidad / celda · g`, con `g` un campo gaussiano de
+  varianza 1. No cabe una rugosidad mayor que media celda (la frontera ya es una celda): la escena lo rechaza con el
+  máximo que admite la resolución. Sólo se toca el borde entre hueso y otro tejido, no el de cortical y esponjoso.
+  En media no crea ni quita hueso (una realización se desvía un 4 % de su volumen cortado; la media de 24, un 1 %).
+  Las celdas cortadas sólo se mezclan en onda continua, que es lo que usa `onda_3d`.
+- **Lo que son y lo que no.** Son estadísticas: dan la variación de una persona a otra o de un punto a otro, no el
+  cráneo de nadie en particular; para eso haría falta una imagen de ese hueso. Los poros no se dibujan: la cortical
+  de la tabla es la de un hueso con canales cilíndricos alineados (la mezcla 2D de Hashin-Shtrikman), que en 3D es una
+  aproximación. Las `porous_edge` celdas del borde del dominio (la capa absorbente y cuatro más) llevan la porosidad
+  media, porque un poro dentro de la CPML la desestabiliza, igual que en 2D.
+- **Medido.** En el antebrazo a 150 kHz, con celdas de 1.2 mm (la cortical tiene 159 celdas y es casi toda frontera),
+  dos realizaciones (semillas 0 y 1) de cada una:
+
+  | | presión máxima en el tejido blando | máxima en la cortical | media en la cortical |
+  |---|---|---|---|
+  | `porosidad_cortical: 3 %` | +0.03 y 0.00 % | +0.2 y -1.7 % | -0.1 y -0.5 % |
+  | `rugosidad_hueso: 0.4 mm` | +0.2 y +2.0 % | +22 y +35 % | -2 y +14 % |
+
+  La porosidad apenas se nota con un hueso de dos celdas de grosor, y la rugosidad de un tercio de celda cambia
+  el grosor local del hueso en un tercio, lo que mueve mucho la presión dentro de la placa y poco la del foco. Los
+  números dentro del hueso a esa resolución no son medibles en una persona: sirven para ver que el efecto existe y
+  cuánto varía de una realización a otra. En el antebrazo no hay hueso esponjoso, así que `porosidad_trabecular` no
+  cambia nada (0.00 %); no se ha medido en la cabeza, donde el hueso es más grueso y el efecto puede ser mayor.
+
+`tests/test_variability3d.py` comprueba que sin variación el medio es el de la tabla, que más poros dan menos
+densidad y velocidad, que la rugosidad tiene la desviación pedida y deja el volumen, que una mayor que media celda se
+rechaza y que el campo estabiliza una simulación; `tests/test_lang_onda3d.py` pide las dos opciones desde el lenguaje.
+
 ## Límites
 
 - **Lineal.** No hay armónicos. En agua empiezan a contar por encima de unos megapascales en el foco.
 - **Onda continua.** El resultado es el régimen estacionario. En un pulso corto hay menos interferencia entre el haz y
   sus ecos.
 - **El transductor no refleja**: las ondas que vuelven del hueso lo atraviesan. Uno real devuelve una parte.
-- **Hueso homogéneo**: cortical, trabecular y médula tienen cada uno una velocidad fija. En una persona cambian de un
-  punto a otro, y con ellas el foco. La absorción se toma igual a la atenuación, que incluye dispersión: el calor en el
-  hueso sale mayor que el real.
+- **Hueso con variación sólo estadística**: por defecto cortical, trabecular y médula tienen cada uno una velocidad
+  fija. Con `porosidad_cortical` y `porosidad_trabecular` cambian de una celda a otra, pero con la estadística
+  que se pide y no con la del hueso de nadie. La absorción se toma igual a la atenuación, que incluye dispersión: el
+  calor en el hueso sale mayor que el real.
 - La anatomía está en celdas de 2 mm, y el espesor del cráneo, que decide cuánto pasa, tiene esa precisión.
 - Sin comparar con medidas. Con otros programas, sólo en el banco transcraneal y con todos los tejidos como fluidos.

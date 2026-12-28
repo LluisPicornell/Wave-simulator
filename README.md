@@ -27,7 +27,7 @@ need about 10¹⁰ points per millimetre).
 |---|---|---|
 | **Ultrasound** (0.5-15 MHz) | Full elastodynamics: P and S waves, mode conversion in bone, reflection and refraction by impedance, speckle from microstructure, surface roughness. 4th-order FDTD, with numerical-dispersion correction in `simulate_scan` and `acquire_fmc`. GSLS viscoelastic attenuation with one weight per mechanism (2 mechanisms by default: error < 2 % against the α₀·f^y law within the pulse band). Fluid-solid interface correction at oblique incidence. CPML boundaries, with automatic M-PML when a solid layer (the cortex) crosses them. Optional transversely isotropic cortex (`anisotropic_bone=True`, off by default). Optional nonlinear propagation in soft tissue (Westervelt, B/A per tissue; `nonlinear=True`). | `wavesim.ultrasound` |
 | **Ultrasound imaging** | Probe with element response and apodisation; plane-wave, focused and synthetic-aperture (STA) transmission; pulse-inversion harmonic imaging (`harmonic=True`); DAS, coherence factor, DMAS and SLSC beamformers; two-layer speed correction; optional per-channel electronic noise (`noise_db`); **Doppler** colour, power and spectral, with blood moving between the shots of the ensemble (with a cardiac-pulse waveform and a vector mode from several plane-wave angles), wall filter and Kasai estimator; PSF, speckle, CNR and gCNR metrics; full matrix capture (FMC) and reconstruction with any subset of transmitters and receivers. | `wavesim.ultrasound` (`transducer`, `scan`, `beamforming`, `doppler`, `quality`, `fmc`) |
-| **3D ultrasound** | Same scheme (velocity-stress, 4th order, CPML with automatic M-PML in bone, GSLS, optional anisotropic cortex, interface correction) on a 3D grid, with a tubular tibia phantom. For domains of a few cm at ≲ 1 MHz. Continuous-wave focused ultrasound with `simulate_focused`: bowl or disc transducer, with one or many elements, and phase correction through bone. **Volume scans** with a matrix probe (`simulate_volume`): plane or diverging waves, focused beams and synthetic aperture, DAS, CF and DMAS, and speckle with a calibrated backscatter level and each tissue's frequency law. | `wavesim.ultrasound.elastic3d`, `focused`, `matrix`, `wavesim.phantoms.limb3d` |
+| **3D ultrasound** | Same scheme (velocity-stress, 4th order, CPML with automatic M-PML in bone, GSLS, optional anisotropic cortex, interface correction) on a 3D grid, with a tubular tibia phantom and, optionally, statistical bone porosity and roughness (`variability3d`). For domains of a few cm at ≲ 1 MHz. Continuous-wave focused ultrasound with `simulate_focused`: bowl or disc transducer, with one or many elements, and phase correction through bone. **Volume scans** with a matrix probe (`simulate_volume`): plane or diverging waves, focused beams and synthetic aperture, DAS, CF and DMAS, and speckle with a calibrated backscatter level and each tissue's frequency law. | `wavesim.ultrasound.elastic3d`, `focused`, `matrix`, `wavesim.phantoms.limb3d` |
 | **Radio and microwaves** (10 MHz-300 GHz) | Maxwell FDTD in both polarizations of the plane (TM and TE) with Gabriel 1996 Cole-Cole tissue models: narrowband (properties at f₀) or **broadband** with a multipole Debye fit (ADE) in a single pulse; optional sub-cell averaging; Numba kernels. Gives the field, penetration and SAR. **In 3D** (`MaxwellSolver3D`), a plane wave, a dipole, a coil of one or several turns or a patch near the whole body, with SAR averaged over 10 g and the ICNIRP limits. | `wavesim.em.fdtd_tm`, `fdtd_te`, `fdtd_dispersive`, `maxwell3d` |
 | **Low frequency** (< 10 MHz) | Quasi-static regime div(σ* ∇φ) = 0 with Gabriel's complex admittivity, ideal electrodes or the **complete electrode model (CEM)**, one-step difference reconstruction or **Gauss-Newton** (Tikhonov, Laplacian, NOSER, TV), **GREIT** trained on each body, multigrid preconditioner (EIT). In 2D there are also **finite elements** on triangles that follow the outline, as a second way of computing it (`calculo: elementos`). **In 3D** (`QuasiStaticSolver3D`), on the whole body: tomography with one or more electrode rings, the field of electrical stimulation in each tissue, ECG and EEG of a dipole, muscle with fibres. | `wavesim.em.quasistatic`, `quasistatic3d`, `fem`, `eit`, `multigrid` |
 | **Terahertz, IR, visible, UV** | Light transport: diffusion, ballistic attenuation and **photon Monte Carlo** (MCML/MCX style, Fresnel, optional time resolution, Numba). **In 3D** (`simulate_light`), on the whole body: laser, LED or fibre, and skin detectors with the path and time of flight of the light. | `wavesim.em.optics`, `montecarlo`, `montecarlo3d` |
@@ -523,8 +523,8 @@ those tools, without needing to install them.
 - **2D**: scattering and diffraction by a 3D object are not identical to those
   of a slice (a point source is an infinite line: amplitude decays as d^-1.9
   instead of d^-3 in axial transmission). The 3D solver handles this, but only
-  for small domains (~40 Mcell·step/s per thread, ~130 with 4), without porosity or
-  roughness. The
+  for small domains (~40 Mcell·step/s per thread, ~130 with 4), and bone only has
+  statistical porosity and roughness (cell by cell), not drawn pores. The
   "radiograph" of a 2D slice is a 1D profile; the useful 2D X-ray image is CT.
   For a real radiograph use the cone beam (`radiografia_3d` in the language,
   `conebeam.radiograph` in Python).
@@ -541,7 +541,8 @@ those tools, without needing to install them.
   observer). The absorbing layer reflects, inside bone, −28 dB (amplitude) in 2D and between
   −17 and −20 in 3D, which matters for waves guided along it
   ([estabilidad](docs/validacion/estabilidad.md)). Cortical anisotropy is only
-  grid-aligned.
+  grid-aligned: ignoring an axis tilt of 5° changes the speed across the bone by 0.2 %, 10° by 0.7 % and 20° by
+  2.5 % ([anisotropia](docs/validacion/anisotropia.md)).
 - **Heating**: with a 2D wave, heat does not leave the plane and the rise tends to come
   out high; absorption is taken equal to attenuation. Perfusion rises with temperature and
   stops where tissue coagulates, but how much it rises is approximate. Coagulation uses
@@ -551,7 +552,9 @@ those tools, without needing to install them.
   is not simulated: the mechanical index only warns when it passes 1.9. Not checked against
   measurements in people (it is against FiPy).
 - **Focused ultrasound**: linear and continuous-wave; the transducer does not reflect
-  and each kind of bone has a fixed speed. Behind curved bone, at 6 cells per wavelength,
+  and each kind of bone has a fixed speed unless variation is asked for (`porosidad_cortical`,
+  `porosidad_trabecular`, `rugosidad_hueso`: statistics from cell to cell, not a particular bone; with ±3 % porosity
+  the peak pressure in soft tissue changes by 0.03 %, with 0.4 mm of roughness by 0.2-2 %). Behind curved bone, at 6 cells per wavelength,
   the pressure comes out 3-9 % high. Not for treating anyone.
 - **Radiation**: with protons, neutrons and nuclear gammas are not followed; no heavy
   ions. The treatment couch can be added (`mesa: verdadero`, it takes 2.8 % away at 6 MV),

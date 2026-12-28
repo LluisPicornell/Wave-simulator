@@ -216,20 +216,23 @@ def scatter_texture(phantom, noise: np.ndarray) -> np.ndarray:
     return out
 
 
-def _porous_cells(phantom: Phantom, f0: float, band: np.ndarray, tau_sigma: np.ndarray, rho, cp, cs, tau_p,
-                  tau_s) -> None:
+def _porous_cells(phantom, f0: float, band: np.ndarray, tau_sigma: np.ndarray, rho, cp, cs, tau_p, tau_s,
+                  edge_width: int = MICROSTRUCTURE_EDGE) -> None:
     """Sustituye en las celdas porosas las propiedades de la tabla por las del medio efectivo.
 
     Las propiedades (``materials.porous.acoustic_effective``) y los pesos de
     sus mecanismos GSLS se tabulan en función de la porosidad y se interpolan en
     cada celda. La onda S se suprime donde su velocidad cae por debajo de
     ``MIN_SHEAR_PPW`` puntos por longitud de onda. En la banda de borde
-    (``MICROSTRUCTURE_EDGE``) la porosidad es la media del tejido.
+    (``edge_width`` celdas, por defecto ``MICROSTRUCTURE_EDGE``) la porosidad
+    es la media del tejido. Vale para fantomas 2D y 3D.
     """
     cs_min = MIN_SHEAR_PPW * f0 * phantom.grid.dx
     edge = np.ones(phantom.grid.shape, dtype=bool)
-    e = MICROSTRUCTURE_EDGE
-    edge[e:-e, e:-e] = False
+    if edge_width:
+        edge[(slice(edge_width, -edge_width),) * edge.ndim] = False
+    else:
+        edge[:] = False
     for key in porous.POROUS_TISSUES:
         cells = (phantom.labels == TISSUE_INDEX[key]) & np.isfinite(phantom.porosity)
         if not cells.any():

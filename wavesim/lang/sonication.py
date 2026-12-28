@@ -13,6 +13,7 @@ from ..materials.tissues import tissue_keys
 from ..particles.sources import gantry
 from ..phantoms import Phantom
 from ..phantoms.limb3d import CutCells
+from ..phantoms.variability3d import roughen, with_bone_porosity
 from ..phantoms.organs import ORGAN_INDEX
 from ..ultrasound.focused import Transducer, settling_time, simulate_focused
 from ..ultrasound.safety import MECHANICAL_LIMIT, mechanical_index
@@ -89,6 +90,11 @@ class Sonication(Simulation3D):
         distance = a["distancia"] or self._free_distance(near) or near
         self.transducer, self.distance = self._at(distance), distance * MM
         self.dx = self._cell()
+        rough = self.args["rugosidad_hueso"]
+        if rough is not None and rough * MM > 0.5 * self.dx:
+            raise _param_error(f"con celdas de {1e3 * self.dx:.3g} mm no cabe una rugosidad de {rough:g} mm: el máximo "
+                               f"es media celda, {0.5e3 * self.dx:.3g} mm", "rugosidad_hueso",
+                               "Baja la rugosidad o la «resolucion».")
         self.grid = self._grid()
         self._check_place()
         self.wait = self.args["duracion"] * 1e-6 if self.args["duracion"] else settling_time(self.grid, self.transducer)
@@ -186,7 +192,14 @@ class Sonication(Simulation3D):
 
     def compute(self, progress) -> dict:
         ph, _ = self.body.on_grid(self.grid, outside="water")
+        a = self.args
+        if a["porosidad_cortical"] is not None or a["porosidad_trabecular"] is not None:
+            cortical, trabecular = (0.01 * (a[k] or 0.0) for k in ("porosidad_cortical", "porosidad_trabecular"))
+            ph = with_bone_porosity(ph, cortical, trabecular, MM * a["correlacion_hueso"], a["semilla_hueso"])
         ph.cut = CutCells.find(self.grid, ph.labels, lambda moved: self.body.on_grid(moved, outside="water")[0].labels)
+        if a["rugosidad_hueso"]:
+            ph.cut = roughen(ph.cut, self.grid, MM * a["rugosidad_hueso"], MM * a["correlacion_hueso"],
+                             a["semilla_hueso"])
         g, normal = self.grid, self._plane()
         k, j, i = g.index_of(*self.focus)
         r = simulate_focused(ph, self.transducer, self.frequency, 1e3 * self.a["presion"],
@@ -354,6 +367,17 @@ def _sample(a: np.ndarray, g: Grid3D, points: np.ndarray) -> np.ndarray:
           high=200.0),
     Param("duracion", "cantidad", "lo que se deja propagar la onda antes de medir", "us", low=1.0,
           auto="el doble de lo que tarda en cruzarlo todo", advanced=True),
+    Param("porosidad_cortical", "cantidad", "cuánto varía la porosidad de la cortical de una celda a otra (desviación "
+          "típica, en puntos de porcentaje) en torno al 5 % de la tabla", "%", low=0.0, high=30.0,
+          auto="la de la tabla en todas las celdas", advanced=True),
+    Param("porosidad_trabecular", "cantidad", "lo mismo para el hueso esponjoso, en torno al 80 % de poros de la "
+          "tabla", "%", low=0.0, high=30.0, auto="la de la tabla en todas las celdas", advanced=True),
+    Param("rugosidad_hueso", "cantidad", "desviación típica de la rugosidad de la superficie del hueso; no puede "
+          "pasar de media celda", "mm", low=0.0, high=5.0, auto="superficie lisa", advanced=True),
+    Param("correlacion_hueso", "cantidad", "tamaño de las manchas de la porosidad y la rugosidad del hueso", "mm",
+          default=5.0, low=0.5, high=50.0, advanced=True),
+    Param("semilla_hueso", "entero", "otra semilla da otro hueso con la misma estadística", default=0, low=0,
+          advanced=True),
     replace(_RESOLUTION, high=20.0), DEVICE,
 ], example="""onda_3d foco {
   cuerpo: cabeza
@@ -368,7 +392,9 @@ def _sample(a: np.ndarray, g: Grid3D, points: np.ndarray) -> np.ndarray:
     "foco": "punto [x, y, z] del tejido blando con más presión"},
     children=(Child("transductor", "la fuente", many=False, starter=True),),
     notes="Onda continua, con el cuerpo rodeado de agua como en una bolsa de acoplamiento. El hueso lleva sus ondas "
-          "transversales. El modelo es lineal: por encima de unos megapascales en el foco la onda real tiene "
-          "armónicos que aquí no salen. Es una herramienta para aprender e investigar, no para tratar a nadie.")
+          "transversales. La porosidad y la rugosidad del hueso son estadísticas, no las de un hueso medido: varían "
+          "de una celda a otra, no se dibujan poros. El modelo es lineal: por encima de unos megapascales en el foco "
+          "la onda real tiene armónicos que aquí no salen. Es una herramienta para aprender e investigar, no para "
+          "tratar a nadie.")
 def _build_sonication(args: Args, ctx, name):
     return Sonication("onda_3d", args, ctx, name)

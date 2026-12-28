@@ -1396,6 +1396,11 @@ onda_3d foco {
 | `cuerpo` | cuerpo_3d | obligatorio | Lo que se examina. |
 | `margen` | mm | 20 mm | Lo que se simula alrededor del foco y más allá de él (mínimo 5, máximo 200). |
 | `duracion` | us | el doble de lo que tarda en cruzarlo todo | Lo que se deja propagar la onda antes de medir (mínimo 1). |
+| `porosidad_cortical` | % | la de la tabla en todas las celdas | Cuánto varía la porosidad de la cortical de una celda a otra (desviación típica, en puntos de porcentaje) en torno al 5 % de la tabla (mínimo 0, máximo 30). |
+| `porosidad_trabecular` | % | la de la tabla en todas las celdas | Lo mismo para el hueso esponjoso, en torno al 80 % de poros de la tabla (mínimo 0, máximo 30). |
+| `rugosidad_hueso` | mm | superficie lisa | Desviación típica de la rugosidad de la superficie del hueso; no puede pasar de media celda (mínimo 0, máximo 5). |
+| `correlacion_hueso` | mm | 5 mm | Tamaño de las manchas de la porosidad y la rugosidad del hueso (mínimo 0.5, máximo 50). |
+| `semilla_hueso` | entero | 0 | Otra semilla da otro hueso con la misma estadística (mínimo 0). |
 | `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 20). |
 | `calculo` | procesador · grafica | procesador | En el procesador o en la tarjeta gráfica, que pide «pip install wavesim[gpu]». |
 
@@ -1413,7 +1418,7 @@ Dentro lleva: `transductor`, la fuente.
 | `.pelicula` | La onda propagándose en ese corte |
 | `.foco` | Punto [x, y, z] del tejido blando con más presión |
 
-Onda continua, con el cuerpo rodeado de agua como en una bolsa de acoplamiento. El hueso lleva sus ondas transversales. El modelo es lineal: por encima de unos megapascales en el foco la onda real tiene armónicos que aquí no salen. Es una herramienta para aprender e investigar, no para tratar a nadie.
+Onda continua, con el cuerpo rodeado de agua como en una bolsa de acoplamiento. El hueso lleva sus ondas transversales. La porosidad y la rugosidad del hueso son estadísticas, no las de un hueso medido: varían de una celda a otra, no se dibujan poros. El modelo es lineal: por encima de unos megapascales en el foco la onda real tiene armónicos que aquí no salen. Es una herramienta para aprender e investigar, no para tratar a nadie.
 
 ### `resonancia_3d`
 

@@ -150,7 +150,22 @@ de la máquina compartida, y el resultado es idéntico bit a bit.
 ## Límites
 
 - Sólo ejes alineados con la malla (sin C15/C35): la inclinación del hueso
-  y la de los fragmentos no giran el tensor.
+  y la de los fragmentos no giran el tensor. Girarlo exigiría acoplar la cizalla con las tensiones normales en los dos
+  solvers (NumPy y Numba), en las memorias viscoelásticas y en el paso estable, y no se ha hecho. Lo que se pierde por
+  no hacerlo, medido con Christoffel sobre las rigideces de la tabla (`tests/test_anisotropy.py`): la velocidad de una
+  onda que cruza el hueso (a lo largo de z con el eje inclinado `φ` respecto a x), frente a la del hueso alineado
+  (qP 3221 m/s, qSV 1689 m/s). El error es de segundo orden en `φ`, porque en la dirección transversal la velocidad
+  está en un extremo:
+
+  | Inclinación del eje | qP | qSV |
+  |---|---|---|
+  | 2° | 0.02 % | 0.03 % |
+  | 5° (la tibia del fantoma) | 0.16 % | 0.21 % |
+  | 10° | 0.62 % | 0.79 % |
+  | 20° | 2.5 % | 2.6 % |
+  | 45° | 11.9 % | 5.0 % |
+
+  Es decir, con los pocos grados de un hueso largo no cuenta; con un hueso curvo o un fragmento girado de verdad, sí.
 - c13 no se midió en esas muestras: se toma igual a c23 (ver la tabla).
 - El Q es el mismo en todas las direcciones; la atenuación de la cortical
   también es anisótropa en la realidad (no se modela).

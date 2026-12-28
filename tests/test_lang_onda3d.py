@@ -160,3 +160,19 @@ onda_3d foco {{
     assert needed > 80 and s.check(scene.format("vientre.rinon", 0, f", distancia: {needed} mm")).ok
     wide = s.check(scene.format("vientre.rinon", 180, ", diametro: 120 mm"))  # el cuenco nunca más abierto que f/1
     assert wide.ok
+
+
+def test_bone_porosity_and_roughness_from_the_language(session, tmp_path):
+    """Porosidad y rugosidad estadísticas del hueso: la escena corre, el campo cambia y lo imposible se explica."""
+    options = "resolucion: 1.2 mm\n  porosidad_cortical: 4 %\n  rugosidad_hueso: 0.4 mm"
+    varied = SCENE.replace("resolucion: 1.2 mm", options)
+    s = Session(tmp_path)
+    s.run(varied)
+    plain, rough = session.names["foco"].data, s.names["foco"].data
+    cortical = plain["labels"] == TISSUE_INDEX["cortical_bone"]
+    assert cortical.any() and np.isfinite(rough["pressure"]).all()
+    assert not np.array_equal(plain["pressure"], rough["pressure"])
+    # es una variación, no otro experimento: la presión máxima en el hueso sigue en el orden de la de antes
+    assert rough["pressure"][cortical].max() == pytest.approx(plain["pressure"][cortical].max(), rel=0.2)
+    with pytest.raises(SceneError, match="media celda"):
+        Session(tmp_path).run(SCENE.replace("resolucion: 1.2 mm", "resolucion: 1.2 mm\n  rugosidad_hueso: 1 mm"))

@@ -21,6 +21,18 @@ RHO = ACOUSTIC["cortical_bone"].density
 TI = np.array(CORTICAL_STIFFNESS.plane("longitudinal")) / RHO
 
 
+def test_ignorar_la_inclinacion_del_eje_cuesta_lo_que_dice_la_documentacion():
+    """La velocidad a través del hueso con el eje inclinado phi frente al alineado: segundo orden en phi."""
+    ref = np.array(christoffel_speeds(TI, np.pi / 2))
+    error = {phi: 100 * (np.array(christoffel_speeds(TI, np.radians(90 - phi))) / ref - 1) for phi in (2, 5, 10, 20, 45)}
+    assert ref == pytest.approx([3221.4, 1689.3], abs=0.1)
+    assert error[5] == pytest.approx([0.16, 0.21], abs=0.01) and error[20] == pytest.approx([2.51, 2.64], abs=0.02)
+    assert error[45] == pytest.approx([11.9, 5.0], abs=0.1)
+    # segundo orden: doblar el ángulo cuadruplica el error (para ángulos pequeños)
+    assert error[10] / error[5] == pytest.approx([4.0, 4.0], rel=0.1)
+    assert error[5] / error[2] == pytest.approx([6.25, 6.25], rel=0.2)
+
+
 def _solver(g, stiffness, n_mech=0):
     one = np.ones(g.shape)
     z = np.zeros((n_mech, *g.shape))

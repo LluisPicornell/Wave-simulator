@@ -65,7 +65,7 @@ from . import attenuation as att
 from ._meters3d import HeatMeter3D, PhasorMeter
 from .dispersion import correct, predistorted
 from .elastic_fdtd import C1, C2, ElasticSolver, _matched_step
-from .medium import MIN_SHEAR_PPW, christoffel_speeds, default_mechanisms
+from .medium import MIN_SHEAR_PPW, _porous_cells, christoffel_speeds, default_mechanisms
 
 #: Derivadas de la etapa de velocidades: nombre -> (campo, eje, hacia delante, componente que actualiza).
 #: Ejes de los arrays: 0 = z, 1 = y, 2 = x.
@@ -152,14 +152,23 @@ def isotropic_stiffness_3d(cp, cs) -> np.ndarray:
     return np.stack([p2, p2, p2 - 2.0 * s2, s2, s2])
 
 
+#: Celdas de borde (la CPML por defecto y cuatro más) en las que la porosidad es la media del hueso: un poro
+#: dentro de la capa absorbente la desestabiliza, como en 2D (``medium.MICROSTRUCTURE_EDGE``).
+POROUS_EDGE = 14
+
+
 def elastic_medium_3d(phantom: Phantom3D, f0: float, n_mechanisms: int = 2, attenuation: bool = True,
                       anisotropic_bone: bool = False, dtype=np.float32, continuous: bool = False,
-                      nonlinear: bool = False) -> ElasticMedium3D:
+                      nonlinear: bool = False, porous_edge: int = POROUS_EDGE) -> ElasticMedium3D:
     """Medio del solver 3D a partir de un ``Phantom3D`` (tablas de ``materials.acoustic``).
 
     Los pesos GSLS se ajustan por tejido exactamente como en
     ``medium.elastic_medium`` (filas tejido × onda ajustadas a la vez). No hay
-    *speckle* ni porosidad: el fantoma 3D es de capas homogéneas.
+    *speckle*: el fantoma 3D es de capas homogéneas. Si ``phantom.porosity`` existe
+    (``phantoms.variability3d``), las celdas de hueso toman las propiedades del medio efectivo de ``materials.porous``,
+    como en 2D (cortical con poros cilíndricos, los canales de Havers; es una aproximación en 3D), salvo en las
+    ``porous_edge`` celdas del borde, donde la porosidad es la media. Las celdas cortadas por un borde
+    (``continuous``) llevan la mezcla de las tablas, no del medio poroso.
 
     ``anisotropic_bone``: la cortical toma ``CORTICAL_STIFFNESS`` con el eje del
     hueso a lo largo de x (necesita ``phantom.meta["bone_axis"] == "x"``, que
@@ -189,6 +198,8 @@ def elastic_medium_3d(phantom: Phantom3D, f0: float, n_mechanisms: int = 2, atte
         if n_mech else np.zeros((0, *rho.shape), dtype)
     tau_s = np.stack([phantom.property_map(lambda k, m=m: table[k][1, m], dtype) for m in range(n_mech)]) \
         if n_mech else np.zeros((0, *rho.shape), dtype)
+    if phantom.porosity is not None:
+        _porous_cells(phantom, f0, band, tau_sigma, rho, cp, cs, tau_p, tau_s, porous_edge)
     stiffness = None
     if anisotropic_bone:
         if phantom.meta.get("bone_axis") != "x":
@@ -202,7 +213,17 @@ def elastic_medium_3d(phantom: Phantom3D, f0: float, n_mechanisms: int = 2, atte
         if cells.any():
             # cp y cs (los de la tabla isótropa) siguen normalizando las fuentes, como en 2D
             stiffness = iso.astype(dtype)
-            stiffness[:, cells] = aniso[:, None]
+            if phantom.porosity is None:
+                stiffness[:, cells] = aniso[:, None]
+            else:
+                # Como en 2D (medium._anisotropic_cortex): la desviación anisótropa de la tabla se suma al medio
+                # efectivo de la celda, escalada con su cizalla; un poro resuelto (cs = 0) queda isótropo
+                table = cort.density * isotropic_stiffness_3d(cort.c_p, cort.c_s)
+                deviation = np.array([ti.c_a, ti.c_t, ti.c_ta, ti.g_a, ti.g_t]) - table
+                r = rho[cells].astype(np.float64)
+                mu = r * cs[cells].astype(np.float64) ** 2
+                moduli = r * iso[:, cells] + (mu / (cort.density * cort.c_s**2)) * deviation[:, None]
+                stiffness[:, cells] = moduli / r
     beta = phantom.property_map(lambda k: ACOUSTIC[k].beta, dtype) if nonlinear else None
     medium = ElasticMedium3D(rho, cp, cs, tau_p, tau_s, tau_sigma, f0, stiffness, beta=beta)
     if continuous and phantom.cut is not None and stiffness is None:
@@ -526,8 +547,10 @@ class ElasticSolver3D:
             raise ValueError(f"La malla necesita al menos 4 celdas por eje (es {g.shape})")
         self.f0 = f0
         self.dtype = dtype
+        edge = (npml if np.isscalar(npml) else max(npml)) + 4
         self.medium = m = medium or elastic_medium_3d(phantom, f0, n_mechanisms, attenuation, anisotropic_bone,
-                                                      continuous=period is not None, nonlinear=nonlinear)
+                                                      continuous=period is not None, nonlinear=nonlinear,
+                                                      porous_edge=edge)
         if nonlinear and m.beta is None:
             raise ValueError("nonlinear=True necesita el coeficiente de no linealidad del medio (medium.beta)")
         if m.rho.shape != g.shape:

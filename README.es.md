@@ -25,7 +25,7 @@ malla exigiría unos 10¹⁰ puntos por milímetro).
 |---|---|---|
 | **Ultrasonido** (0.5-15 MHz) | Elastodinámica completa: ondas P y S, conversión de modo en el hueso, reflexión y refracción según la impedancia, speckle por microestructura, rugosidad de las superficies. FDTD de 4.º orden, con corrección de la dispersión numérica en `simulate_scan` y `acquire_fmc`. Atenuación viscoelástica GSLS con un peso por mecanismo (2 mecanismos por defecto: error < 2 % frente a la ley α₀·f^y en la banda del pulso). Corrección de la interfaz fluido-sólido a incidencia oblicua. Bordes CPML, con M-PML automática si una capa sólida (cortical) los cruza. Cortical transversalmente isótropa opcional (`anisotropic_bone=True`, desactivada por defecto). Propagación no lineal opcional en los tejidos blandos (Westervelt, B/A por tejido; `nonlinear=True`). | `wavesim.ultrasound` |
 | **Imagen de ultrasonido** | Sonda con respuesta de elemento y apodización; onda plana, emisión focalizada y STA; imagen armónica por inversión de pulso (`harmonic=True`); formadores de haz DAS, factor de coherencia, DMAS y SLSC; corrección de velocidad por dos capas; ruido electrónico por canal opcional (`noise_db`); **Doppler** color, potencia y espectral, con la sangre corriendo entre las emisiones de la tanda (con forma de latido y modo vectorial a partir de varios ángulos de onda plana), filtro de pared y estimador de Kasai; métricas de PSF, speckle, CNR y gCNR; captura de matriz completa (FMC) y reconstrucción con cualquier subconjunto de emisores y receptores. | `wavesim.ultrasound` (`transducer`, `scan`, `beamforming`, `doppler`, `quality`, `fmc`) |
-| **Ultrasonido 3D** | Mismo esquema (velocidad-tensión, 4.º orden, CPML con M-PML automática en el hueso, GSLS, cortical anisótropa opcional, corrección de interfaz) en malla 3D, con fantoma de tibia tubular. Para dominios de pocos cm a ≲ 1 MHz. Ultrasonido focalizado en onda continua con `simulate_focused`: transductor de cuenco o de disco, de uno o muchos elementos, y corrección de las fases a través del hueso. **Ecografía en volumen** con sonda matricial (`simulate_volume`): ondas planas o divergentes, haces con foco y apertura sintética, DAS, CF y DMAS, y moteado con el nivel de retrodispersión calibrado y la ley de frecuencia de cada tejido. | `wavesim.ultrasound.elastic3d`, `focused`, `matrix`, `wavesim.phantoms.limb3d` |
+| **Ultrasonido 3D** | Mismo esquema (velocidad-tensión, 4.º orden, CPML con M-PML automática en el hueso, GSLS, cortical anisótropa opcional, corrección de interfaz) en malla 3D, con fantoma de tibia tubular y, opcional, porosidad y rugosidad estadísticas del hueso (`variability3d`). Para dominios de pocos cm a ≲ 1 MHz. Ultrasonido focalizado en onda continua con `simulate_focused`: transductor de cuenco o de disco, de uno o muchos elementos, y corrección de las fases a través del hueso. **Ecografía en volumen** con sonda matricial (`simulate_volume`): ondas planas o divergentes, haces con foco y apertura sintética, DAS, CF y DMAS, y moteado con el nivel de retrodispersión calibrado y la ley de frecuencia de cada tejido. | `wavesim.ultrasound.elastic3d`, `focused`, `matrix`, `wavesim.phantoms.limb3d` |
 | **Radio y microondas** (10 MHz-300 GHz) | Maxwell FDTD modo TM con Cole-Cole de Gabriel 1996: banda estrecha (propiedades a f₀) o **banda ancha** con ajuste de Debye multipolo (ADE) en un solo pulso; promedio sub-celda opcional; kernels Numba. Da el campo, la penetración y el SAR. **En 3D** (`MaxwellSolver3D`), una onda plana, un dipolo, una bobina de una o varias vueltas o un parche cerca del cuerpo entero, con la SAR media en 10 g y los límites de la ICNIRP. | `wavesim.em.fdtd_tm`, `fdtd_dispersive`, `maxwell3d` |
 | **Baja frecuencia** (< 10 MHz) | Régimen cuasi-estático div(σ* ∇φ) = 0 con la admitividad compleja de Gabriel, electrodos ideales o **modelo completo de electrodo (CEM)**, reconstrucción de diferencias de un paso o **Gauss-Newton** (Tikhonov, Laplaciano, NOSER, TV), **GREIT** entrenado con cada cuerpo, precondicionador multigrid (EIT). En 2D, además, **elementos finitos** sobre triángulos que siguen el contorno, como segunda forma de calcularlo (`calculo: elementos`). **En 3D** (`QuasiStaticSolver3D`), sobre el cuerpo entero: tomografía con uno o varios anillos de electrodos, campo de la estimulación eléctrica en cada tejido, ECG y EEG de un dipolo, músculo con fibras. | `wavesim.em.quasistatic`, `quasistatic3d`, `fem`, `eit`, `multigrid` |
 | **Terahercios, IR, visible, UV** | Transporte de luz: difusión, atenuación balística y **Monte Carlo de fotones** (estilo MCML/MCX, Fresnel, resolución temporal opcional, Numba). **En 3D** (`simulate_light`), sobre el cuerpo entero: láser, LED o fibra, y detectores en la piel con el camino y el tiempo de vuelo de la luz. | `wavesim.em.optics`, `montecarlo`, `montecarlo3d` |
@@ -524,8 +524,8 @@ esas herramientas, sin necesidad de instalarlas.
 - **2D**: la dispersión y la difracción de un objeto 3D no son idénticas a las de
   un corte (una fuente puntual es una línea infinita: la amplitud decae como
   d^-1.9 en lugar de d^-3 en la transmisión axial). El solver 3D lo resuelve,
-  pero sólo para dominios pequeños (~40 Mceldas·paso/s por hilo, ~130 con 4), sin
-  porosidad ni rugosidad. La
+  pero sólo para dominios pequeños (~40 Mceldas·paso/s por hilo, ~130 con 4), y el
+  hueso sólo tiene porosidad y rugosidad estadísticas (celda a celda), no poros dibujados. La
   "radiografía" de un corte 2D es un perfil 1D; la imagen de rayos X útil en 2D
   es el TAC. Para una radiografía de verdad está el haz cónico (`radiografia_3d` en
   el lenguaje, `conebeam.radiograph` en Python).
@@ -542,7 +542,8 @@ esas herramientas, sin necesidad de instalarlas.
   (sin ruido electrónico ni observador). La capa absorbente refleja dentro del hueso
   −28 dB (amplitud) en 2D y entre −17 y −20 en 3D, y eso cuenta para las ondas guiadas a lo largo de
   él ([estabilidad](docs/validacion/estabilidad.md)). La anisotropía de la cortical sólo está alineada con la
-  malla.
+  malla: ignorar una inclinación del eje de 5° cambia la velocidad a través del hueso un 0.2 %, la de 10° un 0.7 % y
+  la de 20° un 2.5 % ([anisotropia](docs/validacion/anisotropia.md)).
 - **Calentamiento**: con una onda 2D el calor no sale del plano y el aumento tiende a pecar
   por exceso; la absorción se toma igual a la atenuación. El riego sube con la temperatura y
   se para donde el tejido coagula, pero cuánto sube es aproximado; la coagulación usa los
@@ -552,7 +553,9 @@ esas herramientas, sin necesidad de instalarlas.
   cavitación: el índice mecánico sólo avisa si pasa de 1.9. Sin contrastar con medidas en
   personas (sí con FiPy).
 - **Ultrasonido focalizado**: lineal y en onda continua; el transductor no refleja
-  y cada hueso tiene una velocidad fija. Detrás de un hueso curvo, con 6 celdas por longitud de onda,
+  y cada hueso tiene una velocidad fija salvo que se pida variación (`porosidad_cortical`, `porosidad_trabecular`,
+  `rugosidad_hueso`: estadística de una celda a otra, no la de un hueso concreto; con ±3 % de porosidad la presión
+  máxima en el tejido blando cambia un 0.03 %, y con 0.4 mm de rugosidad un 0.2-2 %). Detrás de un hueso curvo, con 6 celdas por longitud de onda,
   la presión sale entre un 3 y un 9 % alta. No es para tratar a nadie.
 - **Radiación**: con protones no se siguen los neutrones ni los gamma nucleares; no hay
   iones pesados. La mesa del aparato se puede poner («mesa: verdadero», quita un 2.8 % a
