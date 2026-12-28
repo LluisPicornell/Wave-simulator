@@ -3,7 +3,8 @@
 Script: `benchmarks/elastic3d_validation.py` (partes `velocidades`,
 `extrusion`, `green`, `reflexion`, `oblicua`, `estabilidad`, `rendimiento` y
 `aplicacion`). Tests rápidos: `tests/test_elastic3d.py` (24 tests, ~25 s con
-Numba y 1 hilo).
+Numba y 1 hilo). Contraste con otro programa (Devito, el mismo esquema escrito
+de otra manera): [cruzada_elastico3d](cruzada_elastico3d.md).
 
 ## Por qué
 
