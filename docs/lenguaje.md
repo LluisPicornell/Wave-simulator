@@ -132,12 +132,22 @@ sobrecarga (`estres`) y contusiones que sólo se ven en resonancia (`contusion_o
 **y** hacia la izquierda del paciente, con el cero en el centro, y **z** de delante hacia atrás. Dentro se pueden poner
 lesiones e implantes (`esfera`, `cilindro`) y una `fractura_3d`.
 
-La complexión se cambia con `estatura` (estira el cuerpo entero manteniendo las proporciones), `anchura` (ancho y
-espesor, en tanto por ciento) y `grasa` (milímetros que se añaden o se quitan debajo de la piel, sin tocar el músculo
-ni el hueso):
+La complexión se cambia con `estatura` (la talla final, con el cuerpo estirado entero), `anchura` (ancho y espesor,
+en tanto por ciento) y `grasa` (milímetros que se añaden o se quitan debajo de la piel, sin tocar el músculo ni el
+hueso):
 
 ```
 cuerpo_3d paciente { region: abdomen, estatura: 1600 mm, anchura: 106 %, grasa: 12 mm }
+```
+
+Y las proporciones, en el cuerpo entero, con `piernas` (largo de la entrepierna al suelo, que en el atlas está al
+45 % de la estatura), `cabeza` (tamaño de la cabeza, con el cuello de transición) y `mamas` (lo que pesan las dos
+juntas: el atlas es un hombre y no las tiene). Los números los pone quien simula; estos dan un cuerpo de 1.10 m y
+21 kg, con la cabeza casi del tamaño de la de un adulto, y una mujer de 1.63 m y 58.7 kg:
+
+```
+cuerpo_3d nino { estatura: 1100 mm, anchura: 65 %, piernas: 80 %, cabeza: 145 % }
+cuerpo_3d mujer { estatura: 1630 mm, anchura: 93 %, mamas: 900 g }
 ```
 
 ```onda

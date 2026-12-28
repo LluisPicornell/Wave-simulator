@@ -367,7 +367,7 @@ docs/           guides, language reference, comparison and validation results
 
 ## Validation
 
-`pytest` (1571 tests) compares each solver
+`pytest` (1577 tests) compares each solver
 with analytic solutions and checks the phantoms and datasets. The scripts in
 `benchmarks/` repeat the comparisons at higher resolution and write their
 tables to [`docs/validacion/`](docs/validacion/) (one document per topic, with
@@ -497,10 +497,14 @@ those tools, without needing to install them.
   speed varies by 5 % and attenuation by up to 50 %.
 - **Whole body**: the anatomy is [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/)
   (© The Database Center for Life Science, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) in 2 mm
-  cells: one adult man of 1.72 m and 70.7 kg. His size and the fat under his skin
-  can be changed (`estatura`, `anchura`, `grasa`: 63 to 87 kg without touching
-  muscle or bone), but there is no female anatomy or child proportions. Muscles,
-  thyroid and lung were incomplete and had to be inferred.
+  cells: one adult man of 1.72 m and 70.7 kg. His size, the fat under his skin,
+  the length of his legs and the size of his head can be changed, and breasts can
+  be added (`estatura`, `anchura`, `grasa`, `piernas`, `cabeza`, `mamas`): 63 to
+  87 kg without touching muscle or bone, a 1.10 m 21 kg child at 5.1 heads tall,
+  or a 1.63 m 58.7 kg woman with 900 g of breast. What is inside is still his:
+  there is no female pelvis or uterus, and a child's organs do not change their
+  proportions to each other. The numbers are yours to choose: there are no growth
+  tables here. Muscles, thyroid and lung were incomplete and had to be inferred.
 - **Attenuation**: with 2 mechanisms (default) the error is < 2 % in the pulse
   band (±0.5-1.8 f₀); for very broadband pulses use `n_mechanisms=3`. With
   1 mechanism, the previous default, it reaches ~14 %. With `y = 2` and very
@@ -587,5 +591,6 @@ those tools, without needing to install them.
 - Complete the cross-validation: SimSonic or elastic k-Wave for bone.
 - Time the GPU backend on a real card and extend it to high-frequency B-mode images.
 - FEM in EIT; shaped cases (not just straight boxes) in the Maxwell chassis.
-- Female and child anatomy (that needs another atlas); training the neural network
-  (PyTorch) on the generated datasets.
+- A real female atlas and a child one, with their own organs (today they are
+  reached by scaling the man's); training the neural network (PyTorch) on the
+  generated datasets.

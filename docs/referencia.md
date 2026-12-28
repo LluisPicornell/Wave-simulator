@@ -210,7 +210,7 @@ fractura_3d { hueso: tibia, hueco: 3 mm, inclinacion: 30 grados }
 
 ### `cuerpo_3d`
 
-El cuerpo entero de un hombre adulto en tres dimensiones, o una parte.
+El cuerpo entero de un hombre adulto en tres dimensiones, o una parte, al que se le pueden cambiar la talla, la grasa y las proporciones.
 
 ```onda
 cuerpo_3d vientre {
@@ -224,9 +224,12 @@ cuerpo_3d vientre {
 | `region` | cuerpo · cabeza · cuello · tronco · torax · abdomen · pelvis · hombro · brazo · codo · antebrazo · mano · muslo · rodilla · pierna · tobillo · pie | cuerpo | Qué parte del cuerpo. |
 | `lado` | izquierda · derecha | izquierda | El lado, en las regiones que están repetidas. |
 | `resolucion` | mm | 2 mm, o la que deje unos 4 millones de celdas | Tamaño de celda; por debajo de 2 mm los contornos se suavizan, pero no hay más detalle (mínimo 0.2, máximo 10). |
-| `estatura` | mm | 1720 mm, la del atlas | Lo que mide de pies a cabeza; estira el cuerpo entero, huesos incluidos, manteniendo las proporciones (mínimo 860, máximo 3440). |
+| `estatura` | mm | 1720 mm, la del atlas | Lo que mide de pies a cabeza; estira el cuerpo entero, huesos incluidos, sin tocar el reparto que dejen «piernas» y «cabeza» (mínimo 860, máximo 3440). |
 | `anchura` | % | 100 % | Ancho y espesor, en parte de los del atlas; la masa va con el cuadrado (mínimo 50, máximo 200). |
 | `grasa` | mm | 0 mm | Grasa que se añade debajo de la piel, o se quita si es negativa; sólo donde el atlas ya tiene grasa, así que no engorda la cara ni los dedos (mínimo -100, máximo 100). |
+| `piernas` | % | 100 % | Largo de las piernas, de la entrepierna al suelo, en parte del que tiene el atlas; un niño las tiene más cortas en proporción, y el tronco no cambia (mínimo 50, máximo 200). |
+| `cabeza` | % | 100 % | Tamaño de la cabeza en parte del que tiene el atlas; un niño la tiene mayor en proporción, y el cuello hace de transición (mínimo 50, máximo 200). |
+| `mamas` | g | 0 g | Lo que pesan las dos juntas; el atlas no las tiene, y se ponen delante del tórax como grasa con un núcleo de glándula (mínimo 0, máximo 5000). |
 
 Dentro lleva: `fractura_3d`, fractura de un hueso largo; `esfera`, lesión o implante, en el orden en que se pintan (uno o varios); `cilindro`, lesión o implante, en el orden en que se pintan (uno o varios).
 

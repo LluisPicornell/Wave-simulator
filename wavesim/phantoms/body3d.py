@@ -27,7 +27,7 @@ from ..core.grid import Grid2D
 from ..core.grid3d import Grid3D
 from ..core.morphology import distance_inside, flood, grow
 from ..materials import xray
-from .build import Build, reshape_fat, stretch
+from .build import Build, add_breasts, reshape_fat, reshape_parts, stretch
 from .limb3d import Phantom3D
 from .organs import ORGAN_INDEX, ORGANS
 from .phantom import TISSUE_INDEX, Phantom
@@ -45,6 +45,11 @@ class Region:
     #: Punto de dentro. Si se da, sólo queda lo que está unido a él dentro de la caja (el brazo sin el tronco).
     seed: tuple[float, float, float] | None = None
 
+
+#: Regiones en las que se pueden cambiar las proporciones (hacen falta la entrepierna y el cuello).
+WHOLE_BODY = ("cuerpo",)
+#: Regiones en las que caben las mamas (hace falta el tórax).
+WITH_CHEST = ("cuerpo", "torax", "tronco")
 
 REGIONS: dict[str, Region] = {
     "cuerpo": Region((-0.004, 1.736), (-0.338, 0.338)),
@@ -146,6 +151,12 @@ class BodyPhantom(Phantom3D):
         """Masa de cada órgano presente, en kg, con las densidades de ``materials.xray``."""
         tissue = {o.key: o.tissue for o in ORGANS}
         return {k: v * density(tissue[k]) for k, v in self.organ_volumes().items()}
+
+
+def stature(organs: np.ndarray, grid: Grid3D) -> float:
+    """Lo que mide el cuerpo de pies a cabeza en la malla, en metros."""
+    there = np.nonzero((organs != ORGAN_INDEX["outside"]).any(axis=(0, 1)))[0]
+    return float(grid.x[there[-1]] - grid.x[there[0]]) + grid.dx
 
 
 def density(tissue: str) -> float:
@@ -415,16 +426,25 @@ def body_phantom(region: str = "cuerpo", dx: float | None = None, side: str = "i
     - ``side``: ``"izquierda"`` o ``"derecha"`` en las regiones que están a los dos lados.
     - ``background``: lo que hay fuera de la piel. Para la ecografía conviene ``"water"``, que hace de gel.
     - ``box``: ``((x0, x1), (y0, y1), (z0, z1))`` en metros, para recortar a mano en lugar de ``region``.
-    - ``build``: la complexión (``Build``), que cambia la talla y la grasa bajo la piel.
+    - ``build``: la complexión (``Build``), que cambia la talla, la grasa bajo la piel, las proporciones de las
+      piernas y la cabeza, y las mamas.
 
     La malla del resultado conserva las coordenadas del cuerpo. Máscaras: ``fracture`` y ``hematoma`` con fractura.
     """
     g, part = region_organs(region, side, box, atlas)
-    if build is not None and (build.height != 1.0 or build.width != 1.0):
-        part, g = stretch(part, g, build, ORGAN_INDEX)
-    if build is not None and build.fat:
-        # antes de cambiar de celda: a la del atlas, la piel que se mueve mide lo que mide de verdad
-        part, g = reshape_fat(part, g, build.fat, ORGAN_INDEX)
+    if build is not None:
+        tall = build.height
+        if build.legs != 1.0 or build.head != 1.0:
+            # antes de la talla: así la estatura que se pida sale entera, con el reparto de las proporciones
+            part, g = reshape_parts(part, g, build, ORGAN_INDEX)
+            tall = build.stature() / stature(part, g) if build.height != 1.0 else 1.0
+        if tall != 1.0 or build.width != 1.0:
+            part, g = stretch(part, g, build, ORGAN_INDEX, tall)
+        # lo que se mueve o se añade sobre la piel va en la celda del atlas, donde mide lo que mide de verdad
+        if build.fat:
+            part, g = reshape_fat(part, g, build.fat, ORGAN_INDEX)
+        if build.breasts:
+            part, g = add_breasts(part, g, build.breasts, ORGAN_INDEX)
     if dx is not None and abs(dx - g.dx) > 1e-9:
         size = [max(int(round(n * g.dx / dx)), 4) for n in (g.nx, g.ny, g.nz)]
         edge = [a0 - 0.5 * g.dx + 0.5 * dx for a0 in (g.x0, g.y0, g.z0)]

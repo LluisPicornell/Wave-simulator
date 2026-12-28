@@ -370,7 +370,7 @@ docs/           guías, referencia del lenguaje, comparativa y resultados de val
 
 ## Validación
 
-`pytest` (1571 tests) compara cada solver con
+`pytest` (1577 tests) compara cada solver con
 soluciones analíticas y comprueba los fantomas y los datasets. Los benchmarks
 de `benchmarks/` repiten las comparaciones con más resolución y escriben sus
 tablas en [`docs/validacion/`](docs/validacion/) (un documento por tema, con
@@ -498,10 +498,15 @@ esas herramientas, sin necesidad de instalarlas.
   varían un 5 % en velocidad del sonido y hasta un 50 % en atenuación.
 - **Cuerpo entero**: la anatomía es la de [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/)
   (© The Database Center for Life Science, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), en celdas
-  de 2 mm: un hombre adulto de 1.72 m y 70.7 kg. Se le puede cambiar la talla y la
-  grasa de debajo de la piel («estatura», «anchura», «grasa»: de 63 a 87 kg sin
-  tocar músculo ni hueso), pero no hay anatomía de mujer ni proporciones de niño.
-  Los músculos, el tiroides y el pulmón no venían completos y se dedujeron.
+  de 2 mm: un hombre adulto de 1.72 m y 70.7 kg. Se le pueden cambiar la talla, la
+  grasa de debajo de la piel, el largo de las piernas y el tamaño de la cabeza, y
+  se le pueden poner mamas («estatura», «anchura», «grasa», «piernas», «cabeza»,
+  «mamas»): de 63 a 87 kg sin tocar músculo ni hueso, un niño de 1.10 m y 21 kg
+  con 5.1 estaturas por cabeza, o una mujer de 1.63 m y 58.7 kg con 900 g de mama.
+  Lo de dentro sigue siendo del atlas: no hay pelvis de mujer ni útero, y los
+  órganos de un niño no cambian de proporción entre ellos. Las medidas las pone
+  quien simula: aquí no hay tablas de crecimiento. Los músculos, el tiroides y el
+  pulmón no venían completos y se dedujeron.
 - **Atenuación**: con 2 mecanismos (por defecto) el error es < 2 % en la banda
   del pulso (±0.5-1.8 f₀); en pulsos de banda muy ancha usar `n_mechanisms=3`.
   Con 1 mecanismo, el valor anterior, llega a ~14 %. Con `y = 2` y pérdidas muy
@@ -589,5 +594,6 @@ esas herramientas, sin necesidad de instalarlas.
 - Completar la comparación cruzada: SimSonic o k-Wave elástico para el hueso.
 - Medir la GPU en una tarjeta de verdad y llevar a ella los B-mode a frecuencias altas.
 - FEM en EIT; carcasas con forma (no sólo cajas rectas) en el chasis de Maxwell.
-- Anatomía de mujer y de niño (hace falta otro atlas); entrenamiento de la red
-  neuronal (PyTorch) sobre los datasets generados.
+- Un atlas de mujer y otro de niño de verdad, con sus órganos (ahora se llega a
+  ellos escalando el del hombre); entrenamiento de la red neuronal (PyTorch)
+  sobre los datasets generados.
