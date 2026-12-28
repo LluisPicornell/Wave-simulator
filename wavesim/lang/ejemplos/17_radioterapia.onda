@@ -24,6 +24,20 @@ dosis conformado {
   }
 }
 
+# Y protegiendo los riñones: los haces que pasan por ellos reparten las láminas en segmentos, y a su sombra llega el
+# 30 %. Lo que ganan los riñones lo paga en parte la cobertura del tumor, que se ve en el histograma
+dosis protegido {
+  cuerpo: vientre
+  prescrita: 2 Gy
+  particulas: 4e6
+  para giro en [0, 120, 240] grados {
+    haz {
+      energia: 10 MeV, angulo: giro, campo: [40, 40] mm, laminas: 5 mm, margen: 5 mm
+      proteger: rinon, deja_pasar: 30 %
+    }
+  }
+}
+
 # La energía se elige para que los protones se paren justo detrás del tumor, y «meseta» reparte la dosis en su grosor
 dosis protones {
   cuerpo: vientre
@@ -34,13 +48,15 @@ dosis protones {
 
 mostrar fotones, conformado, protones
 mostrar fotones.profundidad, protones.profundidad
+mostrar conformado.histograma, protegido.histograma
 
 tabla reparto {
-  columnas: ["", "fotones", "con láminas", "protones"]
-  fila: ["tumor", fotones.tumor, conformado.tumor, protones.tumor]
-  fila: ["hígado", fotones.higado, conformado.higado, protones.higado]
-  fila: ["riñones", fotones.rinon, conformado.rinon, protones.rinon]
-  fila: ["médula espinal", fotones.medula_espinal, conformado.medula_espinal, protones.medula_espinal]
-  fila: ["todo el abdomen", fotones.media, conformado.media, protones.media]
+  columnas: ["", "fotones", "con láminas", "protegiendo", "protones"]
+  fila: ["tumor", fotones.tumor, conformado.tumor, protegido.tumor, protones.tumor]
+  fila: ["hígado", fotones.higado, conformado.higado, protegido.higado, protones.higado]
+  fila: ["riñones", fotones.rinon, conformado.rinon, protegido.rinon, protones.rinon]
+  fila: ["médula espinal", fotones.medula_espinal, conformado.medula_espinal, protegido.medula_espinal,
+         protones.medula_espinal]
+  fila: ["todo el abdomen", fotones.media, conformado.media, protegido.media, protones.media]
 }
 mostrar reparto

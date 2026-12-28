@@ -325,7 +325,9 @@ mostrar yodo.volumen, yodo.organos
 El cabezal lleva lo que lleva uno de verdad. Con `laminas` las del colimador recortan el campo a la forma que tiene
 el blanco visto desde la fuente, con el `margen` que se pida: a igual dosis en el blanco, el resto del cuerpo se lleva
 bastante menos. Con `cuna` se pone metal delante, nada en un borde del campo y lo que se diga en el de enfrente, y la
-dosis queda inclinada; 10 mm de cobre la inclinan unos 30° ([validación](validacion/particulas.md)).
+dosis queda inclinada; 10 mm de cobre la inclinan unos 30°. Con `proteger`, además, el haz se reparte en varios
+segmentos para que detrás de un órgano llegue sólo `deja_pasar`: lo que ese órgano gana lo paga en parte la cobertura
+del blanco, así que conviene mirar el histograma ([validación](validacion/particulas.md#varios-segmentos-por-haz)).
 
 ```onda
 cuerpo_3d tripa {
@@ -337,6 +339,12 @@ dosis conformado {
   prescrita: 2 Gy
   haz { energia: 6 MeV, campo: [80, 80] mm, laminas: 10 mm, margen: 5 mm }   # se ajustan al tumor
   haz { energia: 6 MeV, angulo: 90 grados, campo: [80, 80] mm, cuna: 10 mm, conformar: tumor, laminas: 5 mm }
+}
+dosis sin_rinones {
+  cuerpo: tripa
+  prescrita: 2 Gy
+  haz { energia: 6 MeV, campo: [80, 80] mm, laminas: 5 mm, proteger: rinon, deja_pasar: 30 % }
+  haz { energia: 6 MeV, angulo: 90 grados, campo: [80, 80] mm, laminas: 5 mm, proteger: rinon }
 }
 ```
 

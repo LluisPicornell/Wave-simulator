@@ -489,10 +489,34 @@ def test_la_cuna_inclina_la_dosis_hacia_su_lado_fino(session):
     ("haz { conformar: higado }", "es de las láminas"),
     ("haz { margen: 10 mm }", "es de las láminas"),
     ("haz { laminas: 10 mm, conformar: zanahoria }", "no es ningún órgano"),
+    ("haz { proteger: rinon }", "es de las láminas"),
+    ("haz { campo: [60, 60] mm, laminas: 10 mm, deja_pasar: 20 % }", "cuánto llega a lo protegido"),
+    ("haz { campo: [60, 60] mm, laminas: 10 mm, proteger: zanahoria }", "no es ningún órgano"),
 ])
 def test_cunas_y_laminas_imposibles_en_el_lenguaje(session, inside, message):
     with pytest.raises(SceneError, match=message):
         session.run(BELLY + f"dosis d {{ cuerpo: vientre, particulas: 1e3, {inside} }}")
+
+
+def test_proteger_un_organo_le_quita_haz_repartiendolo_en_segmentos(session):
+    """El riñón de detrás del tumor se lleva menos; el montaje enseña los contornos de los segmentos."""
+    session.run(BELLY)
+    plan = ("dosis {name} {{ cuerpo: vientre, particulas: 3e4, prescrita: 2 Gy\n"
+            "  para giro en [0, 90] grados {{ haz {{ energia: 10 MeV, angulo: giro, campo: [60, 60] mm, "
+            "laminas: 5 mm{extra} }} }} }}")
+    session.run_line(plan.format(name="entero", extra=""))
+    session.run_line(plan.format(name="protegido", extra=", proteger: rinon, deja_pasar: 10 %"))
+    whole, safe = (session.names[n] for n in ("entero", "protegido"))
+    assert safe.data["regions"]["kidney"][0] < 0.8 * whole.data["regions"]["kidney"][0]
+    outlines_of = [len(sim.setup_view().payload()["beams"][0]["lines"]) for sim in (whole, safe)]
+    assert outlines_of[1] > outlines_of[0]
+    # sin pisar la abertura, el haz se queda como estaba y se dice
+    session.events.clear()
+    session.run_line(plan.format(name="lejos", extra=", proteger: bazo"))
+    assert any("no cae en la abertura" in data["text"] for kind, data in session.events if kind == "aviso")
+    session.events.clear()  # sin margen, la sombra del propio tumor tapa toda la abertura que se le ajusta
+    session.run_line(plan.format(name="tapado", extra=", margen: 0 mm, proteger: tumor"))
+    assert any("tapa toda la abertura" in data["text"] for kind, data in session.events if kind == "aviso")
 
 
 def test_las_laminas_necesitan_un_blanco(session):

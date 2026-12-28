@@ -6,8 +6,9 @@ import numpy as np
 import pytest
 
 from wavesim.core.grid3d import Grid3D
-from wavesim.particles import (Beam, EnergySpectrum, MultiBeam, OrganSource, PointSource, Precision, _transport as tr,
-                               conform, decays, from_tube, gantry, linac_spectrum, precision_for, simulate_dose)
+from wavesim.particles import (Beam, EnergySpectrum, MultiBeam, OrganSource, PointSource, Precision, Segment,
+                               _transport as tr, conform, decays, from_tube, gantry, linac_spectrum,
+                               precision_for, shield, simulate_dose)
 from wavesim.particles.atoms import ENERGY, MEC2, compound, photon_coefficients
 from wavesim.particles.tables import build_tables
 from wavesim.phantoms import TISSUE_INDEX
@@ -313,6 +314,82 @@ def test_las_laminas_se_ajustan_a_lo_que_se_ve_del_blanco():
         conform(beam, np.empty((0, 3)), 0.01)
     with pytest.raises(ValueError):
         conform(beam, ball, 0.0)
+
+
+def fluence(beam, along, across, n: int = 400_000) -> float:
+    """Fluencia en una franja del plano del isocentro, con 1 la del haz abierto."""
+    at, _ = field_points(beam, n)
+    inside = (at[:, 0] >= along[0]) & (at[:, 0] < along[1]) & (at[:, 1] >= across[0]) & (at[:, 1] < across[1])
+    return inside.sum() / n * beam.flux() / ((along[1] - along[0]) * (across[1] - across[0]))
+
+
+def test_los_segmentos_suman_su_fluencia_donde_se_solapan():
+    """Cada segmento da la suya con sus unidades de monitor: donde se ven dos, llega la suma."""
+    wide, half = ((-0.03, 0.03),) * 6, ((0.0, 0.03),) * 6
+    beam = Beam(1.0, (0.0, 0.0, 0.2), field=(0.06, 0.06), distance=None, leaf_width=0.01,
+                segments=(Segment(wide, 0.4), Segment(half, 1.0)))
+    assert fluence(beam, (-0.025, 0.025), (-0.025, -0.005)) == pytest.approx(0.4, rel=0.03)
+    assert fluence(beam, (-0.025, 0.025), (0.005, 0.025)) == pytest.approx(1.4, rel=0.03)
+    assert beam.flux() == pytest.approx(0.4 * 0.06**2 + 0.06 * 0.03)
+    assert len(beam.aperture()) == 2  # el contorno de cada segmento
+    one = Beam(1.0, (0.0, 0.0, 0.2), field=(0.06, 0.06), leaves=wide, leaf_width=0.01)
+    assert one.flux() == pytest.approx(0.06**2)
+    # la fuga del cabezal crece con las unidades de monitor, no con lo que se abre
+    leaky = replace(beam, leakage=0.002, leakage_field=(0.3, 0.3))
+    assert leaky.flux() - beam.flux() == pytest.approx(0.002 * 1.4 * 0.09)
+    for bad, message in (({"leaves": wide}, "no las dos"), ({"segments": ()}, "al menos un segmento"),
+                         ({"segments": (Segment(wide, -1.0),)}, "unidades de monitor"),
+                         ({"segments": (Segment(wide, 0.0),)}, "unidades de monitor"),
+                         ({"segments": (Segment(((0.01, 0.0),)),)}, "al menos tan grande")):
+        with pytest.raises(ValueError, match=message):
+            replace(beam, **bad)
+
+
+def rods(*where: float) -> tuple[Beam, np.ndarray, np.ndarray]:
+    """Un haz paralelo conformado a un blanco de 60 mm y los puntos de unas barras de 8 mm que lo cruzan."""
+    line = np.arange(-0.030, 0.0301, 0.001)
+    x, y = np.meshgrid(line, line, indexing="ij")
+    target = np.stack([x.ravel(), y.ravel(), np.full(x.size, 0.2)], axis=1)
+    organ = target[np.any([np.abs(target[:, 1] - at) < 0.0041 for at in where], axis=0)]
+    beam = conform(Beam(1.0, (0.0, 0.0, 0.2), field=(0.08, 0.08), distance=None), target, 0.01, transmission=0.0)
+    return beam, organ, target
+
+
+@pytest.mark.parametrize("keep", [0.0, 0.3])
+def test_a_la_sombra_del_organo_protegido_llega_lo_que_se_deja_pasar(keep):
+    """Fuera de la sombra la fluencia es la del haz sin segmentar, y dentro, ``keep`` de ella."""
+    beam, organ, _ = rods(0.0)
+    safe = shield(beam, organ, keep)
+    assert len(safe.segments) == (2 if keep == 0.0 else 3)  # los dos lados, y todo el campo si algo pasa
+    assert fluence(safe, (-0.025, 0.025), (-0.003, 0.003)) == pytest.approx(keep, abs=0.01)
+    for side in ((-0.03, -0.01), (0.01, 0.03)):
+        assert fluence(safe, (-0.025, 0.025), side) == pytest.approx(1.0, rel=0.03)
+    assert safe.flux() < beam.flux()
+
+
+def test_entre_dos_organos_protegidos_no_se_tapa_nada():
+    """Con dos piezas, cada lámina abre tres huecos en tres segmentos, y el de en medio sigue entero."""
+    beam, organ, _ = rods(-0.015, 0.015)
+    safe = shield(beam, organ, 0.2)
+    assert len(safe.segments) == 4
+    for at, want in ((-0.015, 0.2), (0.0, 1.0), (0.015, 0.2), (0.028, 1.0)):
+        assert fluence(safe, (-0.025, 0.025), (at - 0.003, at + 0.003)) == pytest.approx(want, rel=0.05)
+
+
+def test_proteger_lo_que_no_se_ve_o_lo_tapa_todo():
+    """Fuera de la abertura el haz queda igual; tapándola entera baja todo, y sin dejar pasar nada no hay haz."""
+    beam, organ, target = rods(0.0)
+    assert shield(beam, organ + [0.0, 0.1, 0.0], 0.2) is beam
+    assert shield(beam, organ, 1.0) is beam
+    # la abertura lleva 5 mm de margen sobre el blanco: para taparla entera la sombra se ensancha eso y algo más
+    dimmed = shield(beam, target, 0.25, margin=0.006)
+    assert [s.leaves for s in dimmed.segments] == [beam.leaves] and dimmed.segments[0].weight == 0.25
+    with pytest.raises(ValueError, match="tapa toda"):
+        shield(beam, target, 0.0, margin=0.006)
+    with pytest.raises(ValueError, match="conformar"):
+        shield(replace(beam, leaves=None), organ, 0.2)
+    with pytest.raises(ValueError, match="de 0 a 1"):
+        shield(beam, organ, 1.5)
 
 
 def test_la_cuna_atenua_el_haz_segun_el_metal_que_le_pone_delante():

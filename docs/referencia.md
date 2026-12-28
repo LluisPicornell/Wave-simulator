@@ -681,11 +681,13 @@ haz { energia: 6 MeV, angulo: 90 grados, campo: [60, 40] mm }
 | `conformar` | órgano o lesión | la lesión, o la fractura si la hay | Órgano o lesión al que se ajustan las láminas. |
 | `margen` | mm | 5 mm | Lo que las láminas abren de más alrededor del blanco (mínimo 0, máximo 100). |
 | `transmision` | % | 2 % | Lo que pasa por las láminas cerradas, en parte de lo que pasa por la abertura; en un colimador real, del 1.5 al 2 % (mínimo 0, máximo 10). |
+| `proteger` | órgano o lesión | ninguno: un solo segmento | Órgano o lesión al que se le quita haz: las láminas lo reparten en segmentos, uno con todo el campo y otros a cada lado de su sombra (planificación directa, paso a paso). |
+| `deja_pasar` | % | 30 % | Parte de la fluencia que llega a la sombra de lo protegido; fuera de ella llega toda (mínimo 0, máximo 100). |
 | `fuga` | % | 0 % | Radiación que se cuela por el colimador, en parte de la que hay dentro del campo; la norma deja hasta 0.2 % en un acelerador clínico (mínimo 0, máximo 10). |
 | `campo_maximo` | mm | 400 mm | El campo mayor que abre el cabezal, por donde se reparte la fuga (mínimo 10, máximo 2000). |
 | `peso` | número | 1 | Parte de las partículas que lleva, respecto a los otros haces (mínimo 0, máximo 1e+06). |
 
-Va dentro de «dosis». Con protones: «haz { particula: protones, energia: 150 MeV, meseta: 40 mm }». Los fotones del acelerador salen del frenado en wolframio, filtrados como en uno real.
+Va dentro de «dosis». Con protones: «haz { particula: protones, energia: 150 MeV, meseta: 40 mm }». Los fotones del acelerador salen del frenado en wolframio, filtrados como en uno real. Con «laminas» y «proteger», el haz da varios segmentos y la fluencia de cada punto es la suma de los que lo ven; los pesos de los segmentos salen de «deja_pasar», no de un optimizador.
 
 ### `fuente`
 

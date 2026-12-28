@@ -1,4 +1,4 @@
-"""Cuña y colimador multiláminas en un cubo de agua, medidos como se miden en un acelerador.
+"""Cuña, colimador multiláminas y haces por segmentos en un cubo de agua, medidos como se miden en un acelerador.
 
 Uso: python benchmarks/cuna_laminas.py [celda en mm] [partículas]        # por defecto 5 mm y 8 millones
 
@@ -11,6 +11,9 @@ sin ella. Una cuña clínica va de 15 a 60 grados con factores de 0.75 a 0.35 (K
 
 De las láminas salen la penumbra del borde (la anchura del 80 al 20 % de la dosis, de 6 a 9 mm a esa profundidad en un
 acelerador real) y lo que pasa por donde están cerradas.
+
+De los segmentos (``shield``), cuánta dosis llega de verdad a la sombra de lo protegido y lo que se gana y se pierde al
+usarlos en el caso clásico de la modulación de intensidad, un blanco que abraza la médula.
 """
 
 import sys
@@ -18,7 +21,7 @@ import sys
 import numpy as np
 
 from wavesim.core.grid3d import Grid3D
-from wavesim.particles import Beam, conform, linac_spectrum, simulate_dose
+from wavesim.particles import Beam, MultiBeam, conform, gantry, linac_spectrum, shield, simulate_dose
 from wavesim.phantoms.limb3d import Phantom3D
 from wavesim.phantoms.phantom import TISSUE_INDEX
 
@@ -74,6 +77,59 @@ def penumbra(where: np.ndarray, line: np.ndarray) -> float:
     return float(1e3 * (np.interp(-0.2, -half, edge) - np.interp(-0.8, -half, edge)))
 
 
+def segments(phantom: Phantom3D, histories: float) -> None:
+    """Varios segmentos por haz: lo que llega a la sombra de un haz, y un blanco en herradura alrededor de la médula."""
+    grid = phantom.grid
+    x, y, z = np.meshgrid(grid.x, grid.y, grid.z, indexing="ij")
+    points = np.stack([x.ravel(), y.ravel(), z.ravel()], axis=1)
+    radius = np.hypot(y, z - DEEP).ravel()
+    along = np.abs(x.ravel())
+    cord = (radius <= 0.01) & (along <= 0.05)
+    open_back = np.abs(np.arctan2(y, z - DEEP)).ravel() < np.radians(45.0)  # la herradura se abre por detrás
+    target = (radius >= 0.015) & (radius <= 0.035) & (along <= 0.03) & ~open_back
+
+    def cells(mask: np.ndarray) -> np.ndarray:
+        return mask.reshape(grid.nx, grid.ny, grid.nz).transpose(2, 1, 0)
+
+    def planned(angle: float, keep: float | None) -> tuple[Beam, float]:
+        """El haz conformado al blanco, y la parte de partículas que le toca si protege la médula."""
+        plain = conform(Beam(linac_spectrum(6), (0.0, 0.0, DEEP), gantry(angle), field=FIELD, distance=1.0),
+                        points[target], 0.005, margin=0.005)
+        if keep is None:
+            return plain, 1.0
+        safe = shield(plain, points[cord], keep, margin=0.5 * grid.dx)
+        return safe, safe.flux() / plain.flux()
+
+    print("\nun haz de frente con la médula protegida: dosis en su sombra, a 10 cm de hondo, frente a sin proteger")
+    plain, _ = planned(0.0, None)
+    base = simulate_dose(phantom, plain, histories, seed=1)
+    where, line = profile(base.dose, grid, 1, wide=0.1)
+    shadow = np.abs(where) < 0.006
+    for keep in (0.5, 0.2, 0.0):
+        safe, share = planned(0.0, keep)
+        out = simulate_dose(phantom, safe, histories, seed=1)
+        # la dosis por partícula es por haz: para comparar a igualdad de unidades de monitor se multiplica por su parte
+        here = share * profile(out.dose, grid, 1, wide=0.1)[1]
+        side = (np.abs(where) > 0.016) & (np.abs(where) < 0.028)
+        hidden, open_ = (100.0 * here[part].mean() / line[part].mean() for part in (shadow, side))
+        print(f"  se deja pasar el {100 * keep:.0f} %: llega el {hidden:.0f} %, y a los lados, el {open_:.0f} %; "
+              f"{len(safe.segments)} segmentos", flush=True)
+
+    print("\nblanco en herradura de 15 a 35 mm alrededor de una médula de 20 mm, cinco haces; dosis en parte de la "
+          "media del blanco")
+    print("  plan                    médula media  médula D2  blanco D95  blanco D2  resto del cubo")
+    rest = ~cells(cord | target)
+    for keep in (None, 0.5, 0.2, 0.0):
+        beams, shares = zip(*(planned(angle, keep) for angle in range(0, 360, 72)))
+        dose = simulate_dose(phantom, MultiBeam(beams, shares), histories, seed=1).dose
+        mean = dose[cells(target)].mean()
+        name = "sin proteger" if keep is None else f"se deja pasar {100 * keep:.0f} %"
+        spine, aim = dose[cells(cord)], dose[cells(target)]
+        print(f"  {name:<22}{spine.mean() / mean:12.2f}{np.quantile(spine, 0.98) / mean:11.2f}"
+              f"{np.quantile(aim, 0.05) / mean:12.2f}{np.quantile(aim, 0.98) / mean:11.2f}"
+              f"{dose[rest].mean() / mean:16.3f}", flush=True)
+
+
 def main(dx: float, histories: float) -> None:
     phantom = water(dx)
     grid = phantom.grid
@@ -122,6 +178,7 @@ def main(dx: float, histories: float) -> None:
         in_target = dose[inside].mean()
         print(f"  {name}: la celda más fría del blanco se lleva el {100 * dose[inside].min() / in_target:.0f} % de su "
               f"dosis media, y el resto del cubo, el {100 * dose[~inside].mean() / in_target:.1f} % de ella")
+    segments(phantom, histories)
 
 
 if __name__ == "__main__":

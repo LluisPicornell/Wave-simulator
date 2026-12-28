@@ -155,6 +155,40 @@ real a esa profundidad va de 6 a 9 mm. Con el borde recto del rectángulo salen 
 los de un perfil que cruza su escalera en diagonal. Con 2 mm de `mancha` focal sube a 9,5: poco, porque el blanco está
 en el isocentro, que es donde menos borra la mancha.
 
+### Varios segmentos por haz
+
+`proteger` (y `shield` en la biblioteca) hace la planificación directa «campo dentro de campo»: un segmento abre todo lo
+conformado con las unidades de monitor de `deja_pasar` y los demás abren lo que queda a los lados de la sombra del
+órgano con el resto. La fluencia es la suma de los segmentos, así que vale 1 fuera de la sombra y `deja_pasar` dentro;
+la fuga crece con las unidades de monitor, que suman más que las de un haz sin segmentar. Una lámina sólo abre un
+hueco, por lo que hacen falta tantos segmentos como huecos tenga la que más: dos con un órgano en medio, tres con dos.
+Las partículas se reparten entre haces según lo que emite cada uno, para que uno segmentado no salga más intenso por
+donde está abierto.
+
+Contado partícula a partícula, la fluencia en la sombra es la que se pide (0,50, 0,20 y 0,00 frente a 1,00 fuera,
+`tests/test_particles_dose.py`). La dosis no baja tanto, porque el agua dispersa hacia la sombra
+(`python benchmarks/cuna_laminas.py 5`, un haz de frente sobre una médula de 20 mm, a 10 cm de hondo):
+
+| se deja pasar | llega a la sombra | a los lados | segmentos |
+|---|---|---|---|
+| 50 % | 55 % | 100 % | 3 |
+| 20 % | 30 % | 98 % | 3 |
+| 0 % | 13 % | 98 % | 2 |
+
+El caso para el que se modula la intensidad es un blanco que abraza la médula: una herradura de 15 a 35 mm de radio,
+con la médula de 10 mm de radio en el hueco y cinco haces de 6 MV. Dosis en parte de la media del blanco:
+
+| plan | médula, media | médula, D2 | blanco, D95 | blanco, D2 |
+|---|---|---|---|---|
+| sin proteger | 0,71 | 1,08 | 0,93 | 1,09 |
+| se deja pasar el 50 % | 0,49 | 0,72 | 0,90 | 1,12 |
+| se deja pasar el 20 % | 0,31 | 0,49 | 0,85 | 1,19 |
+| se deja pasar el 0 % | 0,17 | 0,27 | 0,81 | 1,23 |
+
+La médula se lleva hasta cuatro veces menos y lo paga el blanco, que queda menos parejo: parte de él está en la sombra
+de la médula desde algún ángulo. Un planificador con optimizador inverso reparte los pesos de muchos más segmentos para
+compensarlo; éste no optimiza nada.
+
 ## Medicina nuclear
 
 Los espectros beta se calculan con la función de Fermi. Su energía media coincide con la tabulada (ENSDF) al 0,8 % en las
@@ -173,8 +207,9 @@ Las intensidades de emisión están redondeadas y sólo incluyen las que cuentan
   láminas no se cuenta, el borde de cada lámina es recto y vertical (sin la punta redondeada ni el machihembrado de
   uno real, que ensanchan su penumbra y dejan pasar más entre dos), y la cuña no tiene espesor en su borde fino.
 - Las láminas se abren a lo que ven del blanco de un lado al otro, así que un blanco con forma de C visto de canto
-  sale cubierto entero. No hay más de un segmento por haz: no se puede modular la intensidad (IMRT) ni girar el
-  colimador respecto al campo.
+  sale cubierto entero. La modulación es de dos niveles (`deja_pasar` en la sombra y todo fuera), con los segmentos de
+  la propia sombra: no hay optimización inversa de pesos, ni láminas en movimiento (VMAT, IMRT dinámica), ni giro del
+  colimador, ni las restricciones de un equipo sobre el segmento más pequeño o el solapamiento entre láminas.
 - La dispersión de electrones está comprobada en tejidos. En metales de número atómico alto la sección difiere de la exacta
   entre un −4 % y un +8 %, y bastante más en plomo por debajo de 0,3 MeV.
 - Un haz de electrones de grosor nulo sale demasiado concentrado en sus primeras décimas de milímetro (1 MeV) o sus

@@ -143,6 +143,18 @@ def _rows(kind, energy, position, direction, weight, phantom: Phantom3D) -> np.n
 
 
 @dataclass(frozen=True)
+class Segment:
+    """Una apertura de las láminas y las unidades de monitor que se dan con ella.
+
+    ``leaves``: como en ``Beam``. ``weight``: respecto al haz sin segmentar; con 1, por la abertura sale la misma
+    fluencia que daría ese haz.
+    """
+
+    leaves: tuple[tuple[float, float], ...]
+    weight: float = 1.0
+
+
+@dataclass(frozen=True)
 class Beam:
     """Haz que sale de un punto y cubre un campo.
 
@@ -165,6 +177,10 @@ class Beam:
       isocentro). Se apilan por el primero, cada una de ``leaf_width`` de ancho, centradas en el eje, y el campo de las
       mordazas las recorta. ``leaf_transmission``: lo que pasa por donde están cerradas, en parte de lo que pasa por la
       abertura; en un acelerador real, de 0.015 a 0.02.
+    - ``segments``: en lugar de ``leaves``, varias aperturas una tras otra (``Segment``), cada una con sus unidades de
+      monitor: la fluencia de cada punto es la suma de las de los segmentos que lo ven, que es como se modula la
+      intensidad paso a paso. La fuga crece con las unidades de monitor que suman. Lo que emite cada haz lo da
+      ``flux``; las partículas de un ``MultiBeam`` se reparten por sus ``weights``, no por él.
     """
 
     energy: float | EnergySpectrum
@@ -183,6 +199,7 @@ class Beam:
     leaves: tuple[tuple[float, float], ...] | None = None
     leaf_width: float = 0.01
     leaf_transmission: float = 0.0
+    segments: tuple[Segment, ...] | None = None
 
     per = "partícula"
 
@@ -211,10 +228,17 @@ class Beam:
                 raise ValueError(f"no hay cuñas de '{self.wedge_material}' (hay de {', '.join(FILTERS)})")
             if self._width(self.wedge_axis) <= 0:
                 raise ValueError("la cuña necesita un campo: sin él no hay a lo ancho de qué engordar")
-        if self.leaves is not None:
-            if not self.leaves:
+        if self.leaves is not None and self.segments is not None:
+            raise ValueError("o leaves, una apertura, o segments, varias: no las dos cosas")
+        if self.segments is not None and not self.segments:
+            raise ValueError("segments necesita al menos un segmento")
+        if self.leaves is not None or self.segments is not None:
+            apertures = self._apertures()
+            if any(weight < 0 for _, weight in apertures) or not any(weight for _, weight in apertures):
+                raise ValueError("cada segmento lleva unas unidades de monitor no negativas, y alguna mayor que cero")
+            if any(not leaves for leaves, _ in apertures):
                 raise ValueError("leaves necesita la apertura de al menos una lámina")
-            if any(len(pair) != 2 or pair[1] < pair[0] for pair in self.leaves):
+            if any(len(pair) != 2 or pair[1] < pair[0] for leaves, _ in apertures for pair in leaves):
                 raise ValueError("cada lámina es (de, a), con «a» al menos tan grande como «de»")
             if self.leaf_width <= 0:
                 raise ValueError("leaf_width, el ancho de cada lámina, tiene que ser positivo")
@@ -235,15 +259,21 @@ class Beam:
         """Lo que mide el campo en uno de sus dos ejes (m): el lado, o el diámetro si es redondo."""
         return float(np.asarray(self.field, float)[axis] if np.ndim(self.field) else self.field)
 
-    def _bands(self) -> list[tuple[tuple[float, float], tuple[float, float]]]:
+    def _apertures(self) -> list[tuple[tuple[tuple[float, float], ...], float]]:
+        """``(láminas, unidades de monitor)`` de cada segmento; sin láminas, ninguno."""
+        if self.segments is not None:
+            return [(segment.leaves, segment.weight) for segment in self.segments]
+        return [] if self.leaves is None else [(self.leaves, 1.0)]
+
+    def _bands(self, leaves) -> list[tuple[tuple[float, float], tuple[float, float]]]:
         """Por cada lámina que las mordazas dejan ver, lo que ocupa y lo que abre, recortados por ellas (m).
 
         Una lámina cerrada abre un hueco de anchura cero, donde se tocan las dos mitades.
         """
         half = 0.5 * np.asarray(self.field, float)
-        edge = 0.5 * len(self.leaves) * self.leaf_width
+        edge = 0.5 * len(leaves) * self.leaf_width
         out = []
-        for i, (low, high) in enumerate(self.leaves):
+        for i, (low, high) in enumerate(leaves):
             band = (max(i * self.leaf_width - edge, -half[0]), min((i + 1) * self.leaf_width - edge, half[0]))
             if band[1] <= band[0]:
                 continue  # esta lámina se queda fuera de lo que abren las mordazas
@@ -255,22 +285,23 @@ class Beam:
         return out
 
     def _boxes(self) -> tuple[np.ndarray, np.ndarray]:
-        """Rectángulos por los que sale el haz y la parte de la fluencia que cruza cada uno.
+        """Rectángulos por los que sale el haz y la fluencia que cruza cada uno, con 1 la del haz abierto.
 
-        Uno por lámina abierta y los dos trozos cerrados de cada lámina, si dejan pasar algo. Las esquinas van en los
-        dos ejes del campo (m): ``[[bajo, bajo], [alto, alto]]``.
+        De cada segmento, uno por lámina abierta y los dos trozos cerrados de cada lámina, si dejan pasar algo. Las
+        esquinas van en los dos ejes del campo (m): ``[[bajo, bajo], [alto, alto]]``.
         """
         half = 0.5 * np.asarray(self.field, float)
         boxes, share = [], []
-        for band, gap in self._bands():
-            if gap[1] > gap[0]:
-                boxes.append([[band[0], gap[0]], [band[1], gap[1]]])
-                share.append(1.0)
-            if self.leaf_transmission:
-                for low, high in ((-half[1], gap[0]), (gap[1], half[1])):
-                    if high > low:
-                        boxes.append([[band[0], low], [band[1], high]])
-                        share.append(self.leaf_transmission)
+        for leaves, weight in self._apertures():
+            for band, gap in self._bands(leaves) if weight else ():
+                if gap[1] > gap[0]:
+                    boxes.append([[band[0], gap[0]], [band[1], gap[1]]])
+                    share.append(weight)
+                if self.leaf_transmission:
+                    for low, high in ((-half[1], gap[0]), (gap[1], half[1])):
+                        if high > low:
+                            boxes.append([[band[0], low], [band[1], high]])
+                            share.append(weight * self.leaf_transmission)
         if not boxes:
             raise ValueError("las láminas y las mordazas no dejan ninguna abertura")
         return np.array(boxes), np.array(share)
@@ -278,21 +309,40 @@ class Beam:
     def aperture(self) -> list[np.ndarray]:
         """Contorno escalonado de lo que abren las láminas, a la altura de ``target`` y en coordenadas del cuerpo (m).
 
-        Un contorno por cada grupo de láminas abiertas seguidas; sin láminas, ninguno.
+        Un contorno por cada grupo de láminas abiertas seguidas de cada segmento; sin láminas, ninguno.
         """
-        if self.leaves is None:
-            return []
-        axes, out, group = _basis(self.direction), [], []
-        for band, gap in [*self._bands(), ((0.0, 0.0), (0.0, 0.0))]:  # el último cierra el grupo que quede abierto
-            if gap[1] > gap[0]:
-                group.append((band, gap))
-                continue
-            if group:  # de ida por el lado de abajo, lámina a lámina, y de vuelta por el de arriba
-                side = [point for at, hole in group for point in ([at[0], hole[0]], [at[1], hole[0]])]
-                side += [point for at, hole in reversed(group) for point in ([at[1], hole[1]], [at[0], hole[1]])]
-                out.append(np.array(side) @ axes[:2] + np.asarray(self.target, float))
+        axes, out = _basis(self.direction), []
+        for leaves, _ in self._apertures():
             group = []
+            for band, gap in [*self._bands(leaves), ((0.0, 0.0), (0.0, 0.0))]:  # el último cierra el grupo abierto
+                if gap[1] > gap[0]:
+                    group.append((band, gap))
+                    continue
+                if group:  # de ida por el lado de abajo, lámina a lámina, y de vuelta por el de arriba
+                    side = [point for at, hole in group for point in ([at[0], hole[0]], [at[1], hole[0]])]
+                    side += [point for at, hole in reversed(group) for point in ([at[1], hole[1]], [at[0], hole[1]])]
+                    out.append(np.array(side) @ axes[:2] + np.asarray(self.target, float))
+                group = []
         return out
+
+    def flux(self) -> float:
+        """Lo que sale del cabezal, en m² de haz abierto: por el campo o las láminas, y por la fuga.
+
+        Con ello se reparten las partículas entre haces sin que uno segmentado salga más intenso por la abertura.
+        """
+        if self._apertures():
+            boxes, share = self._boxes()
+            inside = float((np.prod(boxes[:, 1] - boxes[:, 0], axis=1) * share).sum())
+        else:
+            inside = self._area(self.field)
+        return inside + self._leak()
+
+    def _leak(self) -> float:
+        """Fluencia que se escapa del cabezal, en m² de haz abierto: crece con las unidades de monitor."""
+        if not self.leakage:
+            return 0.0
+        monitor = sum(weight for _, weight in self._apertures()) or 1.0
+        return self.leakage * monitor * self._area(self.leakage_field)
 
     def _through_leaves(self, n: int, rng: np.random.Generator) -> tuple[np.ndarray, float]:
         """Puntos repartidos por las aberturas de las láminas, y la fluencia que suman (m²)."""
@@ -319,14 +369,14 @@ class Beam:
 
     def sample(self, n: int, rng: np.random.Generator, phantom: Phantom3D) -> np.ndarray:
         axes = _basis(self.direction)
-        if self.leaves is None:
-            across, inside = self._spread_over(n, rng, self.field), self._area(self.field)
-        else:
+        if self._apertures():
             across, inside = self._through_leaves(n, rng)
+        else:
+            across, inside = self._spread_over(n, rng, self.field), self._area(self.field)
         if self.leakage:
             # Cada partícula sale por el campo o por la fuga, con el mismo peso: así la fluencia de fuera del
             # campo queda en la parte pedida de la de dentro, sin que unas partículas pesen más que otras.
-            ratio = self.leakage * self._area(self.leakage_field) / max(inside, 1e-12)
+            ratio = self._leak() / max(inside, 1e-12)
             leaked = rng.random(n) < ratio / (1.0 + ratio)
             across[leaked] = self._spread_over(int(leaked.sum()), rng, self.leakage_field)
         aim = across @ axes[:2]
@@ -399,6 +449,62 @@ def conform(beam: Beam, target, width: float, margin: float = 0.005, transmissio
         here = seen[(seen[:, 0] >= low - margin) & (seen[:, 0] <= high + margin), 1]
         leaves.append((float(here.min()) - margin, float(here.max()) + margin) if len(here) else (0.0, 0.0))
     return replace(beam, leaves=tuple(leaves), leaf_width=width, leaf_transmission=transmission)
+
+
+def _clear(opening: tuple[float, float], shadow: np.ndarray, margin: float, gap: float) -> list[tuple[float, float]]:
+    """Trozos de ``opening`` que quedan fuera de los puntos de ``shadow``, cada uno ensanchado ``margin``.
+
+    Dos manchas entre las que, ya ensanchadas, no queda un hueco de ``gap`` cuentan como una: uno más estrecho no
+    sirve, y las celdas proyectadas, que se separan algo más que su tamaño, dejarían la sombra a rayas.
+    """
+    low, high = opening
+    if high <= low:
+        return []
+    if not len(shadow):
+        return [opening]
+    values = np.sort(shadow)
+    pieces = []
+    for spot in np.split(values, np.flatnonzero(np.diff(values) > gap + 2.0 * margin) + 1):
+        if spot[0] - margin > low:
+            pieces.append((low, float(min(spot[0] - margin, high))))
+        low = max(low, float(spot[-1] + margin))
+    if high > low:
+        pieces.append((low, high))
+    return [(a, b) for a, b in pieces if b > a]
+
+
+def shield(beam: Beam, organ, keep: float, margin: float = 0.0) -> Beam:
+    """El haz conformado, repartido en segmentos para que a la sombra de ``organ`` llegue ``keep`` de la fluencia.
+
+    Es la planificación directa «campo dentro de campo»: un segmento abre todo lo conformado con ``keep`` unidades de
+    monitor y los demás abren lo que queda a los lados de la sombra con el resto. Fuera de la sombra la fluencia es la
+    del haz sin segmentar. Como una lámina sólo abre un hueco, hacen falta tantos segmentos como trozos libres tenga la
+    lámina que más: dos con un órgano en medio y tres con dos. ``organ``: sus puntos (m), como en ``conform``;
+    ``margin``, lo que se ensancha la sombra, medido en el isocentro. Si no pisa la abertura, devuelve el haz tal cual.
+    """
+    if beam.leaves is None:
+        raise ValueError("primero hay que conformar el haz: shield reparte la abertura de sus láminas")
+    if not 0.0 <= keep <= 1.0:
+        raise ValueError("keep es la parte de la fluencia que llega a la sombra: de 0 a 1")
+    seen = beam.project(organ)
+    edge = 0.5 * len(beam.leaves) * beam.leaf_width
+    pieces = []
+    for i, opening in enumerate(beam.leaves):
+        start = i * beam.leaf_width - edge
+        near = (seen[:, 0] >= start - margin) & (seen[:, 0] <= start + beam.leaf_width + margin)
+        pieces.append(_clear(opening, seen[near, 1], margin, beam.leaf_width))
+    touched = any(free != [opening] for free, opening in zip(pieces, beam.leaves) if opening[1] > opening[0])
+    if not touched or keep == 1.0:
+        return beam
+    parts = [(beam.leaves, keep)]
+    for k in range(max(len(free) for free in pieces)):  # la lámina que ya no tiene más trozos se cierra
+        leaves = tuple(free[k] if k < len(free) else (opening[0], opening[0])
+                       for free, opening in zip(pieces, beam.leaves))
+        parts.append((leaves, 1.0 - keep))
+    segments = tuple(Segment(leaves, weight) for leaves, weight in parts if weight > 0)
+    if not segments:
+        raise ValueError("la sombra del órgano tapa toda la abertura y no se deja pasar nada")
+    return replace(beam, leaves=None, segments=segments)
 
 
 def gantry(angle: float) -> tuple[float, float, float]:
