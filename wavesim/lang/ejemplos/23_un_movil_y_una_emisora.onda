@@ -11,6 +11,16 @@ microondas_3d movil {
 }
 mostrar movil.onda, movil.sar_10g, movil.exposicion, movil.tejidos
 
+# El mismo móvil con su chasis: la placa de masa de metal que lleva detrás la antena aparta el campo de la cabeza y la
+# SAR en 10 g baja de 1.01 a 0.60 W/kg. La carcasa de plástico que la envuelve apenas cambia nada: 0.95 W/kg
+microondas_3d con_chasis = movil con {
+  antena { chasis: [100, 50, 6] mm, detras: 4 mm }
+}
+microondas_3d con_carcasa = movil con {
+  antena { chasis: [100, 50, 24] mm, detras: 4 mm, pared: 6 mm, permitividad: 3, conductividad: 0.02 S/m }
+}
+mostrar con_chasis.sar_10g, con_carcasa.sar_10g
+
 # Media hora de llamada: la sangre se lleva el calor y la temperatura apenas sube dos décimas
 calentamiento llamada { origen: movil, duracion: 1800 s }
 mostrar llamada.aumento, llamada.curva

@@ -332,8 +332,10 @@ el eco del hueso. Ver `docs/validacion/ecografia3d.md`.
 cerca de la piel: un dipolo, una espira de una o varias vueltas (la inductancia de la bobina queda a un 3-15 % de
 las fórmulas de Grover y de Mohan) o un parche sobre su plano de masa, con sustrato o sin él (resuena un 2.8 % por
 debajo de la fórmula de Balanis en aire y un 8-10 % con FR-4, y la sonda sigue la ley del coseno al cuadrado dentro de
-un 20 %). Cualquiera de ellas puede llevar detrás un `chasis` de metal, como la placa de un móvil: delante de una
-chapa, la resistencia del dipolo cambia en lo que dice la teoría de imágenes, a un 0.4 % con celdas finas.
+un 20 %). Cualquiera de ellas puede llevar detrás un `chasis`, la placa de un móvil o la carcasa de un aparato:
+delante de una chapa, la resistencia del dipolo cambia en lo que dice la teoría de imágenes, a un 0.4 % con celdas
+finas; con `pared` la carcasa es hueca, y de metal da por fuera lo mismo que la maciza; y con `permitividad` y
+`conductividad` es de un material con pérdidas, que atenúa dentro de un 3-11 % de lo que dicen las tres capas.
 Una antena como la de un móvil, de 0.25 W a
 900 MHz y a 2 cm de la oreja,
 deja 1.0 W/kg de media en 10 g, la mitad del límite para el público. Ver
@@ -368,7 +370,7 @@ docs/           guías, referencia del lenguaje, comparativa y resultados de val
 
 ## Validación
 
-`pytest` (1563 tests) compara cada solver con
+`pytest` (1571 tests) compara cada solver con
 soluciones analíticas y comprueba los fantomas y los datasets. Los benchmarks
 de `benchmarks/` repiten las comparaciones con más resolución y escriben sus
 tablas en [`docs/validacion/`](docs/validacion/) (un documento por tema, con
@@ -544,7 +546,9 @@ esas herramientas, sin necesidad de instalarlas.
   el campo en el plano el error con superficies curvas dobla al de la otra (9 % frente a
   3 % con 20 celdas por longitud de onda). En 3D, una frecuencia en cada cálculo, dipolos y
   espiras (de una o varias vueltas) y parches alineados con los ejes como únicas antenas (el sustrato del parche, sin
-  pérdidas), el chasis de metal es una caja recta, y los cuerpos de 10-20 celdas de radio
+  pérdidas), el chasis es una caja recta, maciza o de paredes, de metal perfecto o de un material con pocas pérdidas
+  (en un metal de verdad la corriente entra mucho menos que una celda), lo que se queda en una carcasa con pérdidas no
+  lo cuenta nadie, y los cuerpos de 10-20 celdas de radio
   absorben un 5-17 % de más (la mitad es la escalera de la superficie y la otra mitad, la
   malla frente a la onda). En 2D, la fuente de onda plana de banda ancha debe estar en una
   zona homogénea, y el error de campo fuera del cilindro de hueso se queda en ~0.8 % sin
@@ -584,6 +588,6 @@ esas herramientas, sin necesidad de instalarlas.
 
 - Completar la comparación cruzada: SimSonic o k-Wave elástico para el hueso.
 - Medir la GPU en una tarjeta de verdad y llevar a ella los B-mode a frecuencias altas.
-- FEM en EIT; carcasas con forma y materiales con pérdidas en el chasis de Maxwell.
+- FEM en EIT; carcasas con forma (no sólo cajas rectas) en el chasis de Maxwell.
 - Anatomía de mujer y de niño (hace falta otro atlas); entrenamiento de la red
   neuronal (PyTorch) sobre los datasets generados.

@@ -159,6 +159,58 @@ La chapa tiene que ser bastante mayor que la antena. Con una de una longitud de 
 25 % alta, por los bordes, que están a un cuarto de onda de las puntas del dipolo; de 1.5 λ en adelante ya no cambia
 (con 3 λ sale lo mismo).
 
+## La carcasa
+
+`pared` deja hueco el interior del chasis, y con `permitividad` o `conductividad` el chasis deja de ser metal y pasa a
+ser una carcasa de ese material, como la de plástico de un aparato.
+
+Dentro de un conductor perfecto no hay campo, así que una carcasa de metal hueca tiene que portarse por fuera igual
+que la caja maciza. Sale igual a los cuatro dígitos, con cualquier grosor de pared, que es lo que se esperaba
+(`benchmarks/chassis3d_validation.py --case carcasa`, dipolo de 150 mm a 1 GHz con una caja de 450 x 450 x 180 mm a un
+octavo de onda, celdas de 10 mm):
+
+| Pared | Resistencia | Reactancia | Potencia de entrada |
+|---|---|---|---|
+| maciza | 79.3 Ω | +154.2 Ω | 0.979 mW |
+| 10 mm | 79.3 Ω | +154.2 Ω | 0.979 mW |
+| 20 mm | 79.3 Ω | +154.2 Ω | 0.979 mW |
+| 40 mm | 79.3 Ω | +154.2 Ω | 0.979 mW |
+
+El material se comprueba contra la solución exacta de una capa entre aire y aire con incidencia normal: una onda plana
+de 1 V/m contra una lámina de tres profundidades de piel de grueso, midiendo el campo por el eje
+(`--case capas`). Con permitividad 4 y 0.5 S/m a 1 GHz la onda mide 114 mm dentro y la piel, 28 mm:
+
+| Profundidad | Teoría | Medido, celdas de 6 mm | Medido, celdas de 4 mm |
+|---|---|---|---|
+| 0.2 pieles | 0.40 / 0.37 V/m | 0.359 V/m (−11 %) | 0.336 V/m (−10 %) |
+| 0.6 pieles | 0.262 / 0.281 V/m | 0.242 V/m (−8 %) | 0.261 V/m (−7 %) |
+| 0.9 pieles | 0.212 V/m | 0.200 V/m (−6 %) | 0.202 V/m (−5 %) |
+| 1.1 pieles | 0.172 / 0.161 V/m | 0.163 V/m (−5 %) | 0.150 V/m (−7 %) |
+| 1.4 pieles | 0.139 / 0.120 V/m | 0.128 V/m (−8 %) | 0.098 V/m (−19 %) |
+| 2.6 pieles | 0.038 V/m | 0.090 V/m (+139 %) | 0.110 V/m (+190 %) |
+
+(cada malla cae en profundidades algo distintas, de ahí los dos valores de teoría). Hasta una piel y pico el campo va
+por debajo de la teoría entre un 3 y un 11 %, y afinar la malla de λ/19 a λ/28 dentro del material no lo corrige: el
+sesgo es de la cara, que en una malla de Yee es una capa de transición de una celda, y el mismo material puesto como
+tejido del cuerpo lo tiene igual (−8 % en la primera celda), así que no es cosa del chasis. La atenuación ajustada en
+la primera mitad sale un 10 % corta, 32.4 frente a 35.8 Np/m. Con permitividad 10 y 1 S/m sale lo mismo, de −3 a −9 %
+hasta una piel. Más adentro la comparación con la capa infinita deja de valer: lo que rodea la lámina de 1.5 λ de ancho
+por los bordes llega al centro a −18 dB, y lo que la atraviesa, a −28 dB, así que de dos pieles en adelante lo que se
+mide es el rodeo. Por eso las últimas filas se van: no es la lámina, es que por ahí ya no pasa nada.
+
+Con la antena metida dentro de la carcasa, que es lo que pasa en un aparato de verdad (`--case envuelta`, el mismo
+dipolo dentro de una caja de 186 x 60 x 60 mm con pared de 5 mm):
+
+| Caso | Resistencia | Reactancia | Potencia de entrada |
+|---|---|---|---|
+| al aire | 92.5 Ω | +43.9 Ω | 2.080 mW |
+| carcasa de plástico (permitividad 3) | 100.6 Ω | +40.8 Ω | 2.066 mW |
+| la misma con 0.2 S/m | 88.0 Ω | +41.0 Ω | 2.123 mW |
+| sólo una tapa delante | 95.3 Ω | +41.6 Ω | 2.086 mW |
+
+Una pared de 5 mm es λ/60: desplaza la impedancia menos del 10 %, que es lo que se espera de tan poco dieléctrico, y
+las pérdidas se la bajan. Esta parte no está contrastada con medidas ni con otro programa.
+
 ## Frente a gprMax
 
 Un dipolo de media onda delante de una cubeta plana con un líquido que imita a los tejidos de la cabeza, que es el montaje
@@ -198,8 +250,14 @@ menos.
   900 MHz tiene unas 20; un dedo necesita `resolucion` más fina.
 - La SAR en 10 g usa cubos de unos 21 mm. Con celdas de más de 10 mm sólo es orientativa.
 - Las antenas son el dipolo recto, la espira cuadrada de una o varias vueltas y el parche sobre su plano de masa,
-  todas alineadas con los ejes, y el metal es perfecto. El chasis es una caja recta, también alineada con los ejes:
-  no hay carcasas con forma, ni pantallas, ni baterías.
+  todas alineadas con los ejes, y su metal es perfecto. El chasis es una caja recta, maciza o con paredes de un grosor,
+  también alineada con los ejes: no hay carcasas con forma, ni pantallas, ni baterías.
+- El metal de verdad no se modela con `conductividad`. En el acero la corriente entra una centésima de milímetro a
+  1 GHz, mucho menos que una celda, así que para metal sale mejor el conductor perfecto, que es lo que hay sin tocar
+  nada. `conductividad` es para carcasas que pierden poco: plásticos cargados, fibra de carbono, materiales que
+  absorben.
+- Lo que se queda en una carcasa con pérdidas no se cuenta en ningún sitio. La SAR y la potencia absorbida son las del
+  cuerpo, así que entra más potencia por la fuente de la que suman el cuerpo y lo que se radia.
 - El sustrato del parche es un dieléctrico sin pérdidas y uniforme: no tiene tangente de pérdidas ni anisotropía, y
   con él la resonancia sale un 8-10 % por debajo de la fórmula (en aire, un 2.8 %).
 - La bobina de varias vueltas se compara con fórmulas, no con medidas, y las vueltas van en espiral en un plano: no hay

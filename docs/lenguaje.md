@@ -409,7 +409,7 @@ mostrar eco.volumen, eco.tejidos
 
 `microondas_3d` calcula cuánta potencia absorbe el cuerpo de una onda de radio o de microondas. Sin más, la onda llega de
 lejos: `angulo` dice por dónde, `polarizacion` hacia dónde apunta el campo eléctrico e `intensidad` cuánta potencia trae.
-Con una `antena` dentro, sale de un dipolo, de una espira o de un parche cercanos a la piel (`tipo`); la espira puede dar varias `vueltas`, como una bobina impresa, el parche lleva su plano de masa y su sonda, y cualquiera de ellas puede llevar detrás un `chasis` de metal, como la placa de un móvil. `sar_10g` y `exposicion` dan lo que limitan las normas
+Con una `antena` dentro, sale de un dipolo, de una espira o de un parche cercanos a la piel (`tipo`); la espira puede dar varias `vueltas`, como una bobina impresa, el parche lleva su plano de masa y su sonda, y cualquiera de ellas puede llevar detrás un `chasis`, que es de metal macizo salvo que se le ponga `pared`, y entonces es una carcasa hueca, o `permitividad` y `conductividad`, y entonces es una carcasa de ese material en vez de metal. `sar_10g` y `exposicion` dan lo que limitan las normas
 ([validación](validacion/microondas3d.md)).
 
 ```onda

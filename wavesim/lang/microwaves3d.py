@@ -7,7 +7,7 @@ from dataclasses import replace
 import numpy as np
 
 from ..core.grid3d import Grid3D
-from ..em.maxwell3d import (C0, GAP, NPML, Chassis, Dipole, ExposureField, Loop, MaxwellSolver3D, Patch,
+from ..em.maxwell3d import (C0, GAP, MU0, NPML, Chassis, Dipole, ExposureField, Loop, MaxwellSolver3D, Patch,
                             PlaneWave, spiral_wire)
 from ..em.sar import LIMB_LIMIT, TRUNK_LIMIT, WHOLE_BODY_LIMIT, averaged_sar
 from ..materials import dielectric
@@ -108,6 +108,15 @@ def _reach(source: Dipole | Loop | Patch) -> np.ndarray:
           advanced=True),
     Param("detras", "cantidad", "a cuánto de la antena queda la cara de delante del chasis", "mm", low=0.0,
           high=1000.0, auto="dos celdas", advanced=True),
+    Param("pared", "cantidad", "en el chasis, el grosor de sus paredes: deja hueco lo de dentro, que es lo que "
+          "importa si lleva material o si algo va metido ahí", "mm", low=0.01, high=1000.0, auto="macizo",
+          advanced=True),
+    Param("permitividad", "cantidad", "en el chasis, la permitividad de su material: con ella, o con "
+          "«conductividad», el chasis deja de ser metal y pasa a ser una carcasa de ese material", default=1.0,
+          low=1.0, high=100.0, advanced=True),
+    Param("conductividad", "cantidad", "en el chasis, lo que conduce su material: un plástico cargado ronda 0.1 y el "
+          "metal de verdad no se modela así, porque su piel es mucho más fina que una celda", "S/m", default=0.0,
+          low=0.0, high=1e4, advanced=True),
     Param("potencia", "cantidad", "la que entrega la antena: lo que radia y lo que absorbe el cuerpo", "W",
           default=1.0, low=0.0, high=1e5),
 ], example="antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia: 0.25 W }",
@@ -218,11 +227,12 @@ class Microwaves3D(Simulation3D):
         return shape(skin - self.distance * MM * way), way
 
     def _chassis(self) -> Chassis | None:
-        """La chapa o la caja de metal de detrás, alineada con los ejes y centrada tras la antena."""
+        """La chapa, la caja o la carcasa de detrás, alineada con los ejes y centrada tras la antena."""
         a = self.antenna.args
         if a["chasis"] is None:
-            if self.antenna.args.given("detras"):
-                raise _param_error("eso es del chasis, y aquí no hay", "detras", "Quítalo, o pon «chasis».")
+            for name in ("detras", "pared", "permitividad", "conductividad"):
+                if self.antenna.args.given(name):
+                    raise _param_error("eso es del chasis, y aquí no hay", name, "Quítalo, o pon «chasis».")
             return None
         size = tuple(float(s) * MM for s in a["chasis"])
         if min(size) < 0 or max(size) <= 0:
@@ -231,7 +241,24 @@ class Microwaves3D(Simulation3D):
         back = -np.sign(self.way[normal]) * np.eye(3)[normal]  # del cuerpo hacia fuera
         gap = a["detras"] * MM if a["detras"] is not None else 2 * self.dx
         at = np.array(self.source.center) + (_reach(self.source)[normal] + gap + 0.5 * size[normal]) * back
-        return Chassis(tuple(float(v) for v in at), size)
+        material = float(a["permitividad"]) > 1.0 or float(a["conductividad"]) > 0.0
+        if material and min(size) < self.dx:
+            raise _param_error(f"una carcasa de material necesita al menos una celda de {self.dx / MM:.2g} mm de "
+                               "grueso por cada lado, y una chapa sin grosor sólo puede ser de metal", "chasis",
+                               "Engorda el chasis, baja «resolucion», o quita «permitividad» y «conductividad».")
+        wall = a["pared"] * MM if a["pared"] is not None else None
+        if wall is not None and wall < self.dx:
+            self.warn(f"la pared del chasis mide menos de una celda de {self.dx / MM:.2g} mm, así que saldrá de una "
+                      "celda de grueso. Baja «resolucion» o sube «pared»")
+        sigma = float(a["conductividad"])
+        if sigma > 0.0:
+            skin = float(np.sqrt(2.0 / (2 * np.pi * self.f0 * MU0 * sigma)))
+            if skin < 0.5 * self.dx:
+                self.warn(f"con {sigma:.3g} S/m la corriente entra {skin * 1e3:.2g} mm en el chasis, menos de media "
+                          f"celda de {self.dx / MM:.2g} mm: eso no se resuelve, y para un metal sale mejor dejar "
+                          "«conductividad» en cero, que es metal perfecto")
+        return Chassis(tuple(float(v) for v in at), size, wall=wall, permittivity=float(a["permitividad"]),
+                       conductivity=sigma)
 
     def _box(self, grid: Grid3D, solid: np.ndarray) -> Grid3D:
         """La malla: el cuerpo entero y la antena, con dos celdas de aire."""

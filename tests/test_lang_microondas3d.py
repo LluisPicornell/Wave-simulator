@@ -178,8 +178,23 @@ def test_el_chasis_se_dibuja_como_una_caja_detras_de_la_antena(session):
     assert moved @ aim < 0, "el chasis va al lado contrario de hacia donde mira la antena"
 
 
+def test_la_carcasa_avisa_cuando_la_malla_no_le_llega(session):
+    """La pared más fina que una celda sale de una celda, y en un metal de verdad la corriente no entra ni eso."""
+    scene = ("cuerpo_3d c {{ region: cabeza }}\nmicroondas_3d m {{ cuerpo: c, resolucion: 6 mm, "
+             "antena {{ eje: ancho, distancia: 15 mm, chasis: [120, 60, 20] mm{} }} }}")
+    plain = session.check(scene.format(", pared: 8 mm, permitividad: 3, conductividad: 0.05 S/m"))
+    assert plain.ok and not [t for t, _ in plain.warnings if "chasis" in t], "la carcasa de plástico no tiene pegas"
+    thin = session.check(scene.format(", pared: 2 mm"))
+    assert thin.ok and any("pared del chasis" in text for text, _ in thin.warnings)
+    metal = session.check(scene.format(", conductividad: 1e4 S/m"))
+    assert metal.ok and any("metal perfecto" in text for text, _ in metal.warnings)
+
+
 @pytest.mark.parametrize("inside, message", [
     ("antena { detras: 5 mm }", "eso es del chasis"),
+    ("antena { pared: 2 mm }", "eso es del chasis"),
+    ("antena { conductividad: 1 S/m }", "eso es del chasis"),
+    ("antena { chasis: [120, 60, 0] mm, permitividad: 3 }", "al menos una celda"),
     ("antena { chasis: [0, 0, 0] mm }", "alguno mayor que cero"),
     ("antena { tipo: parche, eje: fondo }", "de través a la dirección"),
     ("antena { ancho: 20 mm }", "eso es de un parche"),
