@@ -174,6 +174,9 @@ mostrar vientre, vientre.organos, placa, escaner
 
 El cuerpo dispersa buena parte de los rayos X que no absorbe, y eso vela la placa. `dispersa: verdadero` lo añade, y
 entonces se puede poner una `rejilla` delante del detector o, en el TAC, pedir `corregir_dispersa: verdadero`.
+Esa corrección estima la dispersa con el mismo Monte Carlo que la añadió, que es lo más favorable; con
+`estimador_dispersa: primer_orden` la estima con una suma determinista de una sola dispersión (otro cálculo, sin la
+múltiple, que necesita Numba) y quita sobre la mitad o las dos terceras partes del error, según el grosor del cuerpo.
 
 `seccion` saca un corte plano para las simulaciones en dos dimensiones: ecografía, onda, resonancia, microondas,
 impedancia, luz y TAC lo aceptan como si fuera un `cuerpo`. En el corte, `x = 0` es el centro de la ventana y `z` la

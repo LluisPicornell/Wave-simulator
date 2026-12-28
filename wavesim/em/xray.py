@@ -25,7 +25,7 @@ from ..phantoms.phantom import Phantom
 from .fanbeam import FanGeometry, fan_fbp, fan_project, os_sart
 from .projection import detector_axis, fbp, project
 from .xray_detector import DetectorModel, blur_signal, detect_counts
-from .xray_scatter import ScatterOptions, scatter_sinogram, segment_ct
+from .xray_scatter import ESTIMATORS, ScatterOptions, scatter_sinogram, segment_ct
 
 
 @dataclass
@@ -259,7 +259,7 @@ def ct_scan(phantom: Phantom, n_angles: int = 360, spectrum: XraySpectrum | None
             beam_hardening_correction: bool = True, rng: np.random.Generator | None = None,
             geometry: FanGeometry | None = None, method: str = "fbp", scatter: ScatterOptions | None = None,
             detector: DetectorModel | None = None, short_scan: bool = False, scatter_correction: int = 0,
-            **recon_kw) -> CTImage:
+            correction_estimator: str = "montecarlo", **recon_kw) -> CTImage:
     """TAC y reconstrucción en la malla del fantoma. Por defecto haz paralelo sobre 180° y FBP.
 
     Con ``geometry`` (``FanGeometry``) el haz es en abanico y ``n_angles`` vistas cubren 360° o, con
@@ -270,7 +270,10 @@ def ct_scan(phantom: Phantom, n_angles: int = 360, spectrum: XraySpectrum | None
     *cupping*. ``scatter_correction`` es el número de pasadas de corrección: en cada una se segmenta la
     reconstrucción en tejidos básicos (``xray_scatter.segment_ct``), se calcula por Monte Carlo el scatter de ese
     objeto y se resta de la medida antes de volver a reconstruir. La primera pasada sobrecorrige (parte de una
-    imagen con las atenuaciones bajas); con dos el error queda en ~5 HU.
+    imagen con las atenuaciones bajas); con dos el error queda en ~5 HU. Esa estimación usa el mismo Monte Carlo
+    que genera la dispersa de la medida, que es lo más favorable (el ruido va aparte, pero el modelo es exacto):
+    ``correction_estimator="first_order"`` la calcula con ``xray_first_order``, un modelo distinto y sin la
+    dispersión múltiple, como lo haría un escáner (``docs/validacion/rayos_x.md`` da lo que corrige).
     ``detector`` (``DetectorModel``) añade desenfoque y ruido electrónico.
 
     Con ``beam_hardening_correction`` las proyecciones se linealizan para agua
@@ -287,6 +290,8 @@ def ct_scan(phantom: Phantom, n_angles: int = 360, spectrum: XraySpectrum | None
         raise ValueError("short_scan requiere una geometría en abanico")
     if scatter_correction and scatter is None:
         raise ValueError("scatter_correction requiere scatter: la medida no tiene nada que corregir")
+    if correction_estimator not in ESTIMATORS:
+        raise ValueError(f"estimador desconocido '{correction_estimator}' (use 'montecarlo' o 'first_order')")
     arc = 180.0 if geometry is None else geometry.short_scan_deg if short_scan else 360.0
     angles = np.arange(n_angles) * arc / n_angles
     proj = acquire(phantom, angles, spectrum, photons, rng=rng, geometry=geometry, scatter=scatter,
@@ -313,7 +318,7 @@ def ct_scan(phantom: Phantom, n_angles: int = 360, spectrum: XraySpectrum | None
         # Otra semilla que la medida: el ruido Monte Carlo de la estimación es independiente
         options = replace(scatter, seed=scatter.seed + 1000 * (n + 1))
         estimate, _ = scatter_sinogram(segment_ct(mu, phantom.grid, e_ref), angles, spectrum, geometry,
-                                       None if geometry else proj.det, options)
+                                       None if geometry else proj.det, options, correction_estimator)
         # Donde el ruido deje la estimación por encima de la medida, se conserva un resto positivo
         primary = np.maximum(proj.intensity - estimate, 0.05 * proj.intensity)
         mu = reconstruct(-np.log(primary))

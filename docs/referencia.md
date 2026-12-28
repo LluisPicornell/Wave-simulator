@@ -1011,6 +1011,7 @@ tac corte { cuerpo: pierna_transversal, proyecciones: 720, ventana: [400, 2000] 
 | `dispersa` | verdadero o falso | falso | Añade la radiación dispersa, calculada por Monte Carlo. |
 | `largo` | mm | muy largo | Lo que mide el cuerpo a lo largo del eje del aparato, de pies a cabeza; sin él se toma muy largo y la radiación dispersa sale alta (mínimo 10, máximo 3000). |
 | `corregir_dispersa` | verdadero o falso | falso | Estima la radiación dispersa y la resta. |
+| `estimador_dispersa` | montecarlo · primer_orden | montecarlo | Cómo se calcula la dispersa que se resta: «montecarlo» es el mismo cálculo que la añade a la medida (lo más favorable); «primer_orden» suma de forma determinista una sola dispersión, que es otro modelo y deja sin quitar la múltiple (entre un tercio y la mitad). |
 | `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
 

@@ -1269,10 +1269,28 @@ _CORRECT_SCATTER = Param("corregir_dispersa", "logico", "estima la radiación di
                          advanced=True)
 
 
+_SCATTER_ESTIMATOR = Param("estimador_dispersa", "opcion",
+                           "cómo se calcula la dispersa que se resta: «montecarlo» es el mismo cálculo que la añade "
+                           "a la medida (lo más favorable); «primer_orden» suma de forma determinista una sola "
+                           "dispersión, que es otro modelo y deja sin quitar la múltiple (entre un tercio y la mitad)",
+                           default="montecarlo", options=("montecarlo", "primer_orden"), advanced=True)
+
+
 def _check_correction(args: Args) -> None:
     if args["corregir_dispersa"] and not args["dispersa"]:
         raise _param_error("no hay radiación dispersa que corregir", "corregir_dispersa",
                            "Añade «dispersa: verdadero».")
+
+
+def _check_estimator(args: Args) -> None:
+    if args["estimador_dispersa"] == "montecarlo":
+        return
+    if not args["corregir_dispersa"]:
+        raise _param_error("«estimador_dispersa» sólo se usa al corregir la dispersa", "estimador_dispersa",
+                           "Añade «corregir_dispersa: verdadero» (y «dispersa: verdadero»).")
+    if not HAS_NUMBA:
+        raise _param_error("el estimador de primer orden necesita Numba", "estimador_dispersa",
+                           "Instala wavesim[fast] o usa «montecarlo».")
 
 
 class _XraySlice(Simulation):
@@ -1351,7 +1369,9 @@ class Tomography(_XraySlice):
                           method="sart" if self.iterative else "fbp",
                           scatter=ScatterOptions(slice_thickness=0.01, object_length=self._length())
                           if a["dispersa"] else None,
-                          scatter_correction=2 if a["corregir_dispersa"] else 0, **extra)
+                          scatter_correction=2 if a["corregir_dispersa"] else 0,
+                          correction_estimator="first_order" if a["estimador_dispersa"] == "primer_orden"
+                          else "montecarlo", **extra)
         return {"hu": ct.hu, "x": ph.grid.x, "z": ph.grid.z, "outlines": outlines(ph)}
 
     def prop_imagen(self) -> Image:
@@ -1373,13 +1393,14 @@ class Tomography(_XraySlice):
     Param("ventana", "cantidad", "[centro, ancho] de la escala de grises, en HU", default=(400.0, 2000.0),
           many=True),
     _SCATTER, _BODY_LENGTH,
-    _CORRECT_SCATTER, _RESOLUTION, _NOISE_SEED,
+    _CORRECT_SCATTER, _SCATTER_ESTIMATOR, _RESOLUTION, _NOISE_SEED,
 ], example="tac corte { cuerpo: pierna_transversal, proyecciones: 720, ventana: [400, 2000] }", properties={
     "imagen": "la imagen en unidades Hounsfield"})
 def _build_tomography(args: Args, ctx, name):
     if len(args["ventana"]) != 2 or args["ventana"][1] <= 0:
         raise _param_error("«ventana» es [centro, ancho], con el ancho positivo", "ventana")
     _check_correction(args)
+    _check_estimator(args)
     return Tomography("tac", args, ctx, name)
 
 

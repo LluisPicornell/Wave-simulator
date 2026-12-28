@@ -444,6 +444,23 @@ def test_the_in_plane_field_estimate_uses_the_numpy_speed():
     assert seconds[1] > 2 * seconds[0]
 
 
+def test_the_scatter_estimator_of_a_tomography_is_chosen_and_checked(session):
+    """«primer_orden» corrige la dispersa con otro modelo que el que la añade, y sólo tiene sentido al corregir."""
+    base = CROSS + "tac s { cuerpo: t, proyecciones: 16, fotones: 1e6, "
+    with pytest.raises(SceneError, match="sólo se usa al corregir") as error:
+        session.run(base + "dispersa: verdadero, estimador_dispersa: primer_orden }")
+    assert error.value.param == "estimador_dispersa"
+    with pytest.raises(SceneError, match="dispersa"):
+        session.run(base + "corregir_dispersa: verdadero, estimador_dispersa: primer_orden }")
+    if not HAS_NUMBA:
+        with pytest.raises(SceneError, match="Numba"):
+            session.run(base + "dispersa: verdadero, corregir_dispersa: verdadero, estimador_dispersa: primer_orden }")
+        return
+    session.run(base + "dispersa: verdadero, largo: 40 mm, resolucion: 1.5 mm }\n"
+                "tac corregido = s con { corregir_dispersa: verdadero, estimador_dispersa: primer_orden }")
+    assert session.names["corregido"].prop_imagen().data.shape == session.names["s"].prop_imagen().data.shape
+
+
 def test_copies_are_announced_with_their_name():
     events = []
     session = Session(emit=lambda kind, data: events.append((kind, data)))
