@@ -545,6 +545,65 @@ def test_the_antenna_needs_room():
 
 
 @needs_numba
+def test_what_goes_in_stays_in_a_lossy_box():
+    """Dentro de una caja gruesa y con pérdidas no escapa nada: lo que entrega la antena se reparte entre ella y el
+    sustrato del parche. La fuente y los campos se miden cada uno por su lado."""
+    g, labels = _cube(23, 0.006)
+    box = Chassis((0.0, 0.0, 0.0), (0.12, 0.12, 0.12), wall=0.024, conductivity=1.0)
+    patch = Patch((0.0, 0.0, 0.0), (0.028, 0.032), 0.008, feed=0.008, margin=0.008, substrate=4.4, loss_tangent=0.02)
+    wire = MaxwellSolver3D(Phantom3D(g, labels), 2.45e9).run(Dipole((0.0, 0.0, 0.0), 0.05), chassis=box, tol=1e-3)
+    assert wire.part_power[0] == pytest.approx(wire.input_power, rel=0.01) and wire.substrate_power == 0.0
+    fed = MaxwellSolver3D(Phantom3D(g, labels), 2.45e9).run(patch, chassis=box, tol=1e-3)
+    assert 0.2 < fed.substrate_power / fed.input_power < 0.45
+    assert fed.part_power[0] + fed.substrate_power == pytest.approx(fed.input_power, rel=0.01)
+
+
+def test_the_parts_go_in_order_and_metal_stays():
+    """Donde dos piezas se pisan manda la última, pero el metal que ya había sigue siendo metal."""
+    g, labels = _cube(24, 0.005)
+    solver = MaxwellSolver3D(Phantom3D(g, labels), F)
+    solver._chassis(Chassis((0.0, 0.0, 0.0), (0.04, 0.04, 0.0)))
+    metal = solver.b == 0.0
+    solver._chassis(Chassis((0.0, 0.0, 0.0), (0.02, 0.02, 0.02), conductivity=1.0), 1)
+    assert np.array_equal(solver.b == 0.0, metal) and metal.any()
+    solver._chassis(Chassis((0.0, 0.0, 0.0), (0.01, 0.01, 0.01), permittivity=3.0), 2)
+    cells = {owner: int((solver._owner == owner).sum()) for owner in (3, 4)}
+    assert cells == {3: 4**3 - 2**3, 4: 2**3}
+    assert [part.owner for part in solver._lossy_parts()] == [3]  # la última no tiene pérdidas
+
+
+def test_three_angles_turn_about_x_then_y_then_z():
+    size = (0.04, 0.02, 0.01)
+    for axis, turn in enumerate(np.eye(3) * 30.0):
+        one = Chassis((0.0, 0.0, 0.0), size, turn=30.0, turn_axis=axis)
+        assert Chassis((0.0, 0.0, 0.0), size, turn=tuple(turn)).rotation == pytest.approx(one.rotation)
+    both = Chassis((0.0, 0.0, 0.0), size, turn=(90.0, 90.0, 0.0)).rotation
+    assert both @ (1.0, 0.0, 0.0) == pytest.approx((0.0, 0.0, -1.0))  # x no lo mueve el primer giro
+    assert both @ (0.0, 0.0, 1.0) == pytest.approx((0.0, -1.0, 0.0))  # z sí, y el segundo ya no lo toca
+    g, labels = _cube(24, 0.005)
+    solver = MaxwellSolver3D(Phantom3D(g, labels), F)
+    solver._chassis(Chassis((0.0, 0.0, 0.0), (0.04, 0.02, 0.0), turn=(0.0, 0.0, 30.0)))  # sigue en su plano
+    with pytest.raises(ValueError, match="girar en su plano"):
+        solver._chassis(Chassis((0.0, 0.0, 0.0), (0.04, 0.02, 0.0), turn=(10.0, 0.0, 30.0)))
+
+
+@needs_numba
+def test_substrate_losses_need_a_substrate_and_parts_are_named():
+    g, labels = _cube(24, 0.005)
+    labels[18:] = MUSCLE
+    for antenna, message in ((Patch((0.0, 0.0, -0.02), (0.02, 0.02), 0.01, loss_tangent=0.02), "falta su permitividad"),
+                             (Patch((0.0, 0.0, -0.02), (0.02, 0.02), 0.01, substrate=2.0, loss_tangent=-1.0),
+                              "no pueden ser negativas")):
+        with pytest.raises(ValueError, match=message):
+            MaxwellSolver3D(Phantom3D(g, labels), F).run(antenna)
+    ground = Chassis((0.0, 0.0, -0.03), (0.02, 0.02, 0.0))
+    for label, message in (("", "la pieza 1 toca el cuerpo"), ("la batería", "la batería toca el cuerpo")):
+        inside = Chassis((0.0, 0.0, 0.035), (0.02, 0.02, 0.01), label=label)
+        with pytest.raises(ValueError, match=message):
+            MaxwellSolver3D(Phantom3D(g, labels), F).run(Dipole((0.0, 0.0, -0.01), 0.02), chassis=[ground, inside])
+
+
+@needs_numba
 def test_dipole_before_a_flat_phantom_matches_gprmax():
     """Los datos de gprMax, y cómo se sacaron, en ``benchmarks/cross_maxwell3d.py``."""
     path = Path(__file__).resolve().parents[1] / "benchmarks" / "cross_maxwell3d.py"

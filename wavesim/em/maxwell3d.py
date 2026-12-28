@@ -134,8 +134,8 @@ class Patch:
     del borde, mayor es la impedancia que ve.
 
     Entre el parche y la masa está lo que haya en la malla, que es aire salvo que ``substrate`` ponga ahí un
-    dieléctrico de esa permitividad relativa, sin pérdidas, tan ancho como el plano de masa: 4.4 es el FR-4 de las
-    placas de circuito y 2.2, el politetrafluoretileno con fibra de vidrio.
+    dieléctrico de esa permitividad relativa, tan ancho como el plano de masa: 4.4 es el FR-4 de las placas de circuito
+    y 2.2, el politetrafluoretileno con fibra de vidrio. ``loss_tangent``: sus pérdidas, que en el FR-4 rondan 0.02.
     """
 
     center: tuple[float, float, float]
@@ -146,6 +146,7 @@ class Patch:
     margin: float = 0.0
     along: int | None = None
     substrate: float = 1.0
+    loss_tangent: float = 0.0
 
 
 #: Las formas que puede tener un chasis dentro de su caja.
@@ -192,8 +193,9 @@ class Chassis:
     como está puesto un tubo o una lata. La pared hueca sigue la forma, y la malla la escalona: con celdas de más
     de la mitad del radio, el canto redondeado apenas se distingue del recto.
 
-    ``turn`` lo gira esos grados alrededor de su centro y del eje ``turn_axis``, también escalonado; una chapa sin
-    grosor sólo puede girar en su plano. ``slots``: las ranuras o ventanas que se le cortan.
+    ``turn`` lo gira esos grados alrededor de su centro y del eje ``turn_axis``, también escalonado. Con tres ángulos
+    gira alrededor de x, luego de y y luego de z, y ``turn_axis`` no cuenta. Una chapa sin grosor sólo puede girar en su
+    plano. ``slots``: las ranuras o ventanas que se le cortan.
     """
 
     center: tuple[float, float, float]
@@ -203,13 +205,17 @@ class Chassis:
     conductivity: float = 0.0  # S/m
     shape: str = "box"  # box, rounded o cylinder
     corner: float = 0.0  # radio de los cantos redondeados (m)
-    turn: float = 0.0  # grados
+    turn: float | tuple[float, float, float] = 0.0  # grados
     turn_axis: int = 2  # 0 = x, 1 = y, 2 = z
     slots: tuple[Slot, ...] = ()
+    label: str = ""  # cómo nombrarla en los mensajes, si es una pieza
 
     @property
     def rotation(self) -> np.ndarray:
         """De los ejes del chasis a los de la malla."""
+        if np.ndim(self.turn):
+            x, y, z = self.turn
+            return _rotation(z, 2) @ _rotation(y, 1) @ _rotation(x, 0)
         return _rotation(self.turn, self.turn_axis)
 
     @property
@@ -315,6 +321,39 @@ def _chassis_edges(cells: np.ndarray, size: tuple[int, int, int]) -> np.ndarray:
     return edges
 
 
+def _cell_mean(edges: np.ndarray, axis: int, power: bool) -> np.ndarray:
+    """Media en cada celda de sus cuatro aristas a lo largo de ``axis`` (0 = x): de E, o de ``|E|²``."""
+    out = edges[axis]
+    if power:
+        out = out.real**2 + out.imag**2
+    for other in (0, 1, 2):
+        here, there = [slice(None)] * 3, [slice(None)] * 3
+        here[other], there[other] = slice(None, -1), slice(1, None)
+        out = out[tuple(here)] if other == 2 - axis else 0.5 * (out[tuple(here)] + out[tuple(there)])
+    return out
+
+
+@dataclass
+class _Lossy:
+    """Celdas con pérdidas que no son del fantoma: una carcasa, una pieza o el sustrato de un parche."""
+
+    owner: int  # 1 el sustrato, 2 + n la pieza n del chasis
+    window: tuple  # el trozo de la malla: las tres componentes y sus vértices
+    cells: np.ndarray  # bool, las suyas dentro de ese trozo
+    sigma: np.ndarray  # S/m, por celda del trozo
+    edges: np.ndarray  # el fasor de E en sus aristas
+
+    def power(self, dx: float, source: tuple | None = None) -> float:
+        """W. ``source``: la arista de la fuente ``(componente, z, y, x)``, que lleva la resistencia de la fuente en vez
+        de este material."""
+        if source is not None:
+            at = [i - cut.start for i, cut in zip(source[1:], self.window[1:])]
+            if all(0 <= i < n for i, n in zip(at, self.edges.shape[1:])):
+                self.edges[(source[0], *at)] = 0.0
+        squared = sum(_cell_mean(self.edges, m, True) for m in range(3))
+        return float(0.5 * (self.sigma * squared)[self.cells].sum(dtype=float) * dx**3)
+
+
 @dataclass
 class ExposureField:
     """Campo y potencia absorbida en cada celda del fantoma.
@@ -332,32 +371,23 @@ class ExposureField:
     settled: float  # lo que cambió la potencia en el último periodo
     input_power: float = 0.0
     impedance: complex = 0j
-
-    def _over_edges(self, axis: int, power: bool) -> np.ndarray:
-        """Media en cada celda de sus cuatro aristas a lo largo de ``axis`` (0 = x): de E, o de ``|E|²``."""
-        out = self.edges[axis]
-        if power:
-            out = out.real**2 + out.imag**2
-        for other in (0, 1, 2):
-            here, there = [slice(None)] * 3, [slice(None)] * 3
-            here[other], there[other] = slice(None, -1), slice(1, None)
-            out = out[tuple(here)] if other == 2 - axis else 0.5 * (out[tuple(here)] + out[tuple(there)])
-        return out
+    part_power: tuple[float, ...] = ()  # W que se quedan en cada pieza del chasis, por orden; en el metal, nada
+    substrate_power: float = 0.0  # W en el sustrato del parche
 
     @property
     def amplitude(self) -> np.ndarray:
         """|E| en cada celda (V/m, amplitud)."""
-        return np.sqrt(sum(self._over_edges(m, True) for m in range(3)))
+        return np.sqrt(sum(_cell_mean(self.edges, m, True) for m in range(3)))
 
     @property
     def center(self) -> np.ndarray:
         """``(3, nz, ny, nx)``: E en el centro de cada celda."""
-        return np.stack([self._over_edges(m, False) for m in range(3)])
+        return np.stack([_cell_mean(self.edges, m, False) for m in range(3)])
 
     @property
     def heat(self) -> np.ndarray:
         """Potencia media absorbida (W/m³)."""
-        return 0.5 * self.sigma * sum(self._over_edges(m, True) for m in range(3))
+        return 0.5 * self.sigma * sum(_cell_mean(self.edges, m, True) for m in range(3))
 
     @property
     def absorbed_power(self) -> float:
@@ -396,7 +426,10 @@ class MaxwellSolver3D:
         self.e = np.zeros((3, *self.grid.shape), np.float32)
         self.h = np.zeros_like(self.e)
         self.ch = np.float32(self.dt / (MU0 * g.dx))
-        self._gap, self._extra = None, None
+        self._gap = None
+        # De quién es cada celda con pérdidas fuera del fantoma (0: de nadie); las páginas sin tocar no ocupan
+        self._owner = np.zeros(self.e.shape[1:], np.int16)
+        self._solid = np.pad(phantom.labels != TISSUE_INDEX["air"], [(self.pad, self.pad + 1)] * 3)  # el cuerpo
         self._material()
         self._layers()
 
@@ -411,20 +444,16 @@ class MaxwellSolver3D:
         return tuple(t[labels].astype(np.float32) for t in (EPS0 / self.dt * self.permittivity.real,
                                                             0.5 * self.conductivity))
 
-    def _material(self, extra: np.ndarray | None = None, epsilon: float = 1.0) -> None:
-        """Coeficientes de cada arista. ``extra`` marca celdas con permitividad ``epsilon`` y sin pérdidas, que es el
-        sustrato de un parche; el resto sale de los tejidos del fantoma."""
-        self._extra = None if extra is None else (extra, epsilon)
-        self._edges(*self._base_maps())
-
-    def _base_maps(self) -> tuple[np.ndarray, np.ndarray]:
-        """Lo de cada celda contando el sustrato del parche, que está puesto antes de que llegue el chasis."""
-        store_all, lose_all = self._cell_maps()
-        if self._extra is not None:
-            extra, epsilon = self._extra
-            store_all = np.where(extra, np.float32(EPS0 / self.dt * epsilon), store_all)
-            lose_all = np.where(extra, np.float32(0.0), lose_all)
-        return store_all, lose_all
+    def _material(self, extra: np.ndarray | None = None, epsilon: float = 1.0, sigma: float = 0.0) -> None:
+        """Coeficientes de cada arista. ``extra`` marca celdas con permitividad ``epsilon`` y conductividad ``sigma``,
+        que es el sustrato de un parche; el resto sale de los tejidos del fantoma."""
+        store, lose = self._cell_maps()
+        if extra is not None:
+            store = np.where(extra, np.float32(EPS0 / self.dt * epsilon), store)
+            lose = np.where(extra, np.float32(0.5 * sigma), lose)
+            self._owner[extra] = 1 if sigma > 0.0 else 0
+        self._maps = store, lose  # las piezas del chasis se van poniendo encima
+        self._edges(store, lose)
 
     def _edges(self, store_all: np.ndarray, lose_all: np.ndarray) -> None:
         """Pasa de lo que guarda y pierde cada celda a los coeficientes de cada arista, que es la media de las suyas."""
@@ -553,6 +582,10 @@ class MaxwellSolver3D:
                 raise ValueError("la antena se sale de la malla: hay que ampliar la región")
         if antenna.substrate < 1.0:
             raise ValueError("la permitividad del sustrato no puede ser menor que la del vacío")
+        if antenna.loss_tangent < 0.0:
+            raise ValueError("las pérdidas del sustrato no pueden ser negativas")
+        if antenna.loss_tangent and antenna.substrate == 1.0:
+            raise ValueError("las pérdidas son del sustrato: falta su permitividad, «substrate»")
         vacuum = EPS0 / self.dt
         metal = []  # las aristas de dentro de cada chapa, en sus dos direcciones
         for plane, du, dv in plates:
@@ -572,7 +605,8 @@ class MaxwellSolver3D:
             where = {u: slice(middle[u] - du, middle[u] + du + 1), v: slice(middle[v] - dv, middle[v] + dv + 1),
                      axis: slice(deep[0], deep[1])}  # las celdas entre los dos planos de chapa
             inside[tuple(where[m] for m in (2, 1, 0))] = True
-            self._material(inside, antenna.substrate)
+            lost = 2.0 * np.pi * self.f * EPS0 * antenna.substrate * antenna.loss_tangent
+            self._material(inside, antenna.substrate, lost)
         for box in metal:
             self.a[box] = self.b[box] = 0.0
         low, high = sorted((middle[axis] - tall, middle[axis]))
@@ -621,19 +655,21 @@ class MaxwellSolver3D:
         current = np.array([-1.0 / (RESISTANCE * g.dx)], np.complex64)
         return _Drive(e=[(u, cell, np.array([self.b[self._gap]]), current)])
 
-    def _chassis(self, box: Chassis) -> None:
-        """Pone el chasis, respetando el metal que ya haya puesto la antena."""
+    def _chassis(self, box: Chassis, number: int = 0) -> None:
+        """Pone el chasis, o la pieza ``number`` que va con él, respetando el metal que ya haya en la malla."""
+        name = box.label or (f"la pieza {number}" if number else "el chasis")
+        of_it = "del chasis" if name == "el chasis" else f"de {name}"
         g = self.grid
         sizes = (g.nx, g.ny, g.nz)
         if min(box.size) < 0:
-            raise ValueError("el chasis no puede tener lados negativos")
+            raise ValueError(f"{name} no puede tener lados negativos")
         if box.wall is not None and box.wall <= 0:
-            raise ValueError("la pared del chasis no puede ser cero ni negativa")
+            raise ValueError(f"la pared {of_it} no puede ser cero ni negativa")
         if box.permittivity < 1.0 or box.conductivity < 0.0:
-            raise ValueError("el material del chasis no puede tener menos permitividad que el vacío, ni conductividad "
+            raise ValueError(f"el material {of_it} no puede tener menos permitividad que el vacío, ni conductividad "
                              "negativa")
         if box.shape not in SHAPES:
-            raise ValueError(f"el chasis no puede tener forma de '{box.shape}' (hay: {', '.join(SHAPES)})")
+            raise ValueError(f"{name} no puede tener forma de '{box.shape}' (hay: {', '.join(SHAPES)})")
         if box.corner < 0.0 or (box.corner > 0.0 and box.shape != "rounded"):
             raise ValueError("corner es el radio de los cantos, y sólo lo redondeado los tiene")
         if box.shape == "rounded" and box.corner <= 0.0:
@@ -648,51 +684,80 @@ class MaxwellSolver3D:
             raise ValueError("cada ranura son tres lados que no sean negativos, y alguno mayor que cero")
         middle = [int(round((c - o) / g.dx + 0.5)) for c, o in zip(box.center, (g.x0, g.y0, g.z0))]
         half = [int(round(0.5 * s / g.dx)) for s in box.size]
-        if box.turn % 180.0 and min(half) == 0 and half[box.turn_axis]:
+        turned = box.rotation
+        flat = [m for m in range(3) if half[m] == 0]
+        if flat and not any(abs(turned[m, m]) > 1.0 - 1e-9 for m in flat):  # tiene que seguir en su plano
             raise ValueError("una chapa sin grosor sólo puede girar en su plano: el eje del giro es el de su lado de "
                              "cero")
-        turned = box.rotation
         reach = [int(np.ceil(v - 1e-6)) for v in np.abs(turned) @ half]  # sin girar, las mismas medias anchuras
         ends = [(m - r, m + r) for m, r in zip(middle, reach)]
         if any(lo <= self.npml + 1 or hi >= n - self.npml - 2 for (lo, hi), n in zip(ends, sizes)):
-            raise ValueError("el chasis se sale de la malla: hay que ampliar la región")
+            raise ValueError(f"{name} se sale de la malla: hay que ampliar la región")
         if not box.metal and any(hi == lo for lo, hi in ends):
-            raise ValueError("el chasis de material necesita una celda de grueso por lo menos: una chapa sin grosor "
+            raise ValueError(f"{name} de material necesita una celda de grueso por lo menos: una chapa sin grosor "
                              "sólo vale de metal")
         wall = max(int(round(box.wall / g.dx)), 1) if box.wall is not None else 0
         slots = [(np.asarray(s.center, float) / g.dx, np.asarray(s.size, float) / g.dx) for s in box.slots]
-        away = _from_center(tuple(max(2 * r, 1) for r in reach), turned if box.turn else None)
+        away = _from_center(tuple(max(2 * r, 1) for r in reach), turned if np.any(box.turn) else None)
         cells = _chassis_cells(tuple(max(2 * h, 1) for h in half), box.shape, box.corner / g.dx, wall, away, slots)
         covered = self._gap is not None and self._covers_gap(box, turned, middle, half, slots)
         if covered and (box.wall is None or box.metal and not box.slots):
-            raise ValueError("el chasis tapa el hueco de la fuente de la antena" if box.wall is None else
+            raise ValueError(f"{name} tapa el hueco de la fuente de la antena" if box.wall is None else
                              "la antena queda encerrada en una caja de metal, de la que no saldría nada")
         vacuum = EPS0 / self.dt
         for along in range(3):
             cut = {m: slice(lo, hi + (0 if m == along else 1)) for m, (lo, hi) in enumerate(ends)}
             spot = (along, *(cut[m] for m in (2, 1, 0)))
             touch = _chassis_edges(cells, tuple(cut[m].stop - cut[m].start for m in (2, 1, 0)))
-            free = self.b[spot][touch] * vacuum * g.dx  # 1 en el vacío y 0 donde la antena ya puso metal
-            if not np.all(np.isclose(free, 1.0, atol=1e-3) | np.isclose(free, 0.0, atol=1e-3)):
-                raise ValueError("el chasis toca el cuerpo")
+            if np.any(self._on_body(spot)[touch]):
+                raise ValueError(f"{name} toca el cuerpo")
             if box.metal:
                 if self._gap is not None and self._gap[0] == along:  # escalonado, puede asomar fuera de su contorno
                     at = tuple(self._gap[3 - m] - ends[m][0] for m in (2, 1, 0))
                     if all(0 <= i < n for i, n in zip(at, touch.shape)) and touch[at]:
-                        raise ValueError("el chasis tapa el hueco de la fuente de la antena")
+                        raise ValueError(f"{name} tapa el hueco de la fuente de la antena")
                 here_a, here_b = self.a[spot], self.b[spot]  # vistas: lo que se marca aquí queda marcado en la malla
                 here_a[touch] = here_b[touch] = 0.0
         if not box.metal:  # el material se pone por celdas, para que las caras salgan igual que las de un tejido
-            store_all, lose_all = self._base_maps()
+            store_all, lose_all = self._maps
             block = tuple(slice(lo, max(hi, lo + 1)) for lo, hi in (ends[m] for m in (2, 1, 0)))
             store_all[block][cells] = np.float32(vacuum * box.permittivity)
             lose_all[block][cells] = np.float32(0.5 * box.conductivity)
+            self._owner[block][cells] = 2 + number
             hole = None if self._gap is None else (self._gap, self.a[self._gap], self.b[self._gap])
             metal = self.b == 0.0
             self._edges(store_all, lose_all)  # y se devuelve lo que no es del chasis: metal y hueco de la fuente
             self.a[metal] = self.b[metal] = 0.0
             if hole is not None:
                 self.a[hole[0]], self.b[hole[0]] = hole[1], hole[2]
+
+    def _on_body(self, spot: tuple) -> np.ndarray:
+        """Qué aristas de ese trozo ``(componente, z, y, x)`` tocan alguna celda del cuerpo: cada una, con cuatro."""
+        along, *cut = spot
+        u, v = (other for other in (0, 1, 2) if other != 2 - along)
+        near = False
+        for back_u, back_v in ((0, 0), (1, 0), (0, 1), (1, 1)):
+            here = list(cut)
+            here[u] = slice(cut[u].start - back_u, cut[u].stop - back_u)
+            here[v] = slice(cut[v].start - back_v, cut[v].stop - back_v)
+            near = near | self._solid[tuple(here)]
+        return near
+
+    def _lossy_parts(self) -> list[_Lossy]:
+        """Lo que no es del fantoma y tiene pérdidas, con sitio para el campo que habrá en ello."""
+        out = []
+        for owner in np.unique(self._owner):
+            if owner == 0:
+                continue
+            at = np.nonzero(self._owner == owner)
+            cut = tuple(slice(int(i.min()), int(i.max()) + 1) for i in at)
+            sigma = 2.0 * self._maps[1][cut]
+            cells = (self._owner[cut] == owner) & (sigma > 0.0)
+            if cells.any():
+                window = (slice(None), *(slice(s.start, s.stop + 1) for s in cut))
+                edges = np.zeros((3, *(s.stop - s.start + 1 for s in cut)), np.complex64)
+                out.append(_Lossy(int(owner), window, cells, sigma, edges))
+        return out
 
     def _covers_gap(self, box: Chassis, turned: np.ndarray, middle: list[int], half: list[int], slots: list) -> bool:
         """Si el hueco de la fuente cae dentro del contorno del chasis, y no en una de sus ranuras."""
@@ -737,8 +802,12 @@ class MaxwellSolver3D:
         return 2 + int(np.ceil(self.f / C0 * (across + depth * abs(slow))))
 
     def run(self, source: PlaneWave | Dipole | Loop | Patch, tol: float = 2e-3, max_periods: int = 80,
-            progress: Progress = False, chassis: Chassis | None = None) -> ExposureField:
-        """Avanza hasta que la potencia cambia menos de ``tol`` de un periodo al siguiente, dos veces seguidas."""
+            progress: Progress = False, chassis: Chassis | Sequence[Chassis] | None = None) -> ExposureField:
+        """Avanza hasta que la potencia cambia menos de ``tol`` de un periodo al siguiente, dos veces seguidas.
+
+        ``chassis``: el chasis o, en una lista, el chasis y las piezas que van con él (placa, batería, pantalla), en el
+        orden en que se ponen: donde dos se pisan manda la última.
+        """
         if isinstance(source, Dipole):
             drive = self._dipole(source)
         elif isinstance(source, Loop):
@@ -747,8 +816,10 @@ class MaxwellSolver3D:
             drive = self._patch(source)
         else:
             drive = self._plane_wave(source)
-        if chassis is not None:
-            self._chassis(chassis)
+        boxes = () if chassis is None else (chassis,) if isinstance(chassis, Chassis) else tuple(chassis)
+        for number, box in enumerate(boxes):
+            self._chassis(box, number)
+        lossy = self._lossy_parts()
         g, n = self.phantom.grid, self.period_steps
         window = (slice(None), *(slice(self.pad, self.pad + m + 1) for m in g.shape))
         density = self.phantom.property_map(lambda k: ACOUSTIC[k].density)
@@ -757,12 +828,15 @@ class MaxwellSolver3D:
         least, last, calm = self.periods_to_cross(), 0.0, 0
         while out.periods < max_periods and (calm < 2 or out.periods < least):
             across_gap = 0j
-            out.edges[:] = 0.0
+            seen = [(out.edges, window), *((part.edges, part.window) for part in lossy)]
+            for edges, _ in seen:
+                edges[:] = 0.0
             for quarter, turn in enumerate((-1j, -1.0, 1j, 1.0)):  # E = Re(fasor · e^{jwt})
                 for m in range(n // 4):
                     self._advance(out.periods * n + quarter * n // 4 + m, drive)
-                part = out.edges.imag if quarter % 2 == 0 else out.edges.real
-                part += np.float32(0.5 * (turn.imag if quarter % 2 == 0 else turn)) * self.e[window]
+                for edges, where in seen:
+                    part = edges.imag if quarter % 2 == 0 else edges.real
+                    part += np.float32(0.5 * (turn.imag if quarter % 2 == 0 else turn)) * self.e[where]
                 if self._gap is not None:
                     across_gap += 0.5 * turn * float(self.e[self._gap])
             out.periods += 1
@@ -775,6 +849,9 @@ class MaxwellSolver3D:
             out.settled = abs(power - last) / max(power, 1e-300)
             calm, last = calm + 1 if out.settled < tol else 0, power
             report(progress, min(out.periods, least + 3), least + 4)
+        power = {part.owner: part.power(g.dx, self._gap) for part in lossy}
+        out.substrate_power = power.get(1, 0.0)
+        out.part_power = tuple(power.get(2 + number, 0.0) for number in range(len(boxes)))
         return out
 
 
