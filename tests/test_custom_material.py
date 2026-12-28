@@ -46,6 +46,14 @@ def test_properties_not_given_come_from_the_base():
     assert ratio == pytest.approx(1200.0 / ACOUSTIC["muscle"].density)
 
 
+def test_mri_properties_of_the_base_are_kept():
+    """Lo que no se puede fijar (difusión, perfusión, curtosis) se hereda del tejido base."""
+    k = register_material("lcr_denso", "csf", density=1050.0)
+    assert mri.MRI[k] == mri.MRI["csf"]
+    own = register_material("higado_graso", "liver", t1=400.0)
+    assert mri.MRI[own].adc == mri.MRI["liver"].adc and mri.MRI[own].ivim == mri.MRI["liver"].ivim
+
+
 def test_own_properties_reach_every_table():
     k = register_material("gel", "water", permittivity=50.0, conductivity=0.7, mu_a=12.0, mu_s_reduced=900.0,
                           refraction=1.37, t1=800.0, t2=70.0)
