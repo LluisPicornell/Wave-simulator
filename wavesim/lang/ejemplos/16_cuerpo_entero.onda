@@ -28,3 +28,9 @@ ecografia vesicula {
   angulos: [-6, 0, 6] grados, formador: cf, ganancia: 2 dB/cm, rango: 75 dB
 }
 mostrar vesicula
+
+# El mismo atlas con otras proporciones: un cuerpo de 1.10 m y 21 kg con la cabeza casi del tamaño de la de un
+# adulto (5.1 estaturas por cabeza, frente a las 7.5 del hombre), y una mujer de 1.63 m y 58.7 kg con 900 g de mama
+cuerpo_3d nino { estatura: 1100 mm, anchura: 65 %, piernas: 80 %, cabeza: 145 %, resolucion: 6 mm }
+cuerpo_3d mujer { estatura: 1630 mm, anchura: 93 %, mamas: 900 g, resolucion: 6 mm }
+mostrar nino, mujer

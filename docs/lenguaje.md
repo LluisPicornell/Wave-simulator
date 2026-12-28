@@ -132,12 +132,22 @@ sobrecarga (`estres`) y contusiones que sólo se ven en resonancia (`contusion_o
 **y** hacia la izquierda del paciente, con el cero en el centro, y **z** de delante hacia atrás. Dentro se pueden poner
 lesiones e implantes (`esfera`, `cilindro`) y una `fractura_3d`.
 
-La complexión se cambia con `estatura` (estira el cuerpo entero manteniendo las proporciones), `anchura` (ancho y
-espesor, en tanto por ciento) y `grasa` (milímetros que se añaden o se quitan debajo de la piel, sin tocar el músculo
-ni el hueso):
+La complexión se cambia con `estatura` (la talla final, con el cuerpo estirado entero), `anchura` (ancho y espesor,
+en tanto por ciento) y `grasa` (milímetros que se añaden o se quitan debajo de la piel, sin tocar el músculo ni el
+hueso):
 
 ```
 cuerpo_3d paciente { region: abdomen, estatura: 1600 mm, anchura: 106 %, grasa: 12 mm }
+```
+
+Y las proporciones, en el cuerpo entero, con `piernas` (largo de la entrepierna al suelo, que en el atlas está al
+45 % de la estatura), `cabeza` (tamaño de la cabeza, con el cuello de transición) y `mamas` (lo que pesan las dos
+juntas: el atlas es un hombre y no las tiene). Los números los pone quien simula; estos dan un cuerpo de 1.10 m y
+21 kg, con la cabeza casi del tamaño de la de un adulto, y una mujer de 1.63 m y 58.7 kg:
+
+```
+cuerpo_3d nino { estatura: 1100 mm, anchura: 65 %, piernas: 80 %, cabeza: 145 % }
+cuerpo_3d mujer { estatura: 1630 mm, anchura: 93 %, mamas: 900 g }
 ```
 
 ```onda
@@ -312,6 +322,32 @@ dosis yodo {
 mostrar yodo.volumen, yodo.organos
 ```
 
+El cabezal lleva lo que lleva uno de verdad. Con `laminas` las del colimador recortan el campo a la forma que tiene
+el blanco visto desde la fuente, con el `margen` que se pida: a igual dosis en el blanco, el resto del cuerpo se lleva
+bastante menos. Con `cuna` se pone metal delante, nada en un borde del campo y lo que se diga en el de enfrente, y la
+dosis queda inclinada; 10 mm de cobre la inclinan unos 30°. Con `proteger`, además, el haz se reparte en varios
+segmentos para que detrás de un órgano llegue sólo `deja_pasar`: lo que ese órgano gana lo paga en parte la cobertura
+del blanco, así que conviene mirar el histograma ([validación](validacion/particulas.md#varios-segmentos-por-haz)).
+
+```onda
+cuerpo_3d tripa {
+  region: abdomen
+  esfera tumor { centro: [1080, -60, 120] mm, radio: 15 mm, material: glandula }
+}
+dosis conformado {
+  cuerpo: tripa
+  prescrita: 2 Gy
+  haz { energia: 6 MeV, campo: [80, 80] mm, laminas: 10 mm, margen: 5 mm }   # se ajustan al tumor
+  haz { energia: 6 MeV, angulo: 90 grados, campo: [80, 80] mm, cuna: 10 mm, conformar: tumor, laminas: 5 mm }
+}
+dosis sin_rinones {
+  cuerpo: tripa
+  prescrita: 2 Gy
+  haz { energia: 6 MeV, campo: [80, 80] mm, laminas: 5 mm, proteger: rinon, deja_pasar: 30 % }
+  haz { energia: 6 MeV, angulo: 90 grados, campo: [80, 80] mm, laminas: 5 mm, proteger: rinon }
+}
+```
+
 El transporte está [contrastado con Geant4](validacion/particulas.md). Sirve para aprender e investigar, no para
 planificar el tratamiento de una persona.
 
@@ -357,6 +393,19 @@ resonancia sangre { cuerpo: corte, secuencia: GRE, motor: bloch, voxel: 2 mm, fl
 mostrar respirando, sangre.velocidad
 ```
 
+La secuencia `DWI` pesa la señal con la difusión del agua: los líquidos se apagan y el tejido denso se queda. Con
+`difusion` se le pone otro valor b a cualquier secuencia, y entonces la simulación hace también la lectura sin peso y
+`adc` da el mapa de difusión, en 1e-3 mm²/s, igual que en el equipo
+([validación](validacion/rm.md#h-difusión)).
+
+```onda
+cuerpo_3d cabeza { region: cabeza }
+
+resonancia_3d ictus { cuerpo: cabeza, secuencia: DWI, voxel: 2 mm, grosor: 5 mm }
+resonancia_3d fuerte = ictus con { difusion: 2000 s/mm2 }
+mostrar ictus.imagen, ictus.adc, fuerte.imagen
+```
+
 `luz_3d` sigue fotones por el cuerpo desde una `lampara`: un láser, un LED o la punta de una fibra. Cada `fotodetector`
 dice cuánta luz recoge, por qué tejidos ha pasado y cuánto ha tardado, y `calentamiento` puede partir de ella
 ([validación](validacion/optica3d.md)).
@@ -370,6 +419,22 @@ luz_3d frente {
   fotodetector { separacion: 20 mm }
 }
 mostrar frente.fluencia, frente.detectores
+```
+
+Con `flujo` la sangre de los vasos corre mientras se toma la imagen y la `ecografia` saca además el **Doppler**:
+`angulo_flujo` es el ángulo entre el haz y la sangre (0 es de frente a la sonda), `perfil_flujo` dice si la sección va
+entera a la misma velocidad o en parábola, y la tanda son `emisiones` ondas planas separadas por `prf`. `eco.velocidad`
+pinta en rojo lo que se acerca y en azul lo que se aleja, `eco.potencia_flujo` dónde hay sangre y `eco.espectro` a qué
+velocidades va. Por encima de la velocidad de Nyquist (`prf` por la longitud de onda, dividido entre cuatro) el color da
+la vuelta, como en un ecógrafo ([validación](validacion/doppler.md)).
+
+```onda
+cuerpo brazo { anatomia: antebrazo }
+ecografia eco {
+  cuerpo: brazo, frecuencia: 4 MHz, profundidad: 20 mm
+  flujo: 0.3 m/s, angulo_flujo: 60 grados, emisiones: 8
+}
+mostrar eco.velocidad, eco.espectro
 ```
 
 `ecografia_3d` apoya una `sonda_matricial` en la piel que hay encima del punto al que `apunta` y da la imagen entera. Los
@@ -393,7 +458,7 @@ mostrar eco.volumen, eco.tejidos
 
 `microondas_3d` calcula cuánta potencia absorbe el cuerpo de una onda de radio o de microondas. Sin más, la onda llega de
 lejos: `angulo` dice por dónde, `polarizacion` hacia dónde apunta el campo eléctrico e `intensidad` cuánta potencia trae.
-Con una `antena` dentro, sale de un dipolo, de una espira o de un parche cercanos a la piel (`tipo`); la espira puede dar varias `vueltas`, como una bobina impresa, el parche lleva su plano de masa y su sonda, y cualquiera de ellas puede llevar detrás un `chasis` de metal, como la placa de un móvil. `sar_10g` y `exposicion` dan lo que limitan las normas
+Con una `antena` dentro, sale de un dipolo, de una espira o de un parche cercanos a la piel (`tipo`); la espira puede dar varias `vueltas`, como una bobina impresa, el parche lleva su plano de masa y su sonda, y cualquiera de ellas puede llevar detrás un `chasis`, que es de metal macizo salvo que se le ponga `pared`, y entonces es una carcasa hueca, o `permitividad` y `conductividad`, y entonces es una carcasa de ese material en vez de metal; con `forma` deja de ser una caja recta y pasa a tener los cantos redondeados, como un móvil, o sección de tubo. `sar_10g` y `exposicion` dan lo que limitan las normas
 ([validación](validacion/microondas3d.md)).
 
 ```onda

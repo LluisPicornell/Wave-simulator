@@ -148,17 +148,101 @@ class Patch:
     substrate: float = 1.0
 
 
+#: Las formas que puede tener un chasis dentro de su caja.
+SHAPES = ("box", "rounded", "cylinder")
+
+
 @dataclass(frozen=True)
 class Chassis:
-    """Chapa o caja de metal al lado de la antena: el chasis de un móvil, un reflector o la carcasa de un aparato.
+    """Chapa, caja o carcasa al lado de la antena: el chasis de un móvil, un reflector o la caja de un aparato.
 
     ``size`` son los tres lados; con un lado de cero sale una chapa plana. Se pone después de la antena, así que la
-    antena puede ir pegada al metal, como el monopolo de un teléfono sobre la masa de su placa. Por dentro el metal
-    es macizo, que por fuera se comporta igual que una carcasa hueca.
+    antena puede ir pegada al metal, como el monopolo de un teléfono sobre la masa de su placa.
+
+    Por defecto es metal macizo, que por fuera se comporta igual que una carcasa de metal hueca. Con ``wall`` sólo son
+    chasis las paredes de ese grosor, y el interior queda hueco: eso importa cuando el material tiene pérdidas, o
+    cuando algo va metido dentro. Con ``permittivity`` o ``conductivity`` el chasis deja de ser metal y pasa a ser ese
+    material, como la carcasa de plástico de un aparato o una tapa de fibra de carbono; el metal de verdad no se
+    modela así, porque su profundidad de piel es mucho menor que la celda.
+
+    ``shape`` le da forma dentro de ``size``, que siempre es la caja en la que cabe: ``"box"`` es la caja recta,
+    ``"rounded"`` le redondea los cantos con el radio ``corner`` en el plano de los dos lados mayores, que es por
+    donde los redondea un móvil, y ``"cylinder"`` le da sección de elipse en el plano de los dos menores, que es
+    como está puesto un tubo o una lata. La pared hueca sigue la forma, y la malla la escalona: con celdas de más
+    de la mitad del radio, el canto redondeado apenas se distingue del recto.
     """
 
     center: tuple[float, float, float]
     size: tuple[float, float, float]
+    wall: float | None = None  # grosor de las paredes; sin él, macizo
+    permittivity: float = 1.0
+    conductivity: float = 0.0  # S/m
+    shape: str = "box"  # box, rounded o cylinder
+    corner: float = 0.0  # radio de los cantos redondeados (m)
+
+    @property
+    def metal(self) -> bool:
+        """Si es metal (conductor perfecto) y no un material con pérdidas."""
+        return self.permittivity == 1.0 and self.conductivity == 0.0
+
+
+def _chassis_solid(counts: tuple[int, int, int], shape: str, corner: float) -> np.ndarray:
+    """Las celdas que llena una forma maciza dentro de una caja de ``counts`` celdas, en el orden [z][y][x].
+
+    ``corner`` es el radio del redondeo en celdas. Las esquinas se redondean en el plano de los dos lados mayores,
+    que es por donde las redondea un móvil, y el cilindro tiene su sección en el plano de los dos menores, que es
+    como está puesto un tubo: así ninguna de las dos formas necesita que se le diga además por dónde va su eje.
+    """
+    whole = counts[::-1]  # la máscara va en el orden de la malla
+    middle = [0.5 * n for n in counts]
+    away = [np.arange(n).reshape([n if m == axis else 1 for m in (2, 1, 0)]) + 0.5 - half
+            for axis, (n, half) in enumerate(zip(counts, middle))]  # del centro de cada celda al de la caja
+    if shape == "box":
+        return np.ones(whole, bool)
+    order = sorted(range(3), key=lambda axis: counts[axis])
+    if shape == "cylinder":
+        one, two = order[0], order[1]  # los dos lados menores: la sección del tubo
+        if min(middle[one], middle[two]) <= 0.0:
+            raise ValueError("el cilindro necesita por lo menos una celda en los dos lados de su sección")
+        section = (away[one] / middle[one]) ** 2 + (away[two] / middle[two]) ** 2 <= 1.0
+        return np.broadcast_to(section, whole).copy()
+    one, two = order[1], order[2]  # los dos lados mayores: la cara que se redondea
+    if corner <= 0.0:
+        return np.ones(whole, bool)
+    reach = [max(half - corner, 0.0) for half in middle]
+    out = [np.maximum(np.abs(away[axis]) - reach[axis], 0.0) for axis in (one, two)]
+    return np.broadcast_to(out[0] ** 2 + out[1] ** 2 <= corner ** 2, whole).copy()
+
+
+def _chassis_cells(counts: tuple[int, int, int], shape: str, corner: float, wall: int) -> np.ndarray:
+    """Las celdas del chasis: su forma, menos el hueco que deja una pared de ``wall`` celdas.
+
+    El hueco es la misma forma encogida, no la erosión de la de fuera: así las paredes tienen el grosor pedido
+    también donde la pieza se curva, y el interior de una caja sale igual que las seis caras de siempre.
+    """
+    solid = _chassis_solid(counts, shape, corner)
+    if wall <= 0 or min(counts) <= 2 * wall:  # tan gruesa que no deja hueco
+        return solid
+    hole = _chassis_solid(tuple(n - 2 * wall for n in counts), shape, corner - wall)
+    solid[(slice(wall, -wall),) * 3] &= ~hole
+    return solid
+
+
+def _chassis_edges(cells: np.ndarray, size: tuple[int, int, int]) -> np.ndarray:
+    """Las aristas de un bloque de ``size`` que tocan alguna celda del chasis, en el orden [z][y][x].
+
+    Una arista es de metal si la tiene cualquiera de las celdas que la comparten, que es lo que hace del
+    cerramiento una superficie conductora cerrada. El bloque es una arista más ancho que las celdas en los ejes
+    de los que la arista no va a lo largo, y de esos ejes es de los que hay que correr la máscara.
+    """
+    edges = np.zeros(size, bool)
+    steps = [(0,) if wide == n else (0, 1) for wide, n in zip(size, cells.shape)]
+    for first in steps[0]:
+        for second in steps[1]:
+            for third in steps[2]:
+                at = tuple(slice(step, step + n) for step, n in zip((first, second, third), cells.shape))
+                edges[at] |= cells
+    return edges
 
 
 @dataclass
@@ -242,7 +326,7 @@ class MaxwellSolver3D:
         self.e = np.zeros((3, *self.grid.shape), np.float32)
         self.h = np.zeros_like(self.e)
         self.ch = np.float32(self.dt / (MU0 * g.dx))
-        self._gap = None
+        self._gap, self._extra = None, None
         self._material()
         self._layers()
 
@@ -251,16 +335,30 @@ class MaxwellSolver3D:
         """S/m de cada etiqueta, con las pérdidas dieléctricas."""
         return -2.0 * np.pi * self.f * EPS0 * self.permittivity.imag
 
+    def _cell_maps(self) -> tuple[np.ndarray, np.ndarray]:
+        """Lo que guarda y lo que pierde cada celda, de los tejidos del fantoma."""
+        labels = np.pad(self.phantom.labels, [(self.pad, self.pad + 1)] * 3, constant_values=TISSUE_INDEX["air"])
+        return tuple(t[labels].astype(np.float32) for t in (EPS0 / self.dt * self.permittivity.real,
+                                                            0.5 * self.conductivity))
+
     def _material(self, extra: np.ndarray | None = None, epsilon: float = 1.0) -> None:
         """Coeficientes de cada arista. ``extra`` marca celdas con permitividad ``epsilon`` y sin pérdidas, que es el
         sustrato de un parche; el resto sale de los tejidos del fantoma."""
-        labels = np.pad(self.phantom.labels, [(self.pad, self.pad + 1)] * 3, constant_values=TISSUE_INDEX["air"])
-        self.a, self.b = np.empty_like(self.e), np.empty_like(self.e)
-        store_all, lose_all = (t[labels].astype(np.float32) for t in (EPS0 / self.dt * self.permittivity.real,
-                                                                      0.5 * self.conductivity))
-        if extra is not None:
+        self._extra = None if extra is None else (extra, epsilon)
+        self._edges(*self._base_maps())
+
+    def _base_maps(self) -> tuple[np.ndarray, np.ndarray]:
+        """Lo de cada celda contando el sustrato del parche, que está puesto antes de que llegue el chasis."""
+        store_all, lose_all = self._cell_maps()
+        if self._extra is not None:
+            extra, epsilon = self._extra
             store_all = np.where(extra, np.float32(EPS0 / self.dt * epsilon), store_all)
             lose_all = np.where(extra, np.float32(0.0), lose_all)
+        return store_all, lose_all
+
+    def _edges(self, store_all: np.ndarray, lose_all: np.ndarray) -> None:
+        """Pasa de lo que guarda y pierde cada celda a los coeficientes de cada arista, que es la media de las suyas."""
+        self.a, self.b = np.empty_like(self.e), np.empty_like(self.e)
         for axis in range(3):
             store, lose = store_all, lose_all
             for other in (0, 1, 2):
@@ -454,25 +552,61 @@ class MaxwellSolver3D:
         return _Drive(e=[(u, cell, np.array([self.b[self._gap]]), current)])
 
     def _chassis(self, box: Chassis) -> None:
-        """Pone el metal del chasis, respetando el que ya haya puesto la antena."""
+        """Pone el chasis, respetando el metal que ya haya puesto la antena."""
         g = self.grid
         sizes = (g.nx, g.ny, g.nz)
         if min(box.size) < 0:
             raise ValueError("el chasis no puede tener lados negativos")
+        if box.wall is not None and box.wall <= 0:
+            raise ValueError("la pared del chasis no puede ser cero ni negativa")
+        if box.permittivity < 1.0 or box.conductivity < 0.0:
+            raise ValueError("el material del chasis no puede tener menos permitividad que el vacío, ni conductividad "
+                             "negativa")
+        if box.shape not in SHAPES:
+            raise ValueError(f"el chasis no puede tener forma de '{box.shape}' (hay: {', '.join(SHAPES)})")
+        if box.corner < 0.0 or (box.corner > 0.0 and box.shape != "rounded"):
+            raise ValueError("corner es el radio de los cantos, y sólo lo redondeado los tiene")
+        if box.shape == "rounded" and box.corner <= 0.0:
+            raise ValueError("un chasis redondeado necesita el radio de sus cantos: «corner»")
+        if box.shape != "box" and min(box.size) < g.dx:
+            raise ValueError("un chasis con forma necesita por lo menos una celda en cada lado")
+        if box.shape == "rounded" and box.corner > 0.5 * sorted(box.size)[1]:
+            raise ValueError("los cantos no pueden tener más radio que la mitad del lado que redondean")
         middle = [int(round((c - o) / g.dx + 0.5)) for c, o in zip(box.center, (g.x0, g.y0, g.z0))]
         ends = [(m - h, m + h) for m, h in zip(middle, (int(round(0.5 * s / g.dx)) for s in box.size))]
         if any(lo <= self.npml + 1 or hi >= n - self.npml - 2 for (lo, hi), n in zip(ends, sizes)):
             raise ValueError("el chasis se sale de la malla: hay que ampliar la región")
-        if self._gap is not None and all(lo <= self._gap[3 - m] <= hi for m, (lo, hi) in enumerate(ends)):
-            raise ValueError("el chasis tapa el hueco de la fuente de la antena")
+        if not box.metal and any(hi == lo for lo, hi in ends):
+            raise ValueError("el chasis de material necesita una celda de grueso por lo menos: una chapa sin grosor "
+                             "sólo vale de metal")
+        inside = self._gap is not None and all(lo <= self._gap[3 - m] <= hi for m, (lo, hi) in enumerate(ends))
+        wall = max(int(round(box.wall / g.dx)), 1) if box.wall is not None else 0
+        cells = _chassis_cells(tuple(max(hi - lo, 1) for lo, hi in ends), box.shape, box.corner / g.dx, wall)
+        if inside and (box.wall is None or box.metal):
+            raise ValueError("el chasis tapa el hueco de la fuente de la antena" if box.wall is None else
+                             "la antena queda encerrada en una caja de metal, de la que no saldría nada")
         vacuum = EPS0 / self.dt
         for along in range(3):
             cut = {m: slice(lo, hi + (0 if m == along else 1)) for m, (lo, hi) in enumerate(ends)}
             spot = (along, *(cut[m] for m in (2, 1, 0)))
-            free = self.b[spot] * vacuum * g.dx  # 1 en el vacío y 0 donde la antena ya puso metal
+            touch = _chassis_edges(cells, tuple(cut[m].stop - cut[m].start for m in (2, 1, 0)))
+            free = self.b[spot][touch] * vacuum * g.dx  # 1 en el vacío y 0 donde la antena ya puso metal
             if not np.all(np.isclose(free, 1.0, atol=1e-3) | np.isclose(free, 0.0, atol=1e-3)):
                 raise ValueError("el chasis toca el cuerpo")
-            self.a[spot] = self.b[spot] = 0.0
+            if box.metal:
+                here_a, here_b = self.a[spot], self.b[spot]  # vistas: lo que se marca aquí queda marcado en la malla
+                here_a[touch] = here_b[touch] = 0.0
+        if not box.metal:  # el material se pone por celdas, para que las caras salgan igual que las de un tejido
+            store_all, lose_all = self._base_maps()
+            block = tuple(slice(lo, max(hi, lo + 1)) for lo, hi in (ends[m] for m in (2, 1, 0)))
+            store_all[block][cells] = np.float32(vacuum * box.permittivity)
+            lose_all[block][cells] = np.float32(0.5 * box.conductivity)
+            hole = None if self._gap is None else (self._gap, self.a[self._gap], self.b[self._gap])
+            metal = self.b == 0.0
+            self._edges(store_all, lose_all)  # y se devuelve lo que no es del chasis: metal y hueco de la fuente
+            self.a[metal] = self.b[metal] = 0.0
+            if hole is not None:
+                self.a[hole[0]], self.b[hole[0]] = hole[1], hole[2]
 
     # --- marcha --------------------------------------------------------------------------------------------------
     def _advance(self, step: int, drive: _Drive) -> None:

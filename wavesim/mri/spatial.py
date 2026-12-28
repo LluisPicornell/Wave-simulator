@@ -71,7 +71,7 @@ from ..materials.mri import FAT_FRACTION, FAT_PEAKS, GAMMA_BAR, MRI
 from ..phantoms.phantom import TISSUE_INDEX, Phantom
 from .dynamics import Flow, Motion, inflow_magnetization, velocity_from_phase
 from .imaging import MRIImage
-from .sequences import Sequence, resolve, tissue_signal
+from .sequences import Sequence, attenuation, resolve, tissue_signal, unweighted
 
 #: Razón giromagnética del protón (rad/(s·T)).
 GAMMA = 2.0 * np.pi * GAMMA_BAR
@@ -801,7 +801,7 @@ def tissue_weights(phantom: Phantom) -> dict[str, np.ndarray]:
 def phantom_isochromats(phantom: Phantom, b0: float, texture: float = 0.02, cell_weight: float = 1.0,
                         chemical_shift: bool = False, fat_peaks: tuple = ((FAT_PPM, 1.0),),
                         field_hz: np.ndarray | None = None, coil: np.ndarray | None = None,
-                        t2_prime: bool = True) -> Isochromats:
+                        t2_prime: bool = True, diffusion: float = 0.0) -> Isochromats:
     """Isocromatos del corte: uno por celda y por componente (agua y cada pico de grasa) de cada tejido.
 
     - ``cell_weight``: área de la celda entre área del vóxel de la imagen,
@@ -813,6 +813,8 @@ def phantom_isochromats(phantom: Phantom, b0: float, texture: float = 0.02, cell
     - ``field_hz``: mapa ``(nz, nx)`` de ΔB0 en Hz (susceptibilidad).
     - ``coil``: mapa ``(nz, nx)`` complejo de sensibilidad de recepción.
     - ``t2_prime``: desfase lorentziano microscópico con el T2' de la tabla.
+    - ``diffusion``: peso de difusión (s/mm²), que quita a cada tejido lo
+      que se lleva el agua que se mueve, por su ADC.
 
     Agua y grasa de un mismo tejido comparten T1 y T2 (los de la tabla, que
     describen el tejido entero); así un tejido uniforme sin desplazamiento
@@ -830,6 +832,8 @@ def phantom_isochromats(phantom: Phantom, b0: float, texture: float = 0.02, cell
     cols = {k: [] for k in ("x", "z", "m0", "t1", "t2", "r2p", "dw", "sel", "coil", "blood")}
     for k, wk in tissue_weights(phantom).items():
         pd, t1, t2, _ = MRI[k].at_field(b0)
+        if diffusion:  # la señal es proporcional a la magnetización de partida, así que basta con rebajarla
+            pd = pd * float(attenuation(MRI[k].adc, diffusion))
         cells = wk != 0
         if pd == 0 or not cells.any():
             continue
@@ -1038,7 +1042,7 @@ def bloch_scan(phantom: Phantom, sequence: Sequence | str = "T2", b0: float = 1.
     t_field = time.perf_counter()
     iso = phantom_isochromats(phantom, b0, texture, g.dx**2 / (dz_img * dx_img), physics.chemical_shift,
                               FAT_PEAKS[physics.fat_model], field_hz if physics.susceptibility else None,
-                              _coil_map(phantom, physics.coil), physics.t2_prime)
+                              _coil_map(phantom, physics.coil), physics.t2_prime, seq.b)
     t1 = time.perf_counter()
     x = x_first + np.arange(nx) * dx_img
     z = z_first + np.arange(nz) * dz_img
@@ -1089,8 +1093,9 @@ def bloch_scan(phantom: Phantom, sequence: Sequence | str = "T2", b0: float = 1.
     ideal = np.abs(img)
     if snr:
         present = phantom.present_tissues()
-        ref = (tissue_signal("muscle", seq, b0) if "muscle" in present
-               else max(tissue_signal(t, seq, b0) for t in present))
+        plain = unweighted(seq)  # el ruido no depende del peso de difusión
+        ref = (tissue_signal("muscle", plain, b0) if "muscle" in present
+               else max(tissue_signal(t, plain, b0) for t in present))
         # La FFT inversa normalizada reparte el ruido de las N muestras: sigma_img = sigma_k / sqrt(N)
         sigma = ref / snr * np.sqrt(k.size) if path is None else ref / snr / nc.image_noise(path, x, z)
         k = k + rng.normal(0, sigma, k.shape) + 1j * rng.normal(0, sigma, k.shape)

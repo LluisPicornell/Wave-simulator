@@ -14,6 +14,7 @@ class Organ:
     key: str
     name: str
     tissue: str  # clave de ``materials.TISSUES``
+    in_atlas: bool = True  # falso si no viene en el atlas y hay que añadirlo (la mama)
 
 
 ORGANS: tuple[Organ, ...] = (
@@ -66,6 +67,7 @@ ORGANS: tuple[Organ, ...] = (
     Organ("salivary_gland", "glándulas salivales y lagrimales", "gland"),
     Organ("tongue", "lengua y paladar", "muscle"),
     Organ("pituitary", "hipófisis y epífisis", "gland"),
+    Organ("breast", "mama (glándula)", "gland", False),  # la pone ``build.add_breasts``
 )
 
 #: Clave del órgano -> número en el atlas.

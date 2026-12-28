@@ -12,9 +12,9 @@ import numpy as np
 from ..core.grid import Grid2D
 from ..core.grid3d import Grid3D
 from ..phantoms import Phantom
-from ..phantoms.body3d import (LONG_BONES, REGIONS, BodyFracture, BodyPhantom, fracture_cells, organ_tissues,
-                               region_organs, resample_labels)
-from ..phantoms.build import ATLAS_HEIGHT, Build, reshape_fat, stretch
+from ..phantoms.body3d import (LONG_BONES, REGIONS, WHOLE_BODY, WITH_CHEST, BodyFracture, BodyPhantom,
+                               fracture_cells, organ_tissues, region_organs, resample_labels, stature)
+from ..phantoms.build import ATLAS_HEIGHT, Build, add_breasts, reshape_fat, reshape_parts, stretch
 from ..phantoms.organs import ORGAN_INDEX, ORGANS
 from ..phantoms.phantom import TISSUE_INDEX
 from .bodies import MAX_CELLS, MM, SHAPES, Body, outlines
@@ -244,11 +244,15 @@ class Body3D(SceneObject):
             low_high = zip(filled_box(organs), (grid.x, grid.y, grid.z))
             self.center = tuple(float(0.5 * (axis[a] + axis[b])) for (a, b), axis in low_high)
 
-    @staticmethod
-    def _build(args: Args) -> Build | None:
+    def _build(self, args: Args) -> Build | None:
         """La complexión que piden los argumentos, o ``None`` si es la del atlas."""
         tall = args["estatura"] * MM / ATLAS_HEIGHT if args["estatura"] is not None else 1.0
-        out = Build(tall, args["anchura"] / 100.0, args["grasa"] * MM)
+        out = Build(tall, args["anchura"] / 100.0, args["grasa"] * MM,
+                    args["piernas"] / 100.0, args["cabeza"] / 100.0, args["mamas"] * 1e-3)
+        for name, ok in (("piernas", WHOLE_BODY), ("cabeza", WHOLE_BODY), ("mamas", WITH_CHEST)):
+            if args[name] != (0.0 if name == "mamas" else 100.0) and self.region not in ok:
+                raise SceneError(f"«{name}» no se puede en la región «{self.region}»", param=name,
+                                 hint=f"Hace falta una de estas: {listing(sorted(ok))}.")
         return None if out.plain else out
 
     def _cells(self) -> tuple[Grid3D, np.ndarray]:
@@ -258,10 +262,16 @@ class Body3D(SceneObject):
             return grid, organs
         key = (self.region, self.side, self.build)
         if key not in _SHAPED:
-            if self.build.height != 1.0 or self.build.width != 1.0:
-                organs, grid = stretch(organs, grid, self.build, ORGAN_INDEX)
+            tall = self.build.height
+            if self.build.legs != 1.0 or self.build.head != 1.0:
+                organs, grid = reshape_parts(organs, grid, self.build, ORGAN_INDEX)
+                tall = self.build.stature() / stature(organs, grid) if self.build.height != 1.0 else 1.0
+            if tall != 1.0 or self.build.width != 1.0:
+                organs, grid = stretch(organs, grid, self.build, ORGAN_INDEX, tall)
             if self.build.fat:
                 organs, grid = reshape_fat(organs, grid, self.build.fat, ORGAN_INDEX)
+            if self.build.breasts:
+                organs, grid = add_breasts(organs, grid, self.build.breasts, ORGAN_INDEX)
             _SHAPED[key] = (grid, organs)
         _SHAPED.move_to_end(key)
         while len(_SHAPED) > 2:
@@ -409,19 +419,28 @@ def shown_masks(ph: BodyPhantom) -> dict[str, np.ndarray]:
     return {k: m for k, m in ph.masks.items() if k != "hematoma"}
 
 
-@component("cuerpo_3d", "Anatomía", "El cuerpo entero de un hombre adulto en tres dimensiones, o una parte.", [
+@component("cuerpo_3d", "Anatomía", "El cuerpo entero de un hombre adulto en tres dimensiones, o una parte, al que "
+           "se le pueden cambiar la talla, la grasa y las proporciones.", [
     Param("region", "opcion", "qué parte del cuerpo", default="cuerpo", options=tuple(REGIONS)),
     Param("lado", "opcion", "el lado, en las regiones que están repetidas", default="izquierda",
           options=("izquierda", "derecha")),
     Param("resolucion", "cantidad", "tamaño de celda; por debajo de 2 mm los contornos se suavizan, pero no hay más "
           "detalle", "mm", low=0.2, high=10.0, auto="2 mm, o la que deje unos 4 millones de celdas"),
-    Param("estatura", "cantidad", "lo que mide de pies a cabeza; estira el cuerpo entero, huesos incluidos, "
-          "manteniendo las proporciones", "mm", low=860.0, high=3440.0, auto="1720 mm, la del atlas", advanced=True),
+    Param("estatura", "cantidad", "lo que mide de pies a cabeza; estira el cuerpo entero, huesos incluidos, sin "
+          "tocar el reparto que dejen «piernas» y «cabeza»", "mm", low=860.0, high=3440.0,
+          auto="1720 mm, la del atlas", advanced=True),
     Param("anchura", "cantidad", "ancho y espesor, en parte de los del atlas; la masa va con el cuadrado",
           "%", default=100.0, low=50.0, high=200.0, advanced=True),
     Param("grasa", "cantidad", "grasa que se añade debajo de la piel, o se quita si es negativa; sólo donde el atlas "
           "ya tiene grasa, así que no engorda la cara ni los dedos", "mm", default=0.0, low=-100.0, high=100.0,
           advanced=True),
+    Param("piernas", "cantidad", "largo de las piernas, de la entrepierna al suelo, en parte del que tiene el atlas; "
+          "un niño las tiene más cortas en proporción, y el tronco no cambia", "%", default=100.0, low=50.0,
+          high=200.0, advanced=True),
+    Param("cabeza", "cantidad", "tamaño de la cabeza en parte del que tiene el atlas; un niño la tiene mayor en "
+          "proporción, y el cuello hace de transición", "%", default=100.0, low=50.0, high=200.0, advanced=True),
+    Param("mamas", "cantidad", "lo que pesan las dos juntas; el atlas no las tiene, y se ponen delante del tórax "
+          "como grasa con un núcleo de glándula", "g", default=0.0, low=0.0, high=5000.0, advanced=True),
 ], example="""cuerpo_3d vientre {
   region: abdomen
   esfera tumor { centro: [1080, -60, 120] mm, radio: 15 mm, material: glandula }

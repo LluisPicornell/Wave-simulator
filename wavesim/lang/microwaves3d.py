@@ -7,7 +7,7 @@ from dataclasses import replace
 import numpy as np
 
 from ..core.grid3d import Grid3D
-from ..em.maxwell3d import (C0, GAP, NPML, Chassis, Dipole, ExposureField, Loop, MaxwellSolver3D, Patch,
+from ..em.maxwell3d import (C0, GAP, MU0, NPML, Chassis, Dipole, ExposureField, Loop, MaxwellSolver3D, Patch,
                             PlaneWave, spiral_wire)
 from ..em.sar import LIMB_LIMIT, TRUNK_LIMIT, WHOLE_BODY_LIMIT, averaged_sar
 from ..materials import dielectric
@@ -27,6 +27,7 @@ from .values import Args, SceneObject, Volume
 from .views import Beamlines, VolumeView
 from .volumes import Body3D, lines_in_mm, shown_masks, skin_point
 
+_SHAPES = {"caja": "box", "redondeada": "rounded", "cilindro": "cylinder"}
 _ETA = 376.730  # impedancia del vacío (ohm)
 _CELLS_PER_WAVE = 8.5  # de la onda más corta: la del tejido con más agua
 _COARSEST, _FINEST = 8.0, 0.5  # mm, de la malla automática
@@ -108,6 +109,20 @@ def _reach(source: Dipole | Loop | Patch) -> np.ndarray:
           advanced=True),
     Param("detras", "cantidad", "a cuánto de la antena queda la cara de delante del chasis", "mm", low=0.0,
           high=1000.0, auto="dos celdas", advanced=True),
+    Param("pared", "cantidad", "en el chasis, el grosor de sus paredes: deja hueco lo de dentro, que es lo que "
+          "importa si lleva material o si algo va metido ahí", "mm", low=0.01, high=1000.0, auto="macizo",
+          advanced=True),
+    Param("forma", "opcion", "qué forma tiene el chasis dentro de la caja que dan sus lados: «caja» es la caja "
+          "recta, «redondeada» le redondea los cantos de la cara mayor, como un móvil, y «cilindro» le da sección "
+          "de elipse, como un tubo o una lata", options=tuple(_SHAPES), default="caja", advanced=True),
+    Param("cantos", "cantidad", "en un chasis redondeado, el radio con el que se redondean sus cantos", "mm",
+          low=0.01, high=500.0, auto="la décima parte del lado menor de la cara", advanced=True),
+    Param("permitividad", "cantidad", "en el chasis, la permitividad de su material: con ella, o con "
+          "«conductividad», el chasis deja de ser metal y pasa a ser una carcasa de ese material", default=1.0,
+          low=1.0, high=100.0, advanced=True),
+    Param("conductividad", "cantidad", "en el chasis, lo que conduce su material: un plástico cargado ronda 0.1 y el "
+          "metal de verdad no se modela así, porque su piel es mucho más fina que una celda", "S/m", default=0.0,
+          low=0.0, high=1e4, advanced=True),
     Param("potencia", "cantidad", "la que entrega la antena: lo que radia y lo que absorbe el cuerpo", "W",
           default=1.0, low=0.0, high=1e5),
 ], example="antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia: 0.25 W }",
@@ -218,11 +233,12 @@ class Microwaves3D(Simulation3D):
         return shape(skin - self.distance * MM * way), way
 
     def _chassis(self) -> Chassis | None:
-        """La chapa o la caja de metal de detrás, alineada con los ejes y centrada tras la antena."""
+        """La chapa, la caja o la carcasa de detrás, alineada con los ejes y centrada tras la antena."""
         a = self.antenna.args
         if a["chasis"] is None:
-            if self.antenna.args.given("detras"):
-                raise _param_error("eso es del chasis, y aquí no hay", "detras", "Quítalo, o pon «chasis».")
+            for name in ("detras", "pared", "permitividad", "conductividad", "forma", "cantos"):
+                if self.antenna.args.given(name):
+                    raise _param_error("eso es del chasis, y aquí no hay", name, "Quítalo, o pon «chasis».")
             return None
         size = tuple(float(s) * MM for s in a["chasis"])
         if min(size) < 0 or max(size) <= 0:
@@ -231,7 +247,41 @@ class Microwaves3D(Simulation3D):
         back = -np.sign(self.way[normal]) * np.eye(3)[normal]  # del cuerpo hacia fuera
         gap = a["detras"] * MM if a["detras"] is not None else 2 * self.dx
         at = np.array(self.source.center) + (_reach(self.source)[normal] + gap + 0.5 * size[normal]) * back
-        return Chassis(tuple(float(v) for v in at), size)
+        material = float(a["permitividad"]) > 1.0 or float(a["conductividad"]) > 0.0
+        if material and min(size) < self.dx:
+            raise _param_error(f"una carcasa de material necesita al menos una celda de {self.dx / MM:.2g} mm de "
+                               "grueso por cada lado, y una chapa sin grosor sólo puede ser de metal", "chasis",
+                               "Engorda el chasis, baja «resolucion», o quita «permitividad» y «conductividad».")
+        shape = _SHAPES[a["forma"]]
+        if a.given("cantos") and shape != "rounded":
+            raise _param_error("los cantos son del chasis redondeado", "cantos", "Pon «forma: redondeada», o quita "
+                               "«cantos».")
+        corner = 0.0
+        if shape == "rounded":
+            face = sorted(size)[1]  # el lado menor de la cara que se redondea
+            corner = a["cantos"] * MM if a["cantos"] is not None else 0.1 * face
+            if corner > 0.5 * face:
+                raise _param_error(f"los cantos no caben: con {face / MM:.3g} mm de lado, el radio llega hasta "
+                                   f"{0.5 * face / MM:.3g} mm", "cantos")
+            if corner < self.dx:
+                self.warn(f"el radio de los cantos mide menos de una celda de {self.dx / MM:.2g} mm, así que el "
+                          "chasis saldrá casi recto. Baja «resolucion» o sube «cantos»")
+        if shape != "box" and min(size) < self.dx:
+            raise _param_error(f"un chasis con forma necesita al menos una celda de {self.dx / MM:.2g} mm en cada "
+                               "lado", "chasis", "Engorda el chasis, baja «resolucion», o pon «forma: caja».")
+        wall = a["pared"] * MM if a["pared"] is not None else None
+        if wall is not None and wall < self.dx:
+            self.warn(f"la pared del chasis mide menos de una celda de {self.dx / MM:.2g} mm, así que saldrá de una "
+                      "celda de grueso. Baja «resolucion» o sube «pared»")
+        sigma = float(a["conductividad"])
+        if sigma > 0.0:
+            skin = float(np.sqrt(2.0 / (2 * np.pi * self.f0 * MU0 * sigma)))
+            if skin < 0.5 * self.dx:
+                self.warn(f"con {sigma:.3g} S/m la corriente entra {skin * 1e3:.2g} mm en el chasis, menos de media "
+                          f"celda de {self.dx / MM:.2g} mm: eso no se resuelve, y para un metal sale mejor dejar "
+                          "«conductividad» en cero, que es metal perfecto")
+        return Chassis(tuple(float(v) for v in at), size, wall=wall, permittivity=float(a["permitividad"]),
+                       conductivity=sigma, shape=shape, corner=corner)
 
     def _box(self, grid: Grid3D, solid: np.ndarray) -> Grid3D:
         """La malla: el cuerpo entero y la antena, con dos celdas de aire."""
@@ -265,10 +315,34 @@ class Microwaves3D(Simulation3D):
                         f"unos {steps * periods:.0f} pasos")
 
     # --- montaje --------------------------------------------------------------
+    def _shaped_lines(self, at: np.ndarray, half: np.ndarray) -> list[np.ndarray]:
+        """La silueta de un chasis con forma: su contorno en las dos caras y las cuatro aristas que las unen."""
+        box = self.chassis
+        order = sorted(range(3), key=lambda axis: half[axis])
+        axis = order[0] if box.shape == "rounded" else order[2]  # por donde se repite el contorno
+        u, v = (m for m in range(3) if m != axis)
+        if box.shape == "cylinder":
+            turn = np.linspace(0.0, 2.0 * np.pi, 49)
+            across = [half[u] * np.cos(turn), half[v] * np.sin(turn)]
+        else:
+            across = [[], []]
+            for su, sv, phase in ((1, 1, 0.0), (-1, 1, 0.5), (-1, -1, 1.0), (1, -1, 1.5)):
+                arc = np.linspace(phase * np.pi, (phase + 0.5) * np.pi, 13)
+                across[0].append(su * (half[u] - box.corner) + box.corner * np.cos(arc))
+                across[1].append(sv * (half[v] - box.corner) + box.corner * np.sin(arc))
+            across = [np.concatenate(side + [side[0][:1]]) for side in across]
+        ring = at + np.outer(across[0], np.eye(3)[u]) + np.outer(across[1], np.eye(3)[v])
+        lines = [ring + side * half[axis] * np.eye(3)[axis] for side in (-1, 1)]
+        for n in range(0, len(ring) - 1, (len(ring) - 1) // 4):  # las aristas que unen las dos caras
+            lines.append(np.array([ring[n] - half[axis] * np.eye(3)[axis], ring[n] + half[axis] * np.eye(3)[axis]]))
+        return lines
+
     def _chassis_lines(self) -> list[np.ndarray]:
-        """Las doce aristas de la caja del chasis, o el contorno si es una chapa."""
+        """Las doce aristas de la caja del chasis, el contorno si es una chapa, o la silueta de la forma que lleve."""
         box = self.chassis
         at, half = np.array(box.center), 0.5 * np.array(box.size)
+        if box.shape != "box":
+            return self._shaped_lines(at, half)
         lines = []
         for axis in range(3):
             if half[axis] == 0:

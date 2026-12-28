@@ -114,6 +114,81 @@ justo la pedida. Medido en el plano del isocentro: 0,00201 pidiendo 0,002 con ca
 No se endurece el espectro al atravesar el blindaje, y la fuga sale del mismo foco que el haz, no de todo el
 cabezal.
 
+## Cuña y colimador multiláminas
+
+`cuna` pone metal delante del haz: nada en un borde del campo y lo que se pida en el de enfrente, con lo que la dosis
+queda inclinada. Cada fotón se queda con el peso `exp(-mu·espesor)` del espesor que tiene la cuña por donde sale, y
+como `mu` es el de su energía, el haz sale endurecido solo (40 mm de cobre suben la energía media del haz de 6 MV de
+1,85 a 2,07 MeV). Medido en un cubo de agua de 30 cm con celdas de 5 mm, campo de 10 × 10 cm y el isocentro a 10 cm de hondo
+(`python benchmarks/cuna_laminas.py 5`), con el **ángulo de cuña**, que es lo que se inclinan las isodosis ahí, y el
+**factor de cuña**, lo que baja la dosis en el eje:
+
+| cuña | ángulo | factor |
+|---|---|---|
+| sin ella | 0,7° | 1,000 |
+| 5 mm de cobre | 17° | 0,908 |
+| 10 mm de cobre | 32° | 0,825 |
+| 20 mm de cobre | 51° | 0,684 |
+| 40 mm de cobre | 68° | 0,476 |
+| 5 mm de wolframio | 37° | 0,789 |
+| 10 mm de wolframio | 56° | 0,630 |
+| 20 mm de wolframio | 72° | 0,410 |
+| 40 mm de wolframio | 80° | 0,185 |
+
+Las cuñas de un acelerador van de 15 a 60 grados, así que de 5 a 30 mm de cobre cubren lo que se usa. El ángulo sale de
+dos rectas ajustadas a la dosis, una a lo ancho del campo y otra a lo hondo, y con ocho millones de fotones el campo
+sin cuña, que no está inclinado, sale en 0,7°: esa es la precisión de la medida. Los factores son más altos que los de
+una cuña física del mismo ángulo (0,75 a 0,35), porque aquí el borde fino no tiene metal; se parecen más a los de una
+cuña dinámica, que inclina la dosis moviendo la mordaza y apenas baja la del eje.
+
+`laminas` recorta el campo a la forma del blanco visto desde la fuente: cada lámina se abre de lado a lado de su
+sombra, con el `margen` que se pida, y por donde están cerradas pasa la `transmision` (2 % por defecto, como en un
+colimador real). En el mismo cubo, con un blanco de 30 × 80 × 30 mm girado 35° dentro del campo y láminas de 10 mm:
+
+| | penumbra del borde | la celda más fría del blanco | lo que se lleva el resto del cubo |
+|---|---|---|---|
+| láminas con 5 mm de margen | 9,2 mm | 89 % de la dosis media del blanco | 3,5 % de ella |
+| rectángulo de 75 × 75 mm | | 88 % | 6,0 % |
+
+Es para lo que sirven las láminas: la misma dosis en el blanco con casi la mitad fuera. La penumbra de un acelerador
+real a esa profundidad va de 6 a 9 mm. Con el borde recto del rectángulo salen 7,3 mm, y los 9,2 de las láminas son
+los de un perfil que cruza su escalera en diagonal. Con 2 mm de `mancha` focal sube a 9,5: poco, porque el blanco está
+en el isocentro, que es donde menos borra la mancha.
+
+### Varios segmentos por haz
+
+`proteger` (y `shield` en la biblioteca) hace la planificación directa «campo dentro de campo»: un segmento abre todo lo
+conformado con las unidades de monitor de `deja_pasar` y los demás abren lo que queda a los lados de la sombra del
+órgano con el resto. La fluencia es la suma de los segmentos, así que vale 1 fuera de la sombra y `deja_pasar` dentro;
+la fuga crece con las unidades de monitor, que suman más que las de un haz sin segmentar. Una lámina sólo abre un
+hueco, por lo que hacen falta tantos segmentos como huecos tenga la que más: dos con un órgano en medio, tres con dos.
+Las partículas se reparten entre haces según lo que emite cada uno, para que uno segmentado no salga más intenso por
+donde está abierto.
+
+Contado partícula a partícula, la fluencia en la sombra es la que se pide (0,50, 0,20 y 0,00 frente a 1,00 fuera,
+`tests/test_particles_dose.py`). La dosis no baja tanto, porque el agua dispersa hacia la sombra
+(`python benchmarks/cuna_laminas.py 5`, un haz de frente sobre una médula de 20 mm, a 10 cm de hondo):
+
+| se deja pasar | llega a la sombra | a los lados | segmentos |
+|---|---|---|---|
+| 50 % | 55 % | 100 % | 3 |
+| 20 % | 30 % | 98 % | 3 |
+| 0 % | 13 % | 98 % | 2 |
+
+El caso para el que se modula la intensidad es un blanco que abraza la médula: una herradura de 15 a 35 mm de radio,
+con la médula de 10 mm de radio en el hueco y cinco haces de 6 MV. Dosis en parte de la media del blanco:
+
+| plan | médula, media | médula, D2 | blanco, D95 | blanco, D2 |
+|---|---|---|---|---|
+| sin proteger | 0,71 | 1,08 | 0,93 | 1,09 |
+| se deja pasar el 50 % | 0,49 | 0,72 | 0,90 | 1,12 |
+| se deja pasar el 20 % | 0,31 | 0,49 | 0,85 | 1,19 |
+| se deja pasar el 0 % | 0,17 | 0,27 | 0,81 | 1,23 |
+
+La médula se lleva hasta cuatro veces menos y lo paga el blanco, que queda menos parejo: parte de él está en la sombra
+de la médula desde algún ángulo. Un planificador con optimizador inverso reparte los pesos de muchos más segmentos para
+compensarlo; éste no optimiza nada.
+
 ## Medicina nuclear
 
 Los espectros beta se calculan con la función de Fermi. Su energía media coincide con la tabulada (ENSDF) al 0,8 % en las
@@ -127,8 +202,14 @@ Las intensidades de emisión están redondeadas y sólo incluyen las que cuentan
 - Los neutrones y los fotones de las reacciones nucleares no se siguen, y los fragmentos pesados dejan su energía donde
   nacen. No hay iones de carbono ni neutrones de aceleradores de más de 10 MV.
 - El colimador define el campo y, si se le pide, deja pasar una fuga pareja por todo el campo del cabezal (ver
-  arriba); no hay penumbra de las láminas mismas (la de la fuente sí, con «mancha»), ni cuñas, ni campos de forma
-  libre. La mesa es plana y uniforme (ver arriba).
+  arriba). La mesa es plana y uniforme (ver arriba).
+- La cuña y las láminas atenúan el haz, y nada más: lo que la cuña dispersa hacia el campo y lo que se desvía en las
+  láminas no se cuenta, el borde de cada lámina es recto y vertical (sin la punta redondeada ni el machihembrado de
+  uno real, que ensanchan su penumbra y dejan pasar más entre dos), y la cuña no tiene espesor en su borde fino.
+- Las láminas se abren a lo que ven del blanco de un lado al otro, así que un blanco con forma de C visto de canto
+  sale cubierto entero. La modulación es de dos niveles (`deja_pasar` en la sombra y todo fuera), con los segmentos de
+  la propia sombra: no hay optimización inversa de pesos, ni láminas en movimiento (VMAT, IMRT dinámica), ni giro del
+  colimador, ni las restricciones de un equipo sobre el segmento más pequeño o el solapamiento entre láminas.
 - La dispersión de electrones está comprobada en tejidos. En metales de número atómico alto la sección difiere de la exacta
   entre un −4 % y un +8 %, y bastante más en plomo por debajo de 0,3 MeV.
 - Un haz de electrones de grosor nulo sale demasiado concentrado en sus primeras décimas de milímetro (1 MeV) o sus

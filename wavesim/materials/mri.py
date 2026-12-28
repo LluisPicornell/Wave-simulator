@@ -36,6 +36,7 @@ class MRIProps:
     t1: tuple[float, float]  # (1.5 T, 3 T) en ms
     t2: tuple[float, float]  # (1.5 T, 3 T) en ms
     t2_prime_15: float = 40.0  # desfase por inhomogeneidad (T2') a 1.5 T, ms; ∝ 1/B0
+    adc: float = 1.0  # coeficiente de difusión aparente, en 1e-3 mm²/s, a la temperatura del cuerpo
 
     def at_field(self, b0: float) -> tuple[float, float, float, float]:
         """``(PD, T1, T2, T2*)`` en ms al campo ``b0`` (teslas)."""
@@ -53,41 +54,41 @@ def _loglog(b0: float, pair: tuple[float, float]) -> float:
 
 
 MRI: dict[str, MRIProps] = {
-    "water": MRIProps(1.0, (3000.0, 3200.0), (2000.0, 1800.0)),
-    "air": MRIProps(0.0, (1.0, 1.0), (1.0, 1.0)),
-    "skin": MRIProps(0.7, (700.0, 850.0), (35.0, 30.0)),
-    "fat": MRIProps(0.9, (343.0, 382.0), (58.0, 68.0)),
-    "muscle": MRIProps(0.8, (1130.0, 1420.0), (35.0, 32.0)),
-    "blood": MRIProps(0.85, (1441.0, 1932.0), (290.0, 275.0)),
-    "cortical_bone": MRIProps(0.15, (200.0, 250.0), (0.5, 0.4), t2_prime_15=1.0),
-    "trabecular_bone": MRIProps(0.7, (370.0, 400.0), (40.0, 38.0), t2_prime_15=8.0),
-    "marrow": MRIProps(0.9, (370.0, 400.0), (55.0, 60.0)),
-    "hematoma": MRIProps(0.85, (1000.0, 1300.0), (100.0, 80.0)),
-    "edema": MRIProps(0.95, (1000.0, 1300.0), (90.0, 80.0)),
-    "fascia": MRIProps(0.6, (700.0, 800.0), (12.0, 10.0), t2_prime_15=10.0),
-    "periosteum": MRIProps(0.6, (800.0, 900.0), (15.0, 12.0), t2_prime_15=10.0),
+    "water": MRIProps(1.0, (3000.0, 3200.0), (2000.0, 1800.0), adc=3.0),
+    "air": MRIProps(0.0, (1.0, 1.0), (1.0, 1.0), adc=0.0),
+    "skin": MRIProps(0.7, (700.0, 850.0), (35.0, 30.0), adc=1.0),
+    "fat": MRIProps(0.9, (343.0, 382.0), (58.0, 68.0), adc=0.25),
+    "muscle": MRIProps(0.8, (1130.0, 1420.0), (35.0, 32.0), adc=1.4),
+    "blood": MRIProps(0.85, (1441.0, 1932.0), (290.0, 275.0), adc=1.7),
+    "cortical_bone": MRIProps(0.15, (200.0, 250.0), (0.5, 0.4), t2_prime_15=1.0, adc=0.1),
+    "trabecular_bone": MRIProps(0.7, (370.0, 400.0), (40.0, 38.0), t2_prime_15=8.0, adc=0.5),
+    "marrow": MRIProps(0.9, (370.0, 400.0), (55.0, 60.0), adc=0.3),
+    "hematoma": MRIProps(0.85, (1000.0, 1300.0), (100.0, 80.0), adc=0.8),
+    "edema": MRIProps(0.95, (1000.0, 1300.0), (90.0, 80.0), adc=1.6),
+    "fascia": MRIProps(0.6, (700.0, 800.0), (12.0, 10.0), t2_prime_15=10.0, adc=1.0),
+    "periosteum": MRIProps(0.6, (800.0, 900.0), (15.0, 12.0), t2_prime_15=10.0, adc=1.0),
     # callo blando: cartílago articular (Gold et al., AJR 183:343, 2004)
-    "soft_callus": MRIProps(0.8, (1066.0, 1240.0), (42.0, 37.0)),
+    "soft_callus": MRIProps(0.8, (1066.0, 1240.0), (42.0, 37.0), adc=1.3),
     # pulmón: poca agua y T2* de 1-2 ms por las paredes de los alveolos
-    "lung": MRIProps(0.25, (1200.0, 1300.0), (40.0, 35.0), t2_prime_15=1.8),
-    "liver": MRIProps(0.8, (586.0, 809.0), (46.0, 34.0)),
-    "kidney": MRIProps(0.85, (1189.0, 1344.0), (86.0, 78.0)),
-    "spleen": MRIProps(0.85, (1057.0, 1328.0), (79.0, 61.0)),
-    "pancreas": MRIProps(0.8, (584.0, 725.0), (46.0, 43.0)),
-    "heart": MRIProps(0.8, (1030.0, 1471.0), (40.0, 47.0)),
-    "gut_wall": MRIProps(0.8, (1000.0, 1300.0), (50.0, 45.0)),
-    "gut_content": MRIProps(0.8, (900.0, 1100.0), (80.0, 70.0), t2_prime_15=10.0),
-    "gray_matter": MRIProps(0.82, (1124.0, 1820.0), (95.0, 99.0), t2_prime_15=150.0),
-    "white_matter": MRIProps(0.70, (884.0, 1084.0), (72.0, 69.0), t2_prime_15=150.0),
-    "csf": MRIProps(1.0, (4000.0, 4200.0), (2000.0, 1800.0), t2_prime_15=300.0),
-    "cartilage": MRIProps(0.8, (1066.0, 1240.0), (42.0, 37.0)),
-    "tooth": MRIProps(0.1, (200.0, 250.0), (0.3, 0.25), t2_prime_15=1.0),
-    "vitreous": MRIProps(1.0, (3500.0, 4000.0), (1500.0, 1300.0), t2_prime_15=300.0),
-    "lens": MRIProps(0.65, (1000.0, 1200.0), (30.0, 27.0)),
-    "urine": MRIProps(1.0, (3500.0, 4000.0), (1800.0, 1600.0), t2_prime_15=300.0),
-    "bile": MRIProps(0.95, (2000.0, 2400.0), (600.0, 500.0), t2_prime_15=200.0),
-    "gland": MRIProps(0.85, (1317.0, 1597.0), (88.0, 74.0)),
-    "nerve": MRIProps(0.75, (745.0, 993.0), (74.0, 78.0)),
+    "lung": MRIProps(0.25, (1200.0, 1300.0), (40.0, 35.0), t2_prime_15=1.8, adc=1.5),
+    "liver": MRIProps(0.8, (586.0, 809.0), (46.0, 34.0), adc=1.28),
+    "kidney": MRIProps(0.85, (1189.0, 1344.0), (86.0, 78.0), adc=1.94),
+    "spleen": MRIProps(0.85, (1057.0, 1328.0), (79.0, 61.0), adc=0.85),
+    "pancreas": MRIProps(0.8, (584.0, 725.0), (46.0, 43.0), adc=1.6),
+    "heart": MRIProps(0.8, (1030.0, 1471.0), (40.0, 47.0), adc=1.5),
+    "gut_wall": MRIProps(0.8, (1000.0, 1300.0), (50.0, 45.0), adc=1.3),
+    "gut_content": MRIProps(0.8, (900.0, 1100.0), (80.0, 70.0), t2_prime_15=10.0, adc=2.5),
+    "gray_matter": MRIProps(0.82, (1124.0, 1820.0), (95.0, 99.0), t2_prime_15=150.0, adc=0.85),
+    "white_matter": MRIProps(0.70, (884.0, 1084.0), (72.0, 69.0), t2_prime_15=150.0, adc=0.7),
+    "csf": MRIProps(1.0, (4000.0, 4200.0), (2000.0, 1800.0), t2_prime_15=300.0, adc=3.2),
+    "cartilage": MRIProps(0.8, (1066.0, 1240.0), (42.0, 37.0), adc=1.3),
+    "tooth": MRIProps(0.1, (200.0, 250.0), (0.3, 0.25), t2_prime_15=1.0, adc=0.1),
+    "vitreous": MRIProps(1.0, (3500.0, 4000.0), (1500.0, 1300.0), t2_prime_15=300.0, adc=3.0),
+    "lens": MRIProps(0.65, (1000.0, 1200.0), (30.0, 27.0), adc=1.0),
+    "urine": MRIProps(1.0, (3500.0, 4000.0), (1800.0, 1600.0), t2_prime_15=300.0, adc=3.0),
+    "bile": MRIProps(0.95, (2000.0, 2400.0), (600.0, 500.0), t2_prime_15=200.0, adc=2.5),
+    "gland": MRIProps(0.85, (1317.0, 1597.0), (88.0, 74.0), adc=1.7),
+    "nerve": MRIProps(0.75, (745.0, 993.0), (74.0, 78.0), adc=1.1),
 }
 
 

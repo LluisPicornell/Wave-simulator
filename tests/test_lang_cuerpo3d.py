@@ -451,3 +451,77 @@ def test_an_organ_gives_a_point_to_aim_at(session):
         body.get("corazon")
     session.run_line("dosis plan { cuerpo: vientre, haz { centro: vientre.higado } }")
     assert session.names["plan"].beam_list
+
+
+def test_las_laminas_del_colimador_se_dibujan_y_recortan_el_campo(session):
+    """«laminas» ajusta el campo a la lesión y el montaje enseña la escalera que dejan."""
+    session.run(BELLY + "dosis recorte { cuerpo: vientre, particulas: 1e3\n"
+                        "  haz { energia: 6 MeV, campo: [80, 80] mm, laminas: 10 mm, margen: 5 mm } }")
+    lines = session.names["recorte"].setup_view().payload()["beams"][0]["lines"]
+    border, hole = np.array(lines[0]), np.array(lines[1])
+    assert np.ptp(border[:, 0]) == pytest.approx(80)  # las mordazas siguen abriendo el campo entero
+    assert np.ptp(hole[:, 0]) == pytest.approx(50, abs=10)  # el tumor mide 40 y el margen abre 5 a cada lado
+    assert np.ptp(hole[:, 1]) == pytest.approx(50, abs=10)
+    assert len(hole) > 8 and np.array_equal(hole[0], hole[-1])  # una escalera cerrada, de dos puntos por lámina
+
+
+def test_la_cuna_inclina_la_dosis_hacia_su_lado_fino(session):
+    """El metal de «cuna» va al lado que crece del eje, así que la dosis sube hacia el otro."""
+    sides = []
+    for name, metal in (("hacia_los_pies", "30 mm"), ("hacia_la_cabeza", "-30 mm")):
+        session.run(BELLY + f"dosis {name} {{ cuerpo: vientre, particulas: 3e4\n"
+                            f"  haz {{ energia: 6 MeV, campo: [80, 80] mm, cuna: {metal} }} }}")
+        dose = session.names[name].data["dose"]
+        phantom = session.names[name].volume
+        body = phantom.labels != TISSUE_INDEX["air"]
+        x = phantom.grid.x[None, None, :] * np.ones_like(dose)
+        middle = 1.080  # el centro del campo, que es el del tumor
+        lit = body & (dose > 0)
+        sides.append([dose[lit & (x < middle - 0.02)].mean(), dose[lit & (x > middle + 0.02)].mean()])
+    assert sides[0][0] > 1.4 * sides[0][1]  # con el metal hacia la cabeza, la dosis queda hacia los pies
+    assert sides[1][1] > 1.4 * sides[1][0]  # y al revés con el signo cambiado
+
+
+@pytest.mark.parametrize("inside, message", [
+    ("haz { particula: electrones, energia: 9 MeV, cuna: 10 mm }", "filtra fotones"),
+    ("haz { campo: 0 mm, cuna: 10 mm }", "necesita un campo"),
+    ("haz { campo: 60 mm, laminas: 10 mm }", "campo rectangular"),
+    ("haz { conformar: higado }", "es de las láminas"),
+    ("haz { margen: 10 mm }", "es de las láminas"),
+    ("haz { laminas: 10 mm, conformar: zanahoria }", "no es ningún órgano"),
+    ("haz { proteger: rinon }", "es de las láminas"),
+    ("haz { campo: [60, 60] mm, laminas: 10 mm, deja_pasar: 20 % }", "cuánto llega a lo protegido"),
+    ("haz { campo: [60, 60] mm, laminas: 10 mm, proteger: zanahoria }", "no es ningún órgano"),
+])
+def test_cunas_y_laminas_imposibles_en_el_lenguaje(session, inside, message):
+    with pytest.raises(SceneError, match=message):
+        session.run(BELLY + f"dosis d {{ cuerpo: vientre, particulas: 1e3, {inside} }}")
+
+
+def test_proteger_un_organo_le_quita_haz_repartiendolo_en_segmentos(session):
+    """El riñón de detrás del tumor se lleva menos; el montaje enseña los contornos de los segmentos."""
+    session.run(BELLY)
+    plan = ("dosis {name} {{ cuerpo: vientre, particulas: 3e4, prescrita: 2 Gy\n"
+            "  para giro en [0, 90] grados {{ haz {{ energia: 10 MeV, angulo: giro, campo: [60, 60] mm, "
+            "laminas: 5 mm{extra} }} }} }}")
+    session.run_line(plan.format(name="entero", extra=""))
+    session.run_line(plan.format(name="protegido", extra=", proteger: rinon, deja_pasar: 10 %"))
+    whole, safe = (session.names[n] for n in ("entero", "protegido"))
+    assert safe.data["regions"]["kidney"][0] < 0.8 * whole.data["regions"]["kidney"][0]
+    outlines_of = [len(sim.setup_view().payload()["beams"][0]["lines"]) for sim in (whole, safe)]
+    assert outlines_of[1] > outlines_of[0]
+    # sin pisar la abertura, el haz se queda como estaba y se dice
+    session.events.clear()
+    session.run_line(plan.format(name="lejos", extra=", proteger: bazo"))
+    assert any("no cae en la abertura" in data["text"] for kind, data in session.events if kind == "aviso")
+    session.events.clear()  # sin margen, la sombra del propio tumor tapa toda la abertura que se le ajusta
+    session.run_line(plan.format(name="tapado", extra=", margen: 0 mm, proteger: tumor"))
+    assert any("tapa toda la abertura" in data["text"] for kind, data in session.events if kind == "aviso")
+
+
+def test_las_laminas_necesitan_un_blanco(session):
+    """Sin lesión ni fractura hay que decir a qué se ajustan."""
+    with pytest.raises(SceneError, match="no hay ninguna lesión ni fractura"):
+        session.run("cuerpo_3d limpio { region: abdomen, resolucion: 8 mm }\n"
+                    "dosis d { cuerpo: limpio, particulas: 1e3\n"
+                    "  haz { energia: 6 MeV, campo: [60, 60] mm, laminas: 10 mm } }")

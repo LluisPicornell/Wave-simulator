@@ -1,5 +1,5 @@
 # Resonancia de la cabeza en tres dimensiones
-# El mismo cerebro con dos contrastes, y lo que hace el aire de la nariz y los oídos en la imagen.
+# El mismo cerebro con tres contrastes, y lo que hace el aire de la nariz y los oídos en la imagen.
 
 cuerpo_3d cabeza { region: cabeza, resolucion: 2 mm }
 
@@ -8,6 +8,18 @@ para s en ["T1", "T2"] {
   resonancia_3d rm[s] { cuerpo: cabeza, secuencia: s, orientacion: sagital, corte: 0 mm, voxel: 2 mm }
 }
 mostrar rm
+
+# Con la difusión el líquido se apaga y el cerebro se queda: es el contraste al revés del T2.
+# La segunda imagen, sin peso, la hace sola el simulador, y de las dos sale el mapa de ADC.
+# Un corte transversal, que es como se mira la difusión del cerebro, y no la línea media, que aquí es casi todo líquido.
+resonancia_3d difusion {
+  cuerpo: cabeza
+  secuencia: DWI
+  orientacion: transversal
+  corte: 1662 mm
+  voxel: 2 mm
+}
+mostrar difusion.imagen, difusion.adc
 
 # Con «motor: bloch» se simulan los espines: donde el aire deforma el campo, el eco de gradiente se apaga
 resonancia_3d eco {

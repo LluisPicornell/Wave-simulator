@@ -2,7 +2,8 @@
 
 ![Cortes del atlas, radiografía y TAC de rodilla](../img/cuerpo_entero.png)
 
-`wavesim.phantoms.body3d` trae un hombre adulto de 1.72 m en celdas de 2 mm (870 × 339 × 152), con 49 órganos y tejidos.
+`wavesim.phantoms.body3d` trae un hombre adulto de 1.72 m en celdas de 2 mm (870 × 339 × 152), con 49 órganos y
+tejidos (50 con la mama, que no está en el atlas y se añade aparte).
 La anatomía es la de [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/): *BodyParts3D, © The Database
 Center for Life Science licensed under CC Attribution 4.0 International*. El archivo del paquete
 (`wavesim/phantoms/datos/cuerpo_2mm.npz`, 0.7 MB) es una obra derivada: las mallas se han voxelizado y completado como se
@@ -74,7 +75,7 @@ altura, que la médula vaya por dentro del canal y que las fracturas corten el h
 ## Complexiones
 
 El atlas es un hombre de 1.72 m y 70.7 kg. Con `Build` (`estatura`, `anchura` y `grasa` en `cuerpo_3d`) se le cambia
-la talla y el grosor de la grasa, sin otro atlas:
+la talla y el grosor de la grasa, sin otro atlas; las proporciones y las mamas van en el apartado siguiente:
 
 - La talla estira el cuerpo entero, huesos y vísceras incluidos: son las mismas proporciones a otro tamaño. La masa
   va como `estatura · anchura²`.
@@ -98,11 +99,60 @@ el cuerpo entero eso cuesta unos 8 segundos. Con la grasa la malla crece, así q
 celdas, cae en otro sitio y su masa medida se mueve hasta un 3 % aunque el hueso sea el mismo. `tests/test_complexion.py`
 comprueba las masas, que lo de dentro nunca quede al aire y que el músculo y el hueso no cambien con la grasa.
 
+## Proporciones y mamas
+
+Con la talla sola el cuerpo es siempre el mismo a otro tamaño. `piernas`, `cabeza` y `mamas` (en `Build`, `legs`,
+`head` y `breasts`) cambian el reparto, que es lo que de verdad separa a un niño de un adulto:
+
+- **Piernas**: se estira lo que queda por debajo de la entrepierna, que en el atlas está al 45 % de la estatura. Los
+  pies se quedan en el suelo y el tronco sube o baja entero, sin cambiar.
+- **Cabeza**: lo que queda por encima del cuello cambia de tamaño en los tres ejes. El cuello, donde el cuerpo se
+  estrecha, hace de transición en un tercio del tramo, para que el contorno no dé un escalón. El factor es sobre el
+  cuerpo, así que en un cuerpo encogido hay que pedir más para que la cabeza salga igual de grande.
+- **Mamas**: el atlas es un hombre y no las tiene. Cada una es un medio elipsoide apoyado en la pared del pecho, de
+  grasa con un núcleo de glándula que se lleva la mitad de la masa. Dónde van sale del pulmón: a un 42 % de su altura
+  desde abajo y a un 70 % de su semiancho, así que acompañan a la talla y a la anchura. Lo que cae dentro del cuerpo
+  no cambia nada, de modo que la mama se pega a la piel sin dejar hueco por los lados, y la piel que queda debajo
+  pasa a ser grasa. El tamaño se ajusta en tres pasadas a los kilos que se piden, contando sólo lo que se añade.
+
+Las tres cosas van antes que la talla, así que la estatura que se pida sale entera: lo que cambia es el reparto.
+
+Medido en el cuerpo entero a 4 mm:
+
+| complexión | estatura (m) | entrepierna | cabeza (ancho) | estaturas por cabeza | masa (kg) | grasa | músculo | glándula |
+|---|---|---|---|---|---|---|---|---|
+| atlas | 1.72 | 45 % | 156 mm | 7.5 | 70.7 | 19.0 | 29.0 | 0 |
+| piernas 85 % | 1.60 | 41 % | 156 mm | 6.9 | 67.6 | 18.5 | 27.3 | 0 |
+| piernas 115 % | 1.84 | 48 % | 156 mm | 7.9 | 73.5 | 19.6 | 30.7 | 0 |
+| cabeza 120 % | 1.77 | 43 % | 192 mm | 6.4 | 73.9 | 19.4 | 29.3 | 0 |
+| mamas 1 kg | 1.72 | 45 % | 156 mm | 7.5 | 71.5 | 19.4 | 28.9 | 518 g |
+| mujer de 1.63 m, mamas 900 g | 1.63 | 45 % | 148 mm | 7.5 | 58.7 | 15.9 | 23.7 | 478 g |
+| niño de 1.10 m | 1.10 | 34 % | 152 mm | 5.1 | 21.0 | 5.4 | 7.5 | 0 |
+
+El niño es `estatura: 1100 mm, anchura: 65 %, piernas: 80 %, cabeza: 145 %`: un cuerpo pequeño con la cabeza casi del
+tamaño de la de un adulto, que es lo que se ve en un niño de verdad. Sin tocar la cabeza, el mismo cuerpo se queda en
+7.0 estaturas por cabeza y 100 mm de ancho de cráneo, que no es de nadie. La mujer es el atlas a 1.63 m y al 93 % de
+ancho, con las mamas puestas.
+
+Los kilos de mama salen con un 3 % de más (la piel que la cubre pesa algo más que la grasa que sustituye) y la mitad
+es glándula: en el tórax, 1 kg pedido son 1.027 kg medidos con celdas de 2 mm y otros tantos con las de 6, y 1.096 con
+las de 4, porque el bulto es pequeño y se redondea de otra manera en cada malla. En la tabla de arriba, la masa total
+de cada fila lleva además el error que mete remuestrear el cuerpo entero a 4 mm, que es de unos cientos de gramos.
+`tests/test_complexion.py` comprueba que cada factor cambia sólo lo suyo, que la estatura pedida sale entera, que las
+mamas pesan lo que se pide y que nada de esto deja tejido al aire.
+
 ## Límites
 
-- Es **una persona**: un hombre joven y delgado, al que se le puede cambiar la talla y la grasa (ver arriba). No hay
-  anatomía de mujer (pelvis, mamas, útero), ni las proporciones de un niño, ni el reparto de grasa propio de cada sexo;
-  los riñones, el páncreas y la pared del corazón son más pequeños que los de referencia.
+- Es **una persona**: un hombre joven y delgado, al que se le pueden cambiar la talla, la grasa, el largo de las
+  piernas y el tamaño de la cabeza, y al que se le pueden poner mamas (ver arriba). Lo de dentro sigue siendo suyo: no
+  hay pelvis de mujer ni útero, los órganos de un niño no cambian de proporción entre ellos (el encéfalo de un niño
+  pequeño pesa casi lo que el de un adulto, y aquí encoge con el resto) y el reparto de grasa es el mismo para todos.
+  Los riñones, el páncreas y la pared del corazón son más pequeños que los de referencia.
+- Las proporciones **las pone quien simula**: aquí no hay tablas de crecimiento que digan cuánto mide la pierna o la
+  cabeza a cada edad. Lo que se da es la medida del atlas (entrepierna al 45 % de la estatura, 7.5 estaturas por
+  cabeza) para poder partir de ella.
+- La talla baja hasta la mitad de la del atlas, o sea 86 cm, que es un niño de año y medio. Más abajo no, y a esas
+  tallas cada órgano es ya de pocas celdas.
 - El pulmón pesa de más porque se le da la densidad media de IT'IS (0.39 g/cm³). La referencia, muy inspirado, es 0.26.
 - El líquido cefalorraquídeo ocupa 0.8 l y un adulto tiene unos 0.15. El encéfalo de BodyParts3D es menor que su cráneo
   y el hueco se ha repartido entre la corteza y el líquido.

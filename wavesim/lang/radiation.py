@@ -23,6 +23,8 @@ from .views import Beamlines, Outline, VolumeView
 from .volumes import _FILLING, ORGAN_LABELS, ORGAN_NAMES, Body3D, shown_masks, skin_point
 
 _PARTICLES = {"fotones": "foton", "electrones": "electron", "protones": "proton", "positrones": "positron"}
+#: Metales de la cuña, con el nombre que tienen en el lenguaje.
+_FILTERS = {"cobre": "copper", "wolframio": "tungsten", "aluminio": "aluminum"}
 #: Cómo se escribe cada radionúclido en una escena: «F-18» sería una resta.
 _NUCLIDES = {name.replace("-", ""): name for name in pt.NUCLIDES}
 _TISSUE_LABELS = {key: name for name, key in TISSUE_NAMES.items()}
@@ -59,6 +61,26 @@ _DECAY_COST = 4e-6
           advanced=True),
     Param("mancha", "cantidad", "desviación típica del punto del que sale cada partícula", "mm", default=0.0, low=0.0,
           high=50.0, advanced=True),
+    Param("cuna", "cantidad", "cuña del cabezal: el metal que pone en un borde del campo, que de ahí baja a nada en "
+          "el de enfrente, así que la dosis queda inclinada; en negativo, engorda hacia el otro lado", "mm",
+          default=0.0, low=-200.0, high=200.0),
+    Param("cuna_eje", "opcion", "por qué eje del campo engorda la cuña", options=("largo", "traves"),
+          default="largo", advanced=True),
+    Param("cuna_material", "opcion", "de qué es la cuña", options=tuple(_FILTERS), default="cobre", advanced=True),
+    Param("laminas", "cantidad", "ancho de las láminas del colimador, que recortan el campo a la forma que tiene el "
+          "blanco visto desde la fuente; sin ellas, el campo es el rectángulo entero", "mm", default=0.0, low=0.0,
+          high=50.0),
+    Param("conformar", "organo", "órgano o lesión al que se ajustan las láminas",
+          auto="la lesión, o la fractura si la hay"),
+    Param("margen", "cantidad", "lo que las láminas abren de más alrededor del blanco", "mm", default=5.0, low=0.0,
+          high=100.0),
+    Param("transmision", "cantidad", "lo que pasa por las láminas cerradas, en parte de lo que pasa por la abertura; "
+          "en un colimador real, del 1.5 al 2 %", "%", default=2.0, low=0.0, high=10.0, advanced=True),
+    Param("proteger", "organo", "órgano o lesión al que se le quita haz: las láminas lo reparten en segmentos, uno "
+          "con todo el campo y otros a cada lado de su sombra (planificación directa, paso a paso)",
+          auto="ninguno: un solo segmento"),
+    Param("deja_pasar", "cantidad", "parte de la fluencia que llega a la sombra de lo protegido; fuera de ella llega "
+          "toda", "%", default=30.0, low=0.0, high=100.0),
     Param("fuga", "cantidad", "radiación que se cuela por el colimador, en parte de la que hay dentro del campo; la "
           "norma deja hasta 0.2 % en un acelerador clínico", "%", default=0.0, low=0.0, high=10.0, advanced=True),
     Param("campo_maximo", "cantidad", "el campo mayor que abre el cabezal, por donde se reparte la fuga", "mm",
@@ -68,7 +90,8 @@ _DECAY_COST = 4e-6
 ], example="haz { energia: 6 MeV, angulo: 90 grados, campo: [60, 40] mm }",
     notes="Va dentro de «dosis». Con protones: «haz { particula: protones, energia: 150 MeV, meseta: 40 mm }». Los "
           "fotones del acelerador salen del frenado en wolframio, filtrados como en uno "
-          "real.")
+          "real. Con «laminas» y «proteger», el haz da varios segmentos y la fluencia de cada punto es la suma de los "
+          "que lo ven; los pesos de los segmentos salen de «deja_pasar», no de un optimizador.")
 def _build_beam(args: Args, ctx, name):
     if len(args["campo"]) > 2:
         raise _param_error("«campo» son uno o dos números", "campo")
@@ -84,6 +107,21 @@ def _build_beam(args: Args, ctx, name):
         raise _param_error("un tubo de rayos X llega a 0.15 MeV", "energia", "Escribe, por ejemplo, «120 keV».")
     if args["meseta"] is not None and kind != "protones":
         raise _param_error("la meseta es para los protones", "meseta")
+    if args["cuna"] and kind != "fotones":
+        raise _param_error(f"la cuña filtra fotones; a {kind} los pararía", "cuna")
+    if args["cuna"] and min(args["campo"]) <= 0:
+        raise _param_error("la cuña necesita un campo, para engordar a lo ancho de él", "cuna")
+    if args["laminas"] and len(args["campo"]) != 2:
+        raise _param_error("las láminas van dentro de un campo rectangular", "laminas",
+                           "Escribe «campo» con dos números, el largo y el ancho.")
+    if not args["laminas"]:
+        for other in ("conformar", "margen", "transmision", "proteger", "deja_pasar"):
+            if args.given(other):
+                raise _param_error(f"«{other}» es de las láminas del colimador", other,
+                                   "Escribe «laminas» con lo que mide cada una, por ejemplo «laminas: 10 mm».")
+    if args.given("deja_pasar") and args["proteger"] is None:
+        raise _param_error("«deja_pasar» dice cuánto llega a lo protegido", "deja_pasar",
+                           "Escribe «proteger» con el órgano o la lesión a la que se le quita haz.")
     return SceneObject("haz", args)
 
 
@@ -118,13 +156,14 @@ def _skin(phantom: Phantom3D, point: np.ndarray, direction: np.ndarray) -> np.nd
 
 
 def _outline(beam: pt.Beam, phantom: Phantom3D) -> list[list[tuple[float, float, float]]]:
-    """Borde del haz (mm): su contorno a la altura del centro y los rayos de las esquinas, hasta salir de la caja."""
+    """Borde del haz (mm): su contorno a la altura del centro, lo que abren las láminas y los rayos de las esquinas."""
     g = phantom.grid
     low = np.array([g.x0, g.y0, g.z0]) - 0.02
     high = np.array([g.x[-1], g.y[-1], g.z[-1]]) + 0.02
     points, going = beam.border()
     every = 1 if len(points) == 4 else len(points) // 4
     out = [[*points, points[0]]]
+    out += [[*hole, hole[0]] for hole in beam.aperture()]  # lo que abren las láminas, dentro del campo
     for p, w in zip(points[::every], going[::every]):
         with np.errstate(divide="ignore", invalid="ignore"):
             t = np.stack([(low - p) / w, (high - p) / w])
@@ -199,7 +238,8 @@ class Dose(Simulation3D):
         return {"center": center, "direction": w / np.linalg.norm(w), "kind": kind, "on_skin": on_skin, "args": a,
                 "span": beam.span}
 
-    def _beam(self, b: dict, phantom: Phantom3D) -> pt.Beam:
+    def _beam(self, b: dict, phantom: Phantom3D) -> tuple[pt.Beam, float]:
+        """El haz y la parte de sus partículas que le toca respecto al mismo sin segmentar."""
         a, kind, energy = b["args"], b["kind"], b["args"]["energia"]
         spectrum = a["espectro"] or ("acelerador" if kind == "foton" and energy in LINAC_FILTRATION else "unico")
         if spectrum == "acelerador":
@@ -212,14 +252,57 @@ class Dose(Simulation3D):
         distance = a["distancia"] if a["distancia"] is not None else 2300.0 if kind == "proton" else 1000.0
         field = tuple(MM * v for v in a["campo"])
         most = a["campo_maximo"] * MM
-        return pt.Beam(energy, tuple(center), tuple(b["direction"]), kind, field if len(field) == 2 else field[0],
+        beam = pt.Beam(energy, tuple(center), tuple(b["direction"]), kind, field if len(field) == 2 else field[0],
                        distance * MM or None, a["dispersion"] / 100.0, a["mancha"] * MM, a["fuga"] / 100.0,
-                       (most, most) if len(field) == 2 else most)
+                       (most, most) if len(field) == 2 else most, MM * a["cuna"],
+                       0 if a["cuna_eje"] == "largo" else 1, _FILTERS[a["cuna_material"]])
+        if not a["laminas"]:
+            return beam, 1.0
+        beam = pt.conform(beam, self._target(a, phantom, b["span"]), MM * a["laminas"], MM * a["margen"],
+                          a["transmision"] / 100.0)
+        if a["proteger"] is None:
+            return beam, 1.0
+        key = self._key(a["proteger"], "proteger")
+        organ = self._points(key, phantom, b["span"], "así que no hay nada que proteger")
+        try:  # media celda de más: los centros de las celdas se quedan dentro de su contorno
+            shielded = pt.shield(beam, organ, a["deja_pasar"] / 100.0, 0.5 * phantom.grid.dx)
+        except ValueError as e:
+            raise SceneError(f"haz a {a['angulo']:g} grados: {e}", b["span"],
+                             "Sube «deja_pasar» o quita «proteger» de este haz.") from None
+        if shielded is beam and a["deja_pasar"] < 100.0:
+            self.warn(f"«{self._name(key)}» no cae en la abertura de un haz a {a['angulo']:g} grados: ese haz se queda "
+                      "con un solo segmento")
+        elif shielded is not beam and [s.leaves for s in shielded.segments] == [beam.leaves]:
+            self.warn(f"«{self._name(key)}» tapa toda la abertura de un haz a {a['angulo']:g} grados: el haz entero se "
+                      f"queda en el {a['deja_pasar']:.0f} %")
+        return shielded, shielded.flux() / beam.flux()
+
+    def _points(self, key: str, phantom: Phantom3D, span, so: str) -> np.ndarray:
+        """Centros de las celdas de un órgano o una lesión (m)."""
+        cells = np.argwhere(region_mask(phantom, (key,)))
+        if not len(cells):
+            raise SceneError(f"«{self._name(key)}» no ocupa ninguna celda, {so}", span,
+                             "Sube «resolucion» o elige algo mayor.")
+        g = phantom.grid
+        return np.stack([g.x[cells[:, 2]], g.y[cells[:, 1]], g.z[cells[:, 0]]], axis=1)
+
+    def _target(self, a: Args, phantom: Phantom3D, span) -> np.ndarray:
+        """Centros de las celdas del blanco al que se ajustan las láminas (m)."""
+        if a["conformar"] is not None:
+            key = self._key(a["conformar"], "conformar")
+        elif getattr(self.body, "solids", None):
+            key = self.body.solids[0].name
+        elif getattr(self.body, "fracture", None) is not None:
+            key = "fracture"
+        else:
+            raise SceneError("las láminas se ajustan a un blanco, y aquí no hay ninguna lesión ni fractura", span,
+                             "Escribe «conformar» con el órgano o la lesión a la que se ajustan.")
+        return self._points(key, phantom, span, "así que no hay nada que conformar")
 
     def _source(self, phantom: Phantom3D) -> pt.MultiBeam | pt.OrganSource | pt.PointSource:
         if self.inner is None:
-            return pt.MultiBeam(tuple(self._beam(b, phantom) for b in self.beam_list),
-                                tuple(b["args"]["peso"] for b in self.beam_list))
+            beams, shares = zip(*(self._beam(b, phantom) for b in self.beam_list))
+            return pt.MultiBeam(beams, tuple(b["args"]["peso"] * s for b, s in zip(self.beam_list, shares)))
         a = self.inner.args
         nuclide = _NUCLIDES[a["nucleido"]]
         if a["posiciones"]:
@@ -237,7 +320,7 @@ class Dose(Simulation3D):
             lines = [Beamlines("semillas", [[tuple(p)] for p in seeds])] if seeds else []
             at = tuple(MM * v for v in seeds[0]) if seeds else view.at
         else:
-            beams = [self._beam(b, ph) for b in self.beam_list]
+            beams = [self._beam(b, ph)[0] for b in self.beam_list]
             lines = [Beamlines(f"{b['args']['particula']}, {b['args']['energia']:g} MeV", _outline(beam, ph))
                      for b, beam in zip(self.beam_list, beams)]
             at = tuple(float(v) for v in beams[0].target)

@@ -210,7 +210,7 @@ fractura_3d { hueso: tibia, hueco: 3 mm, inclinacion: 30 grados }
 
 ### `cuerpo_3d`
 
-El cuerpo entero de un hombre adulto en tres dimensiones, o una parte.
+El cuerpo entero de un hombre adulto en tres dimensiones, o una parte, al que se le pueden cambiar la talla, la grasa y las proporciones.
 
 ```onda
 cuerpo_3d vientre {
@@ -224,9 +224,12 @@ cuerpo_3d vientre {
 | `region` | cuerpo · cabeza · cuello · tronco · torax · abdomen · pelvis · hombro · brazo · codo · antebrazo · mano · muslo · rodilla · pierna · tobillo · pie | cuerpo | Qué parte del cuerpo. |
 | `lado` | izquierda · derecha | izquierda | El lado, en las regiones que están repetidas. |
 | `resolucion` | mm | 2 mm, o la que deje unos 4 millones de celdas | Tamaño de celda; por debajo de 2 mm los contornos se suavizan, pero no hay más detalle (mínimo 0.2, máximo 10). |
-| `estatura` | mm | 1720 mm, la del atlas | Lo que mide de pies a cabeza; estira el cuerpo entero, huesos incluidos, manteniendo las proporciones (mínimo 860, máximo 3440). |
+| `estatura` | mm | 1720 mm, la del atlas | Lo que mide de pies a cabeza; estira el cuerpo entero, huesos incluidos, sin tocar el reparto que dejen «piernas» y «cabeza» (mínimo 860, máximo 3440). |
 | `anchura` | % | 100 % | Ancho y espesor, en parte de los del atlas; la masa va con el cuadrado (mínimo 50, máximo 200). |
 | `grasa` | mm | 0 mm | Grasa que se añade debajo de la piel, o se quita si es negativa; sólo donde el atlas ya tiene grasa, así que no engorda la cara ni los dedos (mínimo -100, máximo 100). |
+| `piernas` | % | 100 % | Largo de las piernas, de la entrepierna al suelo, en parte del que tiene el atlas; un niño las tiene más cortas en proporción, y el tronco no cambia (mínimo 50, máximo 200). |
+| `cabeza` | % | 100 % | Tamaño de la cabeza en parte del que tiene el atlas; un niño la tiene mayor en proporción, y el cuello hace de transición (mínimo 50, máximo 200). |
+| `mamas` | g | 0 g | Lo que pesan las dos juntas; el atlas no las tiene, y se ponen delante del tórax como grasa con un núcleo de glándula (mínimo 0, máximo 5000). |
 
 Dentro lleva: `fractura_3d`, fractura de un hueso largo; `esfera`, lesión o implante, en el orden en que se pintan (uno o varios); `cilindro`, lesión o implante, en el orden en que se pintan (uno o varios).
 
@@ -640,6 +643,11 @@ antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia
 | `sustrato` | número | 1 | En un parche, la permitividad de lo que hay entre la chapa y la masa: 1 es aire, 4.4 el FR-4 de las placas de circuito (mínimo 1, máximo 100). |
 | `chasis` | [x, y, z] en mm | sin chasis | Chapa o caja de metal detrás de la antena, como la placa de masa de un móvil: sus lados a lo largo, a lo ancho y de fondo, y un cero deja una chapa plana. |
 | `detras` | mm | dos celdas | A cuánto de la antena queda la cara de delante del chasis (mínimo 0, máximo 1000). |
+| `pared` | mm | macizo | En el chasis, el grosor de sus paredes: deja hueco lo de dentro, que es lo que importa si lleva material o si algo va metido ahí (mínimo 0.01, máximo 1000). |
+| `forma` | caja · redondeada · cilindro | caja | Qué forma tiene el chasis dentro de la caja que dan sus lados: «caja» es la caja recta, «redondeada» le redondea los cantos de la cara mayor, como un móvil, y «cilindro» le da sección de elipse, como un tubo o una lata. |
+| `cantos` | mm | la décima parte del lado menor de la cara | En un chasis redondeado, el radio con el que se redondean sus cantos (mínimo 0.01, máximo 500). |
+| `permitividad` | número | 1 | En el chasis, la permitividad de su material: con ella, o con «conductividad», el chasis deja de ser metal y pasa a ser una carcasa de ese material (mínimo 1, máximo 100). |
+| `conductividad` | S/m | 0 S/m | En el chasis, lo que conduce su material: un plástico cargado ronda 0.1 y el metal de verdad no se modela así, porque su piel es mucho más fina que una celda (mínimo 0, máximo 10000). |
 | `potencia` | W | 1 W | La que entrega la antena: lo que radia y lo que absorbe el cuerpo (mínimo 0, máximo 100000). |
 
 Va dentro de «microondas_3d».
@@ -666,11 +674,20 @@ haz { energia: 6 MeV, angulo: 90 grados, campo: [60, 40] mm }
 | `meseta` | mm | una sola energía | Sólo con protones: varias energías para que la dosis sea pareja en los últimos milímetros del alcance (mínimo 1, máximo 400). |
 | `dispersion` | % | 0 % | Desviación típica de la energía (mínimo 0, máximo 20). |
 | `mancha` | mm | 0 mm | Desviación típica del punto del que sale cada partícula (mínimo 0, máximo 50). |
+| `cuna` | mm | 0 mm | Cuña del cabezal: el metal que pone en un borde del campo, que de ahí baja a nada en el de enfrente, así que la dosis queda inclinada; en negativo, engorda hacia el otro lado (mínimo -200, máximo 200). |
+| `cuna_eje` | largo · traves | largo | Por qué eje del campo engorda la cuña. |
+| `cuna_material` | cobre · wolframio · aluminio | cobre | De qué es la cuña. |
+| `laminas` | mm | 0 mm | Ancho de las láminas del colimador, que recortan el campo a la forma que tiene el blanco visto desde la fuente; sin ellas, el campo es el rectángulo entero (mínimo 0, máximo 50). |
+| `conformar` | órgano o lesión | la lesión, o la fractura si la hay | Órgano o lesión al que se ajustan las láminas. |
+| `margen` | mm | 5 mm | Lo que las láminas abren de más alrededor del blanco (mínimo 0, máximo 100). |
+| `transmision` | % | 2 % | Lo que pasa por las láminas cerradas, en parte de lo que pasa por la abertura; en un colimador real, del 1.5 al 2 % (mínimo 0, máximo 10). |
+| `proteger` | órgano o lesión | ninguno: un solo segmento | Órgano o lesión al que se le quita haz: las láminas lo reparten en segmentos, uno con todo el campo y otros a cada lado de su sombra (planificación directa, paso a paso). |
+| `deja_pasar` | % | 30 % | Parte de la fluencia que llega a la sombra de lo protegido; fuera de ella llega toda (mínimo 0, máximo 100). |
 | `fuga` | % | 0 % | Radiación que se cuela por el colimador, en parte de la que hay dentro del campo; la norma deja hasta 0.2 % en un acelerador clínico (mínimo 0, máximo 10). |
 | `campo_maximo` | mm | 400 mm | El campo mayor que abre el cabezal, por donde se reparte la fuga (mínimo 10, máximo 2000). |
 | `peso` | número | 1 | Parte de las partículas que lleva, respecto a los otros haces (mínimo 0, máximo 1e+06). |
 
-Va dentro de «dosis». Con protones: «haz { particula: protones, energia: 150 MeV, meseta: 40 mm }». Los fotones del acelerador salen del frenado en wolframio, filtrados como en uno real.
+Va dentro de «dosis». Con protones: «haz { particula: protones, energia: 150 MeV, meseta: 40 mm }». Los fotones del acelerador salen del frenado en wolframio, filtrados como en uno real. Con «laminas» y «proteger», el haz da varios segmentos y la fluencia de cada punto es la suma de los que lo ven; los pesos de los segmentos salen de «deja_pasar», no de un optimizador.
 
 ### `fuente`
 
@@ -743,6 +760,12 @@ ecografia eco { cuerpo: pierna, frecuencia: 5 MHz, angulos: [-8, 0, 8] grados }
 | `armonico` | verdadero o falso | falso | Imagen armónica: se emite a la frecuencia dada y se escucha al doble, donde sólo está lo que genera el propio tejido (cuesta unas 30 veces más). |
 | `presion` | kPa | 1000 kPa | Presión que emite cada elemento, para la imagen armónica (mínimo 1, máximo 5000). |
 | `hueso_anisotropo` | verdadero o falso | falso | El sonido va más deprisa a lo largo del hueso. |
+| `flujo` | m/s | la sangre quieta, sólo modo B | Velocidad de la sangre en el eje del vaso, que saca además el Doppler; con el perfil parabólico es la del centro (mínimo 0.001, máximo 10). |
+| `angulo_flujo` | grados | 60 grados | Ángulo entre el haz y la sangre: 0 es de frente a la sonda y 180 de espaldas (mínimo 0, máximo 180). |
+| `perfil_flujo` | parabolico · tapon | parabolico | Parabólico, el de un tubo largo, o tapón, toda la sección a la misma velocidad. |
+| `prf` | kHz | 4 kHz | Emisiones por segundo de la tanda Doppler, que marca la velocidad máxima que se distingue (mínimo 0.1, máximo 50). |
+| `emisiones` | entero | 12 | Cuántas emisiones tiene la tanda Doppler: cada una es una simulación (mínimo 4, máximo 64). |
+| `filtro_pared` | entero | 1 | Grado del polinomio que se le quita a la tanda para borrar lo que no se mueve (mínimo 0, máximo 3). |
 | `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
 
@@ -750,11 +773,14 @@ ecografia eco { cuerpo: pierna, frecuencia: 5 MHz, angulos: [-8, 0, 8] grados }
 |---|---|
 | `.imagen` | Imagen en modo B (dB) |
 | `.amplitud` | Amplitud del eco sin comprimir |
+| `.velocidad` | Doppler color: velocidad hacia la sonda (necesita «flujo») |
+| `.potencia_flujo` | Doppler potencia: cuánto eco se mueve (necesita «flujo») |
+| `.espectro` | Doppler espectral de lo que lleva color (necesita «flujo») |
 | `.pelicula` | El pulso propagándose (primera emisión) |
 | `.presion_maxima` | Presión máxima en cada punto |
 | `.senales` | Señal que recibe cada elemento en la primera emisión |
 
-Resuelve las ondas longitudinales y transversales, con atenuación, dentro de un corte: el haz no se abre ni se enfoca fuera del plano. Con «armonico» la propagación es no lineal: cada emisión se repite con el pulso invertido y al sumar los ecos se anula la frecuencia emitida.
+Resuelve las ondas longitudinales y transversales, con atenuación, dentro de un corte: el haz no se abre ni se enfoca fuera del plano. Con «armonico» la propagación es no lineal: cada emisión se repite con el pulso invertido y al sumar los ecos se anula la frecuencia emitida. Con «flujo» el moteado de la sangre corre entre las emisiones de la tanda y la fase de los ecos da la velocidad, como en un ecógrafo: por encima de «prf» / 4 por la longitud de onda el color da la vuelta.
 
 ### `onda`
 
@@ -988,10 +1014,11 @@ resonancia edema { cuerpo: pierna, secuencia: STIR, campo: 3 T }
 | Parámetro | Qué se escribe | Por defecto | Qué es |
 |---|---|---|---|
 | `cuerpo` | cuerpo o seccion | obligatorio | Lo que se examina. |
-| `secuencia` | T1 · T2 · PD · PD_FS · T2_FS · STIR · GRE · UTE | T1 | Contraste: T1 y PD para la anatomía, T2, STIR y las de grasa suprimida (FS) para el edema, GRE y UTE para el hueso. |
+| `secuencia` | T1 · T2 · PD · PD_FS · T2_FS · STIR · GRE · UTE · DWI | T1 | Contraste: T1 y PD para la anatomía, T2, STIR y las de grasa suprimida (FS) para el edema, GRE y UTE para el hueso, DWI para el agua que se mueve. |
 | `campo` | T | 1.5 T | Campo magnético (mínimo 0.05, máximo 10). |
 | `voxel` | mm | 0.4 mm | Tamaño de píxel (mínimo 0.05, máximo 10). |
 | `senal_ruido` | número | 40 | Relación señal a ruido en el músculo; 0 = sin ruido (mínimo 0, máximo 1e+06). |
+| `difusion` | s/mm2 | 1000 en la secuencia DWI, y nada en las demás | El valor b: cuánto pesan los gradientes de difusión, que apagan al tejido por el que el agua se mueve (la señal cae con exp(-b·ADC)); con él sale también «adc» (mínimo 0, máximo 10000). |
 | `motor` | ecuacion · bloch | ecuacion | «ecuacion» usa la señal de cada tejido; «bloch» simula los espines, con los artefactos de susceptibilidad y desplazamiento químico. |
 | `trayectoria` | cartesiana · radial · espiral | cartesiana, y radial en UTE | Cómo se recorre la lectura con «bloch»: la cartesiana desplaza la grasa; la radial y la espiral la emborronan, y con pocos disparos dejan rayas. |
 | `disparos` | entero | los que llenan la imagen, o 16 espirales | Radios o espirales de esas dos lecturas (mínimo 1, máximo 5000). |
@@ -1010,6 +1037,7 @@ resonancia edema { cuerpo: pierna, secuencia: STIR, campo: 3 T }
 |---|---|
 | `.imagen` | La imagen de resonancia |
 | `.velocidad` | La de la sangre, con «velocidad_maxima» |
+| `.adc` | El mapa de difusión, con «difusion» o la secuencia DWI |
 
 ### `calentamiento`
 
@@ -1317,7 +1345,7 @@ resonancia_3d craneo { cuerpo: cabeza, secuencia: T2, orientacion: sagital }
 | Parámetro | Qué se escribe | Por defecto | Qué es |
 |---|---|---|---|
 | `cuerpo` | cuerpo_3d o segmento_3d | obligatorio | Lo que se examina. |
-| `secuencia` | T1 · T2 · PD · PD_FS · T2_FS · STIR · GRE · UTE | T1 | Contraste, como en «resonancia». |
+| `secuencia` | T1 · T2 · PD · PD_FS · T2_FS · STIR · GRE · UTE · DWI | T1 | Contraste, como en «resonancia». |
 | `campo` | T | 1.5 T | Campo magnético, de los pies a la cabeza (mínimo 0.05, máximo 10). |
 | `orientacion` | transversal · coronal · sagital | transversal | La de los cortes. |
 | `modo` | cortes · volumen | cortes | «cortes», uno a uno, o «volumen», todo a la vez y con vóxeles más finos. |
@@ -1326,6 +1354,7 @@ resonancia_3d craneo { cuerpo: cabeza, secuencia: T2, orientacion: sagital }
 | `separacion` | mm | 0 mm | Hueco entre un corte y el siguiente (mínimo 0, máximo 100). |
 | `corte` | mm | el centro, o la fractura | Coordenada del corte que enseña «imagen»: x en los transversales, y en los sagitales, z en los coronales. |
 | `senal_ruido` | número | 40 | Relación señal a ruido en el músculo; 0 = sin ruido (mínimo 0, máximo 1e+06). |
+| `difusion` | s/mm2 | 1000 en la secuencia DWI, y nada en las demás | El valor b, como en «resonancia»: con él sale también «adc» (mínimo 0, máximo 10000). |
 | `motor` | ecuacion · bloch | ecuacion | «ecuacion» usa la señal de cada tejido; «bloch» simula los espines, con el perfil del corte, la grasa desplazada y el campo que deforman los tejidos y el aire. |
 | `ancho_banda` | Hz | 130 Hz, o lo que quepa en el eco | Velocidad de lectura por píxel: más alta, menos desplazamiento de la grasa (mínimo 1, máximo 100000). |
 | `susceptibilidad` | verdadero o falso | sí, con «bloch» | Si los tejidos y el aire deforman el campo. |
@@ -1346,6 +1375,7 @@ resonancia_3d craneo { cuerpo: cabeza, secuencia: T2, orientacion: sagital }
 | `.imagen` | El corte más cercano a «corte» |
 | `.campo` | Cuánto se desvía el campo en cada punto (con «bloch») |
 | `.velocidad` | La de la sangre en ese corte, con «velocidad_maxima» |
+| `.adc` | El mapa de difusión del corte, con «difusion» o la secuencia DWI |
 
 Cada corte se calcula como si se adquiriera solo, salvo con «interferencia». El eco ultracorto (UTE) no deja tiempo para elegir un corte: con «bloch» necesita «modo: volumen».
 

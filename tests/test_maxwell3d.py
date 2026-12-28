@@ -2,6 +2,7 @@
 
 import importlib.util
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -9,8 +10,9 @@ import pytest
 
 from wavesim.core.grid3d import Grid3D
 from wavesim.em.analytic import mie_sphere
-from wavesim.em.maxwell3d import (C0, EPS0, HAS_NUMBA, Chassis, Dipole, Loop, MaxwellSolver3D, Patch, PlaneWave,
-                                  _wire_edges, spiral_wire, tissue_permittivities)
+from wavesim.em.maxwell3d import (C0, EPS0, HAS_NUMBA, MU0, Chassis, Dipole, Loop, MaxwellSolver3D, Patch,
+                                  PlaneWave, _chassis_cells, _chassis_solid, _wire_edges, spiral_wire,
+                                  tissue_permittivities)
 from wavesim.em.sar import averaged_sar
 from wavesim.phantoms.limb3d import Phantom3D
 from wavesim.phantoms.phantom import TISSUE_INDEX
@@ -211,6 +213,154 @@ def test_el_chasis_llena_de_metal_lo_que_ocupa():
             assert gone == 10 * 7 * 3 + 11 * 6 * 3 + 11 * 7 * 2
 
 
+def _inner_edges(cells):
+    """Las aristas que no tocan la frontera de una caja de ``cells`` celdas, en los tres ejes."""
+    return sum(np.prod([n if m == along else n - 1 for m, n in enumerate(cells)]) for along in range(3))
+
+
+def test_la_carcasa_hueca_solo_llena_sus_paredes():
+    """Lo que la caja maciza deja sin aristas libres, menos lo que no toca el hueco de dentro."""
+    g, labels = _cube(40, 0.01)
+    cells, wall = (10, 8, 6), 0.01
+    for size, want in ((cells, _inner_edges((8, 6, 4))), ((10, 8, 2), 0)):  # el último, tan plano que sale macizo
+        solver = MaxwellSolver3D(Phantom3D(g, labels), F)
+        free = [int(np.count_nonzero(b)) for b in solver.b]
+        solver._chassis(Chassis((0.0, 0.0, 0.0), tuple(0.01 * n for n in size)))
+        solid = sum(f - int(np.count_nonzero(b)) for f, b in zip(free, solver.b))
+        solver = MaxwellSolver3D(Phantom3D(g, labels), F)
+        solver._chassis(Chassis((0.0, 0.0, 0.0), tuple(0.01 * n for n in size), wall=wall))
+        hollow = sum(f - int(np.count_nonzero(b)) for f, b in zip(free, solver.b))
+        assert solid - hollow == want, "la pared no deja libre justo lo de dentro"
+    hollow_cells = _chassis_cells((10, 8, 6), "box", 0.0, 1)
+    assert np.count_nonzero(hollow_cells) == 10 * 8 * 6 - 8 * 6 * 4, "la carcasa son sus seis caras"
+    assert np.all(_chassis_cells((10, 8, 2), "box", 0.0, 1)), "sin hueco, una caja maciza"
+
+
+def test_el_chasis_con_forma_ocupa_lo_que_dice_la_cuenta():
+    """El volumen de la forma escalonada se acerca al exacto conforme la malla se afina."""
+    side = (0.1, 0.05, 0.03)
+    corner = 0.012
+    off = []
+    for dx in (0.004, 0.001):
+        counts = tuple(int(round(s / dx)) for s in side)
+        real = tuple(n * dx for n in counts)
+        rounded = _chassis_cells(counts, "rounded", corner / dx, 0).sum() * dx**3
+        cylinder = _chassis_cells(counts, "cylinder", 0.0, 0).sum() * dx**3
+        off.append((rounded / ((real[0] * real[1] - (4.0 - np.pi) * corner**2) * real[2]) - 1,
+                    cylinder / (0.25 * np.pi * real[1] * real[2] * real[0]) - 1))
+    assert all(abs(v) < 0.07 for v in off[0]), "con celdas de 4 mm, a menos de un 7 % de la cuenta exacta"
+    assert all(abs(v) < 0.01 for v in off[1]), "y con celdas de 1 mm, a menos de un 1 %"
+    assert all(abs(fine) < abs(coarse) for fine, coarse in zip(off[1], off[0])), "afinar la malla acerca"
+
+
+def test_la_pared_de_un_chasis_con_forma_no_tiene_agujeros():
+    """El hueco es la forma encogida, así que la pared mantiene su grosor también donde la pieza se curva."""
+    counts, wall = (40, 24, 16), 3
+    for shape, corner in (("box", 0.0), ("rounded", 6.0), ("cylinder", 0.0)):
+        solid = _chassis_solid(counts, shape, corner)
+        hollow = _chassis_cells(counts, shape, corner, wall)
+        hole = solid & ~hollow
+        assert np.any(hole), "la carcasa tiene hueco"
+        for axis in range(3):  # desde el hueco, cada camino hacia fuera cruza pared
+            for step in (1, -1):
+                moved = np.roll(hole, step, axis=axis)
+                assert not np.any(moved & ~solid), f"el hueco de {shape} asoma por el eje {axis}"
+        near = np.zeros_like(hole)
+        for axis in range(3):
+            for step in (1, -1):
+                near |= np.roll(hole, step, axis=axis)
+        assert np.all(hollow[near & ~hole]), "lo que rodea al hueco es pared"
+
+
+@needs_numba
+def test_la_carcasa_con_forma_apantalla_igual_hueca_que_maciza():
+    """Dentro de un conductor perfecto no hay campo, así que por fuera las dos tienen que dar lo mismo."""
+    g, labels = _cube(44, 0.01)
+    box = Chassis((0.0, 0.0, -0.05), (0.2, 0.12, 0.04), shape="rounded", corner=0.02)
+    out = [MaxwellSolver3D(Phantom3D(g, labels), F).run(Dipole((0.0, 0.0, 0.0), 0.15, axis=0), tol=3e-3,
+                                                        max_periods=40, chassis=replace(box, wall=wall))
+           for wall in (None, 0.02)]
+    assert out[1].impedance.real == pytest.approx(out[0].impedance.real, rel=1e-3)
+    assert np.allclose(out[1].edges, out[0].edges, atol=1e-6 * np.abs(out[0].edges).max())
+
+
+def test_formas_de_chasis_imposibles():
+    """Lo que no se puede pedir: una forma que no existe, cantos sin redondeo, y cantos que no caben."""
+    g, labels = _cube(40, 0.01)
+    bad = ((Chassis((0.0, 0.0, 0.0), (0.1, 0.06, 0.02), shape="estrella"), "forma de 'estrella'"),
+           (Chassis((0.0, 0.0, 0.0), (0.1, 0.06, 0.02), corner=0.01), "sólo lo redondeado"),
+           (Chassis((0.0, 0.0, 0.0), (0.1, 0.06, 0.02), shape="rounded"), "necesita el radio"),
+           (Chassis((0.0, 0.0, 0.0), (0.1, 0.06, 0.02), shape="rounded", corner=0.04), "más radio que la mitad"),
+           (Chassis((0.0, 0.0, 0.0), (0.1, 0.06, 0.0), shape="cylinder"), "una celda en cada lado"))
+    for box, message in bad:
+        solver = MaxwellSolver3D(Phantom3D(g, labels), F)
+        with pytest.raises(ValueError, match=message):
+            solver._chassis(box)
+
+
+def test_el_chasis_de_material_deja_el_sustrato_del_parche_y_el_hueco_de_la_fuente():
+    """El material se pone por celdas, así que hay que devolver lo que ya habían puesto la antena y su sustrato."""
+    g, labels = _cube(40, 0.005)
+    solver = MaxwellSolver3D(Phantom3D(g, labels), F)
+    solver._patch(Patch((0.0, 0.0, 0.0), (0.04, 0.04), 0.01, substrate=4.0))
+    hole, (was_a, was_b) = solver._gap, (solver.a.copy(), solver.b.copy())
+    vacuum = 1.0 / (EPS0 / solver.dt * g.dx)
+    substrate = (was_b != 0.0) & ~np.isclose(was_b, vacuum, rtol=1e-3)  # ni metal ni aire: el dieléctrico
+    assert np.count_nonzero(substrate) > 0, "el parche tiene sustrato"
+    solver._chassis(Chassis((0.0, 0.0, -0.06), (0.06, 0.06, 0.01), permittivity=3.0, conductivity=0.1))
+    assert (solver.a[hole], solver.b[hole]) == (was_a[hole], was_b[hole]), "el hueco de la fuente se queda igual"
+    assert np.array_equal(solver.b == 0.0, was_b == 0.0), "y el metal, también"
+    assert np.allclose(solver.b[substrate], was_b[substrate]), "el sustrato sigue ahí"
+
+
+@needs_numba
+def test_la_carcasa_de_metal_hueca_se_porta_como_la_maciza():
+    """Dentro del conductor perfecto no hay campo, así que por fuera dan lo mismo: con una celda de pared basta."""
+    wave = C0 / 1e9
+    n = int(round(2.7 * wave / 0.01))
+    g = Grid3D(n, n, n, 0.01, *([-0.5 * n * 0.01] * 3))
+    labels = np.full(g.shape, AIR, np.uint8)
+    got = []
+    for wall in (None, 0.01):
+        box = Chassis((0.0, 0.0, -0.425 * wave), (1.5 * wave, 1.5 * wave, 0.6 * wave), wall=wall)
+        got.append(MaxwellSolver3D(Phantom3D(g, labels), 1e9).run(
+            Dipole((0.0, 0.0, 0.0), 0.5 * wave, axis=0), tol=2e-3, max_periods=60, chassis=box).impedance)
+    assert got[1] == pytest.approx(got[0], rel=1e-3), "la carcasa hueca tiene que dar la misma impedancia"
+
+
+@needs_numba
+def test_el_chasis_con_perdidas_atenua_lo_que_dicen_las_tres_capas():
+    """Una lámina de material entre aire y aire: se compara con la solución exacta de la incidencia normal."""
+    f, dx, eps_r, sigma = 1e9, 0.006, 4.0, 0.5
+    omega = 2 * np.pi * f
+    eps_c = eps_r - 1j * sigma / (omega * EPS0)
+    eta0, eta1 = np.sqrt(MU0 / EPS0), np.sqrt(MU0 / (EPS0 * eps_c))
+    gamma = 1j * omega * np.sqrt(MU0 * EPS0 * eps_c)
+    thick = dx * round(3.0 / gamma.real / dx)  # tres profundidades de piel: lo que vuelve del fondo ya no cuenta
+    back = (eta0 - eta1) / (eta0 + eta1) * np.exp(-2 * gamma * thick)
+    front = eta1 * (eta0 + eta1 * np.tanh(gamma * thick)) / (eta1 + eta0 * np.tanh(gamma * thick))
+    enters = (1.0 + (front - eta0) / (front + eta0)) / (1.0 + back)
+    wave = C0 / f
+    nx, nz = int(round(1.8 * wave / dx)), int(round((thick + 1.6 * wave) / dx))
+    g = Grid3D(nx, nx, nz, dx, -0.5 * nx * dx, -0.5 * nx * dx, -0.5 * nz * dx)
+    labels = np.full(g.shape, AIR, np.uint8)
+    box = Chassis((0.0, 0.0, 0.0), (1.5 * wave, 1.5 * wave, thick), permittivity=eps_r, conductivity=sigma)
+    solver = MaxwellSolver3D(Phantom3D(g, labels), f)
+    out = solver.run(PlaneWave((0, 0, 1), (1, 0, 0)), tol=1e-3, max_periods=60, chassis=box)
+    middle = (out.edges.shape[2] // 2, out.edges.shape[3] // 2)
+    line = np.abs(out.edges[0][:, middle[0], middle[1]])
+    # La cara de entrada, de los coeficientes: el redondeo de la caja puede dejarla media celda a un lado
+    coef = solver.b[0][solver.pad:solver.pad + g.shape[0] + 1, solver.pad + middle[0], solver.pad + middle[1]]
+    face = np.nonzero(~np.isclose(coef * EPS0 / solver.dt * dx, 1.0, atol=1e-3))[0][0]
+    deep = dx * (np.arange(line.size) - face)  # desde la cara de entrada
+    part = (deep > 0.4 / gamma.real) & (deep < 1.4 / gamma.real)  # ni la cara, ni donde manda lo que rodea la caja
+    want = np.abs(enters * (np.exp(-gamma * deep[part]) + back * np.exp(gamma * deep[part])))
+    got = line[part]
+    assert np.all(np.abs(got / want - 1) < 0.15), f"el campo dentro se va de la teoría: {got / want}"
+    slope = np.polyfit(deep[part], np.log(got), 1)[0]
+    assert -slope == pytest.approx(gamma.real, rel=0.15), "y la atenuación tiene que ser la de la teoría"
+
+
 @needs_numba
 def test_la_chapa_de_detras_resta_lo_que_dice_la_teoria_de_imagenes():
     """A un octavo de onda el dipolo ve su imagen en contrafase, y su resistencia baja; a un cuarto, sube."""
@@ -246,7 +396,12 @@ def test_the_antenna_needs_room():
     for box, message in ((Chassis((0.0, 0.0, -0.03), (0.2, 0.2, 0.0)), "chasis se sale"),
                          (Chassis((0.0, 0.0, 0.02), (0.02, 0.02, 0.0)), "chasis toca el cuerpo"),
                          (Chassis((0.0, 0.0, -0.03), (0.02, 0.02, 0.0)), "tapa el hueco"),
-                         (Chassis((0.0, 0.0, -0.02), (0.02, -0.02, 0.0)), "lados negativos")):
+                         (Chassis((0.0, 0.0, -0.02), (0.02, -0.02, 0.0)), "lados negativos"),
+                         (Chassis((0.0, 0.0, -0.02), (0.02, 0.02, 0.01), wall=0.0), "pared del chasis"),
+                         (Chassis((0.0, 0.0, -0.02), (0.02, 0.02, 0.01), permittivity=0.5), "material del chasis"),
+                         (Chassis((0.0, 0.0, -0.02), (0.02, 0.02, 0.01), conductivity=-1.0), "material del chasis"),
+                         (Chassis((0.0, 0.0, -0.03), (0.03, 0.03, 0.03), wall=0.005), "queda encerrada"),
+                         (Chassis((0.0, 0.0, -0.03), (0.02, 0.02, 0.0), permittivity=2.0), "una celda de grueso")):
         with pytest.raises(ValueError, match=message):
             MaxwellSolver3D(Phantom3D(g, labels), F).run(Dipole((0.0, 0.0, -0.03), 0.02), chassis=box)
     with pytest.raises(ValueError, match="se sale"):

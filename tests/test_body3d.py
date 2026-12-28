@@ -28,7 +28,7 @@ def body():
 def test_every_organ_has_a_tissue_and_is_in_the_atlas(body):
     assert {o.tissue for o in ORGANS} <= set(TISSUES)
     assert len(ORGAN_INDEX) == len(ORGANS)
-    assert set(body.present_organs()) == {o.key for o in ORGANS} - {"outside"}
+    assert set(body.present_organs()) == {o.key for o in ORGANS if o.in_atlas} - {"outside"}
 
 
 def test_height_and_mass_are_those_of_an_adult(body):

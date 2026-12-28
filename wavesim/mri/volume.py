@@ -31,7 +31,7 @@ from ..phantoms.limb3d import Phantom3D
 from ..phantoms.phantom import TISSUE_INDEX
 from . import noncartesian as nc
 from .dynamics import Flow, Motion, velocity_from_phase
-from .sequences import Sequence, resolve, tissue_signal
+from .sequences import Sequence, attenuation, resolve, tissue_signal, unweighted
 from .spatial import (_WATER_TISSUES, FAT_PPM, Free, Isochromats, SliceSelection, Spoil, _even, acquire,
                       cartesian_sequence, preparation, reconstruct)
 from .susceptibility import dipole_field_3d
@@ -78,9 +78,11 @@ def field_map_3d(phantom: Phantom3D, b0: float, direction="x") -> np.ndarray:
 class _Cells:
     """Isocromatos de los planos de celdas, a partir de las propiedades de cada tejido."""
 
-    def __init__(self, b0: float, chemical_shift: bool):
+    def __init__(self, b0: float, chemical_shift: bool, diffusion: float = 0.0):
         known = [MRI[k].at_field(b0) for k in tissue_keys()]
         self.pd, self.t1, self.t2 = (np.array([v[n] for v in known]) * f for n, f in ((0, 1.0), (1, 1e-3), (2, 1e-3)))
+        if diffusion:  # lo que se lleva el agua que se mueve, por el ADC de cada tejido
+            self.pd = self.pd * attenuation([MRI[k].adc for k in tissue_keys()], diffusion)
         self.r2p = np.array([1e3 / (MRI[k].t2_prime_15 * 1.5 / b0) for k in tissue_keys()])
         self.fat = np.array([FAT_FRACTION.get(k, 0.0) for k in tissue_keys()])
         self.shift = 2 * np.pi * FAT_PPM * 1e-6 * GAMMA_BAR * b0
@@ -183,7 +185,7 @@ def mri_volume(phantom: Phantom3D, sequence: Sequence | str = "T1", b0: float = 
                          motion, flow)
         bandwidth = reader.bandwidth
         zero = np.zeros(labels.shape[1:], np.float32)
-        cells = _Cells(b0, chemical_shift)
+        cells = _Cells(b0, chemical_shift, seq.b)
 
         def plane_of(j: int) -> list[np.ndarray]:
             db = zero if field is None else 2 * np.pi * field.transpose(order)[j]
@@ -205,7 +207,8 @@ def mri_volume(phantom: Phantom3D, sequence: Sequence | str = "T1", b0: float = 
             images.append(np.stack([reader.image(k, seen(center)) for k, center in zip(kspace, centers)]))
     if snr:
         present = phantom.present_tissues()
-        ref = max(tissue_signal(t, seq, b0) for t in (["muscle"] if "muscle" in present else present))
+        plain = unweighted(seq)  # el ruido no depende del peso de difusión
+        ref = max(tissue_signal(t, plain, b0) for t in (["muscle"] if "muscle" in present else present))
         rng = rng or np.random.default_rng(0)
         images = [image + ref / snr * (rng.standard_normal(image.shape) + 1j * rng.standard_normal(image.shape))
                   for image in images]

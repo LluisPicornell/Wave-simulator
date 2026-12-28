@@ -5,6 +5,9 @@
    cubre la matriz de adquisición: eso fija la resolución real y produce los
    artefactos de truncamiento (Gibbs) y de volumen parcial.
 3. Ruido gaussiano complejo (térmico) → la magnitud tiene estadística de Rice.
+
+``adc_map`` saca el coeficiente de difusión aparente de dos imágenes con distinto
+peso de difusión, que es como se mide en el equipo.
 """
 
 from __future__ import annotations
@@ -14,7 +17,23 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..phantoms.phantom import Phantom
-from .sequences import Sequence, resolve, tissue_signal
+from .sequences import Sequence, resolve, tissue_signal, unweighted
+
+
+def adc_map(low: np.ndarray, high: np.ndarray, b: float, b_low: float = 0.0, floor: float = 0.1) -> np.ndarray:
+    """Coeficiente de difusión aparente (1e-3 mm²/s) de dos imágenes con pesos ``b_low`` y ``b`` (s/mm²).
+
+    ``floor``: parte del máximo de la imagen de menos peso por debajo de la cual no se mide y sale cero, que es lo
+    que hace el equipo para no sacar un ADC del ruido. Donde la de más peso se hunde en el ruido, el ADC medido se
+    queda corto: con ruido de Rice la magnitud no baja de su suelo.
+    """
+    low, high = np.asarray(low, float), np.asarray(high, float)
+    if b <= b_low:
+        raise ValueError("la segunda imagen tiene que llevar más peso de difusión que la primera")
+    out = np.zeros(low.shape)
+    seen = low > floor * low.max()
+    out[seen] = 1e3 * np.log(low[seen] / np.maximum(high[seen], 1e-12)) / (b - b_low)
+    return np.maximum(out, 0.0)
 
 
 @dataclass
@@ -68,7 +87,8 @@ def mri_scan(phantom: Phantom, sequence: Sequence | str = "T2", b0: float = 1.5,
     img = np.fft.ifft2(np.fft.ifftshift(kc)) * (mz * mx) / (g.nz * g.nx)
 
     present = phantom.present_tissues()
-    ref = sig["muscle"] if "muscle" in present else max(sig[k] for k in present)
+    plain = {k: tissue_signal(k, unweighted(seq), b0) for k in present}  # el ruido no depende del peso de difusión
+    ref = plain["muscle"] if "muscle" in present else max(plain.values())
     sigma = ref / snr if snr else 0.0
     if sigma:
         img = img + rng.normal(0, sigma, img.shape) + 1j * rng.normal(0, sigma, img.shape)

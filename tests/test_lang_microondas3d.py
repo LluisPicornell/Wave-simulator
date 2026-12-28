@@ -178,16 +178,73 @@ def test_el_chasis_se_dibuja_como_una_caja_detras_de_la_antena(session):
     assert moved @ aim < 0, "el chasis va al lado contrario de hacia donde mira la antena"
 
 
+def test_la_carcasa_avisa_cuando_la_malla_no_le_llega(session):
+    """La pared más fina que una celda sale de una celda, y en un metal de verdad la corriente no entra ni eso."""
+    scene = ("cuerpo_3d c {{ region: cabeza }}\nmicroondas_3d m {{ cuerpo: c, resolucion: 6 mm, "
+             "antena {{ eje: ancho, distancia: 15 mm, chasis: [120, 60, 20] mm{} }} }}")
+    plain = session.check(scene.format(", pared: 8 mm, permitividad: 3, conductividad: 0.05 S/m"))
+    assert plain.ok and not [t for t, _ in plain.warnings if "chasis" in t], "la carcasa de plástico no tiene pegas"
+    thin = session.check(scene.format(", pared: 2 mm"))
+    assert thin.ok and any("pared del chasis" in text for text, _ in thin.warnings)
+    metal = session.check(scene.format(", conductividad: 1e4 S/m"))
+    assert metal.ok and any("metal perfecto" in text for text, _ in metal.warnings)
+
+
 @pytest.mark.parametrize("inside, message", [
     ("antena { detras: 5 mm }", "eso es del chasis"),
+    ("antena { pared: 2 mm }", "eso es del chasis"),
+    ("antena { conductividad: 1 S/m }", "eso es del chasis"),
+    ("antena { chasis: [120, 60, 0] mm, permitividad: 3 }", "al menos una celda"),
     ("antena { chasis: [0, 0, 0] mm }", "alguno mayor que cero"),
     ("antena { tipo: parche, eje: fondo }", "de través a la dirección"),
     ("antena { ancho: 20 mm }", "eso es de un parche"),
     ("antena { tipo: parche, eje: ancho, vueltas: 2 }", "eso es de una espira"),
+    ("antena { eje: ancho, cantos: 5 mm }", "eso es del chasis"),
+    ("antena { eje: ancho, forma: cilindro }", "eso es del chasis"),
+    ("antena { eje: ancho, chasis: [120, 60, 20] mm, cantos: 5 mm }", "cantos son del chasis redondeado"),
+    ("antena { eje: ancho, chasis: [120, 60, 20] mm, forma: redondeada, cantos: 40 mm }", "cantos no caben"),
+    ("antena { eje: ancho, chasis: [120, 60, 0] mm, forma: cilindro }", "al menos una celda"),
 ])
 def test_lo_que_no_cuadra_en_el_parche(session, inside, message):
     with pytest.raises(SceneError, match=message):
         session.run("cuerpo_3d c { region: torax }\nmicroondas_3d m { cuerpo: c, resolucion: 10 mm, " + inside + " }")
+
+
+def test_el_chasis_con_forma_se_dibuja_con_su_silueta(session):
+    """La caja son doce aristas sueltas; lo redondeado y el cilindro, dos contornos y las aristas que los unen."""
+    scene = ("cuerpo_3d c {{ region: cabeza }}\nmicroondas_3d m {{ cuerpo: c, frecuencia: 0.9 GHz, "
+             "antena {{ eje: ancho, distancia: 15 mm, chasis: [120, 60, 20] mm, detras: 10 mm{} }} }}")
+    shapes = {name: [b.lines for b in session.preview(scene.format(name and ", forma: " + name), "m").beams
+                     if b.label == "chasis"][0]
+              for name in ("", "redondeada", "cilindro")}
+    assert len(shapes[""]) == 12 and all(len(edge) == 2 for edge in shapes[""])
+    for name in ("redondeada", "cilindro"):
+        lines = shapes[name]
+        assert len(lines) == 6, "los dos contornos y las cuatro aristas que los unen"
+        assert len(lines[0]) > 40 and np.allclose(lines[0][0], lines[0][-1]), "el contorno se cierra"
+        box = np.array([edge for line in shapes[""] for edge in line])
+        assert np.all(np.array(lines[0]).min(axis=0) >= box.min(axis=0) - 1e-6), "la silueta cabe en la caja"
+        assert np.all(np.array(lines[0]).max(axis=0) <= box.max(axis=0) + 1e-6)
+    wide = [np.ptp(np.array(shapes[name][0]), axis=0) for name in ("redondeada", "cilindro")]
+    assert sorted(np.round(wide[0], 6))[0] == 0.0, "lo redondeado tiene su contorno en la cara, que es plana"
+    assert sorted(np.round(wide[1], 6))[0] == 0.0 and max(wide[1]) < max(wide[0]), "y el cilindro, en su sección"
+
+
+@needs_numba
+def test_la_forma_del_chasis_cambia_lo_que_absorbe_la_cabeza(session):
+    """El chasis apantalla y a la vez carga la antena, así que su forma se nota; el hueco de dentro, no."""
+    scene = ("cuerpo_3d c {{ region: cabeza }}\nmicroondas_3d m {{ cuerpo: c, frecuencia: 0.9 GHz, resolucion: 8 mm, "
+             "antena {{ punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 24 mm, potencia: 0.25 W, "
+             "chasis: [120, 60, 16] mm, detras: 8 mm{} }} }}")
+    took = {}
+    for name in ("", ", forma: redondeada, cantos: 28 mm", ", forma: cilindro",
+                 ", forma: redondeada, cantos: 28 mm, pared: 8 mm"):
+        session.run(scene.format(name))
+        took[name] = float(session.names["m"].data["absorbed"])
+    for name in (", forma: redondeada, cantos: 28 mm", ", forma: cilindro"):
+        assert abs(took[name] / took[""] - 1) > 0.1, f"con «{name.strip(', ')}» la cabeza no se lleva lo mismo"
+    assert took[", forma: redondeada, cantos: 28 mm, pared: 8 mm"] == pytest.approx(
+        took[", forma: redondeada, cantos: 28 mm"], rel=1e-9), "por fuera, una carcasa de metal es como la maciza"
 
 
 def test_la_bobina_de_varias_vueltas_se_dibuja_en_espiral(session):
