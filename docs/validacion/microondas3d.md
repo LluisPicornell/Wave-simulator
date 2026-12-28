@@ -140,20 +140,24 @@ los dos, que tiene fórmula cerrada (Balanis, *Antenna Theory*, ec. 8-68). La ta
 que mide el programa, con chapa y sin ella, contra esa fórmula, con un dipolo de 150 mm a 1 GHz y una chapa de 1.5
 longitudes de onda de lado:
 
-| Celda | d = λ/8 | d = λ/4 | d = λ/2 |
-|---|---|---|---|
-| 10 mm (λ/30) | 47.3 Ω | −42.1 Ω | 19.6 Ω |
-| 5 mm (λ/60) | 40.7 Ω | −27.2 Ω | 11.1 Ω |
-| Resistencia mutua | 40.8 Ω | −12.5 Ω | 4.0 Ω |
+| Chapa | Celda | d = λ/8 | d = λ/4 | d = λ/2 |
+|---|---|---|---|---|
+| 1.5 λ | 10 mm (λ/30) | 47.3 Ω | −42.1 Ω | 19.6 Ω |
+| 1.5 λ | 5 mm (λ/60) | 40.7 Ω | −27.2 Ω | 11.1 Ω |
+| 1.0 λ | 5 mm (λ/60) | 51.7 Ω | −24.5 Ω | |
+| 1.0 λ | 2 mm (λ/150) | 50.8 Ω | −23.6 Ω | |
+| Resistencia mutua | | 40.8 Ω | −12.5 Ω | 4.0 Ω |
 
-Pegado al plano el acuerdo es del 0.4 % con celdas de λ/60, y el signo y el orden son los correctos a cualquier
-distancia: a λ/8 la imagen resta más de la mitad de la resistencia, a λ/4 la suma. Lejos del plano la resta vale pocos
-ohmios y el error de la malla pesa más que ella, así que ahí el valor sólo es orientativo. El dipolo de esta malla
-presenta 92.5 + 43.8j Ω él solo, frente a los 73 + 42j de un dipolo infinitamente fino: la reactancia cuadra y la
-resistencia sale alta, que es lo que le pasa a un hilo de una celda de grueso.
+Pegado al plano, con la chapa de 1.5 λ y celdas de λ/60, el acuerdo es del 0.4 %. El signo y el orden son los
+correctos a cualquier distancia: a λ/8 la imagen resta más de la mitad de la resistencia y a λ/4 la suma. A esas
+distancias mayores el modelo pasa de largo en unos 15 Ω, y afinar la malla de λ/60 a λ/150 no lo corrige, así que el
+resto no es error de discretización y se queda sin explicar; como la resta vale ahí pocos ohmios, el valor es
+orientativo. El dipolo de esta malla presenta 92.5 + 43.8j Ω él solo, frente a los 73 + 42j de un dipolo infinitamente
+fino: la reactancia cuadra y la resistencia sale alta, que es lo que le pasa a un hilo de una celda de grueso.
 
-La chapa tiene que ser bastante mayor que la antena. Con una de una longitud de onda de lado, en vez de 1.5, la resta
-a λ/8 se va a 63 Ω, un 56 % de más, porque los bordes quedan a un cuarto de onda de las puntas del dipolo.
+La chapa tiene que ser bastante mayor que la antena. Con una de una longitud de onda de lado la resta a λ/8 se queda un
+25 % alta, por los bordes, que están a un cuarto de onda de las puntas del dipolo; de 1.5 λ en adelante ya no cambia
+(con 3 λ sale lo mismo).
 
 ## Frente a gprMax
 
