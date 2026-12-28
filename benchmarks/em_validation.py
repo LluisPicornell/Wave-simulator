@@ -9,6 +9,7 @@ Uso (desde la raíz del repositorio; sólo NumPy):
     python benchmarks/em_validation.py --case mie                       # cilindro: Bessel, Mie, convergencia (~4.5 min)
     python benchmarks/em_validation.py --case mie --quick               # cilindro sin las mallas más finas
     python benchmarks/em_validation.py --case te                        # campo en el plano: losa, cilindro, fuentes
+    python benchmarks/em_validation.py --case tebb                      # lo mismo en banda ancha (~2 min)
 
 Casos (las tablas de ``docs/validacion/maxwell.md`` salen de aquí):
 
@@ -42,6 +43,9 @@ Casos (las tablas de ``docs/validacion/maxwell.md`` salen de aquí):
    dos fuentes que sólo existen en esta polarización (dipolo tumbado y
    espira), con el patrón de radiación y la potencia que sale de cajas de
    distinto tamaño.
+6. ``tebb``: el solver de banda ancha con el campo en el plano (``em.fdtd_te_dispersive``): losa multicapa en
+   0.1-3 GHz frente a la matriz de transferencia (con el TM al lado), cilindro de músculo en 0.5-3 GHz frente a la
+   serie de Mie TE, y el antebrazo frente a la banda estrecha a 2.45 GHz.
 """
 
 from __future__ import annotations
@@ -59,6 +63,7 @@ from wavesim.core.grid import Grid2D  # noqa: E402
 from wavesim.em import analytic, bessel, subpixel  # noqa: E402
 from wavesim.em.fdtd_dispersive import BroadbandMaxwellTMSolver  # noqa: E402
 from wavesim.em.fdtd_te import ETA0, MaxwellTESolver  # noqa: E402
+from wavesim.em.fdtd_te_dispersive import BroadbandMaxwellTESolver  # noqa: E402
 from wavesim.em.fdtd_tm import MaxwellTMSolver  # noqa: E402
 from wavesim.materials import dielectric, dispersive  # noqa: E402
 from wavesim.materials.tissues import tissue_keys  # noqa: E402
@@ -487,7 +492,74 @@ def case_te() -> None:
               + ", ".join(f"{v:.4f}" for v in lobes) + " |", flush=True)
 
 
-CASES = {"fit": case_fit, "propagation": case_propagation, "slab": case_slab, "mie": case_mie, "te": case_te}
+def slab_broadband_te(solver, read, dx: float, band=(1e8, 3e9), nf: int = 15):
+    slab, ref, j_obs, layers = slab_phantoms(dx)
+    z_src = slab.grid.z0 + (NPML + 3) * dx
+    mon = np.zeros(slab.grid.shape, bool)
+    mon[j_obs, 2] = True
+    freqs = np.geomspace(*band, nf)
+    model = dispersive.tissue_debye_model(band)
+    out = []
+    for p in (slab, ref):
+        s = solver(p, band, model=model)
+        s.set_plane_wave_source(z=z_src)
+        out.append(read(s.run(freqs, monitor=mon)))
+    return out[0] / out[1] / analytic.insertion_transmission(layers, freqs)
+
+
+def cylinder_te_broadband(tissue: str = "muscle", a: float = 0.015, band=(5e8, 3e9), ppw: float = 20.0, nf: int = 6):
+    """Cilindro con el campo en el plano en una sola simulación de banda ancha frente a la serie de Mie TE."""
+    model = dispersive.tissue_debye_model(band)
+    n_hi = abs(np.sqrt(complex(dielectric.complex_permittivity(tissue, band[1]))))
+    dx = C0 / band[1] / n_hi / ppw
+    g, half = cylinder_grid(dx, a, band[1])
+    xx, zz = g.meshgrid()
+    box = (np.abs(xx) <= half) & (np.abs(zz) <= half)
+    z_src = g.z0 + (NPML + 2) * dx
+    freqs = np.geomspace(*band, nf)
+    s = BroadbandMaxwellTESolver(Phantom(g, disk_labels(g, a, tissue)), band, model=model)
+    s.set_plane_wave_source(z=z_src)
+    r = s.run(freqs)
+    ref = BroadbandMaxwellTESolver(column(dx, [AIR] * g.nz, g.z0), band, model=model)
+    ref.set_plane_wave_source(z=z_src)
+    r_ref = ref.run(freqs)
+    inside = np.hypot(xx, zz)[box] <= a
+    rows = []
+    for k, f in enumerate(freqs):
+        e = r.at(k).center / r_ref.at(k).center[0][g.index_of(0.0, 0.0)[0], 2]
+        errs = []
+        for eps in (complex(dielectric.complex_permittivity(tissue, f)),
+                    complex(model.tissues[tissue].complex_permittivity(f))):
+            _, mie_x, mie_z = analytic.mie_cylinder_te(xx[box], zz[box], a, eps, f)
+            mie = np.stack([mie_x, mie_z]) / ETA0
+            errs += [float(np.linalg.norm(e[:, box][:, m] - mie[:, m]) / np.linalg.norm(mie[:, m]))
+                     for m in (inside, ~inside)]
+        rows.append((f, *errs))
+    return rows, dx, g.shape, r.steps
+
+
+def case_tebb() -> None:
+    print("\n## Campo eléctrico en el plano, banda ancha (un pulso)")
+    print("\n### Losa piel/grasa/músculo/hueso a incidencia normal, 0.1-3 GHz, celdas de 0.5 mm")
+    print("| solver | máx |error| de módulo | máx |error| de fase | tiempo |\n|---|---|---|---|")
+    for name, solver, read in (("TE", BroadbandMaxwellTESolver, lambda r: r.ex[:, 0]),
+                               ("TM, para comparar", BroadbandMaxwellTMSolver, lambda r: r.phasor[:, 0])):
+        t0 = time.time()
+        ratio = slab_broadband_te(solver, read, 0.5e-3)
+        print(f"| {name} | {np.abs(db(ratio)).max():.3f} dB | {np.abs(np.degrees(np.angle(ratio))).max():.2f}° "
+              f"| {time.time() - t0:.0f} s |", flush=True)
+
+    print("\n### Cilindro de músculo (radio 15 mm) en aire, 0.5-3 GHz, 20 puntos por longitud de onda a 3 GHz")
+    t0 = time.time()
+    rows, dxc, shape, steps = cylinder_te_broadband()
+    print(f"dx = {dxc*1e3:.3f} mm, malla {shape}, {steps} pasos ({time.time() - t0:.0f} s)\n")
+    print("| f (GHz) | dentro (Gabriel) | fuera (Gabriel) | dentro (Debye) | fuera (Debye) |\n|---|---|---|---|---|")
+    for f, a, b, c, d in rows:
+        print(f"| {f/1e9:.3g} | {a*100:.1f} % | {b*100:.1f} % | {c*100:.1f} % | {d*100:.1f} % |")
+
+
+CASES = {"fit": case_fit, "propagation": case_propagation, "slab": case_slab, "mie": case_mie, "te": case_te,
+         "tebb": case_tebb}
 
 
 def main() -> None:

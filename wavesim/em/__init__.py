@@ -7,6 +7,7 @@ from . import (
 from .fdtd_tm import EMResult, MaxwellTMSolver, recommended_dx, simulate_em_plane_wave
 from .fdtd_te import MaxwellTESolver, TEResult, simulate_em_plane_wave_te
 from .fdtd_dispersive import BroadbandEMResult, BroadbandMaxwellTMSolver, wideband_pulse
+from .fdtd_te_dispersive import BroadbandMaxwellTESolver, BroadbandTEResult
 from .quasistatic import (
     ContactModel, EITResult, Electrodes, QuasiStaticSolver, Sensitivity, adjacent_protocol, reconstruct_difference,
     build_contact, ring_electrodes, sensitivity_matrix, simulate_eit, surface_electrodes,

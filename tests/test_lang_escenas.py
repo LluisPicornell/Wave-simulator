@@ -214,6 +214,8 @@ def test_impossible_bodies_are_explained(session):
         receptor r { posicion: [0, 12] mm }, receptor { posicion: [2, 12] mm, mide: velocidad_z } }""",
      ["pelicula", "presion_maxima", "senales"]),
     (SMALL + "microondas s { cuerpo: c, frecuencia: 5 GHz, resolucion: 0.6 mm }", ["campo", "onda", "sar"]),
+    (SMALL + "microondas s { cuerpo: c, frecuencia: 5 GHz, banda: [3, 8] GHz, puntos_espectro: 6, resolucion: "
+     "0.6 mm }", ["campo", "onda", "sar", "espectro"]),
     (CROSS + "impedancia s { cuerpo: t, referencia: t.intacto }",
      ["corriente", "potencial", "tensiones", "cambio", "reconstruccion"]),
     (CROSS + "impedancia s { cuerpo: t, referencia: t.intacto, metodo: noser }", ["reconstruccion"]),
@@ -406,6 +408,40 @@ def test_analysis_functions(session):
     assert to_unit(session.run_line("longitud_de_onda(agua, 1.5 MHz)"), "mm") == pytest.approx(1, rel=0.03)
 
 
+
+
+@pytest.mark.parametrize("polarization", ["perpendicular", "plano"])
+def test_a_band_gives_the_field_of_the_single_frequency_and_a_spectrum(session, polarization):
+    """Un solo pulso da a la «frecuencia» lo mismo que la simulación de esa frecuencia sola (1.3 % de diferencia
+    medida en el SAR, por el modelo de Debye y por cómo cada solver emite la onda)."""
+    session.run(SMALL + f"microondas a {{ cuerpo: c, frecuencia: 5 GHz, resolucion: 0.6 mm, polarizacion: "
+                f"{polarization} }}\nmicroondas b = a con {{ banda: [3, 8] GHz, puntos_espectro: 6 }}")
+    single, band = session.names["a"].data, session.names["b"].data
+    assert np.abs(band["sar"] - single["sar"]).max() < 0.03 * single["sar"].max()
+    assert np.abs(band["amplitud"] - single["amplitud"]).max() < 0.02 * single["amplitud"].max()
+    spectrum = session.names["b"].get("espectro")
+    assert spectrum.x[0] == pytest.approx(3e9) and spectrum.x[-1] == pytest.approx(8e9)
+    assert 5e9 in spectrum.x and spectrum.x.size == 7  # las seis de la banda y la de las imágenes
+    assert spectrum.y.min() > 0
+    with pytest.raises(SceneError, match="el espectro sale con «banda»"):
+        session.names["a"].get("espectro")
+
+
+@pytest.mark.parametrize("band, message", [
+    ("[3]", "dos frecuencias"), ("[8, 3]", "dos frecuencias"), ("[3, 4]", "tiene que estar dentro de la «banda»"),
+    ("[3, 200]", "hasta 100 GHz"),
+])
+def test_a_band_has_to_be_two_frequencies_around_the_frequency(session, band, message):
+    with pytest.raises(SceneError, match=message):
+        session.run(SMALL + f"microondas s {{ cuerpo: c, frecuencia: 5 GHz, banda: {band} GHz }}")
+
+
+def test_the_in_plane_field_estimate_uses_the_numpy_speed():
+    """Sin núcleo compilado, el modo en el plano tarda más que el perpendicular en la misma malla."""
+    s = Session()
+    seconds = [s.check(SMALL + f"microondas s {{ cuerpo: c, resolucion: 0.3 mm, polarizacion: {p} }}"
+                       ).planned[0].seconds for p in ("perpendicular", "plano")]
+    assert seconds[1] > 2 * seconds[0]
 
 
 def test_copies_are_announced_with_their_name():

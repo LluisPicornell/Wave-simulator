@@ -893,7 +893,9 @@ microondas horno { cuerpo: pierna, frecuencia: 2.45 GHz }
 | Parámetro | Qué se escribe | Por defecto | Qué es |
 |---|---|---|---|
 | `cuerpo` | cuerpo o seccion | obligatorio | Lo que se examina. |
-| `frecuencia` | GHz | 2.45 GHz | Frecuencia (mínimo 0.05, máximo 100). |
+| `frecuencia` | GHz | 2.45 GHz | Frecuencia; con «banda», la de las imágenes (mínimo 0.05, máximo 100). |
+| `banda` | lista de: GHz | una sola frecuencia, la de «frecuencia» | [mínima, máxima]: un solo pulso que recorre toda la banda, con los tejidos que cambian con la frecuencia, y saca el «espectro» de absorción. |
+| `puntos_espectro` | entero | 16 | Frecuencias en las que se guarda el campo para el «espectro»; más puntos, más memoria (mínimo 3, máximo 200). |
 | `exterior` | aire · agua | aire | Lo que rodea al cuerpo: aire, o agua para acoplar mejor la onda. |
 | `polarizacion` | perpendicular · plano | perpendicular | Hacia dónde apunta el campo eléctrico: perpendicular al corte, como el de una onda que llega de lado a un cuerpo largo, o dentro de él. |
 | `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
@@ -903,8 +905,9 @@ microondas horno { cuerpo: pierna, frecuencia: 2.45 GHz }
 | `.campo` | Amplitud del campo eléctrico (dB respecto a la onda incidente) |
 | `.onda` | El campo en un instante, con su signo |
 | `.sar` | Potencia absorbida por kilo para 1 V/m incidente |
+| `.espectro` | Con «banda»: potencia absorbida por metro de profundidad (W/m) para 1 V/m incidente, a cada frecuencia |
 
-Por debajo de unos 50 MHz la onda es mucho mayor que el cuerpo: usa «impedancia». Con «polarizacion: plano» el campo cruza las superficies curvas, donde la malla las dibuja en escalera: el error es mayor que con la perpendicular, y hace falta «resolucion» más fina.
+Por debajo de unos 50 MHz la onda es mucho mayor que el cuerpo: usa «impedancia». Con «banda» los tejidos se ajustan a su respuesta de Debye en esa banda (sólo dos dimensiones; las tres dimensiones se barren frecuencia a frecuencia). Con «polarizacion: plano» el campo cruza las superficies curvas, donde la malla las dibuja en escalera: el error es mayor que con la perpendicular, y hace falta «resolucion» más fina.
 
 ### `impedancia`
 

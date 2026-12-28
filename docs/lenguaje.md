@@ -520,6 +520,18 @@ ecografia_3d eco {
 mostrar eco.volumen, eco.tejidos
 ```
 
+`microondas` calcula lo mismo en un corte, con una onda plana que llega desde arriba. A una sola `frecuencia` es una onda continua; con
+`banda: [mínima, máxima]` un solo pulso recorre toda la banda, con los tejidos cambiando con la frecuencia (ajuste de
+Debye), y la propiedad `espectro` da la potencia que se absorbe en cada frecuencia, mientras `campo`, `onda` y `sar` salen a la
+`frecuencia` (que ha de estar dentro de la banda). Vale con las dos polarizaciones
+([validación](validacion/maxwell.md)); en 3D se recorre una banda repitiendo el cálculo con `para`.
+
+```onda
+cuerpo pierna { anatomia: tibia, ancho: 60 mm }
+microondas barrido { cuerpo: pierna, frecuencia: 2.45 GHz, banda: [1, 6] GHz }
+mostrar barrido.espectro
+```
+
 `microondas_3d` calcula cuánta potencia absorbe el cuerpo de una onda de radio o de microondas. Sin más, la onda llega de
 lejos: `angulo` dice por dónde, `polarizacion` hacia dónde apunta el campo eléctrico e `intensidad` cuánta potencia trae.
 Con una `antena` dentro, sale de un dipolo, de una espira o de un parche cercanos a la piel (`tipo`); la espira puede dar varias `vueltas`, como una bobina impresa, el parche lleva su plano de masa y su sonda, y cualquiera de ellas puede llevar detrás un `chasis`, que es de metal macizo salvo que se le ponga `pared`, y entonces es una carcasa hueca, o `permitividad` y `conductividad`, y entonces es una carcasa de ese material en vez de metal; con `forma` deja de ser una caja recta y pasa a tener los cantos redondeados, como un móvil, o sección de tubo. Con `giro` se inclina alrededor del eje que diga `eje_giro` (sin él, en su plano) o, con tres ángulos, alrededor de x, de y y de z,

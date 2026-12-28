@@ -16,6 +16,8 @@ from ..em import (QuasiStaticSolver, reconstruct_difference, ring_electrodes, se
 from ..em import conebeam, montecarlo, optics, xray
 from ..em.cone_scatter import ConeScatter
 from ..em.fanbeam import FanGeometry
+from ..em.fdtd_dispersive import BroadbandMaxwellTMSolver, wideband_pulse_params
+from ..em.fdtd_te_dispersive import BroadbandMaxwellTESolver
 from ..em.fdtd_tm import recommended_dx
 from ..em.eit import reconstruct_greit
 from ..em.fem import (fem_sensitivity, mesh_phantom, ring_arcs, simulate_fem, surface_arcs,
@@ -54,6 +56,8 @@ MOVIE_FRAMES = 80
 #: Operaciones por segundo de cada método con un núcleo (se corrigen con lo que tarde la primera ejecución).
 RATES = {"elastico": 9e7, "elastico_3d": 1.9e7, "maxwell": 1.5e8, "cuasiestatico": 2.2e7, "difusion": 2.5e7,
          "montecarlo": 6e4, "proyeccion": 6e7, "resonancia": 4e6, "termico": 6e7}
+# Maxwell con el campo en el plano no tiene núcleo compilado: NumPy, un solo hilo (celdas por segundo)
+NUMPY_RATES = {"maxwell_te": 7e7, "maxwell_te_banda": 3.2e7}
 PYTHON_SLOWDOWN = 300.0  # lo que tarda de más sin Numba el transporte de partículas
 
 
@@ -898,27 +902,71 @@ class Microwaves(Simulation):
 
     def prepare(self) -> None:
         self.f0 = self.args["frecuencia"] * 1e9
-        self.dx = self.dx_or(min(recommended_dx(self.f0, self.body.tissue_keys()), 0.5e-3))
+        self.band = None
+        band = self.args["banda"]
+        if band is not None:
+            if len(band) != 2 or not 0 < band[0] < band[1]:
+                raise _param_error("«banda» son dos frecuencias, de menor a mayor: [mínima, máxima]", "banda")
+            if band[1] > 100:
+                raise _param_error("el modelo de los tejidos llega hasta 100 GHz", "banda")
+            if not band[0] <= self.args["frecuencia"] <= band[1]:
+                raise _param_error(f"la «frecuencia» ({self.args['frecuencia']:.3g} GHz) tiene que estar dentro de la "
+                                   "«banda»", "banda", "El campo, la onda y el SAR salen a la «frecuencia»; el "
+                                   "«espectro», en toda la banda.")
+            self.band = (band[0] * 1e9, band[1] * 1e9)
+            # La frecuencia de las imágenes va entre las del espectro, así que sale de la misma simulación
+            self.freqs = np.unique(np.append(np.geomspace(*self.band, self.args["puntos_espectro"]), self.f0))
+            self.k0 = int(np.argmin(np.abs(self.freqs - self.f0)))
+        # La celda la manda la frecuencia más alta: es donde la onda es más corta
+        f_top = self.band[1] if self.band else self.f0
+        self.dx = self.dx_or(min(recommended_dx(f_top, self.body.tissue_keys()), 0.5e-3))
 
     def estimate(self) -> Estimate:
         cells = self.body.cells(self.dx, BORDER)
         w, d = self.body.size
-        # Arranque, tres tránsitos por el medio más lento (n ≈ 8) y cuatro periodos de medida
-        steps = int((7 / self.f0 + 3 * (w + d) * 8 / 3e8) / (0.7 * self.dx / 3e8))
-        return Estimate(float(cells) * steps, _rate("maxwell"), cells * 15 * 8 / 1e6,
-                        f"{self.f0 / 1e9:.3g} GHz, {cells / 1e6:.2g} millones de celdas, {steps} pasos")
+        te = self.args["polarizacion"] == "plano"
+        if self.band is None:
+            # Arranque, tres tránsitos por el medio más lento (n ≈ 8) y cuatro periodos de medida
+            steps = int((7 / self.f0 + 3 * (w + d) * 8 / 3e8) / (0.7 * self.dx / 3e8))
+            rate = NUMPY_RATES["maxwell_te"] if te else _rate("maxwell")
+            return Estimate(float(cells) * steps, rate, cells * 15 * 8 / 1e6,
+                            f"{self.f0 / 1e9:.3g} GHz, {cells / 1e6:.2g} millones de celdas, {steps} pasos")
+        # Pulso, diez tránsitos por el medio más lento (el agua, n ≈ 9) y cinco periodos de la frecuencia más baja:
+        # el tiempo máximo del solver. Es una cota: el campo decae antes (entre el 30 % y el 100 %, medido en un
+        # antebrazo) y entonces para
+        t_max = 2 * wideband_pulse_params(*self.band)[2] + 10 * (w + d) * 9 / 3e8 + 5 / self.band[0]
+        steps = int(t_max / (0.95 * self.dx / (3e8 * 2 ** 0.5)))
+        rate = NUMPY_RATES["maxwell_te_banda"] if te else _rate("maxwell")
+        # Por cada frecuencia, tres copias del campo (fasor y dos acumuladores) y tres campos en el modo plano
+        memory = cells * (self.freqs.size * 16 * 3 * (3 if te else 1) + 15 * 8) / 1e6
+        return Estimate(float(cells) * steps, rate, memory,
+                        f"{self.band[0] / 1e9:.3g}-{self.band[1] / 1e9:.3g} GHz en un pulso, {self.freqs.size} "
+                        f"frecuencias, {cells / 1e6:.2g} millones de celdas, hasta {steps} pasos")
 
     def compute(self, progress) -> dict:
         ph = self.body.phantom(self.dx, self.warn, "air" if self.args["exterior"] == "aire" else "water")
         padded = _pad(ph, BORDER)
-        if self.args["polarizacion"] == "plano":
+        te = self.args["polarizacion"] == "plano"
+        spectrum = None
+        if self.band is not None:
+            solver = (BroadbandMaxwellTESolver if te else BroadbandMaxwellTMSolver)(padded, self.band, npml=NPML)
+            solver.set_plane_wave_source()
+            broadband = solver.run(self.freqs, progress=progress)
+            r = broadband.at(self.k0)
+            # Potencia por metro de profundidad para 1 V/m incidente a cada frecuencia de la banda
+            spectrum = np.array([float((broadband.at(i).sar * broadband.density).sum()) * ph.grid.dx ** 2
+                                 for i in range(self.freqs.size)])
+        elif te:
             r = simulate_em_plane_wave_te(padded, self.f0, npml=NPML, progress=progress)
-            phasor, amplitude = r.center[0], r.amplitude  # Ex es la componente de la onda que llega
         else:
             r = simulate_em_plane_wave(padded, self.f0, npml=NPML, progress=progress)
+        if te:
+            phasor, amplitude = r.center[0], r.amplitude  # Ex es la componente de la onda que llega
+        else:
             phasor, amplitude = r.phasor, np.abs(r.phasor)
         return {"phasor": _inner(phasor, BORDER), "amplitud": _inner(amplitude, BORDER),
-                "sar": _inner(r.sar, BORDER), "x": ph.grid.x, "z": ph.grid.z, "outlines": outlines(ph)}
+                "sar": _inner(r.sar, BORDER), "x": ph.grid.x, "z": ph.grid.z, "outlines": outlines(ph),
+                "spectrum": spectrum}
 
     def _image(self, data, label: str, name: str, cmap: str, **limits) -> Image:
         d = self.data
@@ -935,9 +983,27 @@ class Microwaves(Simulation):
     def prop_sar(self) -> Image:
         return self._image(self.data["sar"], "absorción (SAR) [W/kg]", "potencia absorbida para 1 V/m", "calor")
 
+    def prop_espectro(self) -> Curve:
+        if self.data["spectrum"] is None:
+            raise SceneError("el espectro sale con «banda»", hint="Añade «banda: [1, 3] GHz».")
+        return Curve(self.freqs, self.data["spectrum"], FREQUENCY, tuple(a - b for a, b in zip(POWER, LENGTH)),
+                     "frecuencia", "potencia absorbida por metro de profundidad", self.titled("espectro de absorción"))
+
+    def views(self) -> list:
+        out = super().views()
+        if self.band is not None:
+            out += self.get("espectro").views()
+        return out
+
 
 @component("microondas", "Simulaciones", "Onda electromagnética plana que incide desde arriba (Maxwell completo).", [
-    _BODY, Param("frecuencia", "cantidad", "frecuencia", "GHz", default=2.45, low=0.05, high=100.0),
+    _BODY, Param("frecuencia", "cantidad", "frecuencia; con «banda», la de las imágenes", "GHz", default=2.45,
+                 low=0.05, high=100.0),
+    Param("banda", "cantidad", "[mínima, máxima]: un solo pulso que recorre toda la banda, con los tejidos que "
+          "cambian con la frecuencia, y saca el «espectro» de absorción", "GHz", many=True,
+          auto="una sola frecuencia, la de «frecuencia»"),
+    Param("puntos_espectro", "entero", "frecuencias en las que se guarda el campo para el «espectro»; más puntos, más "
+          "memoria", default=16, low=3, high=200, advanced=True),
     Param("exterior", "opcion", "lo que rodea al cuerpo: aire, o agua para acoplar mejor la onda", default="aire",
           options=("aire", "agua")),
     Param("polarizacion", "opcion", "hacia dónde apunta el campo eléctrico: perpendicular al corte, como el de una "
@@ -946,8 +1012,12 @@ class Microwaves(Simulation):
     _RESOLUTION,
 ], example="microondas horno { cuerpo: pierna, frecuencia: 2.45 GHz }", properties={
     "campo": "amplitud del campo eléctrico (dB respecto a la onda incidente)",
-    "onda": "el campo en un instante, con su signo", "sar": "potencia absorbida por kilo para 1 V/m incidente"},
-    notes="Por debajo de unos 50 MHz la onda es mucho mayor que el cuerpo: usa «impedancia». Con «polarizacion: "
+    "onda": "el campo en un instante, con su signo", "sar": "potencia absorbida por kilo para 1 V/m incidente",
+    "espectro": "con «banda»: potencia absorbida por metro de profundidad (W/m) para 1 V/m incidente, a cada "
+    "frecuencia"},
+    notes="Por debajo de unos 50 MHz la onda es mucho mayor que el cuerpo: usa «impedancia». Con «banda» los tejidos "
+          "se ajustan a su respuesta de Debye en esa banda (sólo dos dimensiones; las tres dimensiones se barren "
+          "frecuencia a frecuencia). Con «polarizacion: "
           "plano» el campo cruza las superficies curvas, donde la malla las dibuja en escalera: el error es mayor que "
           "con la perpendicular, y hace falta «resolucion» más fina.")
 def _build_microwaves(args: Args, ctx, name):

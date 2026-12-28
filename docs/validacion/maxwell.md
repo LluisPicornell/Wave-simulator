@@ -6,7 +6,7 @@ ancha**, **validación analítica del campo** (capas planas y cilindro) y
 **promedio sub-celda** de las interfaces. Todas las cifras de este documento
 salen de `benchmarks/em_validation.py` (NumPy, 1 hilo, CPU compartida con
 otros procesos; los tiempos son orientativos) y las versiones reducidas están
-en `tests/test_em_dispersive.py`.
+en `tests/test_em_dispersive.py` y `tests/test_em_te_dispersive.py`.
 
 El solver de banda estrecha (`MaxwellTMSolver`) sigue siendo el de siempre:
 la refactorización (malla de Yee común en `YeeTMGrid`) da resultados
@@ -19,6 +19,7 @@ antebrazo a 915 MHz con la versión anterior del fichero).
 |---|---|---|
 | Ajuste de Debye | `materials/dispersive.py` | Ajusta el Cole-Cole de Gabriel (con la conductividad iónica) a `eps_inf + sum d_eps_k/(1 + j w tau_k) + sigma/(j w eps0)` en la banda pedida; polos comunes a todos los tejidos; mapas por celda (también porosas) |
 | FDTD de banda ancha | `em/fdtd_dispersive.py` | `BroadbandMaxwellTMSolver`: ecuaciones diferenciales auxiliares (ADE) de Debye, pulso de banda ancha y DFT a muchas frecuencias en una sola simulación |
+| FDTD de banda ancha con el campo en el plano | `em/fdtd_te_dispersive.py` | `BroadbandMaxwellTESolver`: lo mismo para el modo TE (Ex, Ez y Hy, con una corriente de polarización por polo y por componente); mismas fuentes que el de banda estrecha |
 | Funciones de Bessel | `em/bessel.py` | `J_n(z)` para `z` complejo, `Y_n(x)` y `H_n^(2)(x)` de orden entero, sin SciPy |
 | Soluciones exactas | `em/analytic.py` | Matriz de transferencia general (`r`, `t` complejos) y serie de Mie 2D TM del cilindro |
 | Promedio sub-celda | `em/subpixel.py` | Media de la permitividad por área en las celdas partidas por una interfaz |
@@ -430,14 +431,82 @@ radia igual en todas las direcciones de él. Que la potencia que sale sea la
 misma por las tres cajas dice que ni la fuente ni la capa absorbente se
 inventan energía.
 
+### 3.8 Banda ancha con el campo en el plano
+
+`em.fdtd_te_dispersive.BroadbandMaxwellTESolver` junta las dos cosas: un pulso
+y los tejidos de Debye de §2.2 con el campo en el plano. Las ecuaciones son las
+de TM con una corriente de polarización `J_k` por polo en cada nodo de Ex y de
+Ez, y como allí el material de un nodo es la media de las dos celdas que lo
+comparten. La DFT acumula Ex y Ez en `(n + 1) dt` y Hy en `(n + 1/2) dt`.
+`BroadbandTEResult.at(i)` da el mismo `TEResult` que la banda estrecha (con el
+SAR), así que los dos solvers se comparan celda a celda.
+
+Losa piel/grasa/músculo/hueso a incidencia normal, 0.1-3 GHz con celdas de
+0.5 mm (el caso `tebb` del benchmark), máximo del error de las 15 frecuencias
+frente a la matriz de transferencia:
+
+| Solver | Módulo | Fase |
+|---|---|---|
+| TE | 0.028 dB | 0.56° |
+| TM, para comparar | 0.119 dB | 0.76° |
+
+Contra el campo de la banda estrecha (antebrazo realista de dx = 0.9 mm con la
+fuente en el agua, 1.5-3 GHz, a 2.45 GHz, con las dos correcciones de §4):
+
+| Campo | Diferencia mediana | Máxima |
+|---|---|---|
+| Ex | 0.05 % | 1.0 % |
+| Ez | 0.02 % | 1.1 % |
+| SAR | | 1.0 % |
+| Potencia absorbida | 0.25 % | |
+
+(porcentajes del máximo del campo de banda estrecha). Con las fuentes que sólo
+existen en este modo, el dipolo y la espira, en el mismo antebrazo, la
+diferencia mediana es ≤ 0.02 % y la máxima 0.8 % en Ex y Ez y de 1.0 a 2.1 % en
+Hy. Hy está media celda más allá de Ex y se mide medio paso antes: en el vacío
+`eta0 Hy / Ex` tiene módulo 1 con un error de 2.4e-6 y la fase exacta de
+`k dx / 2` (0.030°, 0.300° y 0.901° a 0.1, 1 y 3 GHz, con 0.0001° de diferencia).
+
+Cilindro de músculo de 15 mm de radio en el aire, 0.5-3 GHz, 20 puntos por
+longitud de onda a 3 GHz (dx = 0.682 mm, 42 985 pasos, 45 s), error L2 relativo
+del campo frente a la serie de Mie con H paralelo al eje, en seis frecuencias
+de una sola simulación:
+
+| f (GHz) | Dentro | Fuera |
+|---|---|---|
+| 0.5 | 8.8 % | 5.6 % |
+| 1.02 | 7.0 % | 5.9 % |
+| 2.1 | 6.0 % | 5.6 % |
+| 3 | 7.4 % | 5.1 % |
+
+Es del orden del error de la banda estrecha con 20 puntos por longitud de onda
+(9.3 y 5.3 % en §3.7), y sale igual si se compara con la serie de Mie de la
+permitividad de Gabriel que con la del ajuste de Debye (las dos coinciden a la
+décima de punto en las seis frecuencias): lo manda la escalera de la superficie,
+no el ajuste. En el lenguaje es `banda: [min, max]
+GHz` dentro de `microondas`, con las dos polarizaciones, y el `espectro` es la
+potencia absorbida por metro de profundidad a cada frecuencia (para 1 V/m
+incidente). En una pierna con `anatomia: tibia, ancho: 60 mm` y `banda: [1, 6]
+GHz` los espectros de las dos polarizaciones difieren como mucho un 1.5 % en
+las 17 frecuencias (de 8.4·10⁻⁵ W/m a 1 GHz a 3.5·10⁻⁵ a 6 GHz, con un máximo
+local de 6.9·10⁻⁵ a 2.9 GHz); en un cuerpo de 14 × 16 mm con celdas de 0.6 mm y `banda: [3, 8] GHz`, hasta un 6 %.
+
+El coste es el de NumPy sin núcleo compilado: unos 3.2·10⁷ celdas·paso/s en un
+hilo, frente a 4.6·10⁸ del TM con Numba en cuatro (14 veces menos). Un antebrazo
+de 0.4 mm de celda en 0.3-6 GHz tarda unos 7.5 minutos en TE y 40 s en TM.
+
 ## 4. Límites y riesgos
 
-- **Dos dimensiones.** Las dos polarizaciones del corte están (TM en
-  `fdtd_tm`, TE en `fdtd_te`), pero el modo TE sólo en banda estrecha: el
-  solver dispersivo de banda ancha es TM. Las tres dimensiones, los dipolos y
-  el SAR en el cuerpo entero están en [microondas3d](microondas3d.md), a una
-  sola frecuencia; para otras antenas y sus circuitos siguen haciendo falta
-  openEMS, gprMax o Sim4Life.
+- **Dos dimensiones.** Las dos polarizaciones del corte están, en banda
+  estrecha y en banda ancha (TM en `fdtd_tm` y `fdtd_dispersive`, TE en
+  `fdtd_te` y `fdtd_te_dispersive`). El TE no tiene núcleo compilado: en banda
+  ancha es unas 14 veces más lento que el TM con Numba en cuatro hilos. Las tres dimensiones, los dipolos y el SAR en
+  el cuerpo entero están en [microondas3d](microondas3d.md), a una sola
+  frecuencia por cálculo (para recorrer una banda en 3D se repite el cálculo,
+  con `para` en el lenguaje: un pulso en 3D con polos de Debye necesitaría
+  guardar la DFT de tres componentes a cada frecuencia en todas las celdas,
+  unos 770 bytes por celda con 16 frecuencias, y no está hecho); para otras
+  antenas y sus circuitos siguen haciendo falta openEMS, gprMax o Sim4Life.
 - **El modo TE converge más despacio** (los números de §3.7): con superficies
   curvas pide el doble de celdas por longitud de onda que el TM para el mismo
   error. En el lenguaje es `polarizacion: plano` dentro de `microondas`.
@@ -478,6 +547,6 @@ inventan energía.
 
 ```bash
 NUMBA_NUM_THREADS=1 python benchmarks/em_validation.py            # todo
-python benchmarks/em_validation.py --case fit|propagation|slab|mie|te
-python -m pytest -q tests/test_em_dispersive.py tests/test_em_te.py  # versión rápida (~70 s)
+python benchmarks/em_validation.py --case fit|propagation|slab|mie|te|tebb
+python -m pytest -q tests/test_em_dispersive.py tests/test_em_te.py tests/test_em_te_dispersive.py  # (~100 s)
 ```
