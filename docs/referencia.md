@@ -830,6 +830,7 @@ ecografia eco { cuerpo: pierna, frecuencia: 5 MHz, angulos: [-8, 0, 8] grados }
 | `vectorial` | verdadero o falso | falso | Doppler vectorial: una onda plana por ángulo en cada emisión de la tanda, y las dos componentes de la velocidad en vez de sólo la axial (cuesta tantas veces más como ángulos haya). |
 | `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
 | `semilla_ruido` | entero | 0 | Otra semilla da otra realización del ruido (mínimo 0). |
+| `calculo` | procesador · grafica | procesador | En el procesador o en la tarjeta gráfica, que pide «pip install wavesim[gpu]». |
 
 | Propiedad | Qué da |
 |---|---|
@@ -869,6 +870,7 @@ onda transmision {
 | `no_lineal` | verdadero o falso | falso | La onda se deforma al avanzar y genera armónicos, como a las presiones de un ecógrafo; importa la «amplitud» de los emisores. |
 | `hueso_anisotropo` | verdadero o falso | falso | El sonido va más deprisa a lo largo del hueso. |
 | `resolucion` | mm | la que necesita la frecuencia | Tamaño de celda del cálculo (mínimo 0.002, máximo 5). |
+| `calculo` | procesador · grafica | procesador | En el procesador o en la tarjeta gráfica, que pide «pip install wavesim[gpu]». |
 
 Dentro lleva: `emisor`, fuente de la onda (uno o varios); `receptor`, punto de medida (uno o varios).
 

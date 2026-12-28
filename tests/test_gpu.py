@@ -8,14 +8,17 @@ import numpy as np
 import pytest
 
 from wavesim.core import gpu
+from wavesim.core.grid import Grid2D
 from wavesim.core.grid3d import Grid3D
 from wavesim.em import conebeam as cb
 from wavesim.particles import Beam, Precision, simulate_dose
 from wavesim.particles import _transport as tr
 from wavesim.particles.tables import build_tables
-from wavesim.phantoms import TISSUE_INDEX
+from wavesim.phantoms import TISSUE_INDEX, Phantom
 from wavesim.phantoms.limb3d import Phantom3D
+from wavesim.ultrasound import simulate_bmode
 from wavesim.ultrasound.elastic3d import ElasticSolver3D, Receiver3D, Source3D
+from wavesim.ultrasound.elastic_fdtd import ElasticSolver, Receiver, Source
 from wavesim.ultrasound.matrix import Emission, MatrixArray, image_grid, simulate_volume
 
 needs_gpu = pytest.mark.skipif(not gpu.available(), reason="no hay GPU con OpenCL (ver la cabecera)")
@@ -134,6 +137,99 @@ def test_what_the_card_does_not_do_is_said():
     phantom = _tube(40, 40, 40)
     with pytest.raises(ValueError, match="float32"):
         ElasticSolver3D(phantom, 0.5e6, backend="gpu", dtype=np.float64)
+
+
+# --------------------------------------------------------------------------
+# Elástico 2D (la ecografía)
+# --------------------------------------------------------------------------
+def _slab(nx=150, nz=110, dx=0.2e-3):
+    """Agua sobre músculo con una losa de cortical que cruza la CPML, con médula y un hematoma."""
+    grid = Grid2D(nx, nz, dx, -0.5 * nx * dx, 0.0)
+    labels = np.full(grid.shape, TISSUE_INDEX["muscle"], np.int16)
+    labels[:20] = TISSUE_INDEX["water"]
+    labels[60:70] = TISSUE_INDEX["cortical_bone"]
+    labels[62:68, 60:90] = TISSUE_INDEX["marrow"]
+    labels[64:66, 70:74] = TISSUE_INDEX["hematoma"]
+    return Phantom(grid, labels, meta={"view": "longitudinal"})
+
+
+def _run2d(backend, nt=300, **options):
+    solver = ElasticSolver(_slab(), 1.5e6, **{"npml": 12, "backend": backend, **options})
+    t = solver.time_axis(nt)
+    signal = 1e5 * np.sin(2 * np.pi * 1.5e6 * t) * np.exp(-(((t - 1.2e-6) / 5e-7) ** 2))
+    # una celda repetida: suma dos veces, también en la GPU
+    j, i = np.full(11, 8), np.append(np.arange(10) + 70, 70)
+    solver.add_source(Source(j, i, np.arange(11) % 2, np.array([signal, -0.5 * signal])))
+    # la fuerza es una velocidad (m/s): una amplitud de presión la haría inestable con la no linealidad
+    solver.add_source(Source(np.array([30]), np.array([40]), np.array([0]), 1e-6 * signal[None], "force_x"))
+    solver.add_receiver("p", Receiver(np.full(8, 12), np.arange(8) + 60, np.array([0, 1, 2, 0, 1, 2, 0, 1]), 3))
+    solver.add_receiver("vz", Receiver(np.full(5, 40), np.arange(5) + 50, np.zeros(5, int), 1, "vz"))
+    return solver, solver.run(nt, snapshot_every=100, track_peak=True, track_heat=True)
+
+
+@needs_gpu
+@pytest.mark.parametrize("options", [{}, {"anisotropic_bone": True}, {"attenuation": False}, {"pml_ratio": 0.2},
+                                     {"n_mechanisms": 1}, {"dispersion_correction": True, "reference_speed": 1540.0}],
+                         ids=str)
+def test_2d_elastic_solver_gives_the_same_on_the_card(options):
+    (a, here), (b, there) = _run2d("auto", **options), _run2d("gpu", **options)
+    for name in ("vx", "vz", "sxx", "szz", "sxz"):
+        x, y = getattr(a, name), getattr(b, name)
+        assert np.abs(x - y).max() < 2e-5 * np.abs(x).max(), name
+    for name, trace in here.traces.items():
+        assert np.abs(trace - there.traces[name]).max() < 2e-5 * np.abs(trace).max(), name
+    assert np.abs(there.peak_pressure - here.peak_pressure).max() < 2e-5 * here.peak_pressure.max()
+    if options.get("attenuation", True):
+        assert here.heat.max() > 0
+    assert np.abs(there.heat - here.heat).max() <= 2e-5 * max(here.heat.max(), 1e-30)
+    for x, y in zip(here.snapshots, there.snapshots):
+        assert np.abs(x - y).max() <= 2e-5 * max(np.abs(x).max(), 1e-30)
+
+
+@needs_gpu
+def test_2d_runs_in_a_row_and_nonlinear_propagation_give_the_same_on_the_card():
+    a, b = (_run2d(backend, nonlinear=True)[0] for backend in ("auto", "gpu"))
+    for solver in (a, b):
+        solver.run(40)
+    assert np.abs(a.sxx - b.sxx).max() < 2e-5 * np.abs(a.sxx).max()
+
+
+@needs_gpu
+def test_a_b_mode_image_gives_the_same_on_the_card():
+    dx = 0.1e-3
+    grid = Grid2D(200, 150, dx, -100 * dx, 0.0)
+    labels = np.full(grid.shape, TISSUE_INDEX["muscle"], np.int16)
+    labels[90:96] = TISSUE_INDEX["cortical_bone"]
+    cpu, card = (simulate_bmode(Phantom(grid, labels), 2e6, npml=12, backend=b) for b in ("auto", "gpu"))
+    np.testing.assert_allclose(card.rf[0], cpu.rf[0], atol=1e-5 * np.abs(cpu.rf[0]).max())
+    np.testing.assert_allclose(card.image.envelope, cpu.image.envelope, atol=1e-4 * cpu.image.envelope.max())
+
+
+@needs_gpu
+def test_the_scene_language_runs_the_wave_and_the_echo_on_the_card(tmp_path):
+    from wavesim.lang import Session
+
+    session = Session(tmp_path)
+    session.emit = lambda kind, data: None
+    scene = "cuerpo c { ancho: 14 mm, profundidad: 16 mm, fractura { tipo: desplazada } }\n"
+    session.run(scene + """
+        onda cpu { cuerpo: c, duracion: 3 us, emisor { posicion: [0, 1] mm, ancho: 6 mm }
+                   receptor { posicion: [0, 12] mm } }
+        onda tarjeta = cpu con { calculo: grafica }
+        ecografia eco_cpu { cuerpo: c, frecuencia: 1.5 MHz }
+        ecografia eco_tarjeta = eco_cpu con { calculo: grafica }
+    """)
+    names = session.names
+    a, b = (np.asarray(names[k].data["traces"]) for k in ("cpu", "tarjeta"))
+    assert np.abs(a - b).max() < 2e-4 * np.abs(a).max()
+    a, b = (names[k].data["envelope"] for k in ("eco_cpu", "eco_tarjeta"))
+    assert np.abs(a - b).max() < 2e-3 * a.max()
+    assert ", en la tarjeta gráfica" in names["tarjeta"].estimate().detail
+
+
+def test_2d_card_needs_single_precision():
+    with pytest.raises(ValueError, match="float32"):
+        ElasticSolver(_slab(), 1.5e6, backend="gpu", dtype=np.float64)
 
 
 # --------------------------------------------------------------------------

@@ -159,6 +159,10 @@ class Simulation(SceneObject):
     def find_body(self) -> Body:
         return self.args["cuerpo"]
 
+    def device(self) -> str:
+        """Para la estimación: dónde se calcula, si no es en el procesador (con la opción «calculo»)."""
+        return ", en la tarjeta gráfica" if self.args["calculo"] == "grafica" else ""
+
     def prepare(self) -> None:
         """Comprueba los parámetros y elige la malla."""
 
@@ -213,6 +217,20 @@ _RESOLUTION = Param("resolucion", "cantidad", "tamaño de celda del cálculo", "
                     auto="la que necesita la frecuencia", advanced=True)
 _NOISE_SEED = Param("semilla_ruido", "entero", "otra semilla da otra realización del ruido", default=0, low=0,
                     advanced=True)
+#: Dónde se calcula lo que también sabe hacer la tarjeta gráfica.
+DEVICE = Param("calculo", "opcion", "en el procesador o en la tarjeta gráfica, que pide «pip install wavesim[gpu]»",
+               default="procesador", options=("procesador", "grafica"), advanced=True)
+
+
+def backend(args: Args) -> str:
+    """El ``backend`` de los simuladores, comprobando que haya tarjeta si se ha pedido."""
+    if args["calculo"] == "procesador":
+        return "auto"
+    try:
+        gpu()
+    except RuntimeError as e:
+        raise _param_error(str(e), "calculo", "Quita «calculo» para usar el procesador.") from None
+    return "gpu"
 
 
 def _elastic_dt(dx: float, keys: list[str], f_nonlinear: float | None = None, dims: int = 2) -> float:
@@ -351,6 +369,7 @@ VECTOR_ANGLES = (-15.0, 15.0)
 
 class Ultrasound(Simulation):
     def prepare(self) -> None:
+        self.backend = backend(self.args)
         probe = self.args["sonda"]
         p = probe.args if probe is not None else None
         self.f0 = (self.args["frecuencia"] or (p["frecuencia"] if p else 5.0)) * 1e6
@@ -454,7 +473,8 @@ class Ultrasound(Simulation):
         if self.flow is not None:
             shots *= self.shots
         return _elastic_estimate(cells, steps, shots, f"{self.f0 / 1e6:.3g} MHz, {self.n} elementos, {shots} "
-                                                      f"emisión(es), {cells / 1e6:.2g} millones de celdas")
+                                                      f"emisión(es), {cells / 1e6:.2g} millones de celdas"
+                                                      f"{self.device()}")
 
     def equipment(self) -> list[Marker]:
         half, z = 0.5e3 * self.n * self.pitch, self.probe_z * 1e3
@@ -500,7 +520,7 @@ class Ultrasound(Simulation):
                     snapshot_every=max(int(steps / MOVIE_FRAMES), 1) if k == n == 0 else None,
                     snapshot_decimate=_movie_step(ph), tgc_db_per_cm=a["ganancia"],
                     anisotropic_bone=a["hueso_anisotropo"], beamformer=a["formador"], noise_db=a["ruido"],
-                    rng=np.random.default_rng(a["semilla_ruido"]), harmonic=self.harmonic,
+                    rng=np.random.default_rng(a["semilla_ruido"]), harmonic=self.harmonic, backend=self.backend,
                     progress=_shot_progress(progress, k * len(tilts) + n, shots * len(tilts)))
                 scan = scan or shot
                 frames[n].append(shot.image.iq)
@@ -674,7 +694,7 @@ class Ultrasound(Simulation):
     Param("vectorial", "logico", "Doppler vectorial: una onda plana por ángulo en cada emisión de la tanda, y las dos "
           "componentes de la velocidad en vez de sólo la axial (cuesta tantas veces más como ángulos haya)",
           default=False),
-    _RESOLUTION, _NOISE_SEED,
+    _RESOLUTION, _NOISE_SEED, DEVICE,
 ], example="ecografia eco { cuerpo: pierna, frecuencia: 5 MHz, angulos: [-8, 0, 8] grados }", properties={
     "imagen": "imagen en modo B (dB)", "amplitud": "amplitud del eco sin comprimir",
     "velocidad": "Doppler color: velocidad hacia la sonda (necesita «flujo»)",
@@ -710,6 +730,7 @@ class Wave(Simulation):
     main = "pelicula senales"
 
     def prepare(self) -> None:
+        self.backend = backend(self.args)
         self.emitters, self.sensors = self.args.of_type("emisor"), self.args.of_type("receptor")
         if not self.emitters:
             raise SceneError("«onda» necesita al menos un emisor",
@@ -746,7 +767,7 @@ class Wave(Simulation):
     def estimate(self) -> Estimate:
         cells = self.body.cells(self.dx, BORDER)
         return _elastic_estimate(cells, self.steps, 1, f"{self.f_max / 1e6:.3g} MHz, {self.duration * 1e6:.3g} µs, "
-                                                       f"{cells / 1e6:.2g} millones de celdas")
+                                                       f"{cells / 1e6:.2g} millones de celdas{self.device()}")
 
     def equipment(self) -> list[Marker]:
         out = []
@@ -802,7 +823,7 @@ class Wave(Simulation):
         g = ph.grid
         solver = ElasticSolver(ph, self.f_max, npml=NPML, anisotropic_bone=self.args["hueso_anisotropo"],
                                scattering=1.0 if self.args["moteado"] else 0.0, dispersion_correction=True,
-                               nonlinear=self.nonlinear)
+                               nonlinear=self.nonlinear, backend=self.backend)
         nt = int(np.ceil(self.duration / solver.dt))
         for e in self.emitters:
             solver.add_source(self._source(solver, e, nt))
@@ -876,7 +897,7 @@ class Wave(Simulation):
           "ecógrafo; importa la «amplitud» de los emisores", default=False),
     Param("hueso_anisotropo", "logico", "el sonido va más deprisa a lo largo del hueso", default=False,
           advanced=True),
-    _RESOLUTION,
+    _RESOLUTION, DEVICE,
 ], example="""onda transmision {
   cuerpo: pierna
   emisor { posicion: [0, 2] mm, ancho: 15 mm, frecuencia: 1 MHz }
@@ -1404,22 +1425,6 @@ def _build_tomography(args: Args, ctx, name):
     return Tomography("tac", args, ctx, name)
 
 
-#: Dónde se calcula lo que también sabe hacer la tarjeta gráfica.
-DEVICE = Param("calculo", "opcion", "en el procesador o en la tarjeta gráfica, que pide «pip install wavesim[gpu]»",
-               default="procesador", options=("procesador", "grafica"), advanced=True)
-
-
-def backend(args: Args) -> str:
-    """El ``backend`` de los simuladores, comprobando que haya tarjeta si se ha pedido."""
-    if args["calculo"] == "procesador":
-        return "auto"
-    try:
-        gpu()
-    except RuntimeError as e:
-        raise _param_error(str(e), "calculo", "Quita «calculo» para usar el procesador.") from None
-    return "gpu"
-
-
 BODY_3D = Param("cuerpo", "objeto", "lo que se examina", types=("cuerpo_3d", "segmento_3d"), required=True)
 
 
@@ -1446,9 +1451,6 @@ class Simulation3D(Simulation):
 
     def setup_view(self) -> View:
         return self.body.views()[0]
-
-    def device(self) -> str:
-        return ", en la tarjeta gráfica" if self.args["calculo"] == "grafica" else ""
 
 
 class ConeBeam(Simulation3D):
