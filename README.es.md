@@ -528,7 +528,8 @@ esas herramientas, sin necesidad de instalarlas.
   digestivo, el cristalino, el vítreo ni la bilis. Donde wavesim conserva un valor que se
   aparta de IT'IS (la atenuación del músculo, la grasa, el cartílago, la sustancia gris,
   el pulmón y el cristalino; T1 y T2 del músculo, el hígado, el cerebro y la médula
-  amarilla) sigue las medidas ex vivo y no el promedio de IT'IS. Entre personas varían
+  amarilla) sigue las fuentes citadas en propiedades (en la atenuación, medidas
+  ex vivo y Duck) y no el promedio de IT'IS. Entre personas varían
   un 5 % en velocidad del sonido y hasta un 50 % en atenuación.
 - **Cuerpo entero**: la anatomía es la de [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/)
   (© The Database Center for Life Science, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), en celdas
@@ -608,14 +609,15 @@ esas herramientas, sin necesidad de instalarlas.
   malla frente a la onda). En 2D, la fuente de onda plana de banda ancha debe estar en una
   zona homogénea, y el error de campo fuera del cilindro de hueso se queda en ~0.8 % sin
   origen identificado.
-- **Óptica**: la absorción y la dispersión de cada tejido son valores representativos, y entre
-  estudios un factor de dos no es raro; la g de algunos es una suposición
+- **Óptica**: los espectros de absorción de la hemoglobina, el agua y el lípido son los de OMLC, pero cuánto hay de
+  cada uno en un tejido y su dispersión son valores representativos, y entre estudios un factor de dos no es raro; la g de algunos es una suposición
   ([propiedades](docs/validacion/propiedades.md)); la normal de las superficies curvas sale
   del contorno suavizado, en 2D y en 3D, con una precisión de unos 1.5 grados en 3D (un círculo refleja como un círculo, a un 1 %
   de la solución exacta: antes, con la normal de la cara de la celda, un 11 % de más y no mejoraba con `dx`); la transmisión de la
   pierna a 800 nm es 10⁻⁸ en las columnas gruesas y 10⁻¹¹ en el centro: con 2·10⁶ fotones sólo
   se mide lo primero y con mucho error. Dividir los fotones por importancia (`importancia: abajo`,
-  sólo Numba y en 2D) lo mide con un 12 % de error hasta unos 10⁻⁹ y en la mitad de tiempo, pero no
+  sólo Numba y en 2D) llega hasta unos 10⁻⁹, con un 19-31 % de error si se lanzan 10⁶ fotones por corrida
+  (con 10⁵ puede salir hasta 6 veces bajo con un error estimado pequeño), pero no
   llega al centro (pediría un salto de importancia mayor que su tope de copias), y si lo alcanza
   avisa, porque entonces el resultado sale por debajo de lo cierto con un error aparente pequeño.
 - **Rayos X**: la radiación dispersa del corte extruye el objeto a lo largo del eje, y sin
@@ -654,7 +656,7 @@ esas herramientas, sin necesidad de instalarlas.
   transcraneal; falta frente a SimSonic o Field II. El solver elástico 3D sólo se ha comparado con Devito (el mismo
   esquema: comprueba la implementación; k-Wave no tiene aquí solver elástico). La radiación dispersa de los
   rayos X no concuerda con XCIST, que no es una referencia física, y sí con Geant4, a un
-  0.7-3.0 %. `ElasticSolver` usado directamente no corrige
+  1.6-3.5 %. `ElasticSolver` usado directamente no corrige
   la dispersión numérica por defecto (`dispersion_correction=False`): su forma de onda
   difiere 6-8 % de k-Wave con la CFL 0.9. No hay validación revisada por pares.
 
