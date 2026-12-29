@@ -24,6 +24,7 @@ include = ["wavesim*"]
 
 [tool.setuptools.package-data]
 "wavesim.lang" = ["biblioteca/*.onda", "ejemplos/*.onda"]
+"wavesim.materials" = ["datos/*"]
 "wavesim.app" = ["static/*"]
 "wavesim.phantoms" = ["datos/*"]
 "wavesim.particles" = ["datos/*", "*.cl"]
