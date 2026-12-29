@@ -142,24 +142,30 @@ Los dos resultados casi no cambian con `dx`, pero no son el mismo: el de la cara
 nunca es la normal de un círculo (la afirmación de que «mejora con `dx`» que había en el módulo era falsa). La
 suavizada ya está donde estará con celdas más finas.
 
-## (f) La pierna (`cross_section_limb("pierna")`) a 800 nm, dx = 1 mm, 2·10⁶ fotones en 5 corridas
+## (f) La pierna (`cross_section_limb("pierna")`) a 800 nm, dx = 1 mm, 10⁷ fotones en 5 corridas
 
 Transmisión por la cara inferior, media de la exitancia sobre las columnas con tejido (como
 `DiffusionResult.transmission`):
 
 | columnas (espesor de tejido) | MC (± e.e. entre corridas) | difusión | MC / difusión |
 |---|---|---|---|
-| todas (91) | 2.56e-3 ± 1.4e-5 | 6.98e-4 | 3.67 |
-| 0-5 mm (2) | 1.17e-1 ± 6.5e-4 | 3.17e-2 | 3.68 |
-| 5-20 mm (2) | 3.3e-5 ± 1.1e-5 | 4.2e-5 | 0.79 |
-| 20-40 mm (6) | 2.8e-6 ± 7.8e-7 | 3.6e-6 | 0.79 |
-| > 40 mm (81) | 2.9e-8 ± 1.8e-8 | 2.2e-8 | 1.34 |
+| todas (91) | 2.48e-3 ± 1.7e-5 | 6.62e-4 | 3.75 |
+| 0-5 mm (2) | 1.13e-1 ± 8.0e-4 | 3.01e-2 | 3.76 |
+| 5-20 mm (2) | 2.4e-5 ± 3.2e-6 | 3.5e-5 | 0.69 |
+| 20-40 mm (6) | 1.85e-6 ± 2.3e-7 | 3.02e-6 | 0.61 |
+| > 40 mm (81) | 1.45e-8 ± 3.5e-9 | 1.84e-8 | 0.79 |
 
-La transmisión media difiere en un factor 3.7, **pero ese factor lo domina casi por completo una columna del borde de
+La transmisión media difiere en un factor 3.8, **pero ese factor lo domina casi por completo una columna del borde de
 2 mm de espesor**, donde la difusión no es aplicable: el espesor es menor que dos recorridos libres de transporte. En
-las demás la diferencia va de 1 a 2 errores estándar. En la parte gruesa pasan unas treinta partes en mil millones, y
-con 2·10⁶ fotones llegan muy pocos: esa fila sólo da el orden de magnitud. El balance: reflejada 30 %, luz que sale por
-los lados 15 %, absorbida 51 % y especular 2.8 %.
+las filas de 5 a 40 mm el Monte Carlo queda un 30-40 % por debajo de la difusión (la de 20-40 mm, a 5 errores estándar
+de 5 corridas, que con tan pocos fotones llegando son una medida tosca) y en la parte gruesa coinciden a un error
+estándar: pasan unas quince partes en mil millones y esa fila sólo da el orden de magnitud. Con 2·10⁶ fotones
+salían 0.58, 0.82 y 0.30 en las tres filas de abajo, con más ruido. El balance: reflejada 29 %, luz que sale por los
+lados 15 %, absorbida 53 % y especular 2.8 %.
+
+Estas cifras son con la absorción de los tejidos tomada de los espectros de OMLC (la piel absorbe un 16 % más a 800 nm,
+por la melanina). Antes, con 2·10⁶ fotones, el balance era reflejada 30 %, laterales 15 % y absorbida 51 %, y las filas
+daban 3.7, 0.79, 0.79 y 1.34 veces la difusión.
 
 Con la normal de la cara de la celda (la de antes de `smooth_normals`) el balance era reflejada 33 %, laterales 20 %,
 absorbida 44 %, y las filas gruesas (5-20, 20-40 y > 40 mm) daban 5.6e-5, 2.9e-6 y 1.1e-8 (cocientes 1.4, 0.8 y 0.5): la
@@ -221,15 +227,23 @@ de copias (con 3 por celda, un fotón que llega al fondo pide 3¹⁹), y el tope
 
 | columnas | método | fotones por corrida | T | s | difusión |
 |---|---|---|---|---|---|
-| 40-50 mm (6) | sin dividir | 4·10⁵ | 3.7e-7 ± 2.4e-7 (65 %) | 95 | 2.4e-7 |
-| 40-50 mm (6) | importancia hacia ellas | 10⁵ | 1.7e-7 ± 4.0e-8 (24 %) | 52 | 2.4e-7 |
-| 60-70 mm (10) | sin dividir | 4·10⁵ | 5.3e-9 ± 5.3e-9 (100 %) | 107 | 3.6e-9 |
-| 60-70 mm (10) | importancia hacia ellas | 10⁵ | 1.4e-9 ± 1.6e-10 (12 %) | 45 | 3.6e-9 |
+| 40-50 mm (6) | sin dividir | 4·10⁵ | 7.2e-8 ± 3.0e-8 (41 %) | 68 | 2.07e-7 |
+| 40-50 mm (6) | importancia hacia ellas | 10⁵ | 3.4e-8 ± 1.0e-8 (31 %) | 33 | 2.07e-7 |
+| 40-50 mm (6) | importancia hacia ellas | 10⁶ | 1.46e-7 ± 2.8e-8 (19 %) y 1.89e-7 ± 4.0e-8 (21 %), dos juegos de semillas | 327 y 362 | 2.07e-7 |
+| 60-70 mm (10) | sin dividir | 4·10⁵ | 0 fotones | 70 | 3.09e-9 |
+| 60-70 mm (10) | importancia hacia ellas | 10⁵ | 1.81e-9 ± 2.5e-10 (14 %) | 36 | 3.09e-9 |
+| 60-70 mm (10) | importancia hacia ellas | 10⁶ | 2.90e-9 ± 5.4e-10 (19 %) y 3.93e-9 ± 1.2e-9 (31 %) | 338 y 359 | 3.09e-9 |
 
-Con el error de la fila sin dividir, los dos métodos coinciden; la importancia lo mide con entre un tercio y una octava
-parte del error y en la mitad de tiempo. Lo que no alcanza: el centro de la pierna (80-95 mm de tejido, T ~ 10⁻¹¹ según
-la difusión) pide una importancia que sube más de e²⁰, muy por encima del tope, y con la automática no mide nada ahí
-(0 fotones).
+Con 10⁶ fotones por corrida la importancia y la difusión coinciden a menos de un error estándar en tres de las cuatro
+medidas (0.71, 0.91, 0.94 y 1.27 veces la difusión). Con 10⁵ el resultado sale 6 y 1.7 veces por debajo de la difusión, con un error
+estimado del 31 y 14 %: en una cola así el error estándar de cinco corridas se queda corto y la media de pocas
+corridas sale baja, porque lo que aporta es raro y de peso grande. Es el mismo aviso que en el tope: **un error pequeño
+no basta cuando llegan pocos fotones**, y por eso la tabla de la losa de arriba (un solo número por fila, con muchos
+fotones) es la que valida la ausencia de sesgo. Lo que sí se ve es el coste: sin dividir, 4·10⁵ fotones por corrida no
+llegan a las columnas de 60-70 mm ni una vez en 5 corridas y a las de 40-50 mm las miden con un 41 % de error; la
+importancia con 10⁵, en la mitad de tiempo, las mide con un 14 y un 31 % (aunque bajo). Lo que no alcanza: el centro de
+la pierna (80-95 mm de tejido, T ~ 10⁻¹¹ según la difusión) pide una importancia que sube más de e²⁰, muy por encima del
+tope, y con la automática no mide nada ahí (0 fotones).
 
 Límites: sólo el backend Numba y sólo el Monte Carlo 2D (no el 3D); cada fotón fuente cuesta de 2 a 12 veces más (deja
 muchas historias); lo que sale lejos del lado favorecido sale más ruidoso; el mapa de importancia es el de la difusión y no

@@ -518,11 +518,17 @@ those tools, without needing to install them.
 
 - **Sources**: the tables come from the literature, and
   [propiedades](docs/validacion/propiedades.md) compares them one by one with open-access
-  measurements. The **absorption and scattering of light** (especially in the
-  mid-infrared and UV) are order of magnitude. The **MRI** data for oedema, haematoma and
-  skin are representative. Still unchecked: the acoustics of seven tissues (lung, spleen,
-  pancreas, tooth, urine, bile and nerve) and a few thermal values. Between people, sound
-  speed varies by 5 % and attenuation by up to 50 %.
+  measurements, with version 5.0 of the IT'IS database (density, sound, heat, water, MRI
+  and X-ray composition) and with the OMLC spectra. The **absorption of light** by
+  haemoglobin, water and lipid is the OMLC spectrum (within 3 %, lipid up to 1100 nm only,
+  with rough points beyond), but its **scattering** and the composition of each tissue
+  are representative and differ by a factor of two between people and studies. The
+  **MRI** data for oedema, haematoma and skin are representative, and IT'IS has no
+  relaxation times for skin, fat, bone, lung, kidney, digestive tract, lens, vitreous
+  or bile. Where wavesim keeps a value that differs from IT'IS (the attenuation of
+  muscle, fat, cartilage, grey matter, lung and lens; T1 and T2 of muscle, liver, brain
+  and yellow marrow) it follows the ex vivo measurements, not the average of IT'IS. Between
+  people, sound speed varies by 5 % and attenuation by up to 50 %.
 - **Whole body**: the anatomy is [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/)
   (© The Database Center for Life Science, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) in 2 mm
   cells: one adult man of 1.72 m and 70.7 kg. `edad` and `sexo` give the ICRP 89

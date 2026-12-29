@@ -84,7 +84,7 @@ Con `riego: variable`, que es lo que se hace si no se pide otra cosa:
 - **Los vasos de lo que está coagulado dejan de llevarse calor**: el riego se multiplica además por `exp(−Ω)`.
 - **El agua hierve.** El estado que se integra es la energía de cada celda, no su temperatura, así que al llegar a
   100 °C la energía va al calor latente del agua del tejido (2.26 MJ/kg) y la temperatura se queda ahí hasta que se
-  acaba. En músculo con 4·10⁷ W/m³ la meseta dura 44 s, los que predice el agua que tiene la celda.
+  acaba. En músculo con 4·10⁷ W/m³ la meseta dura 47 s, los que predice el agua que tiene la celda (76 % de la masa).
 - **Se carboniza.** Seca la celda, la temperatura sigue subiendo; donde pasa de 200 °C queda marcada en `carbonizado`.
   La cifra es la de PMC8459055 («a más de 200 °C el tejido se deshidrata y luego se quema», que cita a Verma 2012);
   otras revisiones, como PMC10660479, lo ponen ya por encima de 100 °C, en cuanto se seca, y sin un valor medido que
@@ -106,8 +106,12 @@ sube.
   elegida, no medida. Con `riego: fijo` se vuelve al riego de reposo, que peca por exceso en el aumento.
 - La absorción se toma igual a la atenuación de la tabla. En un tejido real una parte es dispersión.
 - La partida son 37 °C uniformes. La piel está en realidad a 32-34 °C.
-- El agua de cada tejido, que es la que fija lo que dura la meseta de ebullición, se estima de su calor específico
-  si no está en la tabla: sale bien en los tejidos con mucha agua y alta en la grasa.
+- El agua de cada tejido, que es la que fija lo que dura la meseta de ebullición, es la medida de IT'IS v5.0 (en
+  masa; la del pulmón es la de su volumen, 27.2 %, repartida sobre los 394 kg/m³ del pulmón inflado). Sólo el contenido
+  digestivo, el aire y el agua usan la estimación a partir del calor específico, que sale bien en los tejidos con mucha
+  agua y alta en la grasa (0.30 frente a 0.24) y sin agua en el hueso cortical (0 frente a 0.18); antes se usaba en
+  todos, y la meseta del músculo era de 44 s
+  ([propiedades](propiedades.md)).
 - Por encima de la meseta el modelo se queda corto: el vapor no se mueve ni empuja, el tejido no se retrae y las
   propiedades (conductividad, calor específico, atenuación) no cambian al calentarse ni al carbonizarse.
 - La cavitación no se simula, no hay burbujas: el ultrasonido sólo señala dónde el índice mecánico pasa de 1.9
@@ -118,5 +122,5 @@ sube.
 - No hay comparación con medidas en personas; con otro simulador sí
   ([cruzada_termico](cruzada_termico.md), FiPy, 0.03 %).
 
-Las propiedades térmicas y sus fuentes están en `wavesim/materials/thermal.py`. La médula, el edema y el hematoma son
-estimaciones.
+Las propiedades térmicas y sus fuentes están en `wavesim/materials/thermal.py`. La médula amarilla es la de IT'IS v5.0; el
+edema usa los de la médula roja y el hematoma los de la sangre sin riego, que son estimaciones.

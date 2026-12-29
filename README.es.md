@@ -518,11 +518,18 @@ esas herramientas, sin necesidad de instalarlas.
 
 - **Fuentes**: las tablas son de la literatura, y en
   [propiedades](docs/validacion/propiedades.md) se comparan una a una con medidas publicadas
-  en abierto. La **absorción y la dispersión de la luz** (sobre todo en el infrarrojo
-  medio y el UV) son de orden de magnitud. Las de **RM** del edema, el hematoma y la piel son
-  representativas. Quedan sin contrastar la acústica de siete tejidos (pulmón, bazo,
-  páncreas, diente, orina, bilis y nervio) y algún valor térmico. Entre personas
-  varían un 5 % en velocidad del sonido y hasta un 50 % en atenuación.
+  en abierto, con la versión 5.0 de la base de IT'IS (densidad, sonido, calor, agua, RM
+  y composición para los rayos X) y con los espectros de OMLC. La **absorción de la luz**
+  de la hemoglobina, el agua y el lípido es la de OMLC (a un 3 %; el lípido sólo hasta
+  1100 nm, con puntos aproximados más allá), pero su **dispersión** y la composición de
+  cada tejido son representativas y entre personas y estudios varían un factor de dos. Las
+  de **RM** del edema, el hematoma y la piel son representativas, y IT'IS no tiene
+  tiempos de relajación de la piel, la grasa, el hueso, el pulmón, el riñón, el tubo
+  digestivo, el cristalino, el vítreo ni la bilis. Donde wavesim conserva un valor que se
+  aparta de IT'IS (la atenuación del músculo, la grasa, el cartílago, la sustancia gris,
+  el pulmón y el cristalino; T1 y T2 del músculo, el hígado, el cerebro y la médula
+  amarilla) sigue las medidas ex vivo y no el promedio de IT'IS. Entre personas varían
+  un 5 % en velocidad del sonido y hasta un 50 % en atenuación.
 - **Cuerpo entero**: la anatomía es la de [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/)
   (© The Database Center for Life Science, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), en celdas
   de 2 mm: un hombre adulto de 1.72 m y 70.7 kg. Con «edad» y «sexo» sale la persona de
