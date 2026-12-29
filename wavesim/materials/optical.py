@@ -19,12 +19,13 @@ dermis). Los que tienen mineral, aire o hemoglobina llevan el suyo en ``refracti
 ``docs/validacion/propiedades.md``.
 
 AVISO SOBRE LA PRECISIÓN. Estas tablas son las menos precisas del paquete:
-  - Hemoglobina 400-1000 nm: coeficientes de extinción de S. Prahl (OMLC),
-    transcritos para un subconjunto de longitudes de onda. En el UV (< 400 nm)
-    los valores son aproximados.
-  - Agua: Hale & Querry (1973), Segelstein (1981), Pope & Fry (1997). En el
-    infrarrojo medio y lejano los valores son de orden de magnitud (±50 %).
-  - Lípido en el infrarrojo medio: aproximación grosera (0.5 × agua).
+  - Hemoglobina (250-1000 nm), agua (200 nm-300 µm) y lípido (429-1098 nm): los espectros de OMLC (S. Prahl; Hale y
+    Querry, Pope y Fry y Segelstein; van Veen et al.), sin transcribir a mano; ``docs/validacion/propiedades.md`` dice
+    cuánto se apartaban las tablas anteriores. Por encima de 1000 nm la hemoglobina se extrapola (frente al agua casi
+    no cuenta) y el lípido de 1100 a 2000 nm son puntos aproximados de orden de magnitud; por encima, 0.5 × agua. Por
+    debajo de 380 nm el agua es la de Hale y Querry, nueve veces más absorbente en 380 nm que la de Pope y Fry: no
+    cambia el resultado, porque en el UV absorben otras moléculas.
+  - Melanina: la ley de Jacques para el melanosoma de la piel; su concentración varía diez veces de una persona a otra.
   - Parámetros de scattering (a, b) y composiciones: representativos.
   - Fascia y periostio: estimación como dermis sin melanina (colágeno denso,
     poca sangre), con el scattering de la piel.
@@ -37,39 +38,23 @@ dosimetría óptica. Sustitúyelos por datos medidos si necesitas precisión.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
-# λ [nm], HbO2, Hb: coeficiente de extinción molar [cm⁻¹/M]
-_HB = np.array([
-    [250, 106112, 112736], [300, 9.0e4, 9.0e4], [350, 7.0e4, 7.5e4],
-    [400, 266232, 223296], [410, 466840, 303956], [420, 480360, 407560], [430, 214120, 528600],
-    [440, 102580, 413280], [450, 62816, 103292], [460, 44480, 23388.8], [480, 26629.2, 14550],
-    [500, 20932.8, 20035.2], [520, 24202.4, 31589.6], [540, 53236, 46592], [560, 32613.2, 53788],
-    [580, 50104, 37020], [600, 3200, 14677.2], [620, 942, 6509.6], [650, 368, 3750.12],
-    [700, 290, 1794.28], [750, 518, 1405.24], [800, 816, 761.72], [850, 1058, 691.32],
-    [900, 1198, 761.84], [950, 1204, 693.44], [1000, 1032, 428],
-])
 # 150 g/L de hemoglobina, 64500 g/mol: mu_a = ln(10)·eps·C
 _HB_FACTOR = np.log(10.0) * 150.0 / 64500.0  # cm⁻¹ por (cm⁻¹/M)
 
-# λ [nm], mu_a del agua [cm⁻¹]
-_WATER = np.array([
-    [200, 0.07], [250, 0.012], [300, 0.003], [350, 0.0004], [400, 6.6e-5], [450, 9.2e-5],
-    [500, 2.04e-4], [550, 5.65e-4], [600, 2.24e-3], [650, 3.4e-3], [700, 6.2e-3], [750, 0.026],
-    [800, 0.020], [850, 0.043], [900, 0.068], [950, 0.39], [975, 0.45], [1000, 0.36],
-    [1064, 0.13], [1100, 0.17], [1200, 1.0], [1300, 1.1], [1450, 31], [1550, 10], [1650, 5.5],
-    [1800, 8.0], [1940, 120], [2100, 25], [2300, 25], [2500, 50], [2700, 1000], [2950, 12000],
-    [3300, 1500], [3800, 120], [4500, 300], [5000, 200], [6100, 2700], [7000, 600], [8000, 500],
-    [10000, 600], [15000, 2500], [20000, 3000], [30000, 2500], [50000, 1500], [100000, 800],
-    [300000, 230],
-])
+# Espectros de OMLC (https://omlc.org/spectra), de ``benchmarks/espectros_omlc.py``: coeficiente de extinción molar de
+# HbO2 y Hb [cm⁻¹/M] (S. Prahl; 250-1000 nm cada 2 nm), absorción del agua [cm⁻¹] (Hale y Querry por debajo de 380 nm,
+# Pope y Fry hasta 700, Segelstein por encima) y de la grasa [cm⁻¹] (van Veen et al.), con la interpolación a menos
+# de un 3 % de cada punto original.
+with np.load(Path(__file__).parent / "datos" / "espectros.npz") as _spectra:
+    _HB, _WATER, _FAT = _spectra["hemoglobina"], _spectra["agua"], _spectra["lipido"]
 
-# λ [nm], mu_a del lípido puro [cm⁻¹] (van Veen et al. 2005, aproximado)
-_LIPID = np.array([
-    [400, 0.1], [430, 0.07], [500, 0.01], [600, 0.004], [700, 0.003], [800, 0.005], [930, 0.11],
-    [1040, 0.03], [1210, 1.1], [1400, 1.0], [1730, 10.0], [2000, 10.0],
-])
+# Lípido por encima de 1100 nm, donde OMLC no tiene medida: puntos aproximados, de orden de magnitud. Por debajo de
+# 429 nm, el primer valor medido.
+_LIPID = np.vstack([[[400.0, _FAT[0, 1]]], _FAT, [[1210, 1.1], [1400, 1.0], [1730, 10.0], [2000, 10.0]]])
 
 
 def _loginterp(table: np.ndarray, lam_nm, col: int = 1):
@@ -96,8 +81,8 @@ def mu_a_blood(lam_nm, so2: float):
 
 
 def mu_a_melanin(lam_nm):
-    """Interior del melanosoma (Jacques)."""
-    return 519.0 * (np.asarray(lam_nm, dtype=float) / 500.0) ** -3.5
+    """Interior del melanosoma de la piel: ``1.70e12·λ^-3.48`` cm⁻¹ con λ en nm (Jacques, OMLC)."""
+    return 1.70e12 * np.asarray(lam_nm, dtype=float) ** -3.48
 
 
 def mu_a_baseline(lam_nm):

@@ -35,11 +35,8 @@ from ..phantoms.body3d import _smooth
 from ..phantoms.limb3d import Phantom3D
 from ..phantoms.phantom import TISSUE_INDEX
 from . import optics
-from .montecarlo import C0, CHANCE, WTH
+from .montecarlo import _BLUR, _REACH, C0, CHANCE, WTH
 
-# Suavizado (celdas) del contorno del que sale la normal, y celdas a las que llega. En esferas de 8 a 40 celdas de radio
-# la normal yerra 1.5 grados de media cuadrática; con 1 celda serían 5
-_BLUR, _REACH = 2.0, 12
 _MAX_WALLS = 200_000  # paredes que cruza un fotón antes de darlo por perdido: sólo pasa en una cavidad sin pérdidas
 
 

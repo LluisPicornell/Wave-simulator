@@ -190,6 +190,32 @@ def test_la_carcasa_avisa_cuando_la_malla_no_le_llega(session):
     assert metal.ok and any("metal perfecto" in text for text, _ in metal.warnings)
 
 
+@needs_numba
+def test_lo_que_se_queda_en_el_aparato(session):
+    """Carcasa, batería y sustrato con pérdidas salen en la tabla con su parte; la pieza de metal, que no, se ve."""
+    session.run(HEAD + """
+microondas_3d movil {
+  cuerpo: cabeza, frecuencia: 900 MHz, resolucion: 6 mm
+  antena {
+    punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 40 mm, potencia: 0.25 W
+    tipo: parche, sustrato: 4.4, perdidas: 0.02, altura: 12 mm
+    chasis: [144, 72, 24] mm, pared: 6 mm, permitividad: 2.8, conductividad: 0.05 S/m, giro: [0, 0, 15] grados
+    pieza bateria { tamano: [60, 36, 12] mm, centro: [-30, 0, 0] mm, permitividad: 12, conductividad: 1.5 S/m }
+    pieza { tamano: [36, 36, 0] mm, centro: [30, 0, 0] mm }
+  }
+}
+""")
+    rows = _rows(session, "movil.exposicion")
+    names = [name for name in rows if name.startswith("potencia que se queda en")]
+    assert names == [f"potencia que se queda en {what}" for what in ("la carcasa", "la pieza «bateria»",
+                                                                     "el sustrato")]
+    watts = [rows[name][0].value for name in names]
+    assert all(w > 0 for w in watts) and sum(watts) + session.names["movil"].data["absorbed"] < 0.25
+    drawn = {b.label: b.lines for b in session.names["movil"].get("sar").beams}
+    assert set(drawn) == {"antena", "chasis", "piezas"}
+    assert len({tuple(edge) for edge in drawn["piezas"]}) == 12 + 4  # las aristas de la batería y las de la chapa
+
+
 @pytest.mark.parametrize("inside, message", [
     ("antena { detras: 5 mm }", "eso es del chasis"),
     ("antena { pared: 2 mm }", "eso es del chasis"),
@@ -204,6 +230,23 @@ def test_la_carcasa_avisa_cuando_la_malla_no_le_llega(session):
     ("antena { eje: ancho, chasis: [120, 60, 20] mm, cantos: 5 mm }", "cantos son del chasis redondeado"),
     ("antena { eje: ancho, chasis: [120, 60, 20] mm, forma: redondeada, cantos: 40 mm }", "cantos no caben"),
     ("antena { eje: ancho, chasis: [120, 60, 0] mm, forma: cilindro }", "al menos una celda"),
+    ("antena { eje: ancho, giro: 20 grados }", "eso es del chasis"),
+    ("antena { eje: ancho, ranura { tamano: [10, 10, 0] mm } }", "las ranuras se cortan en un chasis"),
+    ("antena { eje: ancho, chasis: [120, 60, 20] mm, eje_giro: largo }", "falta cuánto"),
+    ("antena { eje: ancho, chasis: [120, 60, 0] mm, giro: 20 grados, eje_giro: largo }", "girar en su plano"),
+    ("antena { eje: ancho, chasis: [120, 60, 20] mm, ranura { tamano: [0, 0, 0] mm } }", "tres lados"),
+    ("antena { eje: ancho, chasis: [120, 60, 20] mm, ranura { tamano: [10, 10, 0] mm, centro: [500, 0, 0] mm } }",
+     "no corta el chasis"),
+    ("antena { eje: ancho, pieza { tamano: [20, 20, 0] mm } }", "las piezas van con un chasis"),
+    ("antena { eje: ancho, chasis: [120, 60, 40] mm, pieza { tamano: [0, 0, 0] mm } }", "tres lados"),
+    ("antena { eje: ancho, chasis: [120, 60, 40] mm, pieza pila { tamano: [40, 20, 10] mm, permitividad: 3 } }",
+     "«pila» es de material y necesita más de una celda"),
+    ("antena { eje: ancho, chasis: [120, 60, 40] mm, giro: [30, 0, 0] grados, pieza { tamano: [40, 20, 0] mm } }",
+     "la pieza 1 es una chapa"),
+    ("antena { eje: ancho, chasis: [120, 60, 40] mm, giro: [10, 20] grados }", "un ángulo, o tres"),
+    ("antena { eje: ancho, chasis: [120, 60, 40] mm, giro: [0, 0, 10] grados, eje_giro: fondo }", "con tres ángulos"),
+    ("antena { eje: ancho, perdidas: 0.02 }", "eso es de un parche"),
+    ("antena { tipo: parche, eje: ancho, perdidas: 0.02 }", "entre el parche y la masa hay aire"),
 ])
 def test_lo_que_no_cuadra_en_el_parche(session, inside, message):
     with pytest.raises(SceneError, match=message):
@@ -228,6 +271,51 @@ def test_el_chasis_con_forma_se_dibuja_con_su_silueta(session):
     wide = [np.ptp(np.array(shapes[name][0]), axis=0) for name in ("redondeada", "cilindro")]
     assert sorted(np.round(wide[0], 6))[0] == 0.0, "lo redondeado tiene su contorno en la cara, que es plana"
     assert sorted(np.round(wide[1], 6))[0] == 0.0 and max(wide[1]) < max(wide[0]), "y el cilindro, en su sección"
+
+
+def test_el_chasis_girado_y_sus_ranuras_se_dibujan_donde_estan(session):
+    """El giro mueve las aristas, «detras» sigue midiendo hasta lo más cercano y la ranura gira con su chasis."""
+    scene = ("cuerpo_3d c {{ region: cabeza }}\nmicroondas_3d m {{ cuerpo: c, frecuencia: 0.9 GHz, "
+             "antena {{ eje: ancho, distancia: 15 mm, chasis: [100, 60, 20] mm, detras: 10 mm{} }} }}")
+
+    def drawn(extra):
+        beams = {b.label: b.lines for b in session.preview(scene.format(extra), "m").beams}
+        box = np.array([point for line in beams["chasis"] for point in line])
+        return box, np.mean(beams["antena"][0], axis=0), beams["chasis"]
+
+    plain, at, _ = drawn("")
+    way = np.mean(plain, axis=0) - at
+    normal = int(np.argmax(np.abs(way)))
+    assert normal == 2 and np.ptp(plain, axis=0) == pytest.approx([100, 60, 20])
+    flat, _, lines = drawn(", giro: 90 grados")  # sin «eje_giro», en su plano: el eje por el que radia la antena
+    assert len(lines) == 12 and np.ptp(flat, axis=0) == pytest.approx([60, 100, 20])
+    tipped, at, _ = drawn(", giro: 30 grados, eje_giro: largo")
+    tall = 30 * np.sin(np.pi / 6) + 10 * np.cos(np.pi / 6)  # lo que abulta hacia la antena, ya inclinado
+    assert np.ptp(tipped, axis=0)[normal] == pytest.approx(2 * tall, abs=0.05)  # el dibujo redondea a 0.01 mm
+    assert np.min(np.abs(tipped[:, normal] - at[normal])) == pytest.approx(10.0, abs=0.05)
+    slot = ", ranura { tamano: [40, 6, 0] mm, centro: [0, 15, 0] mm }"
+    straight, turned = (drawn(slot + extra)[2] for extra in ("", ", giro: 90 grados"))
+    assert len(straight) == 24, "las doce aristas del chasis y las doce de la ranura"
+    holes = [np.array([p for line in lines[12:] for p in line]) for lines in (straight, turned)]
+    middles = [hole.mean(axis=0) - np.array([p for line in lines[:12] for p in line]).mean(axis=0)
+               for hole, lines in zip(holes, (straight, turned))]
+    assert np.ptp(holes[0], axis=0) == pytest.approx([40, 6, 20]), "el cero atraviesa todo el fondo"
+    assert np.ptp(holes[1], axis=0) == pytest.approx([6, 40, 20])
+    assert middles[0] == pytest.approx([0, 15, 0], abs=1e-6) and middles[1] == pytest.approx([-15, 0, 0], abs=1e-6)
+
+
+@needs_numba
+def test_una_ranura_en_la_placa_deja_pasar_hacia_la_cabeza(session):
+    """La placa de detrás aparta el campo; con una ventana en medio aparta menos."""
+    scene = ("cuerpo_3d c {{ region: cabeza }}\nmicroondas_3d m {{ cuerpo: c, frecuencia: 0.9 GHz, resolucion: 8 mm, "
+             "antena {{ punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 24 mm, potencia: 0.25 W{} }} }}")
+    took = []
+    plate = ", chasis: [120, 80, 8] mm, detras: 8 mm"
+    for extra in ("", plate, plate + ", ranura { tamano: [90, 24, 0] mm }"):
+        session.run(scene.format(extra))
+        took.append(float(session.names["m"].data["absorbed"]))
+    assert took[1] < 0.95 * took[0], "la placa aparta el campo de la cabeza"
+    assert took[1] < took[2], "y con la ventana aparta menos"
 
 
 @needs_numba

@@ -68,7 +68,8 @@ def _exit_distance(x, y, z, ux, uy, uz, bx0, bx1, bz0, bz1, half_y):
 
 @njit(cache=True, nogil=True)
 def run_photons(seed, nphot, mat, scale, grid_f, e0, mu_pe, mu_coh, mu_inc, mu_max, x_step, s_over_z, ray_e0, ray_de,
-                ray_cdf, spec_e, spec_cdf, gf, kind, n_det, prim, scat, scat_comp, scat_ray, eprim, escat, acc):
+                ray_cdf, spec_e, spec_cdf, gf, kind, n_det, prim, scat, scat_comp, scat_ray, eprim, escat, scat_one,
+                acc):
     """Lanza ``nphot`` fotones y acumula en ``prim``/``scat``/... (n_det) y ``acc``.
 
     ``kind``: 0 abanico con detector curvo, 1 abanico con detector plano, 2 haz paralelo.
@@ -286,6 +287,8 @@ def run_photons(seed, nphot, mat, scale, grid_f, e0, mu_pe, mu_coh, mu_inc, mu_m
         else:
             scat[jdet] += 1.0
             escat[jdet] += en
+            if n_int == 1:
+                scat_one[jdet] += 1.0
             if had_compton:
                 scat_comp[jdet] += 1.0
             else:

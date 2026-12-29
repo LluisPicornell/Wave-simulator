@@ -24,6 +24,11 @@ se mueven en 3D, la malla sólo discretiza (x, z).
   `mu_a = 0`. Por eso el paso libre se muestrea con `mu_s` (con `mu_t` la atenuación balística sería errónea;
   fue un error real durante el desarrollo, detectado por el test de atenuación).
 - **Agua y aire = exterior** transparente: cruzarlos es salir (con Fresnel).
+- **Normal de las superficies curvas** (`smooth_normals`, por defecto): la normal de Fresnel sale del gradiente del
+  índice de refracción suavizado (gaussiana de 2 celdas, aplicada como `2G - GG` para no encoger lo curvo), como en
+  3D, y no de la cara de la celda, que en una escalera es siempre un eje. Sin gradiente claro, o si apunta hacia atrás
+  de la cara, se usa la de la cara: en una losa plana da lo mismo que antes (el test lo comprueba a un 0.2 %). Con
+  `smooth_normals=False` se tiene la de antes.
 - **Índice**: el de cada tejido (`materials.optical.refractive_index`), con reflexión y refracción en cada cambio, y en
   el exterior, el de fondo. `n_by_tissue` lo cambia.
 - **g y mu_s**: la `g` de cada tejido (`OpticalComposition.anisotropy`) y `mu_s = mu_s'/(1-g)`, que reproduce la tabla
@@ -112,28 +117,64 @@ vez de la integral exacta (Haskell et al. 1994). Reflectancia difusa MC 0.4597 �
 con errores estándar del MC de 0.2-1.9 %. La celda mide 0.5 mm y el recorrido libre de transporte, 0.8 mm; no se ha
 probado con medios que dispersen menos ni con malla más fina, donde cabe esperar más discrepancia.
 
-## (e) La pierna (`cross_section_limb("pierna")`) a 800 nm, dx = 1 mm, 2·10⁶ fotones en 5 corridas
+## (e) Un círculo: la normal de la cara no es una aproximación que mejore con `dx`
+
+Un disco sin dispersión de 10 mm de radio, n = 1.4, mu_a = 50 m⁻¹, con una fuente isótropa en el centro, en el vacío.
+Cada fotón va y viene por un diámetro, así que su coseno de incidencia es el de su proyección en el plano,
+`c = sqrt(1 - uy²)`, y la absorción exacta es `1 - media[(1-R) e^{-mu_a r/c} / (1 - R e^{-2 mu_a r/c})]` (con
+`R = 1` donde hay reflexión total):
+
+| normal | Numba, 2·10⁴ fotones | NumPy, 4·10³ fotones | exacto |
+|---|---|---|---|
+| de la cara de la celda | 0.6727 ± 0.0020 | 0.6770 ± 0.0044 | 0.6054 |
+| del contorno suavizado | 0.6054 ± 0.0019 | 0.6102 ± 0.0046 | 0.6054 |
+
+La escalera da un 11 % de más. Y no es un error de malla que se quite afinando: un disco de 20 mm de radio con
+n = 1.4, mu_a = 30 m⁻¹, mu_s = 1000 m⁻¹, g = 0.9 y haz ancho (3·10⁵ fotones) da
+
+| `dx` [mm] | absorbida, cara | absorbida, suavizada | transmitida, cara | transmitida, suavizada |
+|---|---|---|---|---|
+| 1 | 0.6856 | 0.7398 | 0.0399 | 0.0232 |
+| 0.5 | 0.6823 | 0.7389 | 0.0412 | 0.0229 |
+| 0.25 | 0.6820 | 0.7399 | 0.0419 | 0.0225 |
+
+Los dos resultados casi no cambian con `dx`, pero no son el mismo: el de la cara converge a otro valor, porque un eje
+nunca es la normal de un círculo (la afirmación de que «mejora con `dx`» que había en el módulo era falsa). La
+suavizada ya está donde estará con celdas más finas.
+
+## (f) La pierna (`cross_section_limb("pierna")`) a 800 nm, dx = 1 mm, 10⁷ fotones en 5 corridas
 
 Transmisión por la cara inferior, media de la exitancia sobre las columnas con tejido (como
 `DiffusionResult.transmission`):
 
 | columnas (espesor de tejido) | MC (± e.e. entre corridas) | difusión | MC / difusión |
 |---|---|---|---|
-| todas (91) | 2.51e-3 ± 1.3e-5 | 6.98e-4 | 3.59 |
-| 0-5 mm (2) | 1.14e-1 ± 5.9e-4 | 3.17e-2 | 3.60 |
-| 5-20 mm (2) | 5.6e-5 ± 1.1e-5 | 4.2e-5 | 1.34 |
-| 20-40 mm (6) | 2.5e-6 ± 6.1e-7 | 3.6e-6 | 0.70 |
-| > 40 mm (81) | 1.1e-8 ± 4.1e-9 | 2.2e-8 | 0.51 |
+| todas (91) | 2.48e-3 ± 1.7e-5 | 6.62e-4 | 3.75 |
+| 0-5 mm (2) | 1.13e-1 ± 8.0e-4 | 3.01e-2 | 3.76 |
+| 5-20 mm (2) | 2.4e-5 ± 3.2e-6 | 3.5e-5 | 0.69 |
+| 20-40 mm (6) | 1.85e-6 ± 2.3e-7 | 3.02e-6 | 0.61 |
+| > 40 mm (81) | 1.45e-8 ± 3.5e-9 | 1.84e-8 | 0.79 |
 
-La transmisión media difiere en un factor 3.6, **pero ese factor lo domina casi por completo una columna del borde de
-2 mm de espesor** (la "escalera" de la sección circular), donde la difusión no es aplicable: el espesor es menor que dos
-recorridos libres de transporte. En las demás la diferencia va de 1.3 a 2.6 errores estándar. En la parte gruesa pasan
-unas diez partes en mil millones, y con 2·10⁶ fotones llegan muy pocos: esa fila sólo da el orden de magnitud. La luz que
-sale por los lados (20 %) y la reflejada (33 %) dominan el balance; la absorbida es el 44 %.
-Limitaciones: la superficie curva en escalera hace que la normal de Fresnel sea siempre un eje, y con
-dx = 1 mm la grasa/piel (1-5 mm) se resuelven con pocas celdas; no se ha estudiado la convergencia en dx del MC.
+La transmisión media difiere en un factor 3.8, **pero ese factor lo domina casi por completo una columna del borde de
+2 mm de espesor**, donde la difusión no es aplicable: el espesor es menor que dos recorridos libres de transporte. En
+las filas de 5 a 40 mm el Monte Carlo queda un 30-40 % por debajo de la difusión (la de 20-40 mm, a 5 errores estándar
+de 5 corridas, que con tan pocos fotones llegando son una medida tosca) y en la parte gruesa coinciden a un error
+estándar: pasan unas quince partes en mil millones y esa fila sólo da el orden de magnitud. Con 2·10⁶ fotones
+salían 0.58, 0.82 y 0.30 en las tres filas de abajo, con más ruido. El balance: reflejada 29 %, luz que sale por los
+lados 15 %, absorbida 53 % y especular 2.8 %.
 
-## (f) Rendimiento (un hilo, `NUMBA_NUM_THREADS=1`, CPU compartida)
+Estas cifras son con la absorción de los tejidos tomada de los espectros de OMLC (la piel absorbe un 16 % más a 800 nm,
+por la melanina). Antes, con 2·10⁶ fotones, el balance era reflejada 30 %, laterales 15 % y absorbida 51 %, y las filas
+daban 3.7, 0.79, 0.79 y 1.34 veces la difusión.
+
+Con la normal de la cara de la celda (la de antes de `smooth_normals`) el balance era reflejada 33 %, laterales 20 %,
+absorbida 44 %, y las filas gruesas (5-20, 20-40 y > 40 mm) daban 5.6e-5, 2.9e-6 y 1.1e-8 (cocientes 1.4, 0.8 y 0.5): la
+escalera de la sección circular dejaba salir por los lados un 5 % más de luz de la que sale. Limitaciones: con
+dx = 1 mm la grasa y la piel (1-5 mm) se resuelven con pocas celdas, y la entrada del haz ancho es siempre a
+incidencia normal sobre la primera celda de cada columna, también donde la superficie está inclinada: la reflexión
+especular de entrada (2.8 %) no depende de la normal suavizada.
+
+## (g) Rendimiento (un hilo, `NUMBA_NUM_THREADS=1`, CPU compartida)
 
 | caso | NumPy | Numba |
 |---|---|---|
@@ -144,6 +185,72 @@ El backend NumPy es muy lento en medios donde las historias son largas (pocas ab
 iteraciones vectoriales lo fija el fotón más longevo. Numba es ~18x (losa) a ~100x (pierna) más rápido. Las
 medidas se hicieron con otros agentes usando la CPU: son cotas inferiores aproximadas.
 
+## (h) Reducción de varianza: dividir los fotones por importancia (`importance`, sólo Numba)
+
+Para medir poca luz (la que atraviesa un cuerpo grueso: una parte en 10⁸) sin tantos fotones, `simulate(...,
+importance=...)` da a cada celda una importancia: al pasar a una celda más importante el fotón se divide en tantos
+como la razón de importancias (cada uno con el peso entre la razón), y al pasar a una menos importante juega a la
+ruleta con la razón como probabilidad. Cada paso conserva el peso esperado, así que todas las magnitudes (reflectancia,
+absorción, fluencia...) siguen teniendo la misma media; sólo cambia dónde está el ruido. `importance="bottom"` (o
+`"top"`) la calcula con `importance_toward`: `exp(-strength · tau)`, con `tau` la profundidad óptica de difusión
+(`mu_eff = sqrt(3 mu_a (mu_a + mu_s'))`) hasta la frontera de ese lado, por un barrido rápido de menor coste; con
+`columns=` se apunta sólo a la luz que sale por ciertas columnas.
+
+**Sin sesgo.** Una losa de 70 mm (`mu_a` = 10 /m, `mu_s'` = 1010 /m, T de unas 2·10⁻⁶): 10⁷ fotones sin dividir dan
+2.36·10⁻⁶ ± 2.5 % y 10⁵ con importancia, 2.38·10⁻⁶ ± 3.3 %. Los tests lo comprueban a 50 mm (T = 8·10⁻⁵, con 4·10⁵
+fotones sin dividir y 4·10⁴ con importancia) y con una importancia uniforme, que da el mismo resultado bit a bit.
+
+| losa | método | fotones | T | error relativo | s | llegó al tope | figura de mérito |
+|---|---|---|---|---|---|---|---|
+| 70 mm | sin dividir | 10⁷ | 2.358e-6 | 2.5 % | 65 | 0 % | 25 |
+| 70 mm | importancia automática | 10⁵ | 2.379e-6 | 3.3 % | 5 | 0 % | 183 |
+| 100 mm | sin dividir | 2·10⁷ | 1.184e-8 | 6.4 % | 102 | 0 % | 2.4 |
+| 100 mm | strength 0.25 | 10⁶ | 1.142e-8 | 7.1 % | 13 | 0 % | 14.7 |
+| 100 mm | strength 0.5 | 2·10⁵ | 1.161e-8 | 3.8 % | 12 | 0 % | 57.6 |
+| 100 mm | strength 0.75 | 5·10⁴ | 6.30e-9 (mal) | 2.3 % | 18 | 3.2 % | no vale |
+| 100 mm | strength 1 | 2·10⁴ | 4.6e-10 (mal) | 2.5 % | 11 | 9.0 % | no vale |
+
+La figura de mérito es `1 / (error relativo² · segundos)`, con 4 hilos. La ganancia crece con la atenuación: unas 7
+veces a 70 mm y unas 24 a 100 mm.
+
+**El tope de copias y por qué hay un aviso.** Un fotón fuente deja a lo sumo 5000 copias; pasado eso, sigue sin
+dividirse y con su peso. Eso no cambia la media esperada, pero deja unos pocos pesos enormes y la media medida sale **por
+debajo de lo cierto con un error estimado pequeño** (las dos últimas filas: 2 y 25 veces por debajo, con un error
+aparente del 2 %). Por eso `MonteCarloResult.capped` da la fracción
+de fotones fuente que llegaron al tope y `simulate` avisa (`RuntimeWarning`, y en el lenguaje, un aviso de la
+simulación) si no es cero. Sin `strength`, `importance_toward` toma 0.5 o lo que haga falta para que la importancia suba
+a lo sumo 3000 veces de punta a punta, y con eso no se llegó al tope en ninguna de las medidas de arriba. Una
+importancia que sube más deprisa de lo que cae la luz (`strength` > 1, o un mapa propio muy empinado) dispara el número
+de copias (con 3 por celda, un fotón que llega al fondo pide 3¹⁹), y el tope acota el trabajo por fotón.
+
+**La pierna a 800 nm** (5 corridas por fila; se apunta a las columnas indicadas):
+
+| columnas | método | fotones por corrida | T | s | difusión |
+|---|---|---|---|---|---|
+| 40-50 mm (6) | sin dividir | 4·10⁵ | 7.2e-8 ± 3.0e-8 (41 %) | 68 | 2.07e-7 |
+| 40-50 mm (6) | importancia hacia ellas | 10⁵ | 3.4e-8 ± 1.0e-8 (31 %) | 33 | 2.07e-7 |
+| 40-50 mm (6) | importancia hacia ellas | 10⁶ | 1.46e-7 ± 2.8e-8 (19 %) y 1.89e-7 ± 4.0e-8 (21 %), dos juegos de semillas | 327 y 362 | 2.07e-7 |
+| 60-70 mm (10) | sin dividir | 4·10⁵ | 0 fotones | 70 | 3.09e-9 |
+| 60-70 mm (10) | importancia hacia ellas | 10⁵ | 1.81e-9 ± 2.5e-10 (14 %) | 36 | 3.09e-9 |
+| 60-70 mm (10) | importancia hacia ellas | 10⁶ | 2.90e-9 ± 5.4e-10 (19 %) y 3.93e-9 ± 1.2e-9 (31 %) | 338 y 359 | 3.09e-9 |
+
+Con 10⁶ fotones por corrida la importancia y la difusión coinciden a menos de un error estándar en tres de las cuatro
+medidas (0.71, 0.91, 0.94 y 1.27 veces la difusión). Con 10⁵ el resultado sale 6 y 1.7 veces por debajo de la difusión, con un error
+estimado del 31 y 14 %: en una cola así el error estándar de cinco corridas se queda corto y la media de pocas
+corridas sale baja, porque lo que aporta es raro y de peso grande. Es el mismo aviso que en el tope: **un error pequeño
+no basta cuando llegan pocos fotones**, y por eso la tabla de la losa de arriba (un solo número por fila, con muchos
+fotones) es la que valida la ausencia de sesgo. Lo que sí se ve es el coste: sin dividir, 4·10⁵ fotones por corrida no
+llegan a las columnas de 60-70 mm ni una vez en 5 corridas y a las de 40-50 mm las miden con un 41 % de error; la
+importancia con 10⁵, en la mitad de tiempo, las mide con un 14 y un 31 % (aunque bajo). Lo que no alcanza: el centro de
+la pierna (80-95 mm de tejido, T ~ 10⁻¹¹ según la difusión) pide una importancia que sube más de e²⁰, muy por encima del
+tope, y con la automática no mide nada ahí (0 fotones).
+
+Límites: sólo el backend Numba y sólo el Monte Carlo 2D (no el 3D); cada fotón fuente cuesta de 2 a 12 veces más (deja
+muchas historias); lo que sale lejos del lado favorecido sale más ruidoso; el mapa de importancia es el de la difusión y no
+sirve para fuentes o superficies donde la difusión no se aplica (cerca de la fuente, con poca dispersión). Desde el
+lenguaje: `luz { metodo: montecarlo, importancia: abajo }` (o `arriba`).
+
 ## Tiempos
 
-Benchmark completo: 611 s (Numba, 1 hilo); `--quick`: 99 s. Tests: ver informe.
+El benchmark completo (`benchmarks/optics_validation.py`) tardó 611 s con Numba y un hilo antes de añadir los casos
+(e) y (h); el (h) sólo tarda unos 10 min con 4 hilos. `--quick` usa una décima parte de los fotones. Tests: ver informe.

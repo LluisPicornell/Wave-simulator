@@ -29,7 +29,7 @@ from wavesim.core.grid import Grid2D
 from wavesim.materials.acoustic import ACOUSTIC
 from wavesim.materials.thermal import THERMAL
 from wavesim.phantoms.phantom import TISSUE_INDEX, Phantom
-from wavesim.thermal import ARRHENIUS_A, ARRHENIUS_E, BLOOD, BODY_TEMPERATURE, DAMAGE_FLOOR, GAS_CONSTANT
+from wavesim.thermal import BLOOD, BODY_TEMPERATURE, DAMAGE_FLOOR, GAS_CONSTANT
 from wavesim.thermal import simulate_heating, vasodilation
 
 DATA = Path(__file__).parent / "data" / "cross_termico"
@@ -90,7 +90,8 @@ def fipy_run(case: str, steps: int = 1800) -> np.ndarray:
             equation.sweep(var=t, dt=dt)
         if case == "coagulacion":
             hot = t.value > DAMAGE_FLOOR
-            omega += np.where(hot, ARRHENIUS_A * np.exp(-ARRHENIUS_E / (GAS_CONSTANT * (t.value + 273.15))), 0.0) * dt
+            a, e = THERMAL[TISSUE].damage  # los del músculo, los mismos que usa wavesim
+            omega += np.where(hot, a * np.exp(-e / (GAS_CONSTANT * (t.value + 273.15))), 0.0) * dt
         if abs((step + 1) * dt - EXPOSURE) < dt / 2:
             hottest = np.array(t.value)
     return np.array([hottest, t.value])

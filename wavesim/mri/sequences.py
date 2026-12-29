@@ -5,7 +5,8 @@ al final de cada TR (spoiling), lo que en ``bloch.py`` se verifica numéricament
 Tiempos en milisegundos.
 
 Con ``b`` la secuencia lleva gradientes de difusión, y la señal de cada tejido se
-multiplica por ``exp(-b·ADC)``: el movimiento del agua entre los dos gradientes
+multiplica por ``exp(-b·ADC)``, o por el modelo con perfusión y curtosis de
+``MRIProps.diffusion_left``: el movimiento del agua entre los dos gradientes
 deshace parte de la fase que el primero puso. Se aplica como factor porque la
 señal es proporcional a la magnetización de partida, así que atenuar la
 transversal durante el eco y partir de menos magnetización dan lo mismo.
@@ -36,6 +37,8 @@ class Sequence:
     fat_sat: bool = False
     fat_sat_residual: float = 0.05
     b: float = 0.0  # peso de difusión (s/mm²); 0 es sin gradientes de difusión
+    diffusion_model: str = "simple"  # "simple" o "full" (``MRIProps.diffusion_left``)
+    gradient: str = "mean"  # dirección del gradiente de difusión respecto a las fibras: "mean", "along" o "across"
 
 
 SEQUENCES: dict[str, Sequence] = {
@@ -100,7 +103,9 @@ def signal(pd, t1, t2, t2s, seq: Sequence, adc=None):
 def tissue_signal(tissue: str, seq: Sequence | str, b0: float = 1.5) -> float:
     seq = resolve(seq, b0)
     pd, t1, t2, t2s = MRI[tissue].at_field(b0)
-    s = float(signal(pd, t1, t2, t2s, seq, MRI[tissue].adc))
+    if seq.b:
+        pd *= MRI[tissue].diffusion_left(seq.b, seq.diffusion_model, seq.gradient)
+    s = float(signal(pd, t1, t2, t2s, seq))
     if seq.fat_sat:
         ff = FAT_FRACTION.get(tissue, 0.0)
         s *= 1 - ff * (1 - seq.fat_sat_residual)

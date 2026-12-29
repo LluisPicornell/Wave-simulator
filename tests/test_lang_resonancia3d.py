@@ -128,6 +128,17 @@ resonancia_3d pesada { cuerpo: miembro, secuencia: T2, difusion: 1000 s/mm2, vox
         session.names["plano"].get("adc")
 
 
-def test_the_estimate_is_shown_before_running(session):
+def test_la_difusion_por_direcciones(session):
+    """Con «direccion_difusion», el músculo difunde distinto a lo largo de sus fibras y a través de ellas."""
+    session.run(LIMB + """
+resonancia_3d largo { cuerpo: miembro, secuencia: DWI, direccion_difusion: fibras, voxel: 3 mm, senal_ruido: 0 }
+resonancia_3d ancho { cuerpo: miembro, secuencia: DWI, direccion_difusion: transversal, voxel: 3 mm, senal_ruido: 0 }
+""")
+    along, across = (session.names[n].data["adc"] for n in ("largo", "ancho"))
+    tissue = across > 0
+    assert np.median(along[tissue]) > 1.15 * np.median(across[tissue]), "casi todo es músculo"
+    errors = session.check(LIMB + "resonancia_3d r { cuerpo: miembro, direccion_difusion: fibras }").errors
+    assert len(errors) == 1 and "es de la difusión" in errors[0].message
+
     check = session.check(LIMB + "resonancia_3d r { cuerpo: miembro, motor: bloch, voxel: 3 mm }")
     assert check.ok and check.planned[0].seconds > 0 and "cortes de 5 mm" in check.planned[0].detail

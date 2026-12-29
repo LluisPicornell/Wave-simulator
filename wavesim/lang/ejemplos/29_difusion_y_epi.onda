@@ -1,0 +1,20 @@
+# La difusión como se toma en un equipo
+# Un corte del abdomen con peso de difusión: el modelo sencillo, el que añade la perfusión y la lectura eco-planar.
+
+cuerpo_3d vientre { region: abdomen, resolucion: 2 mm }
+seccion corte { cuerpo: vientre }
+
+# Un solo coeficiente por tejido
+resonancia sencilla { cuerpo: corte, secuencia: DWI, voxel: 3 mm }
+
+# A b pequeño, la sangre de los capilares apaga de más los órganos irrigados (aquí destacan los riñones), y su «adc»
+# sale varias veces mayor que con el peso de costumbre
+resonancia poco_peso = sencilla con { difusion: 50 s/mm2, modelo_difusion: completo }
+resonancia perfusion = sencilla con { modelo_difusion: completo }
+mostrar sencilla.imagen, poco_peso.adc, perfusion.adc
+
+# Simulando los espines, línea a línea o de un solo disparo (eco-planar): en la segunda la grasa, que aquí nadie
+# anula, sale corrida varios píxeles en vertical. Con celdas de 0.3 mm tarda la mitad que con las de 0.2
+resonancia lineas = perfusion con { motor: bloch, resolucion: 0.3 mm }
+resonancia plana = lineas con { trayectoria: epi }
+mostrar lineas.imagen, plana.imagen

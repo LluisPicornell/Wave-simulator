@@ -13,8 +13,10 @@ from ..materials.tissues import tissue_keys
 from ..particles.sources import gantry
 from ..phantoms import Phantom
 from ..phantoms.limb3d import CutCells
+from ..phantoms.variability3d import roughen, with_bone_porosity
 from ..phantoms.organs import ORGAN_INDEX
 from ..ultrasound.focused import Transducer, settling_time, simulate_focused
+from ..ultrasound.safety import MECHANICAL_LIMIT, mechanical_index
 from .bodies import MM, outlines
 from .context import Estimate
 from .errors import SceneError
@@ -88,6 +90,11 @@ class Sonication(Simulation3D):
         distance = a["distancia"] or self._free_distance(near) or near
         self.transducer, self.distance = self._at(distance), distance * MM
         self.dx = self._cell()
+        rough = self.args["rugosidad_hueso"]
+        if rough is not None and rough * MM > 0.5 * self.dx:
+            raise _param_error(f"con celdas de {1e3 * self.dx:.3g} mm no cabe una rugosidad de {rough:g} mm: el máximo "
+                               f"es media celda, {0.5e3 * self.dx:.3g} mm", "rugosidad_hueso",
+                               "Baja la rugosidad o la «resolucion».")
         self.grid = self._grid()
         self._check_place()
         self.wait = self.args["duracion"] * 1e-6 if self.args["duracion"] else settling_time(self.grid, self.transducer)
@@ -185,7 +192,14 @@ class Sonication(Simulation3D):
 
     def compute(self, progress) -> dict:
         ph, _ = self.body.on_grid(self.grid, outside="water")
+        a = self.args
+        if a["porosidad_cortical"] is not None or a["porosidad_trabecular"] is not None:
+            cortical, trabecular = (0.01 * (a[k] or 0.0) for k in ("porosidad_cortical", "porosidad_trabecular"))
+            ph = with_bone_porosity(ph, cortical, trabecular, MM * a["correlacion_hueso"], a["semilla_hueso"])
         ph.cut = CutCells.find(self.grid, ph.labels, lambda moved: self.body.on_grid(moved, outside="water")[0].labels)
+        if a["rugosidad_hueso"]:
+            ph.cut = roughen(ph.cut, self.grid, MM * a["rugosidad_hueso"], MM * a["correlacion_hueso"],
+                             a["semilla_hueso"])
         g, normal = self.grid, self._plane()
         k, j, i = g.index_of(*self.focus)
         r = simulate_focused(ph, self.transducer, self.frequency, 1e3 * self.a["presion"],
@@ -197,14 +211,20 @@ class Sonication(Simulation3D):
         step = _movie_step(flat)
         inner = (slice(_BORDER, -_BORDER),) * 3
         axis, water = self._along(r)
-        return {**_movie_data(flat, [f[::step, ::step] for f in r.frames], r.times, _BORDER), "normal": normal,
-                "outlines": outlines(flat), "labels": ph.labels[inner].copy(),
-                "masks": {name: m[inner].copy() for name, m in shown_masks(ph).items()},
-                "outside": (ph.organs == ORGAN_INDEX["outside"])[inner],
-                "pressure": r.pressure[inner].astype(np.float32), "heat": r.heat[inner].astype(np.float32),
-                "axis": axis, "water": water, "phases": r.phases,
-                "grid": Grid3D(*(n - 2 * _BORDER for n in (g.nx, g.ny, g.nz)), g.dx,
-                               *(float(a[_BORDER]) for a in (g.x, g.y, g.z)))}
+        out = {**_movie_data(flat, [f[::step, ::step] for f in r.frames], r.times, _BORDER), "normal": normal,
+               "outlines": outlines(flat), "labels": ph.labels[inner].copy(),
+               "masks": {name: m[inner].copy() for name, m in shown_masks(ph).items()},
+               "outside": (ph.organs == ORGAN_INDEX["outside"])[inner],
+               "pressure": r.pressure[inner].astype(np.float32), "heat": r.heat[inner].astype(np.float32),
+               "axis": axis, "water": water, "phases": r.phases,
+               "grid": Grid3D(*(n - 2 * _BORDER for n in (g.nx, g.ny, g.nz)), g.dx,
+                              *(float(a[_BORDER]) for a in (g.x, g.y, g.z)))}
+        index = float(mechanical_index(out["pressure"][self._soft(out)].max(initial=0.0), self.frequency))
+        if index > MECHANICAL_LIMIT:
+            self.warn(f"el índice mecánico llega a {index:.2f} en el tejido blando, por encima de {MECHANICAL_LIMIT} "
+                      "(el límite de la FDA y el nivel de riesgo no significativo de ITRUSST): ahí la presión negativa "
+                      "podría cavitar un tejido con burbujas, que este modelo no simula")
+        return out
 
     def _flat(self, ph, normal: str, cut) -> Phantom:
         """Corte de ``ph`` por el foco, con los ejes de ``_PLANES``."""
@@ -224,9 +244,10 @@ class Sonication(Simulation3D):
         return {"s": s, "p": _sample(r.pressure, self.grid, points)}, water
 
     # --- resultados ---------------------------------------------------------
-    def _soft(self) -> np.ndarray:
+    def _soft(self, d: dict | None = None) -> np.ndarray:
         """Celdas de tejido blando a menos de ``margen`` del foco pedido: donde se busca el máximo."""
-        d, g = self.data, self.data["grid"]
+        d = self.data if d is None else d
+        g = d["grid"]
         soft = np.array([ACOUSTIC[k].c_s == 0 and k != "air" for k in tissue_keys()])[d["labels"]] & ~d["outside"]
         r2 = sum((a - f) ** 2 for a, f in zip(np.meshgrid(g.z, g.y, g.x, indexing="ij", sparse=True), self.focus[::-1]))
         near = soft & (r2 <= (self.args["margen"] * MM) ** 2)
@@ -254,6 +275,10 @@ class Sonication(Simulation3D):
     def prop_intensidad(self) -> Volume:
         w = 1e-4 * self._intensity()
         return self._volume(w, "intensidad [W/cm²]", "intensidad", top=float(w[self._soft()].max()))
+
+    def prop_indice_mecanico(self) -> Volume:
+        index = mechanical_index(self.data["pressure"], self.frequency)
+        return self._volume(index, "índice mecánico", "índice mecánico", top=float(index[self._soft()].max()))
 
     def prop_absorcion(self) -> Volume:
         q = self.data["heat"]
@@ -311,7 +336,7 @@ class Sonication(Simulation3D):
                 ("largo del foco a −6 dB", make(self._width(at, self.way, peak), LENGTH)),
                 ("ancho del foco a −6 dB", make(float(across), LENGTH)),
                 ("intensidad en el máximo [W/cm²]", 1e-4 * float(self._intensity()[kk, jj, ii])),
-                ("índice mecánico", 1e-6 * peak / np.sqrt(1e-6 * self.frequency))]
+                ("índice mecánico", float(mechanical_index(peak, self.frequency)))]
         if bone.any():
             rows.append(("presión más alta en hueso", make(float(d["pressure"][bone].max()), PRESSURE)))
         rows = [(name, "más de lo simulado" if isinstance(v, Quantity) and np.isinf(v.value) else v)
@@ -342,6 +367,17 @@ def _sample(a: np.ndarray, g: Grid3D, points: np.ndarray) -> np.ndarray:
           high=200.0),
     Param("duracion", "cantidad", "lo que se deja propagar la onda antes de medir", "us", low=1.0,
           auto="el doble de lo que tarda en cruzarlo todo", advanced=True),
+    Param("porosidad_cortical", "cantidad", "cuánto varía la porosidad de la cortical de una celda a otra (desviación "
+          "típica, en puntos de porcentaje) en torno al 5 % de la tabla", "%", low=0.0, high=30.0,
+          auto="la de la tabla en todas las celdas", advanced=True),
+    Param("porosidad_trabecular", "cantidad", "lo mismo para el hueso esponjoso, en torno al 80 % de poros de la "
+          "tabla", "%", low=0.0, high=30.0, auto="la de la tabla en todas las celdas", advanced=True),
+    Param("rugosidad_hueso", "cantidad", "desviación típica de la rugosidad de la superficie del hueso; no puede "
+          "pasar de media celda", "mm", low=0.0, high=5.0, auto="superficie lisa", advanced=True),
+    Param("correlacion_hueso", "cantidad", "tamaño de las manchas de la porosidad y la rugosidad del hueso", "mm",
+          default=5.0, low=0.5, high=50.0, advanced=True),
+    Param("semilla_hueso", "entero", "otra semilla da otro hueso con la misma estadística", default=0, low=0,
+          advanced=True),
     replace(_RESOLUTION, high=20.0), DEVICE,
 ], example="""onda_3d foco {
   cuerpo: cabeza
@@ -349,12 +385,16 @@ def _sample(a: np.ndarray, g: Grid3D, points: np.ndarray) -> np.ndarray:
 }""", properties={
     "presion": "amplitud de la presión sobre la anatomía", "eje": "presión en el eje del haz, y la que habría en agua",
     "resumen": "tabla con la presión, el tamaño y el desplazamiento del foco", "intensidad": "en W/cm²",
+    "indice_mecanico": "presión máxima en MPa entre la raíz de la frecuencia en MHz; pasa de 1.9, el límite de la FDA, "
+    "donde la presión negativa podría cavitar un tejido con burbujas",
     "absorcion": "potencia que se queda en los tejidos (W/m³); es lo que usa «calentamiento»",
     "corte": "la presión en el corte por el foco", "pelicula": "la onda propagándose en ese corte",
     "foco": "punto [x, y, z] del tejido blando con más presión"},
     children=(Child("transductor", "la fuente", many=False, starter=True),),
     notes="Onda continua, con el cuerpo rodeado de agua como en una bolsa de acoplamiento. El hueso lleva sus ondas "
-          "transversales. El modelo es lineal: por encima de unos megapascales en el foco la onda real tiene "
-          "armónicos que aquí no salen. Es una herramienta para aprender e investigar, no para tratar a nadie.")
+          "transversales. La porosidad y la rugosidad del hueso son estadísticas, no las de un hueso medido: varían "
+          "de una celda a otra, no se dibujan poros. El modelo es lineal: por encima de unos megapascales en el foco "
+          "la onda real tiene armónicos que aquí no salen. Es una herramienta para aprender e investigar, no para "
+          "tratar a nadie.")
 def _build_sonication(args: Args, ctx, name):
     return Sonication("onda_3d", args, ctx, name)

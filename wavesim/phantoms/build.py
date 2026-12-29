@@ -1,7 +1,7 @@
-"""Complexión del cuerpo entero: talla, grasa, proporciones y mamas.
+"""Complexión del cuerpo entero: talla, grasa, proporciones, mamas, sexo y masa de los órganos.
 
 El atlas es una sola persona (§ ``docs/validacion/cuerpo_entero.md``): un hombre de 1.72 m y 70.6 kg. Aquí se le
-cambia la talla y el grosor de la grasa para llegar a otras complexiones sin otro atlas.
+cambia para llegar a otras complexiones sin otro atlas.
 
 - ``height`` estira el eje largo (la estatura) y ``width``, los dos de través (la anchura y el espesor). La masa va
   entonces como ``height * width²``: son las mismas proporciones a otro tamaño, no otra persona.
@@ -11,10 +11,15 @@ cambia la talla y el grosor de la grasa para llegar a otras complexiones sin otr
   cabeza mayor o menor, sin tocar el tronco. Son los dos rasgos que más separan a un niño de un adulto. Van antes que
   la talla, así que la estatura que se pida sale entera: lo que cambian es el reparto.
 - ``breasts`` añade las mamas, que el atlas no tiene, como dos medios elipsoides de grasa con un núcleo glandular.
+- ``female`` quita los genitales externos y la próstata y pone el útero y los ovarios.
+- ``organs`` agranda o encoge cada víscera, y el músculo, hasta la masa que se le dé.
 
-Nada de esto es otra persona: los órganos de dentro siguen siendo los del atlas, a otra escala. Un niño de verdad
-tiene además otras proporciones de cada víscera, y una mujer, otra pelvis y el útero, que aquí no están. Las medidas
-(la estatura, la entrepierna, la masa de las mamas) las pone quien simula; aquí no hay tablas de crecimiento.
+``person_build`` pone todo esto a la vez a partir de una persona de referencia de la ICRP 89 (``icrp89.person``):
+su talla, su masa, el largo de las piernas, la cabeza, el músculo y la masa de cada órgano según la edad y el sexo.
+
+Nada de esto es otra anatomía: las formas siguen siendo las del atlas. La pelvis de una mujer es la del hombre, los
+huesos de un niño no tienen cartílagos de crecimiento, y la grasa que sustituye al músculo que sobra va donde el atlas
+ya la tenía.
 """
 
 from __future__ import annotations
@@ -24,7 +29,9 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..core.grid3d import Grid3D
-from ..core.morphology import grow
+from ..core.morphology import distance_inside, grow
+from .icrp89 import Person, person
+from .organs import ORGAN_INDEX, ORGANS, organ_density
 
 ATLAS_HEIGHT = 1.72  # lo que mide el cuerpo del atlas a lo largo de x, en metros
 ATLAS_MASS = 70.6  # y lo que pesa, en kg
@@ -34,6 +41,23 @@ BREAST_AT = (0.42, 0.70)
 BREAST_SHAPE = (1.0, 1.0, 0.75)
 #: Densidad con la que se pasan los kilos de mama a volumen, en kg/m³ (grasa y glándula a partes iguales).
 BREAST_DENSITY = 980.0
+#: Etiquetas del atlas que forman cada órgano al que se le puede dar una masa, en el orden en que se ajustan: el
+#: pulmón después del corazón, para que sea él quien le ceda el sitio, y el músculo al final, cuando los demás ya le
+#: han quitado lo que pedían.
+ORGAN_GROUPS: dict[str, tuple[str, ...]] = {
+    "brain": ("gray_matter", "white_matter", "cerebellum", "brainstem"), "heart": ("heart",), "liver": ("liver",),
+    "spleen": ("spleen",), "kidney": ("kidney",), "pancreas": ("pancreas",), "adrenal": ("adrenal",),
+    "thyroid": ("thyroid",), "thymus": ("thymus",), "eye": ("eye",), "testis": ("testis",), "prostate": ("prostate",),
+    "lung": ("lung",), "muscle": ("muscle",),
+}
+#: Celdas de margen alrededor de un órgano para que pueda crecer.
+_ORGAN_ROOM = 30
+#: Radio, en metros de adulto, por debajo del cual algo que sobresale en la entrepierna se recorta en una mujer.
+_PROTRUDES = 0.028
+#: Dónde van el útero y los ovarios respecto a la parte de arriba y de atrás de la vejiga, en metros de adulto
+#: (x hacia la cabeza, |y| desde la línea media, z hacia la espalda).
+_UTERUS_AT = (0.0, 0.0, 0.015)
+_OVARY_AT = (0.012, 0.035, 0.025)
 
 
 @dataclass(frozen=True)
@@ -49,12 +73,16 @@ class Build:
     head: float = 1.0
     #: Kilos de mama, las dos juntas. El atlas no tiene ninguna.
     breasts: float = 0.0
+    #: Sin genitales externos ni próstata, y con útero y ovarios.
+    female: bool = False
+    #: Masa en kg que se da a cada órgano de ``ORGAN_GROUPS``, al útero y a los ovarios; vacío, los del atlas.
+    organs: tuple[tuple[str, float], ...] = ()
 
     def __post_init__(self):
         for name, value in (("height", self.height), ("width", self.width),
                             ("legs", self.legs), ("head", self.head)):
-            if not 0.5 <= value <= 2.0:
-                raise ValueError(f"{name} es un factor sobre el atlas, de 0.5 a 2: {value}")
+            if not 0.25 <= value <= 2.0:
+                raise ValueError(f"{name} es un factor sobre el atlas, de 0.25 a 2: {value}")
         if abs(self.fat) > 0.1:
             raise ValueError("fat son los metros de grasa que se añaden bajo la piel, de -0.1 a 0.1")
         if not 0.0 <= self.breasts <= 5.0:
@@ -64,11 +92,194 @@ class Build:
     def plain(self) -> bool:
         """Si no cambia nada, para saltarse el trabajo."""
         return (self.height == 1.0 and self.width == 1.0 and self.fat == 0.0
-                and self.legs == 1.0 and self.head == 1.0 and self.breasts == 0.0)
+                and self.legs == 1.0 and self.head == 1.0 and self.breasts == 0.0
+                and not self.female and not self.organs)
 
     def stature(self) -> float:
         """Lo que mediría de pies a cabeza, en metros."""
         return self.height * ATLAS_HEIGHT
+
+
+def stature(organs: np.ndarray, grid: Grid3D) -> float:
+    """Lo que mide el cuerpo de pies a cabeza en la malla, en metros."""
+    there = np.nonzero((organs != ORGAN_INDEX["outside"]).any(axis=(0, 1)))[0]
+    return float(grid.x[there[-1]] - grid.x[there[0]]) + grid.dx
+
+
+def person_build(who: Person, organs: np.ndarray, grid: Grid3D) -> Build:
+    """La complexión que lleva el cuerpo entero del atlas a las medidas de ``who``.
+
+    El largo de las piernas sale de la relación entre la talla sentado y la de pie, y la cabeza de su perímetro, las
+    dos comparadas con las del hombre adulto. La anchura es la que hace que el cuerpo pese lo que pesa la referencia,
+    contando con que el músculo que le sobre pasará a grasa, que es más ligera.
+    """
+    man = person()
+    body = organs != ORGAN_INDEX["outside"]
+    lo, hi = _ends(body.any(axis=(0, 1)))
+    crotch, neck = _crotch(body, grid), _neck(body, lo, hi)
+    heavy = np.array([organ_density(o.key) if o.key != "outside" else 0.0 for o in ORGANS]) * grid.dx ** 3
+    count = np.array([np.bincount(organs[:, :, k].ravel(), minlength=len(ORGANS)) for k in range(organs.shape[2])])
+    muscle = ORGAN_INDEX["muscle"]
+    # lo que pesan las piernas, el tronco y la cabeza del atlas, enteros y sólo su músculo
+    whole, meat = (np.array([p[lo:crotch].sum(), p[crotch:neck].sum(), p[neck:].sum()])
+                   for p in (count @ heavy, count[:, muscle] * heavy[muscle]))
+    lighter = 1.0 - organ_density("fat") / organ_density("muscle")
+    legs_long, head_long = (crotch - lo) * grid.dx, (hi + 1 - neck) * grid.dx
+    trunk_long = (hi + 1 - lo) * grid.dx - legs_long - head_long
+    # parte de la talla que son piernas, y tamaño de la cabeza
+    share = (legs_long / (legs_long + trunk_long + head_long)
+             * (1.0 - who.sitting / who.height) / (1.0 - man.sitting / man.height))
+    around = who.head / man.head
+
+    def at(width: float) -> tuple[float, float, float]:
+        head = around / width  # el perímetro va con la anchura, que también estira la cabeza
+        legs = share * (trunk_long + head * head_long) / (legs_long * (1.0 - share))
+        tall = who.height / (legs * legs_long + trunk_long + head * head_long)
+        scale = tall * width ** 2 * np.array([legs, 1.0, head ** 3])
+        return head, legs, scale @ whole - lighter * (scale @ meat - who.organs["muscle"])
+
+    target = who.mass - who.organs.get("breast", 0.0)
+    low, high = 0.25, 2.0
+    for _ in range(40):
+        middle = 0.5 * (low + high)
+        low, high = (middle, high) if at(middle)[2] < target else (low, middle)
+    head, legs, _ = at(low)
+    wanted = tuple((key, kilos) for key, kilos in who.organs.items() if key != "breast")
+    return Build(who.height / ATLAS_HEIGHT, low, 0.0, legs, head, who.organs.get("breast", 0.0),
+                 who.sex == "mujer", wanted)
+
+
+def shape(organs: np.ndarray, grid: Grid3D, build: Build,
+          index_of: dict[str, int]) -> tuple[np.ndarray, Grid3D]:
+    """El cuerpo del atlas con la complexión puesta."""
+    tall = build.height
+    if build.legs != 1.0 or build.head != 1.0:
+        # antes de la talla: así la estatura que se pida sale entera, con el reparto de las proporciones
+        organs, grid = reshape_parts(organs, grid, build, index_of)
+        tall = build.stature() / stature(organs, grid) if build.height != 1.0 else 1.0
+    if tall != 1.0 or build.width != 1.0:
+        organs, grid = stretch(organs, grid, build, index_of, tall)
+    if build.female:
+        organs = make_female(organs, grid, dict(build.organs), index_of)
+    if build.organs:
+        organs = resize_organs(organs, grid, dict(build.organs), index_of)
+    # lo que se mueve o se añade sobre la piel va en la celda del atlas, donde mide lo que mide de verdad
+    if build.fat:
+        organs, grid = reshape_fat(organs, grid, build.fat, index_of)
+    if build.breasts:
+        organs, grid = add_breasts(organs, grid, build.breasts, index_of)
+    return organs, grid
+
+
+def resize_organs(organs: np.ndarray, grid: Grid3D, masses: dict[str, float],
+                  index_of: dict[str, int]) -> np.ndarray:
+    """Copia de ``organs`` con cada órgano de ``ORGAN_GROUPS`` que esté en ``masses`` (kg) a esa masa.
+
+    Crece por su superficie, capa a capa, hacia el tejido blando que tiene al lado (el encéfalo, hacia el líquido
+    cefalorraquídeo), o se rebaja dejando grasa. Si no encuentra sitio se queda con lo que quepa.
+    """
+    out = organs.copy()
+    for group, keys in ORGAN_GROUPS.items():
+        if group not in masses:
+            continue
+        labels = [index_of[k] for k in keys]
+        mask = np.isin(out, labels)
+        if not mask.any():
+            continue
+        box = _box(mask, _ORGAN_ROOM)
+        part, mine = out[box], mask[box]  # vistas: lo que se escriba en ``part`` va al cuerpo
+        left = index_of["csf" if group == "brain" else "fat"]
+        room = [left] if group in ("brain", "muscle") else [left, index_of["muscle"]]
+        if group == "heart":
+            room.append(index_of["lung"])
+        deep = ~grow(part == index_of["outside"], 1)  # creciendo no se llega a la superficie
+        missing = int(round(masses[group] / organ_density(keys[0]) / grid.dx ** 3)) - int(mine.sum())
+        while missing:
+            if missing > 0:
+                ring = grow(mine, 1) & ~mine & deep & np.isin(part, room)
+            else:  # el músculo se rebaja sólo por el lado de la grasa: engorda la de debajo de la piel, no la del hueso
+                ring = mine & grow(part == left if group == "muscle" else ~mine, 1)
+            take = min(abs(missing), int(ring.sum()))
+            if not take:
+                break
+            chosen = _first(ring, take)
+            part[chosen] = labels[0] if missing > 0 else left
+            mine[chosen] = missing > 0
+            missing -= take if missing > 0 else -take
+    return out
+
+
+def make_female(organs: np.ndarray, grid: Grid3D, masses: dict[str, float],
+                index_of: dict[str, int]) -> np.ndarray:
+    """Copia de ``organs`` sin genitales externos ni próstata y con útero y ovarios (``masses``, en kg).
+
+    El útero va en la línea media, detrás de la parte alta de la vejiga, y los ovarios a sus lados. Son bolas del
+    volumen pedido, no su forma, y ocupan grasa, músculo o asas del intestino delgado.
+    """
+    fat = index_of["fat"]
+    out = organs.copy()
+    out[out == index_of["prostate"]] = fat
+    scale = stature(out, grid) / ATLAS_HEIGHT  # en un cuerpo más pequeño, todo es más pequeño y está más cerca
+    genital = np.isin(out, [index_of["penis"], index_of["testis"]])
+    if genital.any():
+        _flatten(out, genital, int(round(_PROTRUDES * scale / grid.dx)), index_of)
+    bladder = np.isin(out, [index_of["bladder"], index_of["urine"]])
+    if not bladder.any():
+        return out
+    zs, _, xs = np.nonzero(bladder)
+    base = (grid.x[xs.max()], 0.0, grid.z[zs.max()])
+    soft = [index_of[k] for k in ("fat", "muscle", "small_intestine", "small_intestine_content")]
+    places = (("uterus", _UTERUS_AT, (0.0,), 1.0), ("ovary", _OVARY_AT, (-1.0, 1.0), 0.5))
+    for key, offset, sides, part_of in places:
+        for side in sides:
+            x, y, z = (base[0] + scale * offset[0], side * scale * offset[1], base[2] + scale * offset[2])
+            count = int(round(part_of * masses.get(key, 0.0) / organ_density(key) / grid.dx ** 3))
+            _ball_of(out, grid, (z, y, x), count, soft, index_of[key])
+    return out
+
+
+def _flatten(organs: np.ndarray, genital: np.ndarray, radius: int, index_of: dict[str, int]) -> None:
+    """Recorta lo que sobresale alrededor de los genitales y rellena de grasa lo que de ellos quede dentro.
+
+    Sobresale lo que no alcanza una bola de ``radius`` celdas metida entera en el cuerpo (una apertura morfológica):
+    el pene y el escroto con la grasa y la piel que los envuelven, pero no el pubis ni los muslos.
+    """
+    air, skin, fat = (index_of[k] for k in ("outside", "skin", "fat"))
+    radius = max(radius, 1)
+    box = _box(genital, 2 * radius)
+    part, mine = organs[box], genital[box]
+    body = part != air
+    solid = grow(distance_inside(body, radius) > radius, radius)
+    part[body & ~solid & grow(mine, radius)] = air
+    part[mine & (part != air)] = fat
+    _reskin(part, index_of)
+
+
+def _box(mask: np.ndarray, margin: int) -> tuple[slice, ...]:
+    """Caja de ``mask`` con ``margin`` celdas de sobra por cada lado."""
+    ends = (_ends(mask.any(axis=tuple(a for a in range(3) if a != axis))) for axis in range(3))
+    return tuple(slice(max(lo - margin, 0), hi + margin + 1) for lo, hi in ends)
+
+
+def _first(ring: np.ndarray, take: int) -> np.ndarray:
+    """Las ``take`` primeras celdas de ``ring`` (de delante a atrás): una capa incompleta, pero seguida, sin motas."""
+    out = np.zeros(ring.size, dtype=bool)
+    out[np.flatnonzero(ring)[:take]] = True
+    return out.reshape(ring.shape)
+
+
+def _ball_of(organs: np.ndarray, grid: Grid3D, at: tuple[float, float, float], count: int, room: list[int],
+             label: int) -> None:
+    """Pone ``label`` en las ``count`` celdas de tejido ``room`` más cercanas al punto ``at`` (z, y, x)."""
+    if count <= 0:
+        return
+    reach = int(2.0 * np.cbrt(count)) + 3
+    mid = [int(round((v - a0) / grid.dx)) for v, a0 in zip(at, (grid.z0, grid.y0, grid.x0))]
+    box = tuple(slice(max(m - reach, 0), max(m + reach + 1, 0)) for m in mid)
+    part = organs[box]
+    free = np.argwhere(np.isin(part, room))
+    far = ((free - [m - s.start for m, s in zip(mid, box)]) ** 2).sum(axis=1)
+    part[tuple(free[np.argsort(far, kind="stable")[:count]].T)] = label
 
 
 def stretch(organs: np.ndarray, grid: Grid3D, build: Build, index_of: dict[str, int],
@@ -145,14 +356,10 @@ def reshape_parts(organs: np.ndarray, grid: Grid3D, build: Build,
     """
     air, nx = index_of["outside"], organs.shape[2]
     body = organs != air
-    lo, hi = _ends(body.any(axis=(0, 1)))
-    neck = _neck(body, lo, hi) if build.head != 1.0 else hi
-    long_by, wide_by = np.ones(nx), np.ones(nx)
-    if build.legs != 1.0:
-        long_by[lo:_crotch(body, grid)] = build.legs
+    _, hi, neck, long_by = _lengths(body, grid, build)
+    wide_by = np.ones(nx)
     if build.head != 1.0:
         blend = max(int(round(0.3 * (hi - neck))), 1)
-        long_by[neck:] = build.head
         wide_by[neck:] = build.head
         wide_by[neck:neck + blend] = np.linspace(1.0, build.head, blend + 1)[1:]
     # cada plano del atlas ocupa ``long_by`` planos en el resultado; de ahí, de qué plano sale cada uno
@@ -174,6 +381,42 @@ def reshape_parts(organs: np.ndarray, grid: Grid3D, build: Build,
     new = Grid3D(out.shape[2], size[1], size[0], grid.dx, grid.x0,
                  grid.y0 - room * grid.dx, grid.z0 - room * grid.dx)
     return _trim(out, new, _margins(body), air)
+
+
+def moved(point: tuple[float, float, float], organs: np.ndarray, grid: Grid3D,
+          build: Build) -> tuple[float, float, float]:
+    """Dónde queda, con la complexión puesta, un punto ``(x, y, z)`` del cuerpo ``organs``, el que aún no la tiene.
+
+    A lo largo sigue lo que se estiran las piernas, la cabeza y la talla; de través, la anchura y, por encima del
+    cuello, el tamaño de la cabeza.
+    """
+    lo, hi, neck, long_by = _lengths(organs != ORGAN_INDEX["outside"], grid, build)
+    edge = np.concatenate(([0.0], np.cumsum(long_by)))  # dónde queda el borde de cada plano
+    # como en ``shape``: con otras proporciones manda la talla pedida; sin ellas, ``height`` es un factor sin más
+    if build.legs == 1.0 and build.head == 1.0:
+        tall = build.height
+    elif build.height == 1.0:
+        tall = 1.0
+    else:
+        tall = build.stature() / (grid.dx * (edge[hi + 1] - edge[lo]))
+    x, y, z = point
+    along = np.interp((x - grid.x0) / grid.dx + 0.5, np.arange(edge.size), edge) * tall
+    wide = build.width * (build.head if x >= grid.x[neck] else 1.0)
+    across = [float(mid + (v - mid) * wide) for v, mid in
+              ((v, 0.5 * (axis[0] + axis[-1])) for v, axis in ((y, grid.y), (z, grid.z)))]
+    return float(grid.x0 + (along - 0.5) * grid.dx), across[0], across[1]
+
+
+def _lengths(body: np.ndarray, grid: Grid3D, build: Build) -> tuple[int, int, int, np.ndarray]:
+    """Primer y último plano del cuerpo, el del cuello, y lo que se estira cada plano a lo largo."""
+    lo, hi = _ends(body.any(axis=(0, 1)))
+    neck = _neck(body, lo, hi) if build.head != 1.0 else hi
+    long_by = np.ones(body.shape[2])
+    if build.legs != 1.0:
+        long_by[lo:_crotch(body, grid)] = build.legs
+    if build.head != 1.0:
+        long_by[neck:] = build.head
+    return lo, hi, neck, long_by
 
 
 def add_breasts(organs: np.ndarray, grid: Grid3D, kilos: float,

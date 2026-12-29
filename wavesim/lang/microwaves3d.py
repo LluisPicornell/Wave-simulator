@@ -7,7 +7,7 @@ from dataclasses import replace
 import numpy as np
 
 from ..core.grid3d import Grid3D
-from ..em.maxwell3d import (C0, GAP, MU0, NPML, Chassis, Dipole, ExposureField, Loop, MaxwellSolver3D, Patch,
+from ..em.maxwell3d import (C0, GAP, MU0, NPML, Chassis, Dipole, ExposureField, Loop, MaxwellSolver3D, Patch, Slot,
                             PlaneWave, spiral_wire)
 from ..em.sar import LIMB_LIMIT, TRUNK_LIMIT, WHOLE_BODY_LIMIT, averaged_sar
 from ..materials import dielectric
@@ -34,6 +34,20 @@ _COARSEST, _FINEST = 8.0, 0.5  # mm, de la malla automática
 _AXES = {"largo": 0, "ancho": 1, "fondo": 2}  # «y» es una palabra del lenguaje: no vale como opción
 _HALF_WAVE = 0.475  # un dipolo resuena un poco antes de medir media onda
 _SHOWN_DB = 40.0
+
+
+def _box_lines(half: np.ndarray) -> list[np.ndarray]:
+    """Las doce aristas de una caja centrada en el origen; con un lado de cero, el contorno de la chapa."""
+    lines = []
+    for axis in range(3):
+        if half[axis] == 0:
+            continue
+        u, v = (m for m in range(3) if m != axis)
+        for su in (-1, 1):
+            for sv in (-1, 1):
+                end = su * half[u] * np.eye(3)[u] + sv * half[v] * np.eye(3)[v]
+                lines.append(np.array([end - half[axis] * np.eye(3)[axis], end + half[axis] * np.eye(3)[axis]]))
+    return lines
 
 
 def _patch_axes(source: Patch) -> tuple[int, int]:
@@ -73,6 +87,42 @@ def _reach(source: Dipole | Loop | Patch) -> np.ndarray:
     return 0.5 * source.length * np.eye(3)[source.axis]
 
 
+@component("ranura", "Equipo", "Una ranura o ventana cortada en el chasis de la antena: una rejilla, el hueco de "
+           "un botón o el corte que separa los tramos del marco de un móvil.", [
+    Param("tamano", "punto_3d", "lo que se corta, en los mismos tres sentidos que «chasis»: a lo largo, a lo ancho y "
+          "de fondo; un cero lo atraviesa de lado a lado", "mm", required=True),
+    Param("centro", "punto_3d", "dónde, contado desde el centro del chasis y en sus mismos ejes: si el chasis gira, "
+          "la ranura gira con él", "mm", default=(0.0, 0.0, 0.0)),
+], example="ranura { tamano: [60, 5, 0] mm, centro: [0, 20, 0] mm }",
+    notes="Va dentro de «antena», junto a «chasis», y puede haber varias. Se ajusta a las celdas, con una como poco "
+          "en cada sentido.")
+def _build_slot(args: Args, ctx, name):
+    size = args["tamano"]
+    if min(size) < 0 or max(size) <= 0:
+        raise _param_error("una ranura son tres lados que no sean negativos, y alguno mayor que cero", "tamano")
+    return SceneObject("ranura", args)
+
+
+@component("pieza", "Equipo", "Otra pieza del aparato, que va con el chasis: la placa de circuito, la batería, la "
+           "pantalla o el marco.", [
+    Param("tamano", "punto_3d", "sus lados, en los mismos tres sentidos que «chasis»; un cero deja una chapa plana, "
+          "que sólo vale de metal", "mm", required=True),
+    Param("centro", "punto_3d", "dónde, contado desde el centro del chasis y en sus mismos ejes: si el chasis gira, "
+          "la pieza gira con él", "mm", default=(0.0, 0.0, 0.0)),
+    Param("permitividad", "cantidad", "la de su material: con ella, o con «conductividad», la pieza deja de ser metal",
+          default=1.0, low=1.0, high=100.0),
+    Param("conductividad", "cantidad", "lo que conduce su material; con pérdidas, la tabla «exposicion» dice cuánta "
+          "potencia se queda en ella", "S/m", default=0.0, low=0.0, high=1e4),
+], example="pieza bateria { tamano: [60, 40, 5] mm, permitividad: 12, conductividad: 1.5 S/m }",
+    notes="Va dentro de «antena», junto a «chasis», y puede haber varias. Cada lado se ajusta a un número par de "
+          "celdas. Donde dos se pisan, o pisan al chasis, manda la última, y el metal que ya hubiera se queda.")
+def _build_piece(args: Args, ctx, name):
+    size = args["tamano"]
+    if min(size) < 0 or max(size) <= 0:
+        raise _param_error("una pieza son tres lados que no sean negativos, y alguno mayor que cero", "tamano")
+    return SceneObject("pieza", args)
+
+
 @component("antena", "Equipo", "Antena cerca del cuerpo: un hilo de media onda con la fuente en el centro, una "
            "espira cuadrada de una o varias vueltas, que es como son las bobinas de resonancia y los lectores sin "
            "contacto, o un parche sobre un plano de masa, que es la antena del WiFi y la de dentro de los móviles.", [
@@ -104,6 +154,8 @@ def _reach(source: Dipole | Loop | Patch) -> np.ndarray:
           high=1000.0, auto="tres veces la altura", advanced=True),
     Param("sustrato", "cantidad", "en un parche, la permitividad de lo que hay entre la chapa y la masa: 1 es aire, "
           "4.4 el FR-4 de las placas de circuito", default=1.0, low=1.0, high=100.0, advanced=True),
+    Param("perdidas", "cantidad", "en un parche con sustrato, su tangente de pérdidas, lo que se come el dieléctrico: "
+          "en el FR-4 ronda 0.02", default=0.0, low=0.0, high=1.0, advanced=True),
     Param("chasis", "punto_3d", "chapa o caja de metal detrás de la antena, como la placa de masa de un móvil: sus "
           "lados a lo largo, a lo ancho y de fondo, y un cero deja una chapa plana", "mm", auto="sin chasis",
           advanced=True),
@@ -117,6 +169,12 @@ def _reach(source: Dipole | Loop | Patch) -> np.ndarray:
           "de elipse, como un tubo o una lata", options=tuple(_SHAPES), default="caja", advanced=True),
     Param("cantos", "cantidad", "en un chasis redondeado, el radio con el que se redondean sus cantos", "mm",
           low=0.01, high=500.0, auto="la décima parte del lado menor de la cara", advanced=True),
+    Param("giro", "cantidad", "lo que gira el chasis alrededor de su centro: la antena se queda como estaba. Con tres "
+          "ángulos, [x, y, z], gira alrededor de x, luego de y y luego de z", "grados", default=0.0, low=-360.0,
+          high=360.0, many=True, advanced=True),
+    Param("eje_giro", "opcion", "alrededor de qué eje gira el chasis: a lo largo del cuerpo (x), a lo ancho (y) o de "
+          "delante atrás (z)", options=tuple(_AXES), auto="el de hacia donde radia la antena, que lo gira en su plano",
+          advanced=True),
     Param("permitividad", "cantidad", "en el chasis, la permitividad de su material: con ella, o con "
           "«conductividad», el chasis deja de ser metal y pasa a ser una carcasa de ese material", default=1.0,
           low=1.0, high=100.0, advanced=True),
@@ -126,9 +184,16 @@ def _reach(source: Dipole | Loop | Patch) -> np.ndarray:
     Param("potencia", "cantidad", "la que entrega la antena: lo que radia y lo que absorbe el cuerpo", "W",
           default=1.0, low=0.0, high=1e5),
 ], example="antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia: 0.25 W }",
+    children=(Child("ranura", "una ranura o ventana cortada en el chasis"),
+              Child("pieza", "otra pieza del aparato, como la batería o la placa")),
     notes="Va dentro de «microondas_3d».")
 def _build_antenna(args: Args, ctx, name):
     return SceneObject("antena", args)
+
+
+def _material(args: Args) -> bool:
+    """Si un chasis o una pieza es de un material, y no de metal."""
+    return float(args["permitividad"]) > 1.0 or float(args["conductividad"]) > 0.0
 
 
 class Microwaves3D(Simulation3D):
@@ -157,6 +222,7 @@ class Microwaves3D(Simulation3D):
                       f"{self.dx / MM:.2g}: el resultado saldrá aproximado. Baja «resolucion»")
         self.source, self.way = self._antenna(grid, solid) if self.antenna else self._wave()
         self.chassis = self._chassis() if self.antenna else None
+        self.boxes = () if self.chassis is None else (self.chassis, *self._pieces())  # el chasis y lo que va con él
         self.grid = self._box(grid, solid)
 
     # --- fuentes --------------------------------------------------------------
@@ -184,12 +250,15 @@ class Microwaves3D(Simulation3D):
                              "Cambia «punto» o «angulo» para que apunte a él.")
         loop, patch = a["tipo"] == "espira", a["tipo"] == "parche"
         for kind, names in (("espira", ("vueltas", "paso")),
-                            ("parche", ("ancho", "altura", "sonda", "masa", "sustrato"))):
+                            ("parche", ("ancho", "altura", "sonda", "masa", "sustrato", "perdidas"))):
             if a["tipo"] != kind:
                 for name in names:
                     if self.antenna.args.given(name):
                         raise _param_error(f"eso es de una {kind}" if kind == "espira" else f"eso es de un {kind}",
                                            name, f"Quítalo, o pon «tipo: {kind}».")
+        if a["perdidas"] and a["sustrato"] == 1.0:
+            raise _param_error("las pérdidas son del sustrato, y entre el parche y la masa hay aire", "perdidas",
+                               "Pon «sustrato», por ejemplo 4.4, que es el FR-4.")
         wave = C0 / self.f0
         normal = int(np.argmax(np.abs(way)))
         if patch and axis == normal:
@@ -206,7 +275,8 @@ class Microwaves3D(Simulation3D):
             if patch:
                 return Patch(middle, (length, across), tall, normal,
                              a["sonda"] * MM if a["sonda"] is not None else 0.3 * length,
-                             a["masa"] * MM if a["masa"] is not None else 3 * abs(tall), axis, a["sustrato"])
+                             a["masa"] * MM if a["masa"] is not None else 3 * abs(tall), axis, a["sustrato"],
+                             a["perdidas"])
             if not loop:
                 return Dipole(middle, length, axis)
             return Loop(middle, 0.5 * length, axis, a["vueltas"], a["paso"] * MM if a["paso"] else None)
@@ -235,10 +305,17 @@ class Microwaves3D(Simulation3D):
     def _chassis(self) -> Chassis | None:
         """La chapa, la caja o la carcasa de detrás, alineada con los ejes y centrada tras la antena."""
         a = self.antenna.args
+        slots, pieces = a.of_type("ranura"), a.of_type("pieza")
         if a["chasis"] is None:
-            for name in ("detras", "pared", "permitividad", "conductividad", "forma", "cantos"):
+            for name in ("detras", "pared", "permitividad", "conductividad", "forma", "cantos", "giro", "eje_giro"):
                 if self.antenna.args.given(name):
                     raise _param_error("eso es del chasis, y aquí no hay", name, "Quítalo, o pon «chasis».")
+            if slots:
+                raise SceneError("las ranuras se cortan en un chasis, y aquí no hay", slots[0].span,
+                                 "Quita «ranura», o pon «chasis».")
+            if pieces:
+                raise SceneError("las piezas van con un chasis, y aquí no hay", pieces[0].span,
+                                 "Quita «pieza», o pon «chasis»: la placa principal puede serlo.")
             return None
         size = tuple(float(s) * MM for s in a["chasis"])
         if min(size) < 0 or max(size) <= 0:
@@ -246,9 +323,10 @@ class Microwaves3D(Simulation3D):
         normal = int(np.argmax(np.abs(self.way)))
         back = -np.sign(self.way[normal]) * np.eye(3)[normal]  # del cuerpo hacia fuera
         gap = a["detras"] * MM if a["detras"] is not None else 2 * self.dx
-        at = np.array(self.source.center) + (_reach(self.source)[normal] + gap + 0.5 * size[normal]) * back
-        material = float(a["permitividad"]) > 1.0 or float(a["conductividad"]) > 0.0
-        if material and min(size) < self.dx:
+        if a.given("eje_giro") and not a["giro"]:
+            raise _param_error("«eje_giro» dice alrededor de qué gira el chasis: falta cuánto", "eje_giro",
+                               "Pon «giro», por ejemplo «giro: 30 grados».")
+        if _material(a) and self._flat(size):
             raise _param_error(f"una carcasa de material necesita al menos una celda de {self.dx / MM:.2g} mm de "
                                "grueso por cada lado, y una chapa sin grosor sólo puede ser de metal", "chasis",
                                "Engorda el chasis, baja «resolucion», o quita «permitividad» y «conductividad».")
@@ -274,14 +352,64 @@ class Microwaves3D(Simulation3D):
             self.warn(f"la pared del chasis mide menos de una celda de {self.dx / MM:.2g} mm, así que saldrá de una "
                       "celda de grueso. Baja «resolucion» o sube «pared»")
         sigma = float(a["conductividad"])
-        if sigma > 0.0:
-            skin = float(np.sqrt(2.0 / (2 * np.pi * self.f0 * MU0 * sigma)))
-            if skin < 0.5 * self.dx:
-                self.warn(f"con {sigma:.3g} S/m la corriente entra {skin * 1e3:.2g} mm en el chasis, menos de media "
-                          f"celda de {self.dx / MM:.2g} mm: eso no se resuelve, y para un metal sale mejor dejar "
-                          "«conductividad» en cero, que es metal perfecto")
-        return Chassis(tuple(float(v) for v in at), size, wall=wall, permittivity=float(a["permitividad"]),
-                       conductivity=sigma, shape=shape, corner=corner)
+        self._check_skin(sigma, "el chasis")
+        turn = a["giro"] if isinstance(a["giro"], tuple) else (a["giro"],)
+        if len(turn) not in (1, 3):
+            raise _param_error("«giro» es un ángulo, o tres: uno alrededor de cada eje, [x, y, z]", "giro")
+        if len(turn) == 3 and a.given("eje_giro"):
+            raise _param_error("con tres ángulos ya se sabe alrededor de qué ejes gira", "eje_giro",
+                               "Quita «eje_giro».")
+        box = Chassis((0.0, 0.0, 0.0), size, wall=wall, permittivity=float(a["permitividad"]), conductivity=sigma,
+                      shape=shape, corner=corner, turn=turn if len(turn) == 3 else turn[0],
+                      turn_axis=_AXES[a["eje_giro"]] if a["eje_giro"] else normal,
+                      slots=tuple(Slot(tuple(MM * v for v in s.args["tamano"]),
+                                       tuple(MM * v for v in s.args["centro"])) for s in slots))
+        if self._tips_over(box):
+            raise _param_error(f"un chasis de menos de dos celdas de {self.dx / MM:.2g} mm de grueso sólo puede girar "
+                               "en su plano", "giro", "Gíralo alrededor de su lado menor («eje_giro»), o engórdalo.")
+        # «detras» es la distancia a lo que más se le acerca, así que cuenta lo que abulta ya girado
+        at = np.array(self.source.center) + (_reach(self.source)[normal] + gap + box.half_extent[normal]) * back
+        return replace(box, center=tuple(float(v) for v in at))
+
+    def _flat(self, size: tuple[float, ...]) -> list[int]:
+        """Los lados que en la malla se quedan en una chapa: cada lado se ajusta a un número par de celdas."""
+        return [axis for axis in range(3) if round(0.5 * size[axis] / self.dx) == 0]
+
+    def _tips_over(self, box: Chassis) -> bool:
+        """Si el giro saca de su plano una chapa que se queda sin grosor en la malla."""
+        flat = self._flat(box.size)
+        return bool(flat) and not any(abs(box.rotation[axis, axis]) > 1.0 - 1e-9 for axis in flat)
+
+    def _check_skin(self, sigma: float, what: str) -> None:
+        if sigma <= 0.0:
+            return
+        skin = float(np.sqrt(2.0 / (2 * np.pi * self.f0 * MU0 * sigma)))
+        if skin < 0.5 * self.dx:
+            self.warn(f"con {sigma:.3g} S/m la corriente entra {skin * 1e3:.2g} mm en {what}, menos de media celda de "
+                      f"{self.dx / MM:.2g} mm: eso no se resuelve, y para un metal sale mejor dejar «conductividad» en "
+                      "cero, que es metal perfecto")
+
+    def _pieces(self) -> list[Chassis]:
+        """Las otras piezas, colocadas desde el centro del chasis y giradas con él."""
+        out = []
+        for number, piece in enumerate(self.antenna.args.of_type("pieza"), 1):
+            a = piece.args
+            label = f"la pieza «{piece.name}»" if piece.name else f"la pieza {number}"
+            size = tuple(float(s) * MM for s in a["tamano"])
+            if _material(a) and self._flat(size):
+                raise SceneError(f"{label} es de material y necesita más de una celda de {self.dx / MM:.2g} mm de "
+                                 "grueso por cada lado: una chapa sin grosor sólo puede ser de metal", piece.span,
+                                 "Engórdala, baja «resolucion», o quita «permitividad» y «conductividad».")
+            self._check_skin(float(a["conductividad"]), label)
+            at = np.array(self.chassis.center) + self.chassis.rotation @ (MM * np.array(a["centro"]))
+            box = Chassis(tuple(float(v) for v in at), size, permittivity=float(a["permitividad"]),
+                          conductivity=float(a["conductividad"]), turn=self.chassis.turn,
+                          turn_axis=self.chassis.turn_axis, label=label)
+            if self._tips_over(box):
+                raise SceneError(f"{label} es una chapa y el giro la saca de su plano", piece.span,
+                                 "Dale dos celdas de grueso, o gira el chasis alrededor del lado menor de la pieza.")
+            out.append(box)
+        return out
 
     def _box(self, grid: Grid3D, solid: np.ndarray) -> Grid3D:
         """La malla: el cuerpo entero y la antena, con dos celdas de aire."""
@@ -295,10 +423,10 @@ class Microwaves3D(Simulation3D):
         if self.antenna:
             arm = _reach(self.source) + 2 * self.dx
             first, last = np.array(self.source.center) - arm, np.array(self.source.center) + arm
-            if self.chassis is not None:
-                room = 0.5 * np.array(self.chassis.size) + 2 * self.dx
-                first = np.minimum(first, np.array(self.chassis.center) - room)
-                last = np.maximum(last, np.array(self.chassis.center) + room)
+            for box in self.boxes:
+                room = box.half_extent + 2 * self.dx
+                first = np.minimum(first, np.array(box.center) - room)
+                last = np.maximum(last, np.array(box.center) + room)
             # un número entero de celdas, para que las de un segmento sigan en su sitio
             low = low - self.dx * np.maximum(np.ceil((low - first) / self.dx), 0)
             high = np.maximum(high, last)
@@ -315,7 +443,7 @@ class Microwaves3D(Simulation3D):
                         f"unos {steps * periods:.0f} pasos")
 
     # --- montaje --------------------------------------------------------------
-    def _shaped_lines(self, at: np.ndarray, half: np.ndarray) -> list[np.ndarray]:
+    def _shaped_lines(self, half: np.ndarray) -> list[np.ndarray]:
         """La silueta de un chasis con forma: su contorno en las dos caras y las cuatro aristas que las unen."""
         box = self.chassis
         order = sorted(range(3), key=lambda axis: half[axis])
@@ -331,29 +459,21 @@ class Microwaves3D(Simulation3D):
                 across[0].append(su * (half[u] - box.corner) + box.corner * np.cos(arc))
                 across[1].append(sv * (half[v] - box.corner) + box.corner * np.sin(arc))
             across = [np.concatenate(side + [side[0][:1]]) for side in across]
-        ring = at + np.outer(across[0], np.eye(3)[u]) + np.outer(across[1], np.eye(3)[v])
+        ring = np.outer(across[0], np.eye(3)[u]) + np.outer(across[1], np.eye(3)[v])
         lines = [ring + side * half[axis] * np.eye(3)[axis] for side in (-1, 1)]
         for n in range(0, len(ring) - 1, (len(ring) - 1) // 4):  # las aristas que unen las dos caras
             lines.append(np.array([ring[n] - half[axis] * np.eye(3)[axis], ring[n] + half[axis] * np.eye(3)[axis]]))
         return lines
 
     def _chassis_lines(self) -> list[np.ndarray]:
-        """Las doce aristas de la caja del chasis, el contorno si es una chapa, o la silueta de la forma que lleve."""
+        """Las aristas de la caja del chasis o la silueta de la forma que lleve, y las de sus ranuras, ya giradas."""
         box = self.chassis
-        at, half = np.array(box.center), 0.5 * np.array(box.size)
-        if box.shape != "box":
-            return self._shaped_lines(at, half)
-        lines = []
-        for axis in range(3):
-            if half[axis] == 0:
-                continue
-            u, v = (m for m in range(3) if m != axis)
-            for su in (-1, 1):
-                for sv in (-1, 1):
-                    end = at + su * half[u] * np.eye(3)[u] + sv * half[v] * np.eye(3)[v]
-                    lines.append(np.array([end - half[axis] * np.eye(3)[axis],
-                                           end + half[axis] * np.eye(3)[axis]]))
-        return lines
+        half = 0.5 * np.array(box.size)
+        lines = self._shaped_lines(half) if box.shape != "box" else _box_lines(half)
+        for slot in box.slots:
+            side = np.where(np.array(slot.size) > 0, 0.5 * np.array(slot.size), half)  # el cero, de lado a lado
+            lines += [np.array(slot.center) + line for line in _box_lines(side)]
+        return [np.array(box.center) + line @ box.rotation.T for line in lines]
 
     def _gear(self) -> tuple[Beamlines, ...]:
         if self.antenna:
@@ -379,6 +499,10 @@ class Microwaves3D(Simulation3D):
             gear = (Beamlines("antena", lines_in_mm(shown)),)
             if self.chassis is not None:
                 gear += (Beamlines("chasis", lines_in_mm(self._chassis_lines())),)
+            if len(self.boxes) > 1:
+                pieces = [np.array(box.center) + line @ box.rotation.T
+                          for box in self.boxes[1:] for line in _box_lines(0.5 * np.array(box.size))]
+                gear += (Beamlines("piezas", lines_in_mm(pieces)),)
             return gear
         # Una flecha que llega al cuerpo, y el campo eléctrico en su cola
         g = self.grid
@@ -423,7 +547,7 @@ class Microwaves3D(Simulation3D):
     def compute(self, progress) -> dict:
         ph = self._phantom()
         try:
-            r = MaxwellSolver3D(ph, self.f0).run(self.source, progress=progress, chassis=self.chassis)
+            r = MaxwellSolver3D(ph, self.f0).run(self.source, progress=progress, chassis=self.boxes or None)
         except (ValueError, RuntimeError) as e:
             raise SceneError(str(e), self.antenna.span if self.antenna else None,
                              "Sepárala con «distancia» o cambia «eje»." if "toca" in str(e) else None) from None
@@ -440,11 +564,18 @@ class Microwaves3D(Simulation3D):
                "sar": sar.astype(np.float32), "sar_10g": averaged_sar(heat, r.density, solid, self.dx),
                "absorbed": power * r.absorbed_power, "mass": float(r.density[solid].sum() * self.dx**3),
                "impedance": r.impedance}
+        # Lo que se queda en el aparato, que no lo recibe el cuerpo
+        names = ("la carcasa", *(box.label for box in self.boxes[1:]))
+        out["device"] = [(name, power * watts) for name, box, watts in zip(names, self.boxes, r.part_power)
+                         if box.conductivity > 0.0]
+        if r.substrate_power:
+            out["device"].append(("el sustrato", power * r.substrate_power))
         n = len(tissue_keys())
         weight = np.bincount(ph.labels.ravel(), r.density.ravel(), n) * self.dx**3
         out["tissues"] = (np.bincount(ph.labels.ravel(), heat.ravel(), n) * self.dx**3, weight)
         # Una extremidad suelta, o un segmento, son todo brazo o pierna
-        out["limbs"] = limb_cells(self.grid, solid) if self.whole and not REGIONS[self.body.region].paired else solid
+        trunk = self.whole and not REGIONS[self.body.region].paired
+        out["limbs"] = limb_cells(self.grid, solid, **self.body.limb_marks()) if trunk else solid
         return out
 
     def _instant(self, r: ExposureField, power: float) -> np.ndarray:
@@ -498,6 +629,10 @@ class Microwaves3D(Simulation3D):
                          if self.antenna.args["potencia"] else 0.0, "", ""))
             rows.append(("impedancia de la antena [ohm]", f"{z.real:.0f} {'+' if z.imag >= 0 else '−'} "
                          f"{abs(z.imag):.0f}j", "", ""))
+        for name, watts in d["device"]:
+            rows.append((f"potencia que se queda en {name}", make(watts, POWER), "", ""))
+            if self.antenna and self.antenna.args["potencia"]:
+                rows.append(("   de la que entrega la antena [%]", 100 * watts / self.antenna.args["potencia"], "", ""))
         rows.append(("SAR media del cuerpo [W/kg]", mean, WHOLE_BODY_LIMIT, 100 * mean / WHOLE_BODY_LIMIT)
                     if everything else ("SAR media de la parte simulada [W/kg]", mean, "", ""))
         for name, where, limit in (("cabeza y tronco", ~d["limbs"], TRUNK_LIMIT), ("brazos y piernas", d["limbs"],

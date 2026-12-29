@@ -1,12 +1,15 @@
-"""Validación del chasis de Maxwell en 3D: carcasa hueca, material con pérdidas y antena envuelta.
+"""Validación del chasis de Maxwell en 3D: carcasa hueca, material con pérdidas, forma, giro, ranuras y piezas.
 
 Uso (desde la raíz del repositorio; necesita Numba):
 
-    python benchmarks/chassis3d_validation.py                  # todo (~2 min en 4 núcleos)
+    python benchmarks/chassis3d_validation.py                  # todo (~5 min en 4 núcleos)
     python benchmarks/chassis3d_validation.py --case carcasa   # hueca frente a maciza (~25 s)
     python benchmarks/chassis3d_validation.py --case capas     # lámina con pérdidas (~1 min)
     python benchmarks/chassis3d_validation.py --case envuelta  # dipolo dentro de una carcasa (~40 s)
     python benchmarks/chassis3d_validation.py --case forma     # cantos redondeados y cilindro (~2 min)
+    python benchmarks/chassis3d_validation.py --case giro      # chapa inclinada y girada (~1 min)
+    python benchmarks/chassis3d_validation.py --case ranura    # antena de ranura frente a Babinet (~1 min)
+    python benchmarks/chassis3d_validation.py --case balance   # lo que entra frente a lo que se queda (~20 s)
 
 Las tablas de la sección «La carcasa» de ``docs/validacion/microondas3d.md`` salen de aquí.
 
@@ -17,6 +20,11 @@ Las tablas de la sección «La carcasa» de ``docs/validacion/microondas3d.md`` 
 3. ``envuelta``: el mismo dipolo metido en una carcasa de plástico hueca, al aire, con pérdidas y sin hueco.
 4. ``forma``: lo que ocupa un chasis redondeado y uno cilíndrico frente a la cuenta exacta, y lo que le cambian a la
    antena que tienen delante.
+5. ``giro``: una chapa grande inclinada sobre el eje del dipolo tiene que verse como una paralela a la distancia a la
+   que queda su plano, y girada en su plano, como sin girar.
+6. ``ranura``: una ranura en una chapa es la complementaria de un dipolo, así que ``Z_ranura * Z_dipolo = eta**2 / 4``.
+7. ``balance``: dentro de una caja gruesa con pérdidas, lo que se queda en ella y en el sustrato del parche tiene que
+   sumar lo que entrega la antena, que se mide aparte, en la fuente.
 """
 
 import argparse
@@ -29,8 +37,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from wavesim.core.grid3d import Grid3D  # noqa: E402
-from wavesim.em.maxwell3d import (C0, EPS0, MU0, Chassis, Dipole, MaxwellSolver3D,  # noqa: E402
-                                  PlaneWave, _chassis_cells)
+from wavesim.em.maxwell3d import (C0, EPS0, MU0, Chassis, Dipole, MaxwellSolver3D, Patch,  # noqa: E402
+                                  PlaneWave, Slot, _chassis_cells)
 from wavesim.phantoms.limb3d import Phantom3D  # noqa: E402
 from wavesim.phantoms.phantom import TISSUE_INDEX  # noqa: E402
 
@@ -189,8 +197,95 @@ def case_forma() -> None:
           f"campo medio en el plano que queda un cuarto de onda por detrás, con 1 V en la fuente.")
 
 
+def case_giro() -> None:
+    """Chapa girada: inclinada frente a la teoría de imágenes, y girada en su plano frente a sin girar."""
+    print("\n## El chasis girado")
+    wave = C0 / F
+    dx = 0.01
+    n = int(round(2.7 * wave / dx))
+    ph = _air(n, n, dx)
+    side = 1.5 * wave
+    wire = Dipole((0.0, 0.0, 0.0), 0.5 * wave, axis=0)
+
+    def z(deep: float, thick: float, turn: float = 0.0, axis: int = 0) -> str:
+        box = Chassis((0.0, 0.0, -deep), (side, side, thick), turn=turn, turn_axis=axis)
+        value = MaxwellSolver3D(ph, F).run(wire, tol=2e-3, max_periods=60, chassis=box).impedance
+        return f"{value.real:.0f} {value.imag:+.0f}j Ω"
+
+    print("\n| Chapa | Inclinada sobre el eje del dipolo | Paralela a d·cos θ | Paralela a d |")
+    print("|---|---|---|---|")
+    for turn, deep in ((30.0, 0.07), (45.0, 0.085)):
+        seen = dx * round(deep * np.cos(np.radians(turn)) / dx)
+        print(f"| {turn:.0f}° a {1e3 * deep:.0f} mm | {z(deep, 2 * dx, turn)} | {z(seen, 2 * dx)} "
+              f"(a {1e3 * seen:.0f} mm) | {z(deep, 2 * dx)} |")
+    print("\n| Giro de la chapa en su plano | Impedancia |")
+    print("|---|---|")
+    for turn in (0.0, 15.0, 30.0, 45.0):
+        print(f"| {turn:.0f}° | {z(0.07, 0.0, turn, 2)} |")
+    print(f"\nDipolo de {0.5 * wave * 1e3:.0f} mm a 1 GHz, celdas de {dx * 1e3:.0f} mm, chapas cuadradas de "
+          f"{side * 1e3:.0f} mm.")
+
+
+def case_ranura() -> None:
+    """Antena de ranura en una chapa frente a su dipolo complementario (principio de Babinet)."""
+    print("\n## La ranura, frente a Babinet")
+    dx = 0.01
+    eta = np.sqrt(MU0 / EPS0)
+    freqs = (0.90e9, 0.97e9, 1.04e9, 1.11e9)
+
+    def curve(n: int, source: Dipole, box: Chassis | None) -> list[complex]:
+        o = -(n // 2) * dx + 0.5 * dx  # el vértice del medio cae en el cero
+        g = Grid3D(n, n, n, dx, o, o, o)
+        ph = Phantom3D(g, np.full(g.shape, AIR, np.uint8))
+        return [MaxwellSolver3D(ph, f).run(source, tol=2e-3, max_periods=80, chassis=box).impedance for f in freqs]
+
+    def resonance(values: list[complex]) -> float:
+        for (f0, a), (f1, b) in zip(zip(freqs, values), zip(freqs[1:], values[1:])):
+            if a.imag * b.imag <= 0:
+                return f0 - a.imag * (f1 - f0) / (b.imag - a.imag)
+        return float("nan")
+
+    wire = curve(60, Dipole((0.5 * dx, 0.0, 0.0), 13 * dx, axis=0), None)
+    slot = Slot((14 * dx, dx, 0.0), (0.0, 0.5 * dx, 0.0))
+    print("\n| Antena | " + " | ".join(f"{f / 1e9:.2f} GHz" for f in freqs) + " | Resonancia |")
+    print("|---|" + "---|" * (len(freqs) + 1))
+
+    def row(name: str, values: list[complex]) -> None:
+        cells = " | ".join(f"{v.real:.0f} {v.imag:+.0f}j" for v in values)
+        print(f"| {name} | {cells} | {resonance(values) / 1e9:.3f} GHz |")
+
+    row("hilo de 13 aristas", wire)
+    plates = []
+    for side in (0.45, 0.60, 0.75):
+        feed = Dipole((0.0, 0.5 * dx, 0.0), 3 * dx, axis=1)
+        box = Chassis((0.0, 0.0, 0.0), (side, side, 0.0), slots=(slot,))
+        plates.append((side, curve(int(round(side / dx)) + 24, feed, box)))
+        row(f"ranura de 14 celdas en chapa de {1e2 * side:.0f} cm", plates[-1][1])
+    print("\n| Chapa | " + " | ".join(f"{f / 1e9:.2f} GHz" for f in freqs) + " |")
+    print("|---|" + "---|" * len(freqs))
+    for side, values in plates:
+        cells = " | ".join(f"{p.real:.2f} {p.imag:+.2f}j" for p in (s * w / (eta**2 / 4) for s, w in zip(values, wire)))
+        print(f"| {1e2 * side:.0f} cm | {cells} |")
+
+
+def case_balance() -> None:
+    """Lo que entrega la antena frente a lo que se queda en una caja con pérdidas y en el sustrato."""
+    f = 2.45e9
+    print("| Celda | Caja | Antena | En la caja | En el sustrato | Suma |\n|---|---|---|---|---|---|")
+    for dx, wall, sigma in ((0.004, 0.024, 1.0), (0.006, 0.024, 1.0), (0.004, 0.020, 0.5)):
+        phantom = _air(int(round(0.14 / dx)), int(round(0.14 / dx)), dx)
+        box = Chassis((0.0, 0.0, 0.0), (0.12, 0.12, 0.12), wall=wall, conductivity=sigma)
+        patch = Patch((0.0, 0.0, 0.0), (0.028, 0.032), 0.008, feed=0.008, margin=0.008, substrate=4.4,
+                      loss_tangent=0.02)
+        for name, antenna in (("dipolo", Dipole((0.0, 0.0, 0.0), 0.05)), ("parche", patch)):
+            r = MaxwellSolver3D(phantom, f).run(antenna, chassis=box, tol=1e-3)
+            parts = (r.part_power[0] / r.input_power, r.substrate_power / r.input_power)
+            print(f"| {1e3 * dx:.0f} mm | {sigma:g} S/m, {1e3 * wall:.0f} mm | {name} | {100 * parts[0]:.1f} % | "
+                  f"{100 * parts[1]:.1f} % | {100 * sum(parts):.1f} % |")
+
+
 CASES = {"carcasa": case_carcasa, "capas": case_capas, "envuelta": case_envuelta,
-         "forma": case_forma}
+         "forma": case_forma, "giro": case_giro, "ranura": case_ranura, "balance": case_balance}
 
 
 def main() -> None:

@@ -25,7 +25,7 @@ está calculando. Coincidir quiere decir que ninguno de los dos arrastra un erro
 |---|---|---|---|---|
 | Riego fijo | Pennes lineal, 1.2·10⁵ W/m³ | 44.60 °C | 44.60 °C | 0.03 % del aumento |
 | Riego variable | el riego sube con la temperatura, misma potencia | 42.87 °C | 42.87 °C | 0.03 % |
-| Coagulación | además, Arrhenius y vasos que se paran, 4·10⁵ W/m³ | 63.09 °C | 63.09 °C | 0.02 % |
+| Coagulación | además, Arrhenius del músculo y vasos que se paran, 4·10⁵ W/m³ | 59.55 °C | 59.54 °C | 0.03 % |
 
 El pico es el del instante en que se apaga la fuente; la diferencia es la mayor de los dos perfiles (al apagar y al
 final) en porcentaje del aumento sobre 37 °C.

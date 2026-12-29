@@ -1,4 +1,4 @@
-"""Lecturas no cartesianas del simulador de Bloch espacial: radial y espiral.
+"""Las otras lecturas del simulador de Bloch espacial: radial, espiral y eco-planar.
 
 El pulso, los isocromatos y sus artefactos son los de ``spatial.py``; aquí sólo cambia el recorrido del espacio k.
 
@@ -6,9 +6,14 @@ El pulso, los isocromatos y sus artefactos son los de ``spatial.py``; aquí sól
   diámetro no cabe antes (UTE), cada disparo lee un radio desde el centro y empieza en TE.
 - **Espiral**: varias espirales de Arquímedes entrelazadas desde el centro, tan rápidas como permiten el gradiente
   máximo y su velocidad de subida. Empiezan en TE.
+- **Eco-planar (EPI)**: todas las líneas del espacio k tras una sola excitación, leídas en zigzag, con el centro en TE.
+  Es como se adquiere la difusión. Una línea dura poco, pero entre una y la siguiente pasa todo ese tiempo, así que
+  lo que está fuera de resonancia se desplaza muchos píxeles **en la dirección de fase** (``z``): el campo que deforman
+  el aire y el hueso estira y encoge la imagen, y la grasa sale corrida.
 
 Con la destrucción ideal de la coherencia al final del TR todos los disparos parten del mismo estado, así que en cada
-instante de la lectura sólo se diferencian en el punto ``k`` que leen. La señal es la suma directa sobre los
+instante de la lectura sólo se diferencian en el punto ``k`` que leen (la eco-planar, de un disparo, se suma línea a
+línea: ``_by_lines``). La señal es la suma directa sobre los
 isocromatos, sin interpolar en una malla: como están en filas y columnas, ``exp(-i k·r)`` se separa en ``x`` y ``z`` y
 la suma son dos productos de matrices por instante.
 
@@ -16,7 +21,8 @@ La imagen es la suma ``sum_m w_m s_m exp(i k_m·r)``, también directa, con ``w_
 cada muestra. Fuera de la frecuencia de resonancia (grasa, susceptibilidad) una lectura cartesiana desplaza y éstas
 emborronan. Con menos disparos de los que pide el campo de visión aparecen rayas (radial) o remolinos (espiral).
 
-Los gradientes radiales suben al instante, como los cartesianos de ``spatial.py``. Unidades: SI, ``k`` en rad/m.
+Los gradientes radiales y los de la EPI suben al instante, como los cartesianos de ``spatial.py``. Unidades: SI, ``k``
+en rad/m.
 """
 
 from __future__ import annotations
@@ -34,6 +40,8 @@ from .spatial import (GAMMA, ADC, Free, Isochromats, SliceSelection, Spoil, _app
 #: Gradiente máximo (T/m) y velocidad de subida (T/m/s) de un equipo clínico corriente.
 G_MAX = 40e-3
 SLEW_MAX = 150.0
+#: Ancho de banda por píxel de la EPI (Hz), si el gradiente máximo lo permite: cuanto más, menos distorsión.
+EPI_BANDWIDTH = 2000.0
 
 
 @dataclass(frozen=True)
@@ -41,6 +49,7 @@ class Trajectory:
     """Recorrido del espacio k: ``kx``, ``kz`` y ``area`` tienen forma ``(disparos, muestras)``.
 
     ``area`` es la parte del espacio k que representa cada muestra ((rad/m)²) y ``echo`` la muestra que se lee en TE.
+    ``line``: en la eco-planar, muestras de cada línea (``kz`` fijo); 0 en las demás.
     """
 
     kind: str
@@ -49,6 +58,7 @@ class Trajectory:
     area: np.ndarray
     dwell: float
     echo: int
+    line: int = 0
 
     @property
     def shots(self) -> int:
@@ -116,13 +126,43 @@ def spiral_trajectory(fov: float, voxel: float, shots: int = 16, g_max: float = 
                       np.tile(area, (shots, 1)), dwell, 0)
 
 
-def plan(kind: str, seq: Sequence, b0: float, fov: float, voxel: float, bandwidth: float | None = None,
-         shots: int | None = None, selection: SliceSelection | None = None) -> tuple[Trajectory, float]:
-    """Trayectoria ``"radial"`` o ``"spiral"`` con lo que falte por decidir, y su ancho de banda por píxel (Hz).
+def epi_trajectory(fov: float | tuple[float, float], voxel: float, bandwidth: float) -> Trajectory:
+    """Eco-planar de un disparo: líneas de ``kz`` creciente leídas en ``kx`` alternando el sentido.
+
+    ``fov``: (alto, ancho) del campo de visión (m), o el lado si es cuadrado; ``z`` es la dirección de fase. El salto de
+    una línea a la siguiente es instantáneo, así que la lectura dura ``líneas / bandwidth``. Los tiempos son ideales:
+    sin retrasos entre gradientes no hay fantasma N/2.
+    """
+    height, width = np.broadcast_to(np.asarray(fov, float), 2)
+    lines, n = (2 * int(np.ceil(side / voxel / 2)) for side in (height, width))
+    dkz, dkx = 2 * np.pi / height, 2 * np.pi / width
+    kx = np.tile((np.arange(n) - n // 2) * dkx, (lines, 1))
+    kx[1::2] = kx[1::2, ::-1]
+    kz = np.repeat(((np.arange(lines) - lines // 2) * dkz)[:, None], n, axis=1)
+    centre = int(np.argmin(kx**2 + kz**2))
+    return Trajectory("epi", kx.reshape(1, -1), kz.reshape(1, -1), np.full((1, lines * n), dkx * dkz),
+                      1.0 / (bandwidth * n), centre, n)
+
+
+def plan(kind: str, seq: Sequence, b0: float, fov: float | tuple[float, float], voxel: float,
+         bandwidth: float | None = None, shots: int | None = None,
+         selection: SliceSelection | None = None) -> tuple[Trajectory, float]:
+    """Trayectoria ``"radial"``, ``"spiral"`` o ``"epi"`` con lo que falte por decidir, y su ancho de banda (Hz/píxel).
 
     El de la radial es 130 Hz, o con ecos ultracortos el que da ``G_MAX``: el hueso pierde la señal en medio
-    milisegundo y una lectura lenta lo emborrona. La espiral la marcan los gradientes (NaN) y son 16 por defecto.
+    milisegundo y una lectura lenta lo emborrona. La espiral la marcan los gradientes (NaN) y son 16 por defecto. La
+    eco-planar es de un solo disparo y va tan deprisa como puede, hasta ``EPI_BANDWIDTH``.
+
+    ``fov``: diámetro sin repeticiones, o los lados (alto, ancho) del campo de visión, que la eco-planar usa por
+    separado y las otras cubren con su diagonal.
     """
+    if kind == "epi":
+        if shots is not None:
+            raise ValueError("la EPI lee todo el espacio k en un solo disparo")
+        if bandwidth is None:
+            bandwidth = min(EPI_BANDWIDTH, GAMMA_BAR * G_MAX * voxel)
+        return epi_trajectory(fov, voxel, bandwidth), bandwidth
+    fov = float(np.hypot(*fov)) if np.ndim(fov) else fov
     if kind == "spiral":
         return spiral_trajectory(fov, voxel, 16 if shots is None else shots), float("nan")
     if bandwidth is None:
@@ -156,7 +196,10 @@ def acquire(iso: Isochromats, seq: Sequence, b0: float, traj: Trajectory, select
     delay = gap - traj.echo * traj.dwell
     rest = seq.tr * 1e-3 - (before + seq.te * 1e-3 + (n - traj.echo) * traj.dwell)
     if delay < 0:
-        raise ValueError(f"{seq.name}: la lectura empieza antes del último pulso; sube el ancho de banda")
+        wider = ""
+        if traj.line:
+            wider = " o agranda el vóxel: la EPI lee la imagen de una vez y se usa con vóxeles de 1,5 a 3 mm"
+        raise ValueError(f"{seq.name}: la lectura empieza antes del último pulso; sube el ancho de banda{wider}")
     if rest < 0:
         raise ValueError(f"{seq.name}: la lectura ({n * traj.dwell * 1e3:.1f} ms) no cabe con TR = {seq.tr:g} ms; usa "
                          "más disparos o más ancho de banda")
@@ -171,12 +214,14 @@ def acquire(iso: Isochromats, seq: Sequence, b0: float, traj: Trajectory, select
     zs, iz = np.unique(iso.z, return_inverse=True)
     cell, size = iz.ravel() * xs.size + ix.ravel(), xs.size * zs.size
     weight = st.f * iso.coil
-    turn = np.exp(-(1j * iso.dw + 1.0 / iso.t2) * traj.dwell)
-    out = np.empty(traj.kx.shape, complex)
     place = zs[:, None]
     if motion is not None:
         moved = motion.displacement((np.arange(traj.shots) + lag) * seq.tr * 1e-3)
         place = place + np.outer(motion.share(zs), moved)
+    if traj.line:
+        return _by_lines(traj, iso, st.tf, weight, cell, xs, place[:, 0])
+    turn = np.exp(-(1j * iso.dw + 1.0 / iso.t2) * traj.dwell)
+    out = np.empty(traj.kx.shape, complex)
     for m in range(n):
         spread = np.exp(-np.abs(st.tf + m * traj.dwell)[:, None] * iso.r2p)
         now = (weight * spread).sum(0)
@@ -185,6 +230,43 @@ def acquire(iso: Isochromats, seq: Sequence, b0: float, traj: Trajectory, select
         out[:, m] = (_turn(-place * traj.kz[:, m]) * columns).sum(0)
         weight *= turn
     return out
+
+
+def _by_lines(traj: Trajectory, iso: Isochromats, since_echo: np.ndarray, weight: np.ndarray, cell: np.ndarray,
+              xs: np.ndarray, place: np.ndarray) -> np.ndarray:
+    """La señal de la eco-planar, línea a línea: ``(1, muestras)``.
+
+    Tiene decenas de miles de muestras en un solo disparo, y sumar los isocromatos en cada una, como en las otras
+    lecturas, no es viable. De una línea a la siguiente la magnetización avanza exacta; dentro de una (menos de 1 ms)
+    la fase de lo que está fuera de resonancia gira poco, así que se suma en unos pocos instantes (nodos de Chebyshev)
+    y entre ellos se interpola con un polinomio.
+
+    ``since_echo`` y ``weight``: tiempo desde el eco y señal de cada estado de desfase al empezar la lectura.
+    """
+    n, span = traj.line, traj.line * traj.dwell
+    nodes = max(5, int(np.abs(iso.dw).max(initial=0.0) * span) + 4)
+    at = 0.5 * span * (1.0 - np.cos(np.pi * (np.arange(nodes) + 0.5) / nodes))
+    t = np.arange(n) * traj.dwell
+    share = np.array([np.prod([(t - p) / (q - p) for p in at if p != q], axis=0) for q in at])
+    rate = -(1j * iso.dw + 1.0 / iso.t2)
+    turns, step = [np.exp(rate * a) for a in at], np.exp(rate * span)
+    widths, which = np.unique(iso.r2p, return_inverse=True)  # un T2' por tejido
+    kx, kz = traj.kx[0].reshape(-1, n), traj.kz[0].reshape(-1, n)[:, 0]
+    wave = _waves(-xs, kx[0])
+    size = place.size * xs.size
+    out, lines = np.empty(kx.shape, complex), np.empty((nodes, n), complex)
+    for j in range(kx.shape[0]):
+        rows = _turn(-place * kz[j])
+        for q, a in enumerate(at):
+            spread = np.exp(-np.abs(since_echo + j * span + a)[:, None] * widths)[:, which]
+            now = (weight * spread).sum(0) * turns[q]
+            plane = np.bincount(cell, now.real, size) + 1j * np.bincount(cell, now.imag, size)
+            lines[q] = (rows @ plane.reshape(place.size, xs.size)) @ wave
+        # las líneas impares se leen al revés
+        order = slice(None) if kx[j, 0] < kx[j, -1] else slice(None, None, -1)
+        out[j] = (share * lines[:, order]).sum(0)
+        weight = weight * step
+    return out.reshape(1, -1)
 
 
 def at_pixels(field: np.ndarray, x: np.ndarray, z: np.ndarray, px: np.ndarray, pz: np.ndarray) -> np.ndarray:

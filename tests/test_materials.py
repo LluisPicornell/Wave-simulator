@@ -13,6 +13,11 @@ propiedades = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(propiedades)
 PUBLISHED = propiedades.PUBLISHED
 
+_spec = importlib.util.spec_from_file_location(
+    "contraste_itis", Path(__file__).parents[1] / "benchmarks" / "contraste_itis.py")
+contraste_itis = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(contraste_itis)
+
 
 @pytest.mark.parametrize("table", [ACOUSTIC, mri.MRI, optical.OPTICAL, SCATTER_STRENGTH])
 def test_every_tissue_has_properties(table):
@@ -127,6 +132,39 @@ def test_optical_window_in_near_infrared():
     assert eff[800] < eff[1450]
 
 
+# Valores de las tablas de OMLC (https://omlc.org/spectra) a longitudes de onda que ellas tabulan: la hemoglobina como
+# coeficiente de extinción molar [cm⁻¹/M], y el agua y la grasa como absorción [cm⁻¹]. La del agua y la grasa sale de
+# una tabla aclarada con un 3 % de error de interpolación como mucho (``benchmarks/espectros_omlc.py``).
+OMLC_HEMOGLOBIN = [(414, 524280.0, 342596.0), (432, 214120.0, 552160.0), (560, 32613.2, 53788.0),
+                   (800, 816.0, 761.72), (1000, 1024.0, 206.784)]
+OMLC_WATER = [(450, 9.22e-5), (500, 2.04e-4), (650, 3.4e-3), (971, 0.45345), (1449, 31.542), (1941, 123.59),
+              (2938, 11993.0), (10590, 841.55)]
+OMLC_FAT = [(500, 0.01906), (600, 0.00466), (700, 0.00323), (930, 0.131), (1040, 0.07029)]
+
+
+@pytest.mark.parametrize("lam, hbo2, hb", OMLC_HEMOGLOBIN)
+def test_hemoglobin_absorption_is_that_of_omlc(lam, hbo2, hb):
+    factor = np.log(10.0) * 150.0 / 64500.0  # sangre completa, 150 g/L: cm⁻¹ por (cm⁻¹/M)
+    assert optical.mu_a_blood(lam, 1.0) == pytest.approx(hbo2 * factor, rel=1e-9)
+    assert optical.mu_a_blood(lam, 0.0) == pytest.approx(hb * factor, rel=1e-9)
+
+
+@pytest.mark.parametrize("lam, mu", OMLC_WATER)
+def test_water_absorption_is_that_of_omlc(lam, mu):
+    assert optical.mu_a_water(lam) == pytest.approx(mu, rel=0.035)
+
+
+@pytest.mark.parametrize("lam, mu", OMLC_FAT)
+def test_lipid_absorption_is_that_of_omlc(lam, mu):
+    assert optical.mu_a_lipid(lam) == pytest.approx(mu, rel=0.035)
+
+
+def test_melanin_absorption_is_that_of_jacques_in_omlc():
+    # 1.70e12·λ^-3.48 cm⁻¹ (λ en nm), la expresión de https://omlc.org/spectra/melanin/mua.html para la piel
+    assert optical.mu_a_melanin(500.0) == pytest.approx(688.7, rel=1e-3)
+    assert optical.mu_a_melanin(1000.0) / optical.mu_a_melanin(500.0) == pytest.approx(2.0 ** -3.48, rel=1e-9)
+
+
 # Permitividad y conductividad de un adulto a 64 y 128 MHz: las de la tabla de PMC7806143 (Gabriel 1996 por un factor de
 # edad) divididas por ese factor, que da la propia tabla.
 @pytest.mark.parametrize("tissue, eps_64, sigma_64, eps_128, sigma_128", [
@@ -155,3 +193,30 @@ def test_properties_against_published_values(name):
     read, tolerance, relative, rows = PUBLISHED[name]
     for tissue, value, source in rows:
         assert read(tissue) == pytest.approx(value, abs=tolerance * (abs(value) if relative else 1.0)), (tissue, source)
+
+
+def test_itis_tables_are_read_with_their_multiline_quoted_fields(tmp_path):
+    """Las tablas de IT'IS (con un campo de nombres entre comillas que cruza líneas) dan un tejido por fila."""
+    properties = tmp_path / "properties.txt"
+    properties.write_text(
+        "\t\t\t\n"
+        "\tTissue\tDensity (kg/m3)\t\t\tHeat Capacity (J/kg/\xb0C)\t\t\n"
+        "\tName\tAverage\tStandard Deviation\tSample Size\tAverage\tStandard Deviation\tNumber of Studies\n"
+        '\tMuscle\t1090\t5\t14\t3421\t10\t5\t"Muscle_a\nMuscle_b"\n'
+        "\tFat\t911\t0\t23\t2348\t0\t6\n", encoding="latin-1")
+    table = contraste_itis.read_properties(properties)
+    assert sorted(table[1]) == ["Fat", "Muscle"]
+    assert contraste_itis.value(table, "Muscle", "Density (kg/m3)") == 1090.0
+    assert contraste_itis.value(table, "Muscle", "Density (kg/m3)", 2) == 14.0
+    assert contraste_itis.value(table, "Fat", "Heat Capacity (J/kg/\xb0C)") == 2348.0
+    assert contraste_itis.value(table, "Fat", "Heat Capacity (J/kg/\xb0C)", 7) is None
+
+
+def test_itis_composition_goes_from_atoms_to_mass(tmp_path):
+    """Agua: 2/3 de los átomos son de hidrógeno y 1/3 de oxígeno, que son un 11.19 % y un 88.81 % de la masa."""
+    path = tmp_path / "composition.txt"
+    path.write_text("\t\t\t\nTissue\t\tHydrogen\tOxygen\nName\t\t\t\n"
+                    "Water\tAverage\t0.6666667\t0.3333333\n \tStandard Deviation\t0\t0\n", encoding="latin-1")
+    water = contraste_itis.read_composition(path)["Water"]
+    assert water["H"] == pytest.approx(100 * 2 * 1.008 / (2 * 1.008 + 15.999), rel=1e-4)
+    assert water["H"] + water["O"] == pytest.approx(100.0)

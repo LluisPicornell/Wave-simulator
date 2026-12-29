@@ -66,12 +66,13 @@ from functools import lru_cache
 
 import numpy as np
 
+from ..core.morphology import parabolic_profile
 from ..materials import porous
 from ..materials.mri import FAT_FRACTION, FAT_PEAKS, GAMMA_BAR, MRI
 from ..phantoms.phantom import TISSUE_INDEX, Phantom
 from .dynamics import Flow, Motion, inflow_magnetization, velocity_from_phase
 from .imaging import MRIImage
-from .sequences import Sequence, attenuation, resolve, tissue_signal, unweighted
+from .sequences import Sequence, resolve, tissue_signal, unweighted
 
 #: Razón giromagnética del protón (rad/(s·T)).
 GAMMA = 2.0 * np.pi * GAMMA_BAR
@@ -210,7 +211,8 @@ class Isochromats:
       por defecto ``dw``);
     - ``coil``: sensibilidad compleja de recepción (B1-); ``b1``: escala de
       la amplitud de transmisión (B1+);
-    - ``blood``: los que se mueven con la sangre (``dynamics.Flow``).
+    - ``blood``: en la sangre, que se mueve (``dynamics.Flow``), la parte de la velocidad del eje que lleva cada uno en
+      un perfil parabólico; 0 en lo demás.
     """
 
     x: np.ndarray
@@ -224,7 +226,7 @@ class Isochromats:
     coil: np.ndarray | complex = 1.0
     b1: np.ndarray | float = 1.0
     y: np.ndarray | float = 0.0
-    blood: np.ndarray | bool = False
+    blood: np.ndarray | float = 0.0
 
     def __post_init__(self):
         self.x = np.ascontiguousarray(np.asarray(self.x, dtype=float).ravel())
@@ -239,7 +241,7 @@ class Isochromats:
         self.r2p, self.dw, self.b1, self.y = vec(self.r2p), vec(self.dw), vec(self.b1), vec(self.y)
         self.sel_dw = self.dw.copy() if self.sel_dw is None else vec(self.sel_dw)
         self.coil = vec(self.coil, complex)
-        self.blood = vec(self.blood, bool)
+        self.blood = vec(self.blood)
 
     @property
     def n(self) -> int:
@@ -549,17 +551,23 @@ def starting_state(iso: Isochromats, tr_events, seq: Sequence, flow: Flow | None
     if flow is not None and flow.speed and iso.blood.any():
         # la que llega sólo ha visto los pulsos que actúan en todo el cuerpo: los de inversión
         fresh = steady_state_mz(iso, [RF(np.pi), Spoil(), Free(seq.tr * 1e-3)]) if seq.kind == "IR" else iso.m0
-        reach = flow.thickness * flow.staying(seq.te * 1e-3, seq.kind != "GRE")
-        turnover = abs(flow.speed) * seq.tr * 1e-3 / reach if reach > 0 else 1.0
+        share = flow.share(iso.blood)
+        reach = flow.thickness * flow.staying(share, seq.te * 1e-3, seq.kind != "GRE")
+        turnover = np.where(reach > 0, abs(flow.speed) * share * seq.tr * 1e-3 / np.where(reach > 0, reach, 1.0), 1.0)
         moving = inflow_magnetization(*_recovery(iso, tr_events), fresh, turnover)
         mz = np.where(iso.blood, moving, mz)
     return _State.longitudinal(mz)
 
 
 def carry_blood(st: _State, iso: Isochromats, seq: Sequence, flow: Flow | None, phase: float) -> None:
-    """Quita la señal de la sangre que ya ha salido del corte y le pone la fase de su velocidad."""
+    """Quita la señal de la sangre que ya ha salido del corte y le pone la fase de su velocidad.
+
+    ``phase``: la de la sangre que va a ``flow.speed``; la de cada isocromato es en proporción a la suya.
+    """
     if flow is not None and iso.blood.any():
-        st.f = st.f * np.where(iso.blood, flow.staying(seq.te * 1e-3, seq.kind != "GRE") * np.exp(1j * phase), 1.0)
+        share = flow.share(iso.blood)
+        left = flow.staying(share, seq.te * 1e-3, seq.kind != "GRE") * np.exp(1j * phase * share)
+        st.f = st.f * np.where(iso.blood, left, 1.0)
 
 
 # --------------------------------------------------------------------------
@@ -801,7 +809,7 @@ def tissue_weights(phantom: Phantom) -> dict[str, np.ndarray]:
 def phantom_isochromats(phantom: Phantom, b0: float, texture: float = 0.02, cell_weight: float = 1.0,
                         chemical_shift: bool = False, fat_peaks: tuple = ((FAT_PPM, 1.0),),
                         field_hz: np.ndarray | None = None, coil: np.ndarray | None = None,
-                        t2_prime: bool = True, diffusion: float = 0.0) -> Isochromats:
+                        t2_prime: bool = True, diffusion: Sequence | None = None) -> Isochromats:
     """Isocromatos del corte: uno por celda y por componente (agua y cada pico de grasa) de cada tejido.
 
     - ``cell_weight``: área de la celda entre área del vóxel de la imagen,
@@ -813,8 +821,8 @@ def phantom_isochromats(phantom: Phantom, b0: float, texture: float = 0.02, cell
     - ``field_hz``: mapa ``(nz, nx)`` de ΔB0 en Hz (susceptibilidad).
     - ``coil``: mapa ``(nz, nx)`` complejo de sensibilidad de recepción.
     - ``t2_prime``: desfase lorentziano microscópico con el T2' de la tabla.
-    - ``diffusion``: peso de difusión (s/mm²), que quita a cada tejido lo
-      que se lleva el agua que se mueve, por su ADC.
+    - ``diffusion``: la secuencia, si lleva gradientes de difusión (``b``):
+      quita a cada tejido lo que se lleva el agua que se mueve.
 
     Agua y grasa de un mismo tejido comparten T1 y T2 (los de la tabla, que
     describen el tejido entero); así un tejido uniforme sin desplazamiento
@@ -829,11 +837,12 @@ def phantom_isochromats(phantom: Phantom, b0: float, texture: float = 0.02, cell
     amps = np.array([a for _, a in fat_peaks], dtype=float)
     amps = amps / amps.sum()
     ppms = np.array([p for p, _ in fat_peaks], dtype=float)
+    flowing = parabolic_profile(phantom.labels == TISSUE_INDEX["blood"])  # sólo la de los vasos, no la de los poros
     cols = {k: [] for k in ("x", "z", "m0", "t1", "t2", "r2p", "dw", "sel", "coil", "blood")}
     for k, wk in tissue_weights(phantom).items():
         pd, t1, t2, _ = MRI[k].at_field(b0)
-        if diffusion:  # la señal es proporcional a la magnetización de partida, así que basta con rebajarla
-            pd = pd * float(attenuation(MRI[k].adc, diffusion))
+        if diffusion is not None and diffusion.b:  # basta con rebajar la magnetización de partida (``sequences``)
+            pd = pd * MRI[k].diffusion_left(diffusion.b, diffusion.diffusion_model, diffusion.gradient)
         cells = wk != 0
         if pd == 0 or not cells.any():
             continue
@@ -856,7 +865,7 @@ def phantom_isochromats(phantom: Phantom, b0: float, texture: float = 0.02, cell
             cols["dw"].append(2 * np.pi * (db + (cs if chemical_shift else 0.0)) * np.ones(n))
             cols["sel"].append(2 * np.pi * (db + cs) * np.ones(n))
             cols["coil"].append(coil[cells] if coil is not None else np.ones(n, complex))
-            cols["blood"].append(np.full(n, k == "blood"))
+            cols["blood"].append(flowing[cells] if k == "blood" else np.zeros(n))
     if not cols["x"]:
         raise ValueError("el fantoma no tiene ningún tejido con señal de RM")
     cat = {k: np.concatenate(v) for k, v in cols.items()}
@@ -1014,11 +1023,12 @@ def bloch_scan(phantom: Phantom, sequence: Sequence | str = "T2", b0: float = 1.
     entero; centrado en él si es menor, y lo que quede fuera se pliega).
     ``bandwidth``: Hz/píxel de la lectura (130, y en los ecos ultracortos el
     que da el gradiente máximo); ``readout``: su dirección ("x" o "z").
-    ``trajectory``: ``"cartesian"``, ``"radial"`` o ``"spiral"``
-    (``mri.noncartesian``); por defecto cartesiana, y radial con TE < 1 ms.
-    ``shots``: diámetros o espirales de estas dos (por defecto, los que llenan
-    el espacio k y 16). ``physics``: artefactos incluidos (``BlochPhysics``; por defecto
-    todos). ``correct_field``: deshace en la radial y la espiral el
+    ``trajectory``: ``"cartesian"``, ``"radial"``, ``"spiral"`` o ``"epi"``
+    (``mri.noncartesian``); por defecto cartesiana, y radial con TE < 1 ms. La
+    eco-planar tiene la fase en ``z`` y no admite ``readout`` ni ``shots``.
+    ``shots``: diámetros o espirales de radial y espiral (por defecto, los que
+    llenan el espacio k y 16). ``physics``: artefactos incluidos (``BlochPhysics``; por
+    defecto todos). ``correct_field``: deshace en la radial y la espiral el
     emborronamiento del campo, con el mapa exacto de ΔB0. ``motion`` y
     ``flow``: ver ``mri.dynamics``; con ``venc`` (m/s) se leen dos imágenes
     y se obtiene la velocidad. Los ejes siguen el convenio de ``mri_scan``: con el FOV por
@@ -1042,26 +1052,30 @@ def bloch_scan(phantom: Phantom, sequence: Sequence | str = "T2", b0: float = 1.
     t_field = time.perf_counter()
     iso = phantom_isochromats(phantom, b0, texture, g.dx**2 / (dz_img * dx_img), physics.chemical_shift,
                               FAT_PEAKS[physics.fat_model], field_hz if physics.susceptibility else None,
-                              _coil_map(phantom, physics.coil), physics.t2_prime, seq.b)
+                              _coil_map(phantom, physics.coil), physics.t2_prime, seq)
     t1 = time.perf_counter()
     x = x_first + np.arange(nx) * dx_img
     z = z_first + np.arange(nz) * dz_img
     if trajectory is None:
         trajectory = "radial" if seq.te < 1 else "cartesian"
-    if trajectory not in ("cartesian", "radial", "spiral"):
-        raise ValueError(f"trayectoria desconocida '{trajectory}' (use 'cartesian', 'radial' o 'spiral')")
+    if trajectory not in ("cartesian", "radial", "spiral", "epi"):
+        raise ValueError(f"trayectoria desconocida '{trajectory}' (use 'cartesian', 'radial', 'spiral' o 'epi')")
     path = None
     if trajectory != "cartesian":
         from . import noncartesian as nc
 
         if mode != "steady":
-            raise ValueError("las lecturas radial y espiral sólo se calculan en el estado estacionario (mode='steady')")
-        path, bandwidth = nc.plan(trajectory, seq, b0, float(np.hypot(fov_z, fov_x)), float(np.sqrt(dz_img * dx_img)),
-                                  bandwidth, shots)
+            raise ValueError("las lecturas radial, espiral y EPI sólo se calculan en el estado estacionario "
+                             "(mode='steady')")
+        path, bandwidth = nc.plan(trajectory, seq, b0, (fov_z, fov_x), float(np.sqrt(dz_img * dx_img)), bandwidth,
+                                  shots)
     elif shots is not None:
         raise ValueError("«shots» es de las lecturas radial y espiral: en la cartesiana lo fija «matrix»")
     elif correct_field:
         raise ValueError("«correct_field» es para las lecturas radial y espiral")
+    if correct_field and trajectory == "epi":
+        raise ValueError("«correct_field» es para las lecturas radial y espiral: en la EPI el campo desplaza, y la "
+                         "fase conjugada no lo deshace")
     if venc is not None and (flow is None or venc <= 0):
         raise ValueError("«venc» necesita un «flow» y ser positiva")
     if bandwidth is None:

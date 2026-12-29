@@ -24,6 +24,8 @@ semilla de 15 bits (se usan 4 réplicas con semillas distintas).
 
 Músculo a 800 nm: μa = 47.83 m⁻¹, μs' = 851.6 m⁻¹, g = 0.9 (μs = 8516 m⁻¹). Grasa: μa = 29.90, μs' = 1341.7 m⁻¹, g = 0.9.
 Haz fino en incidencia normal. Celda de wavesim y bin z de MCML: 0.1 mm (el recorrido libre medio es 0.117 mm).
+Los μa de arriba son con los que se hicieron las referencias guardadas; con los espectros de OMLC que usa ahora
+`materials.optical` salen 47.81 y 29.83 (un 0.04 y un 0.2 % menos), y no se han rehecho.
 
 | caso | geometría | n |
 |---|---|---|

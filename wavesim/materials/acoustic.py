@@ -11,8 +11,12 @@ Los órganos del cuerpo entero (de ``lung`` en adelante) llevan la densidad de I
 tabla de PMC8097345. La velocidad y la atenuación están contrastadas con las medidas ex vivo de Fernandes et al.
 (Bioengineering 12:946, 2025) en hígado, riñón, corazón, cartílago y encéfalo, de donde salen también sus B/A y la
 atenuación del riñón; la tabla entera está en ``docs/validacion/propiedades.md``. Las de pulmón, bazo, páncreas, diente,
-orina, bilis y nervio son de Duck e IT'IS sin contrastar, y las del contenido digestivo y la glándula, estimaciones. El
-pulmón inflado es un fluido lento que refleja casi todo: el modelo no resuelve los alveolos.
+orina, bilis y nervio, de Duck e IT'IS, se han comparado con la base de IT'IS v5.0 (doi 10.13099/VIP21000-05-0): la
+densidad y la velocidad coinciden a menos de un 1 %, salvo en la bilis (1010 kg/m³ aquí y 928 ± 99 allí) y en el diente.
+El diente es una mezcla de 70 % de dentina y 30 % de esmalte, que con los valores de IT'IS de cada uno da 4196 m/s y 5.1
+dB/(cm·MHz). La atenuación del pulmón (41, de Duck) es el doble de la de IT'IS (20). Las del contenido digestivo y la
+glándula siguen siendo estimaciones: IT'IS no tiene velocidad medida para el tiroides. El pulmón inflado es un fluido
+lento que refleja casi todo: el modelo no resuelve los alveolos.
 
 La variabilidad entre personas es grande (±5 % en velocidad, ±50 % en
 atenuación). El hueso trabecular se trata como medio efectivo homogéneo y sus
@@ -131,10 +135,10 @@ ACOUSTIC: dict[str, AcousticProps] = {
     "csf": AcousticProps(1007.0, 1505.0, 0.0, 0.0022, 0.0, 2.0, 5.0),
     "cartilage": AcousticProps(1100.0, 1640.0, 0.0, 5.0, 0.0, 1.0, 8.1),
     # promedio de dentina (~3800 m/s) y esmalte (~5800 m/s)
-    "tooth": AcousticProps(2180.0, 4200.0, 2200.0, 10.0, 19.1, 1.0),
+    "tooth": AcousticProps(2180.0, 4200.0, 2200.0, 5.1, 9.7, 1.0),
     "vitreous": AcousticProps(1005.0, 1532.0, 0.0, 0.01, 0.0, 1.0, 5.2),
     "lens": AcousticProps(1076.0, 1637.0, 0.0, 1.38, 0.0, 1.0, 7.0),
-    "urine": AcousticProps(1024.0, 1552.0, 0.0, 0.0022, 0.0, 2.0, 5.5),
+    "urine": AcousticProps(1024.0, 1552.0, 0.0, 0.0022, 0.0, 2.0, 6.1),
     "bile": AcousticProps(1010.0, 1589.0, 0.0, 0.03, 0.0, 1.5, 6.1),
     "gland": AcousticProps(1050.0, 1570.0, 0.0, 0.6, 0.0, 1.1, 7.0),
     "nerve": AcousticProps(1075.0, 1630.0, 0.0, 1.0, 0.0, 1.0, 7.0),

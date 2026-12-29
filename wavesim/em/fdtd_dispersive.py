@@ -39,6 +39,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..core.progress import Progress, report
 from ..materials.acoustic import ACOUSTIC
 from ..materials.dispersive import DebyeMedium, TissueDebyeModel, debye_maps, tissue_debye_model
 from ..materials.tissues import ORGAN_TISSUES, tissue_keys
@@ -69,6 +70,25 @@ def wideband_pulse(t: np.ndarray, f_min: float, f_max: float, edge_db: float = -
     tau = np.asarray(t, dtype=float) - t0
     out = np.exp(-0.5 * (tau / sigma_t) ** 2) * np.sin(2.0 * np.pi * f_c * tau)
     return np.where(tau <= t0, out, 0.0)
+
+
+def debye_medium_for(phantom: Phantom, band: tuple[float, float], n_poles: int | None = None,
+                     model: TissueDebyeModel | None = None,
+                     medium: DebyeMedium | None = None) -> tuple[TissueDebyeModel | None, DebyeMedium]:
+    """``(model, medium)`` de un fantoma en una banda: el ajuste de Debye de sus tejidos (y órganos presentes) y los
+    mapas por celda; si se da ``medium`` se usa tal cual. Lo comparten los solvers de banda ancha TM y TE."""
+    if medium is None:
+        if model is None:
+            organs = set(ORGAN_TISSUES) & set(phantom.present_tissues())
+            keys = [k for k in tissue_keys() if k not in ORGAN_TISSUES or k in organs]
+            model = tissue_debye_model(band, n_poles, keys)
+        medium = debye_maps(phantom, model)
+    shape = phantom.grid.shape
+    if np.shape(medium.eps_inf) != shape:
+        raise ValueError(f"los mapas de Debye tienen forma {np.shape(medium.eps_inf)}, la malla {shape}")
+    if np.min(medium.eps_inf) < 1.0 - 1e-9 or np.min(medium.delta_eps, initial=0.0) < 0 or np.min(medium.sigma) < 0:
+        raise ValueError("medio no pasivo: hace falta eps_inf >= 1, d_eps >= 0 y sigma >= 0")
+    return model, medium
 
 
 @dataclass
@@ -135,18 +155,9 @@ class BroadbandMaxwellTMSolver(YeeTMGrid):
                  cfl: float = 0.95, dtype=np.float64, model: TissueDebyeModel | None = None,
                  medium: DebyeMedium | None = None, backend: str = "auto"):
         self.band = (float(band[0]), float(band[1]))
-        if medium is None:
-            if model is None:
-                organs = set(ORGAN_TISSUES) & set(phantom.present_tissues())
-                keys = [k for k in tissue_keys() if k not in ORGAN_TISSUES or k in organs]
-                model = tissue_debye_model(self.band, n_poles, keys)
-            medium = debye_maps(phantom, model)
+        model, medium = debye_medium_for(phantom, self.band, n_poles, model, medium)
         self.model, self.medium = model, medium
         g = phantom.grid
-        if np.shape(medium.eps_inf) != g.shape:
-            raise ValueError(f"los mapas de Debye tienen forma {np.shape(medium.eps_inf)}, la malla {g.shape}")
-        if np.min(medium.eps_inf) < 1.0 - 1e-9 or np.min(medium.delta_eps, initial=0.0) < 0 or np.min(medium.sigma) < 0:
-            raise ValueError("medio no pasivo: hace falta eps_inf >= 1, d_eps >= 0 y sigma >= 0")
         n_max = float(np.abs(np.sqrt(medium.complex_permittivity(self.band[1]))).max())
         self.points_per_wavelength = C0 / (self.band[1] * n_max * g.dx)
         if self.points_per_wavelength < 10:
@@ -195,7 +206,7 @@ class BroadbandMaxwellTMSolver(YeeTMGrid):
 
     def run(self, freqs: np.ndarray | None = None, monitor: np.ndarray | None = None, t_max: float | None = None,
             decay: float = 1e-6, edge_db: float = -20.0, block: int = 64,
-            progress: bool = False) -> BroadbandEMResult:
+            progress: Progress = False) -> BroadbandEMResult:
         """Emite el pulso y acumula la DFT de Ey hasta que el campo decae.
 
         - ``freqs``: frecuencias de salida (por defecto 41 log-espaciadas en la banda).
@@ -260,6 +271,7 @@ class BroadbandMaxwellTMSolver(YeeTMGrid):
                         self.j_pol[:, self._src_j, self._src_i] -= self.beta[:, self._src_j, self._src_i] * src
             else:
                 self._step_numpy(has_poles, src)
+            report(progress, n, nt)  # puede acabar antes: el campo decae
             if n % stride == 0:
                 buf[nb] = self.ey.ravel() if sel is None else self.ey[sel]
                 t_buf[nb] = (n + 1) * self.dt
@@ -269,8 +281,6 @@ class BroadbandMaxwellTMSolver(YeeTMGrid):
                     nb = 0
                     m = float(np.abs(buf).max())
                     peak = max(peak, m)
-                    if progress:
-                        print(f"  paso {n + 1}/{nt}  max|E| = {m:.3e}", flush=True)
                     if t_src > t_pulse and m <= decay * peak:
                         steps = n + 1
                         break

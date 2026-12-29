@@ -69,6 +69,19 @@ def test_phase_contrast_gives_the_velocity(trajectory):
         bloch_scan(ph, "GRE", venc=0.5)
 
 
+def test_la_sangre_corre_mas_en_el_eje_del_vaso():
+    ph = _box(vessel=True)  # vaso de 6 x 6 celdas
+    options = dict(snr=60, texture=0, physics=PLAIN, venc=0.5)
+
+    def velocity(profile):
+        return bloch_scan(ph, "GRE", 1.5, 1e-3, flow=Flow(0.2, profile=profile), **options).velocity[29:35, 21:27]
+
+    parabolic, flat = velocity("poiseuille"), velocity("tapon")
+    np.testing.assert_allclose(flat[1:5, 1:5], 0.2, atol=0.015)
+    assert parabolic[2:4, 2:4].mean() == pytest.approx(0.2, abs=0.01)
+    assert parabolic[1:5, 1].mean() < 0.17 and parabolic[1, 1:5].mean() < 0.17
+
+
 def test_a_jump_mixes_two_positions():
     """Un salto a mitad: las primeras líneas son del cuerpo donde estaba, y las demás, del cuerpo movido."""
     seq = resolve("T1", 1.5)
@@ -129,6 +142,26 @@ def test_motion_in_slices_of_a_volume():
         mri_volume(solid, "GRE", acquisition="volume", motion=motion)
     with pytest.raises(ValueError, match="coronal"):
         mri_volume(solid, "T1", 1.5, 2e-3, 8e-3, plane="coronal", **options)
+
+
+def test_la_epi_desplaza_en_fase_lo_que_esta_fuera_de_resonancia():
+    """40 Hz de más con 20 Hz por píxel en la dirección de fase: el objeto se corre dos píxeles en z."""
+    ph = _box()
+    seq, g = resolve("T2", 1.5), ph.grid
+    path, bandwidth = noncartesian.plan("epi", seq, 1.5, (g.depth, g.width), 1e-3, bandwidth=1280.0)
+    X, Z = g.meshgrid()
+    inside = ph.labels == T["muscle"]
+    one = np.ones(inside.sum())
+
+    def image(hz):
+        iso = Isochromats(X[inside], Z[inside], one, one, 10 * one, dw=2 * np.pi * hz * one)
+        return np.abs(noncartesian.reconstruct(noncartesian.acquire(iso, seq, 1.5, path), path, g.x, g.z))
+
+    per_pixel = bandwidth / (path.kx.size // path.line)
+    right, moved = image(0.0), image(2 * per_pixel)
+    shift = min(range(-4, 5), key=lambda s: np.abs(np.roll(right, s, axis=0) - moved).max())
+    assert abs(shift) == 2
+    assert np.abs(np.roll(right, shift, axis=0) - moved).max() < 0.05 * right.max()
 
 
 @pytest.mark.parametrize("trajectory", ["radial", "spiral"])

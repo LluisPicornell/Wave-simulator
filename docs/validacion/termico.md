@@ -65,13 +65,31 @@ Con `riego: variable`, que es lo que se hace si no se pide otra cosa:
   donde se queda; cada tejido tiene su máximo en `wavesim/materials/thermal.py` (músculo 4, piel 8, encéfalo 2.5,
   los demás tejidos blandos 2, hueso 1), sacado de medidas en personas y en animales. Mantener constante el riego de
   reposo es lo que hacía que los aumentos salieran por exceso.
-- **El tejido se coagula.** La integral de Arrhenius `Ω = ∫A·exp(−E/RT)dt` con los parámetros del hígado
-  (`A = 7.39·10³⁹ s⁻¹`, `E = 2.577·10⁵ J/mol`; doi 10.1038/s41598-022-13420-w, PMC9166745) da la fracción muerta
-  `1 − exp(−Ω)`, que es la propiedad `necrosis`. Sale `Ω = 1` en 61 s a 50 °C y en 3.4 s a 60 °C.
+- **El tejido se coagula.** La integral de Arrhenius `Ω = ∫A·exp(−E/RT)dt` da la fracción muerta `1 − exp(−Ω)`, que
+  es la propiedad `necrosis`. Cada tejido usa sus parámetros donde un artículo abierto los da para él, y los del hígado
+  en los demás:
+
+  | Tejido | `A` (s⁻¹) | `E` (J/mol) | `Ω = 1` a 50 °C | a 60 °C | Fuente |
+  |---|---|---|---|---|---|
+  | Hígado y todos los demás | 7.39·10³⁹ | 2.577·10⁵ | 61 s | 3.4 s | doi 10.1038/s41598-022-13420-w (PMC9166745) |
+  | Piel | 3.1·10⁹⁸ | 6.28·10⁵ | 17 min | 0.9 s | Henriques y Moritz 1947, como los usan PMC3190595 y PMC8698268 |
+  | Músculo | 2.94·10³⁹ | 2.596·10⁵ | 5.2 min | 17 s | Pearce 2010 (doi 10.1615/CritRevBiomedEng.v38.i1.20), como en PMC9968112 y PMC13581297 |
+  | Grasa | 4.43·10¹⁶ | 1.30·10⁵ | 6.5 h | 1.5 h | Servin et al. 2022 (PMC8850958): un solo artículo de modelado, sin medida detrás |
+
+  La grasa es el valor menos firme: casi no se coagula por debajo de 90 °C, y la clínica no dice eso. No se han
+  encontrado valores abiertos para el encéfalo (dos conjuntos publicados difieren 6 veces a 50 °C y al revés a 60 °C), el
+  corazón (se modela con dos pasos), el riñón ni el hueso. Con `coagulacion: higado` (o `damage=(A, E)` en Python) todos
+  los tejidos usan los del hígado, que es lo que hacía la versión anterior; la comparación con FiPy, en cambio, usa ya
+  los del músculo en los dos programas ([cruzada_termico](cruzada_termico.md)).
 - **Los vasos de lo que está coagulado dejan de llevarse calor**: el riego se multiplica además por `exp(−Ω)`.
 - **El agua hierve.** El estado que se integra es la energía de cada celda, no su temperatura, así que al llegar a
   100 °C la energía va al calor latente del agua del tejido (2.26 MJ/kg) y la temperatura se queda ahí hasta que se
-  acaba. En músculo con 4·10⁷ W/m³ la meseta dura 44 s, los que predice el agua que tiene la celda.
+  acaba. En músculo con 4·10⁷ W/m³ la meseta dura 47 s, los que predice el agua que tiene la celda (76 % de la masa).
+- **Se carboniza.** Seca la celda, la temperatura sigue subiendo; donde pasa de 200 °C queda marcada en `carbonizado`.
+  La cifra es la de PMC8459055 («a más de 200 °C el tejido se deshidrata y luego se quema», que cita a Verma 2012);
+  otras revisiones, como PMC10660479, lo ponen ya por encima de 100 °C, en cuanto se seca, y sin un valor medido que
+  los separe se marca donde llega al más alto. Es sólo una marca: el tejido carbonizado conduce el calor y la
+  electricidad igual que antes, aunque en la práctica la carbonización limita la conducción (PMC10581629).
 
 La integral de Arrhenius sólo cuenta por encima de 45 °C. Un modelo de un solo paso con parámetros de ablación da por
 muerto en minutos a 41-43 °C tejido que la clínica da por intacto; para la hipertermia la referencia es el CEM43, y
@@ -88,15 +106,21 @@ sube.
   elegida, no medida. Con `riego: fijo` se vuelve al riego de reposo, que peca por exceso en el aumento.
 - La absorción se toma igual a la atenuación de la tabla. En un tejido real una parte es dispersión.
 - La partida son 37 °C uniformes. La piel está en realidad a 32-34 °C.
-- El agua de cada tejido, que es la que fija lo que dura la meseta de ebullición, se estima de su calor específico
-  si no está en la tabla: sale bien en los tejidos con mucha agua y alta en la grasa.
-- Por encima de la meseta el modelo se queda corto: el vapor no se mueve ni empuja, el tejido no se retrae ni se
-  carboniza y las propiedades (conductividad, calor específico, atenuación) no cambian al calentarse. Tampoco hay
-  cavitación.
-- La coagulación usa los parámetros de Arrhenius del hígado para todos los tejidos y sólo cuenta por encima de
+- El agua de cada tejido, que es la que fija lo que dura la meseta de ebullición, es la medida de IT'IS v5.0 (en
+  masa; la del pulmón es la de su volumen, 27.2 %, repartida sobre los 394 kg/m³ del pulmón inflado). Sólo el contenido
+  digestivo, el aire y el agua usan la estimación a partir del calor específico, que sale bien en los tejidos con mucha
+  agua y alta en la grasa (0.30 frente a 0.24) y sin agua en el hueso cortical (0 frente a 0.18); antes se usaba en
+  todos, y la meseta del músculo era de 44 s
+  ([propiedades](propiedades.md)).
+- Por encima de la meseta el modelo se queda corto: el vapor no se mueve ni empuja, el tejido no se retrae y las
+  propiedades (conductividad, calor específico, atenuación) no cambian al calentarse ni al carbonizarse.
+- La cavitación no se simula, no hay burbujas: el ultrasonido sólo señala dónde el índice mecánico pasa de 1.9
+  ([ultrasonido focalizado](ultrasonido_focalizado.md)).
+- La coagulación usa los parámetros de Arrhenius de la piel, el músculo y la grasa y los del hígado en los demás
+  tejidos (encéfalo, corazón, riñón y hueso incluidos, sin datos abiertos propios), y sólo cuenta por encima de
   45 °C; para la hipertermia por debajo de esa temperatura, lo que vale es el CEM43.
 - No hay comparación con medidas en personas; con otro simulador sí
   ([cruzada_termico](cruzada_termico.md), FiPy, 0.03 %).
 
-Las propiedades térmicas y sus fuentes están en `wavesim/materials/thermal.py`. La médula, el edema y el hematoma son
-estimaciones.
+Las propiedades térmicas y sus fuentes están en `wavesim/materials/thermal.py`. La médula amarilla es la de IT'IS v5.0; el
+edema usa los de la médula roja y el hematoma los de la sangre sin riego, que son estimaciones.

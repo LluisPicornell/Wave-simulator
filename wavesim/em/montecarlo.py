@@ -28,8 +28,9 @@ dispersión ni camino de vuelta (un fotón que cruza hacia ellas escapa, salvo
 la reflexión de Fresnel); el borde de la malla también es exterior (salvo con
 ``periodic_x=True``, para losas infinitas). El índice del exterior es el del
 fondo (``optics._outer_index``). Con paredes alineadas a la malla, la
-superficie curva de un fantoma queda en escalera: la normal de Fresnel es
-siempre un eje, una aproximación que mejora con ``dx``.
+superficie curva de un fantoma queda en escalera, pero la normal de Fresnel sale del
+contorno suavizado y no de la cara de la celda (``smooth_normals``, como en 3D): con la de la cara sería siempre un
+eje y un círculo reflejaría como un cuadrado.
 
 ABSORCIÓN. Se usa absorción continua a lo largo del segmento en vez de
 depositar ``mu_a/mu_t`` en cada interacción: en un segmento de longitud
@@ -69,18 +70,25 @@ usan generadores distintos y son iguales sólo en sentido estadístico.
 from __future__ import annotations
 
 import time
+import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
 
 from ..core.parallel import map_threads
 from ..materials import optical
+from ..phantoms.body3d import _smooth
 from ..phantoms.phantom import TISSUE_INDEX, Phantom
 from . import optics
 
 C0 = 299_792_458.0
 WTH = 1e-4  # ruleta rusa por debajo de este peso
 CHANCE = 0.1
+MAX_COPIES = 5000  # copias que deja a lo sumo un fotón al dividirse (el mismo valor que en ``_numba_mc``)
+IMPORTANCE_RANGE = 3000.0  # lo que puede subir la importancia automática de punta a punta
+# Suavizado (celdas) del contorno del que sale la normal de una superficie curva, y celdas a las que llega. En esferas
+# de 8 a 40 celdas de radio (3D) la normal yerra 1.5 grados de media cuadrática; con 1 celda serían 5
+_BLUR, _REACH = 2.0, 12
 _FLUSH = 4_000_000  # elementos acumulados antes de volcar la fluencia con bincount
 
 
@@ -162,6 +170,7 @@ class MonteCarloResult:
     reflectance_t: np.ndarray | None = None  # (nt,) fracción incidente que sale por -z en cada intervalo
     transmittance_t: np.ndarray | None = None  # (nt,) ídem por +z
     late: float = 0.0  # fracción que sale después de ``t_max`` (con resolución temporal)
+    capped: float = 0.0  # con ``importance``: fracción de los fotones fuente que llegó al tope de copias (sesgo)
 
     @property
     def balance(self) -> float:
@@ -211,7 +220,7 @@ class _Sinks:
         self.prof_side = np.zeros((2, nz))
         self.tof_top = np.zeros(ntof)
         self.tof_bot = np.zeros(ntof)
-        self.acc = np.zeros(2)  # [especular, transmitido balístico]
+        self.acc = np.zeros(3)  # [especular, transmitido balístico, fotones fuente que llegaron al tope de copias]
 
 
 # ----------------------------------------------------------------------------------------------------------
@@ -226,7 +235,106 @@ def _flush(buf, size):
     return np.bincount(idx, weights=val, minlength=size)
 
 
-def _run_batch_numpy(m: MCMedium, nphot, rng, kind, src_iz, src_ix, src_x, src_z, dt_bin, periodic, sk: _Sinks):
+def importance_toward(m: MCMedium, side: str = "bottom", strength: float | None = None,
+                      columns: np.ndarray | slice | None = None) -> np.ndarray:
+    """Importancia de cada celda para la luz que sale por ``side`` (``"bottom"`` o ``"top"``), para ``simulate``.
+
+    Es ``exp(-strength tau)``, con ``tau`` el camino de menor profundidad óptica de difusión hasta la frontera de ese
+    lado (``mu_eff = sqrt(3 mu_a (mu_a + mu_s'))`` de cada celda): lo que cae la luz difusa al alejarse de ella. Cuanto
+    más cerca de la frontera, más importante es un fotón para medir lo que sale, y ``simulate`` lo divide al acercarse
+    y juega a la ruleta al alejarse. Una celda sin camino hasta la frontera vale 1.
+
+    ``columns`` (índices o máscara de columnas x) limita el destino a la luz que sale por esas columnas: sin él se
+    favorece toda la frontera, y la importancia se concentra donde el cuerpo es más fino y sale más luz. En la pierna,
+    con 5 corridas de 10⁵ fotones, apuntar a las columnas centrales (85-91 mm de tejido) midió T = 3.8·10⁻¹² ± 22 %,
+    y 2·10⁶ fotones sin dividir no dejaron pasar ninguno; apuntar a toda la frontera no midió nada en el centro.
+
+    ``strength`` (en (0, 1]) es cuánto de la caída de la luz se aplica. Con 1 es la caída exacta, y un fotón que llega
+    al fondo deja tantas copias que se llega al tope de 5000 por fotón fuente (``MonteCarloResult.capped``): pasado el
+    tope el fotón sigue sin dividirse, lo que no cambia la media esperada pero deja unos pocos pesos enormes, y el
+    resultado sale muy por debajo de lo cierto con un error estimado pequeño (en una losa de 100 mm, 25 veces por
+    debajo con 1 y 2 veces con 0.75). Sin ``strength`` se toma 0.5, o menos si la importancia total pasaría de 3000
+    veces: con eso no se llega al tope. En una losa de 100 mm (``mu_a`` = 10 /m, ``mu_s'`` = 1010 /m, T = 1.2·10⁻⁸)
+    mide con el mismo error que 2·10⁷ fotones normales en unas 25 veces menos tiempo; en una de 70 mm, en 3 veces
+    menos (la ganancia crece con la atenuación). No alcanza lo que cae más de unas e⁻²⁰: en el centro de la pierna
+    (T ~ 10⁻¹¹) no mide nada fiable.
+    """
+    if side not in ("bottom", "top"):
+        raise ValueError("side tiene que ser 'bottom' o 'top'")
+    if strength is not None and not 0.0 < strength <= 1.0:
+        raise ValueError("strength tiene que estar en (0, 1]: con más la importancia sube más deprisa de lo que cae "
+                         "la luz y los fotones dejan más copias de las que caben")
+    from . import _numba_mc
+    tissue = m.tissue
+    mu_eff = np.sqrt(3.0 * m.mua * (m.mua + m.mus * (1.0 - m.g)))
+    cost = np.where(tissue, mu_eff, -1.0)
+    beyond = np.ones_like(tissue)
+    if side == "bottom":
+        beyond[:-1] = ~tissue[1:]
+    else:
+        beyond[1:] = ~tissue[:-1]
+    source = tissue & beyond
+    if columns is not None:
+        wanted = np.zeros(tissue.shape[1], bool)
+        wanted[columns] = True
+        source = source & wanted[None, :]
+        if not source.any():
+            raise ValueError("columns no contiene ninguna columna con tejido en el borde " + side)
+    tau = _numba_mc.eikonal(np.ascontiguousarray(cost, dtype=np.float64), np.ascontiguousarray(source), m.dx)
+    reached = tissue & (tau < 1e299)
+    tau = np.minimum(tau, 600.0)
+    if strength is None:
+        strength = min(0.5, np.log(IMPORTANCE_RANGE) / max(float(tau[reached].max()), 1e-12))
+    return np.where(reached, np.exp(-strength * tau), 1.0)
+
+
+def _soft_index(m: MCMedium, periodic: bool) -> np.ndarray:
+    """Índice de refracción suavizado menos el exterior, del que sale la normal de las superficies curvas.
+
+    Es lo que hace ``montecarlo3d`` en 3D: la normal de Fresnel de una superficie curva es el gradiente del contorno
+    borroso y no la de la cara de la celda, que en una escalera sería siempre un eje. El exterior de la malla vale 0
+    (o da la vuelta en ``x`` en una losa periódica). Con un solo índice no hay superficies y el resultado es de 1x1.
+    """
+    index = np.where(m.tissue, m.n, m.n_outer) - m.n_outer
+    if not np.ptp(index) > 0:
+        return np.zeros((1, 1))
+    padded = np.pad(index, ((_REACH, _REACH), (0, 0)))
+    padded = np.pad(padded, ((0, 0), (_REACH, _REACH)), mode="wrap" if periodic else "constant")
+    soft = _smooth(padded.astype(np.float32), _BLUR)[_REACH:-_REACH, _REACH:-_REACH]
+    return np.ascontiguousarray(soft, dtype=np.float64)
+
+
+def _soft_normal_numpy(soft, iz, ix, niz, nix, ax, sgn, ux, uz, n1, n2, periodic):
+    """``_numba_mc._soft_normal`` para un vector de fotones: ``(vale, coseno, nx, nz)``."""
+    nz, nx = soft.shape
+
+    def at(jz, jx):
+        inside = (jz >= 0) & (jz < nz)
+        if periodic:
+            jx = jx % nx
+        else:
+            inside &= (jx >= 0) & (jx < nx)
+        return np.where(inside, soft[np.clip(jz, 0, nz - 1), np.clip(jx, 0, nx - 1)], 0.0)
+
+    def slope(jz, jx):
+        return at(jz, jx + 1) - at(jz, jx - 1), at(jz + 1, jx) - at(jz - 1, jx)
+
+    sx, sz = slope(iz, ix)
+    inb = (niz >= 0) & (niz < nz) & (nix >= 0) & (nix < nx)
+    ox, oz = slope(np.where(inb, niz, 0), np.where(inb, nix, 0))
+    sx, sz = sx + np.where(inb, ox, 0.0), sz + np.where(inb, oz, 0.0)
+    size = np.hypot(sx, sz)
+    with np.errstate(divide="ignore", invalid="ignore"):  # sin gradiente la normal no está definida: no vale
+        turn = np.where(n2 > n1, 1.0, -1.0) / size
+        px, pz = turn * sx, turn * sz
+        c = px * ux + pz * uz
+        face = np.where(ax, px, pz) * sgn
+        ok = (size > 1e-3 * np.abs(n2 - n1)) & (c > 1e-3) & (face > 0.0)
+    return ok, np.where(ok, c, 0.0), px, pz
+
+
+def _run_batch_numpy(m: MCMedium, nphot, rng, kind, src_iz, src_ix, src_x, src_z, dt_bin, periodic, sk: _Sinks,
+                     soft: np.ndarray | None = None):
     nz, nx = m.shape
     dx = m.dx
     ncell = nz * nx
@@ -352,6 +460,12 @@ def _run_batch_numpy(m: MCMedium, nphot, rng, kind, src_iz, src_ix, src_x, src_z
             outside = ~tn
             n1 = n_c[idx]
             n2 = np.where(outside, m.n_outer, nm[np.where(inb, niz * nx + nix, 0)])
+            uxi, uzi = ux[idx], uz[idx]
+            nrx, nrz = np.where(ax, sgn, 0.0), np.where(ax, 0.0, sgn)
+            if soft is not None and soft.size > 1:
+                ok, c, px, pz = _soft_normal_numpy(soft, izi, ixi, niz, nix, ax, sgn, uxi, uzi, n1, n2, periodic)
+                ok &= n1 != n2
+                ci, nrx, nrz = np.where(ok, c, ci), np.where(ok, px, nrx), np.where(ok, pz, nrz)
             rf, ctr = fresnel(n1, n2, ci)
             wi = w[idx]
             # a) salida al exterior: sale w (1 - R) y el resto se refleja
@@ -373,17 +487,20 @@ def _run_batch_numpy(m: MCMedium, nphot, rng, kind, src_iz, src_ix, src_x, src_z
             # b) interior: reflexión estocástica con probabilidad R
             refl = ex | (rng.random(idx.size) < rf)
             w[idx] = np.where(ex, wi * rf, wi)
-            flip = np.where(refl, -1.0, 1.0)
-            # dirección tras reflejar o refractar
+            # dirección tras reflejar o refractar, con la normal de la cara o la suavizada
             tr = ~refl
             r = np.where(n2 != 0, n1 / n2, 1.0)
             ref_t = tr & (n1 != n2)
-            uxi, uyi, uzi = ux[idx], uy[idx], uz[idx]
-            nux = np.where(ax, uxi * flip, np.where(ref_t, uxi * r, uxi))
+            uyi = uy[idx]
+            nux = np.where(refl, uxi - 2.0 * ci * nrx, np.where(ref_t, r * (uxi - ci * nrx) + ctr * nrx, uxi))
+            nuz = np.where(refl, uzi - 2.0 * ci * nrz, np.where(ref_t, r * (uzi - ci * nrz) + ctr * nrz, uzi))
             nuy = np.where(ref_t, uyi * r, uyi)
-            nuz = np.where(ax, np.where(ref_t, uzi * r, uzi), uzi * flip)
-            nux = np.where(ref_t & ax, sgn * ctr, nux)
-            nuz = np.where(ref_t & ~ax, sgn * ctr, nuz)
+            # con la normal suavizada la dirección nueva puede quedar del lado malo de la cara: reflejada tiene que
+            # volver (componente por el eje de la cara contra ``sgn``) y refractada, seguir
+            along = np.where(ax, nux, nuz) * sgn
+            wrong = (refl & (along > 0.0)) | (ref_t & (along < 0.0))
+            nux = np.where(wrong & ax, -nux, nux)
+            nuz = np.where(wrong & ~ax, -nuz, nuz)
             ux[idx], uy[idx], uz[idx] = nux, nuy, nuz
             mv = tr
             ix[idx] = np.where(mv, nix, ixi)
@@ -458,7 +575,8 @@ def _source(m: MCMedium, source: str, source_xz):
 
 def simulate(medium: MCMedium, n_photons: int = 100_000, source: str = "top", source_xz=None, seed: int = 0,
              backend: str = "auto", n_batches: int = 20, periodic_x: bool = False, time_bins: int = 0,
-             t_max: float | None = None) -> MonteCarloResult:
+             t_max: float | None = None, smooth_normals: bool = True,
+             importance: np.ndarray | str | None = None) -> MonteCarloResult:
     """Lanza ``n_photons`` fotones en el medio y devuelve fluencia, reflectancia y transmitancia.
 
     ``source``: ``"top"`` haz ancho colimado y uniforme, en incidencia normal sobre la primera celda de tejido
@@ -468,7 +586,14 @@ def simulate(medium: MCMedium, n_photons: int = 100_000, source: str = "top", so
     vuelo de la luz que sale (``reflectance_t`` / ``transmittance_t``), con ``time_bins`` intervalos iguales en
     ``[0, t_max]`` (s); lo que sale o se registra después va a ``late`` (en la fluencia, se pierde). El tiempo
     es camino óptico, ``sum(n l) / c``. Los resultados son reproducibles con ``seed`` y ``backend`` fijos
-    (y el número de tandas).
+    (y el número de tandas). ``smooth_normals``: en las superficies curvas la normal de Fresnel sale del contorno
+    suavizado (como en 3D); con ``False`` es la de la cara de la celda, siempre un eje.
+
+    ``importance``: reducción de varianza para medir poca luz, como la que atraviesa un cuerpo grueso (una parte en
+    10⁸). Un mapa ``(nz, nx)`` positivo (o ``"bottom"``/``"top"``, que lo calcula con ``importance_toward``): al pasar a
+    una celda más importante el fotón se divide, y al pasar a una menos importante juega a la ruleta, de modo que los
+    resultados siguen teniendo la misma media pero la luz que sale por el lado favorecido la miden más fotones.
+    Lo de lejos de él sale más ruidoso, y el coste por fotón es mayor. Sólo con el backend Numba.
     """
     if n_photons < 1:
         raise ValueError("n_photons debe ser >= 1")
@@ -490,6 +615,15 @@ def simulate(medium: MCMedium, n_photons: int = 100_000, source: str = "top", so
         mua, mus, gm, nm = (np.ascontiguousarray(a, dtype=np.float64) for a in (medium.mua, medium.mus, medium.g,
                                                                                medium.n))
     children = np.random.SeedSequence(seed).spawn(n_batches)
+    soft = _soft_index(medium, periodic_x) if smooth_normals else np.zeros((1, 1))
+    imp = np.zeros((1, 1))
+    if importance is not None:
+        if be != "numba":
+            raise ValueError("la reducción de varianza (importance) necesita el backend Numba")
+        imp = importance_toward(medium, importance) if isinstance(importance, str) else np.asarray(importance, float)
+        if imp.shape != medium.shape or not (imp > 0).all() or not np.isfinite(imp).all():
+            raise ValueError(f"importance tiene que ser finita, positiva y de forma {medium.shape}")
+        imp = np.ascontiguousarray(np.maximum(imp, 1e-300))
 
     def run(b):
         sk = _Sinks(medium.shape, nt, nx, nz, ntof)
@@ -498,10 +632,12 @@ def simulate(medium: MCMedium, n_photons: int = 100_000, source: str = "top", so
             _numba_mc.run_batch(bseed, int(per[b]), mua, mus, gm, nm, np.ascontiguousarray(medium.tissue),
                                 medium.dx, float(medium.n_outer), bool(periodic_x), kind, src_iz.astype(np.int64),
                                 src_ix.astype(np.int64), float(src_x), float(src_z), dt_bin, sk.flu, sk.absorbed,
-                                sk.flu_t, sk.prof_top, sk.prof_bot, sk.prof_side, sk.tof_top, sk.tof_bot, sk.acc)
+                                sk.flu_t, sk.prof_top, sk.prof_bot, sk.prof_side, sk.tof_top, sk.tof_bot, sk.acc,
+                                soft, imp)
         else:
             rng = np.random.default_rng(children[b])
-            _run_batch_numpy(medium, int(per[b]), rng, kind, src_iz, src_ix, src_x, src_z, dt_bin, periodic_x, sk)
+            _run_batch_numpy(medium, int(per[b]), rng, kind, src_iz, src_ix, src_x, src_z, dt_bin, periodic_x, sk,
+                             soft)
         return sk
 
     # Las tandas son independientes y cada una siembra su generador: en paralelo salen los mismos fotones
@@ -551,6 +687,12 @@ def simulate(medium: MCMedium, n_photons: int = 100_000, source: str = "top", so
         lateral_profile=total(lambda s: s.prof_side, colw), n_photons=int(n_photons), source_width=float(width),
         backend=be, seconds=seconds, batch_values=vals,
     )
+    res.capped = float(sum(sk.acc[2] for sk in batches)) / n_photons
+    if res.capped > 0.0:
+        warnings.warn(f"el {100 * res.capped:.2g} % de los fotones llegó al tope de {MAX_COPIES} copias: "
+                      "sin dividirse más, los pocos que llegan lejos llevan pesos enormes y lo medido en el lado "
+                      "favorecido queda por debajo de lo cierto con un error estimado pequeño. Baja «strength» o "
+                      "pide una importancia menos empinada", RuntimeWarning, stacklevel=2)
     if nt:
         res.time_edges = np.linspace(0.0, float(t_max), nt + 1)
         res.fluence_t = total(lambda s: s.flu_t, cell)

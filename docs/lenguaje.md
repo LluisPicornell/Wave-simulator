@@ -140,10 +140,22 @@ hueso):
 cuerpo_3d paciente { region: abdomen, estatura: 1600 mm, anchura: 106 %, grasa: 12 mm }
 ```
 
-Y las proporciones, en el cuerpo entero, con `piernas` (largo de la entrepierna al suelo, que en el atlas está al
-45 % de la estatura), `cabeza` (tamaño de la cabeza, con el cuello de transición) y `mamas` (lo que pesan las dos
-juntas: el atlas es un hombre y no las tiene). Los números los pone quien simula; estos dan un cuerpo de 1.10 m y
-21 kg, con la cabeza casi del tamaño de la de un adulto, y una mujer de 1.63 m y 58.7 kg:
+Para un niño o una mujer basta con `edad` (años) y `sexo` (`hombre` o `mujer`): la talla, el peso, las proporciones,
+el músculo y la masa de cada órgano son los de la persona de referencia de la ICRP 89, y una mujer lleva útero, ovarios
+y mamas. Valen con cualquier `region`, y lo que además se diga (`estatura`, `anchura`...) manda sobre la referencia:
+
+```
+cuerpo_3d nina { edad: 5, sexo: mujer }
+cuerpo_3d cabeza_de_nino { region: cabeza, edad: 10 }
+cuerpo_3d alta { sexo: mujer, estatura: 1750 mm }
+```
+
+Con qué se ha hecho cada cosa y qué no cambia, en [cuerpo entero](validacion/cuerpo_entero.md).
+
+Las proporciones también se pueden poner a mano, en el cuerpo entero, con `piernas` (largo de la entrepierna al suelo,
+que en el atlas está al 45 % de la estatura), `cabeza` (tamaño de la cabeza, con el cuello de transición) y `mamas` (lo
+que pesan las dos juntas: el atlas es un hombre y no las tiene). Estos números dan un cuerpo de 1.10 m y 21 kg, con la
+cabeza casi del tamaño de la de un adulto, y una mujer de 1.63 m y 58.7 kg:
 
 ```
 cuerpo_3d nino { estatura: 1100 mm, anchura: 65 %, piernas: 80 %, cabeza: 145 % }
@@ -162,6 +174,9 @@ mostrar vientre, vientre.organos, placa, escaner
 
 El cuerpo dispersa buena parte de los rayos X que no absorbe, y eso vela la placa. `dispersa: verdadero` lo añade, y
 entonces se puede poner una `rejilla` delante del detector o, en el TAC, pedir `corregir_dispersa: verdadero`.
+Esa corrección estima la dispersa con el mismo Monte Carlo que la añadió, que es lo más favorable; con
+`estimador_dispersa: primer_orden` la estima con una suma determinista de una sola dispersión (otro cálculo, sin la
+múltiple, que necesita Numba) y quita sobre la mitad o las dos terceras partes del error, según el grosor del cuerpo.
 
 `seccion` saca un corte plano para las simulaciones en dos dimensiones: ecografía, onda, resonancia, microondas,
 impedancia, luz y TAC lo aceptan como si fuera un `cuerpo`. En el corte, `x = 0` es el centro de la ventana y `z` la
@@ -329,6 +344,29 @@ dosis queda inclinada; 10 mm de cobre la inclinan unos 30°. Con `proteger`, ade
 segmentos para que detrás de un órgano llegue sólo `deja_pasar`: lo que ese órgano gana lo paga en parte la cobertura
 del blanco, así que conviene mirar el histograma ([validación](validacion/particulas.md#varios-segmentos-por-haz)).
 
+Con `objetivo` es al revés: se dice qué dosis se quiere y un optimizador reparte la intensidad de cada haz (IMRT paso a
+paso). Cada `objetivo` es un blanco (`dosis`) o un órgano que proteger (`maxima`, `media`), y `importancia` dice cuánto
+pesa. La dosis del primer blanco queda escalada para que de media reciba la suya; `.objetivos` enseña lo que se pedía y
+lo que sale, y `.segmentos`, las unidades de monitor de cada haz. Con `sesiones`, `.eqd2` es la dosis biológica y las
+tablas de órganos llevan su media ([validación](validacion/particulas.md#intensidad-modulada-con-objetivos)). El
+`cilindro` con `hueco` sirve para dibujar un blanco en anillo.
+
+```onda
+cuerpo_3d tripa {
+  region: abdomen
+  resolucion: 5 mm
+  cilindro diana { desde: [1105, 0, 182] mm, hasta: [1135, 0, 182] mm, radio: 24 mm, hueco: 11 mm, material: glandula }
+}
+dosis plan {
+  cuerpo: tripa
+  sesiones: 30
+  para giro en [0, 72, 144, 216, 288] grados { haz { energia: 10 MeV, angulo: giro, campo: [80, 80] mm } }
+  objetivo { organo: diana, dosis: 60 Gy }
+  objetivo { organo: medula_espinal, maxima: 45 Gy, importancia: 2 }
+}
+mostrar plan.objetivos, plan.segmentos, plan.eqd2
+```
+
 ```onda
 cuerpo_3d tripa {
   region: abdomen
@@ -382,8 +420,8 @@ mostrar cerebro.imagen, eco.campo
 ```
 
 En `resonancia` y en `resonancia_3d`, con `motor: bloch`, el cuerpo puede respirar o moverse (`movimiento`) y la sangre
-correr (`flujo`). Con `velocidad_maxima` se mide su velocidad. `interferencia` añade en los cortes 3D los pulsos de sus
-vecinos.
+correr (`flujo`), más deprisa en el centro del vaso que junto a la pared (`perfil_flujo: tapon` la mueve toda igual).
+Con `velocidad_maxima` se mide su velocidad. `interferencia` añade en los cortes 3D los pulsos de sus vecinos.
 
 ```onda
 cuerpo_3d vientre { region: abdomen }
@@ -396,14 +434,26 @@ mostrar respirando, sangre.velocidad
 La secuencia `DWI` pesa la señal con la difusión del agua: los líquidos se apagan y el tejido denso se queda. Con
 `difusion` se le pone otro valor b a cualquier secuencia, y entonces la simulación hace también la lectura sin peso y
 `adc` da el mapa de difusión, en 1e-3 mm²/s, igual que en el equipo
-([validación](validacion/rm.md#h-difusión)).
+([validación](validacion/rm.md#h-difusión)). `modelo_difusion: completo` añade la perfusión de los órganos y la
+curtosis del encéfalo, y `direccion_difusion` mide a lo largo de las fibras del músculo o a través de ellas.
 
 ```onda
 cuerpo_3d cabeza { region: cabeza }
 
 resonancia_3d ictus { cuerpo: cabeza, secuencia: DWI, voxel: 2 mm, grosor: 5 mm }
-resonancia_3d fuerte = ictus con { difusion: 2000 s/mm2 }
+resonancia_3d fuerte = ictus con { difusion: 2000 s/mm2, modelo_difusion: completo }
 mostrar ictus.imagen, ictus.adc, fuerte.imagen
+```
+
+Con `motor: bloch`, `trayectoria: epi` lee la imagen de un solo disparo, como se hace la difusión en un equipo: sale
+deprisa, pero la grasa se corre varios píxeles y el campo desviado deforma la imagen. Pide vóxeles de 1.5 a 3 mm.
+
+```onda
+cuerpo pierna { anatomia: pierna }
+
+resonancia normal { cuerpo: pierna, secuencia: DWI, motor: bloch, voxel: 2 mm }
+resonancia plana = normal con { trayectoria: epi }
+mostrar normal.imagen, plana.imagen
 ```
 
 `luz_3d` sigue fotones por el cuerpo desde una `lampara`: un láser, un LED o la punta de una fibra. Cada `fotodetector`
@@ -437,6 +487,23 @@ ecografia eco {
 mostrar eco.velocidad, eco.espectro
 ```
 
+Con `pulso` la sangre sigue la forma de un latido (`eco.latido` la dibuja) y `flujo` pasa a ser la velocidad del eje en
+el pico; la tanda dura milisegundos, así que se toma en el punto del ciclo que diga `fase_latido` y para ver todo el
+latido hay que repetir la escena con varias fases. Con `vectorial: verdadero` cada emisión de la tanda se hace con
+dos ondas planas inclinadas (`angulos`, por defecto −15° y 15°) y, además de la velocidad axial, salen la lateral
+(`eco.velocidad_lateral`), el módulo (`eco.velocidad_total`) y el ángulo del flujo (`eco.direccion_flujo`); cuesta tantas
+veces más como ángulos haya ([validación](validacion/doppler.md)).
+
+```onda
+cuerpo brazo { anatomia: antebrazo }
+ecografia eco {
+  cuerpo: brazo, frecuencia: 4 MHz, profundidad: 20 mm
+  flujo: 0.3 m/s, angulo_flujo: 60 grados, emisiones: 8
+  pulso: 1.2 Hz, fase_latido: 12 %, vectorial: verdadero
+}
+mostrar eco.velocidad_lateral, eco.direccion_flujo, eco.latido
+```
+
 `ecografia_3d` apoya una `sonda_matricial` en la piel que hay encima del punto al que `apunta` y da la imagen entera. Los
 ejes son los de la sonda: x e y a lo largo de sus lados y z en profundidad. El plano A y el B son los de una ecografía
 normal, y el C es paralelo a la sonda. `eco.tejidos` enseña qué hay de verdad en esos mismos ejes. El tiempo crece con la
@@ -456,9 +523,23 @@ ecografia_3d eco {
 mostrar eco.volumen, eco.tejidos
 ```
 
+`microondas` calcula lo mismo en un corte, con una onda plana que llega desde arriba. A una sola `frecuencia` es una onda continua; con
+`banda: [mínima, máxima]` un solo pulso recorre toda la banda, con los tejidos cambiando con la frecuencia (ajuste de
+Debye), y la propiedad `espectro` da la potencia que se absorbe en cada frecuencia, mientras `campo`, `onda` y `sar` salen a la
+`frecuencia` (que ha de estar dentro de la banda). Vale con las dos polarizaciones
+([validación](validacion/maxwell.md)); en 3D se recorre una banda repitiendo el cálculo con `para`.
+
+```onda
+cuerpo pierna { anatomia: tibia, ancho: 60 mm }
+microondas barrido { cuerpo: pierna, frecuencia: 2.45 GHz, banda: [1, 6] GHz }
+mostrar barrido.espectro
+```
+
 `microondas_3d` calcula cuánta potencia absorbe el cuerpo de una onda de radio o de microondas. Sin más, la onda llega de
 lejos: `angulo` dice por dónde, `polarizacion` hacia dónde apunta el campo eléctrico e `intensidad` cuánta potencia trae.
-Con una `antena` dentro, sale de un dipolo, de una espira o de un parche cercanos a la piel (`tipo`); la espira puede dar varias `vueltas`, como una bobina impresa, el parche lleva su plano de masa y su sonda, y cualquiera de ellas puede llevar detrás un `chasis`, que es de metal macizo salvo que se le ponga `pared`, y entonces es una carcasa hueca, o `permitividad` y `conductividad`, y entonces es una carcasa de ese material en vez de metal; con `forma` deja de ser una caja recta y pasa a tener los cantos redondeados, como un móvil, o sección de tubo. `sar_10g` y `exposicion` dan lo que limitan las normas
+Con una `antena` dentro, sale de un dipolo, de una espira o de un parche cercanos a la piel (`tipo`); la espira puede dar varias `vueltas`, como una bobina impresa, el parche lleva su plano de masa y su sonda, y cualquiera de ellas puede llevar detrás un `chasis`, que es de metal macizo salvo que se le ponga `pared`, y entonces es una carcasa hueca, o `permitividad` y `conductividad`, y entonces es una carcasa de ese material en vez de metal; con `forma` deja de ser una caja recta y pasa a tener los cantos redondeados, como un móvil, o sección de tubo. Con `giro` se inclina alrededor del eje que diga `eje_giro` (sin él, en su plano) o, con tres ángulos, alrededor de x, de y y de z,
+y con bloques `ranura` se le cortan ranuras y ventanas. Con bloques `pieza` van a su lado la placa, la batería o la pantalla,
+y `exposicion` dice cuánto de lo que entrega la antena se queda en cada cosa del aparato. `sar_10g` y `exposicion` dan lo que limitan las normas
 ([validación](validacion/microondas3d.md)).
 
 ```onda
@@ -468,6 +549,34 @@ microondas_3d movil {
   antena { punto: [1600, 0, 165] mm, angulo: 90 grados, distancia: 20 mm, potencia: 0.25 W }
 }
 mostrar movil.sar_10g, movil.exposicion
+microondas_3d inclinado = movil con {
+  antena {
+    chasis: [100, 6, 50] mm, detras: 8 mm, giro: 30 grados, eje_giro: largo
+    ranura { tamano: [60, 0, 8] mm, centro: [0, 0, 15] mm }
+  }
+}
+mostrar inclinado.sar_10g
+microondas_3d por_dentro = movil con {
+  antena {
+    chasis: [120, 20, 64] mm, detras: 5 mm, pared: 5 mm, permitividad: 3, conductividad: 0.02 S/m
+    pieza placa { tamano: [56, 0, 56] mm, centro: [28, 0, 0] mm }
+    pieza bateria { tamano: [48, 10, 56] mm, centro: [-28, 0, 0] mm, permitividad: 12, conductividad: 1.5 S/m }
+  }
+}
+mostrar por_dentro.exposicion
+```
+
+`impedancia` rodea un corte con electrodos y, con un cuerpo sano como `referencia`, reconstruye dónde ha cambiado la
+impedancia. Con `calculo: elementos` el potencial se calcula con elementos finitos, sobre triángulos que siguen el
+contorno y con electrodos de la anchura exacta, en vez de con diferencias finitas sobre los píxeles. Sobre estos cuerpos
+los dos métodos se parecen, así que sirve para comprobar que un resultado no depende de cuál se use
+([validación](validacion/eit.md)).
+
+```onda
+cuerpo pierna { anatomia: pierna, fractura { hueco: 1.5 mm, hematoma: 2 mm } }
+impedancia tomografia { cuerpo: pierna, referencia: pierna.intacto }
+impedancia comprobacion = tomografia con { calculo: elementos }
+mostrar tomografia.reconstruccion, comprobacion.reconstruccion
 ```
 
 `impedancia_3d` reparte corriente entre electrodos puestos en la piel. Con un `cinturon` alrededor del tronco o de una
@@ -487,8 +596,9 @@ impedancia_3d tomografia {
 mostrar tomografia.reconstruccion
 ```
 
-`onda_3d`, `radiografia_3d`, `tac_3d` y `dosis` aceptan `calculo: grafica` para usar la tarjeta gráfica, si se ha
-instalado con `pip install "wavesim[gpu]"` ([qué hace falta](validacion/gpu.md)).
+`onda`, `ecografia`, `onda_3d`, `radiografia_3d`, `tac_3d` y `dosis` aceptan `calculo: grafica` para usar la tarjeta
+gráfica, si se ha instalado con `pip install "wavesim[gpu]"` ([qué hace falta](validacion/gpu.md)). En 2D la tarjeta
+lleva el solver elástico completo (atenuación, hueso anisótropo, no linealidad); no se ha medido en una de verdad.
 
 La resolución se elige sola a partir de la frecuencia. Se puede fijar con `resolucion`, y si es demasiado gruesa
 aparece un aviso.

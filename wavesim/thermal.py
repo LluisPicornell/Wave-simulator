@@ -21,9 +21,14 @@ Con ``response`` (lo normal) el tejido reacciona al calor de tres maneras:
   que ya está coagulado dejan de llevarse calor.
 - **El agua hierve.** Al llegar a 100 °C hace falta el calor latente para evaporarla, así que la temperatura se
   queda en una meseta mientras dura el agua de la celda.
+- **Se carboniza.** Seca la celda, la temperatura sigue subiendo, y donde pasa de ``CARBONIZATION`` queda marcada en
+  ``HeatingResult.charred``.
 
-Límites: los vasos están a la temperatura de la sangre, las demás propiedades no cambian al calentarse, el vapor no
-se mueve ni empuja y la partida son 37 °C uniformes.
+La coagulación usa los parámetros de Arrhenius propios del tejido donde hay un valor abierto (piel, músculo, grasa) y
+los del hígado en los demás (``materials.thermal``), o los de ``damage`` en todos.
+
+Límites: los vasos están a la temperatura de la sangre, las demás propiedades no cambian al calentarse (tampoco al
+carbonizarse), el vapor no se mueve ni empuja y la partida son 37 °C uniformes.
 
 Validación en ``docs/validacion/termico.md``.
 """
@@ -38,7 +43,7 @@ from .core.grid import Grid2D
 from .core.grid3d import Grid3D
 from .core.progress import Progress, report
 from .materials.acoustic import ACOUSTIC
-from .materials.thermal import THERMAL, water_fraction
+from .materials.thermal import LIVER_DAMAGE, THERMAL, water_fraction
 from .phantoms.limb3d import Phantom3D
 from .phantoms.phantom import TISSUE_INDEX, Phantom
 
@@ -48,11 +53,17 @@ BLOOD = (ACOUSTIC["blood"].density, THERMAL["blood"].heat_capacity)
 #: Temperatura a la que el riego llega a su máximo, y anchura de la curva que lleva hasta ahí (°C).
 VASODILATION_PEAK, VASODILATION_WIDTH = 45.0, 3.5
 #: Arrhenius de la coagulación: factor de frecuencia (1/s) y energía de activación (J/mol) del hígado, los valores
-#: más usados en los modelos de ablación (doi 10.1038/s41598-022-13420-w, PMC9166745, tabla 1). Se aplican a todos
-#: los tejidos a falta de datos propios, y sólo por encima de ``DAMAGE_FLOOR``: por debajo, un modelo de un solo paso
-#: como éste da por muerto en minutos tejido que la clínica da por intacto, y ahí la referencia es el CEM43.
-ARRHENIUS_A, ARRHENIUS_E, DAMAGE_FLOOR = 7.39e39, 2.577e5, 45.0
+#: más usados en los modelos de ablación (doi 10.1038/s41598-022-13420-w, PMC9166745, tabla 1). Son los de los tejidos
+#: que no tienen los suyos (``ThermalProps.damage``), y sólo se aplican por encima de ``DAMAGE_FLOOR``: por debajo, un
+#: modelo de un solo paso como éste da por muerto en minutos tejido que la clínica da por intacto, y ahí la referencia
+#: es el CEM43.
+ARRHENIUS_A, ARRHENIUS_E = LIVER_DAMAGE
+DAMAGE_FLOOR = 45.0
 GAS_CONSTANT = 8.314462618  # J/(mol·K)
+#: Temperatura (°C) a partir de la cual el tejido seco se quema: «a más de 200 °C el tejido se deshidrata y luego se
+#: quema» (PMC8459055, que cita a Verma 2012). Otras revisiones lo ponen ya por encima de 100 °C, en cuanto se seca
+#: (PMC10660479); sin valor medido que los separe, se marca donde llega al más alto.
+CARBONIZATION = 200.0
 #: Calor latente de vaporización del agua (J/kg) y temperatura a la que hierve (°C).
 VAPORIZATION, BOILING = 2.26e6, 100.0
 
@@ -69,6 +80,7 @@ class HeatingResult:
     hottest: np.ndarray  # temperatura del punto más caliente en cada instante
     hottest_point: tuple[float, ...]  # (x, z) o (x, y, z) en m
     necrosis: np.ndarray  # fracción de tejido coagulado al acabar, de 0 a 1 (Arrhenius)
+    charred: np.ndarray  # celdas que han pasado de ``CARBONIZATION`` (bool)
 
 
 def cem43_rate(temperature: np.ndarray) -> np.ndarray:
@@ -81,10 +93,14 @@ def cem43_rate(temperature: np.ndarray) -> np.ndarray:
     return np.exp2(np.minimum(np.where(d > 0, d, 2.0 * d), 60.0))
 
 
-def arrhenius_rate(temperature: np.ndarray) -> np.ndarray:
-    """Velocidad de la coagulación (1/s): ``A exp(−E/RT)`` por encima de ``DAMAGE_FLOOR`` y 0 por debajo."""
+def arrhenius_rate(temperature: np.ndarray, a: float | np.ndarray = ARRHENIUS_A,
+                   e: float | np.ndarray = ARRHENIUS_E) -> np.ndarray:
+    """Velocidad de la coagulación (1/s): ``a exp(−e/RT)`` por encima de ``DAMAGE_FLOOR`` y 0 por debajo.
+
+    ``a`` (1/s) y ``e`` (J/mol) valen para todo el campo o son uno por celda; sin ellos, los del hígado.
+    """
     kelvin = np.maximum(temperature, DAMAGE_FLOOR) + 273.15
-    return np.where(temperature > DAMAGE_FLOOR, ARRHENIUS_A * np.exp(-ARRHENIUS_E / (GAS_CONSTANT * kelvin)), 0.0)
+    return np.where(temperature > DAMAGE_FLOOR, a * np.exp(-e / (GAS_CONSTANT * kelvin)), 0.0)
 
 
 def vasodilation(temperature: np.ndarray, most: np.ndarray) -> np.ndarray:
@@ -110,6 +126,7 @@ def simulate_heating(
     dx: float | None = None,
     samples: int = 200,
     response: bool = True,
+    damage: tuple[float, float] | None = None,
     progress: Progress = False,
 ) -> HeatingResult:
     """Calienta ``phantom`` con ``power`` (W/m³, un valor por celda) durante ``exposure`` segundos y espera ``cooling``.
@@ -118,7 +135,7 @@ def simulate_heating(
     las celdas del fantoma hasta más o menos ese tamaño: el calor se difunde y no necesita la malla de la onda.
     ``samples``: instantes que guarda la curva del punto más caliente. ``response``: el tejido responde al calor
     (riego que sube, coagulación que lo apaga y ebullición); sin ella, riego fijo y propiedades fijas, que es la
-    ecuación de Pennes de libro.
+    ecuación de Pennes de libro. ``damage``: ``(A, E)`` de Arrhenius para todos los tejidos en vez de los de cada uno.
     """
     if exposure <= 0 or cooling < 0:
         raise ValueError("la exposición tiene que durar algo y el enfriamiento no puede ser negativo")
@@ -137,6 +154,9 @@ def simulate_heating(
     # cuánto puede llegar a multiplicarse el riego, y la energía que hay que dar para evaporar el agua de cada celda
     most = ph.property_map(lambda key: THERMAL[key].vasodilation) if response else np.ones(grid.shape)
     latent = ph.property_map(lambda key: ACOUSTIC[key].density * water_fraction(THERMAL[key]) * VAPORIZATION)
+    # en float64: el factor de frecuencia de la piel (3·10⁹⁸) no cabe en float32, que es lo que da el 3D por defecto
+    kinetics = [ph.property_map(lambda key: (damage or THERMAL[key].damage or LIVER_DAMAGE)[i], np.float64)
+                for i in (0, 1)]
     total = loss + perfusion * most
     if not response:
         loss = loss + perfusion
@@ -176,7 +196,7 @@ def simulate_heating(
                 open_vessels = open_vessels * np.exp(-omega)
             flow -= perfusion * open_vessels * rise
             if t.max() > DAMAGE_FLOOR:  # por debajo no hay coagulación que seguir
-                omega = omega + arrhenius_rate(t) * dt
+                omega = omega + arrhenius_rate(t, *kinetics) * dt
         if on:
             flow += q
         heat = heat + flow * dt
@@ -205,7 +225,8 @@ def simulate_heating(
     dose[air] = 0.0
     necrosis = np.where(air, 0.0, -np.expm1(-omega))
     return HeatingResult(grid, baseline + peak, baseline + rise, dose, dt * kept, baseline + np.array(curve),
-                         tuple(float(a[i]) for a, i in zip(axes, reversed(hot))), necrosis)
+                         tuple(float(a[i]) for a, i in zip(axes, reversed(hot))), necrosis,
+                         ~air & (baseline + peak >= CARBONIZATION))
 
 
 def _group(ph: Phantom | Phantom3D, power: np.ndarray, k: int) -> tuple[Grid2D | Grid3D, np.ndarray, np.ndarray]:

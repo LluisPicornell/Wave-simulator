@@ -198,10 +198,10 @@ gaussiano complejo en el k-space con `σ_k = σ_img √N`, de modo que la imagen
 tiene `σ_img = señal analítica del músculo / snr` por canal (la definición de
 `mri_scan`); la magnitud tiene así estadística de Rice.
 
-### 2.8 Lecturas radial y espiral (`noncartesian.py`)
+### 2.8 Lecturas radial, espiral y eco-planar (`noncartesian.py`)
 
 El pulso, los isocromatos y los artefactos son los mismos; cambia el recorrido
-del espacio k (`trajectory="radial"` o `"spiral"`, y `shots`):
+del espacio k (`trajectory="radial"`, `"spiral"` o `"epi"`, y `shots`):
 
 - **Radial**: diámetros con el centro en TE, que alternan el sentido de la
   lectura. Si no cabe medio diámetro antes de TE (UTE), radios que empiezan en
@@ -209,12 +209,22 @@ del espacio k (`trajectory="radial"` o `"spiral"`, y `shots`):
   gradiente de 40 mT/m.
 - **Espiral**: espirales de Arquímedes entrelazadas, integradas con un gradiente
   máximo de 40 mT/m y una subida de 150 T/m/s (un equipo clínico corriente).
+- **Eco-planar**: todas las líneas tras una excitación, en zigzag, con el centro
+  en TE y la fase en `z`. Hasta 2000 Hz por píxel. Para no sumar los isocromatos
+  en cada una de sus miles de muestras, se avanza exacto de línea a línea y dentro
+  de cada una se interpola en unos pocos instantes: difiere menos de 1e-3 de la
+  suma completa con 300 Hz de desvío (`tests/test_mri_noncartesian.py`).
 
-La señal es la suma directa sobre los isocromatos y la imagen la suma directa
+En radial y espiral la señal es la suma directa sobre los isocromatos y la imagen la suma directa
 sobre las muestras, pesada con el área del espacio k de cada una: no hay malla
 intermedia ni error de interpolación. Fuera de resonancia estas lecturas no
 desplazan, emborronan: con la radial, un punto de grasa se abre en un anillo de
 `Δf/BW` píxeles, y con pocos disparos aparecen rayas.
+
+La eco-planar, en cambio, sí desplaza, y mucho, en la dirección de fase, porque entre una línea y la siguiente pasa
+todo el tiempo de una línea. Con 2000 Hz por píxel y 50 líneas, cada píxel en fase son 40 Hz: la grasa, a 220 Hz de
+agua a 1.5 T, sale 5.5 píxeles corrida. Un equipo la anula antes de leer; aquí se ve. Donde el aire o el hueso desvían
+el campo, la imagen se estira y se encoge.
 
 A lo largo de cada radio se toman dos muestras por `2π/FOV`. Con una, la imagen
 salía un 5 % más intensa: el filtro que equivale al peso `|k|` tiene colas largas
@@ -474,7 +484,7 @@ Antebrazo, malla de 0.2 mm y vóxel de 0.4 mm, un hilo: cartesiana 0.4 s, radial
 
 La secuencia `DWI` (eco de espín con TR 4000, TE 80 y grasa suprimida, b = 1000 s/mm²)
 y el parámetro `difusion` de `resonancia` y `resonancia_3d` pesan la señal de cada
-tejido con exp(−b·ADC), con el `adc` de la tabla de
+tejido con exp(−b·ADC) (`modelo_difusion: simple`, el que se usa si no se dice nada), con el `adc` de la tabla de
 [propiedades](propiedades.md#coeficiente-de-difusión-aparente-1e-3-mm²s). El mapa de
 ADC (`adc_map`) sale de dos adquisiciones, una con peso y otra sin él, como en el
 equipo: el simulador hace las dos, cada una con su ruido.
@@ -514,6 +524,21 @@ empeora poco porque sólo se mide donde la imagen sin peso tiene señal, pero se
 la caída del LCR a b = 2000 y S/R 20 (3.15), que es el sesgo de Rice: la magnitud
 no baja de su suelo de ruido, así que el ADC medido se queda corto. Donde el
 cociente sale negativo el mapa queda a cero, como en el equipo.
+
+Con `modelo_difusion: completo` se suman la perfusión de la sangre por los capilares (IVIM), que a b pequeño apaga de
+más los órganos irrigados, y en el encéfalo la curtosis, que frena la caída a b grande
+([valores](propiedades.md#difusión-más-allá-de-un-adc)). El ADC entre 0 y 1000 sigue siendo el de la tabla:
+
+| tejido | ADC entre 0 y 50 | ADC entre 0 y 1000 | ADC entre 1000 y 2000 |
+|---|---|---|---|
+| `liver` | 7.22 | 1.28 | 0.97 |
+| `kidney` | 8.04 | 1.94 | 1.58 |
+| `muscle` | 2.08 | 1.40 | 1.34 |
+| `gray_matter` | 1.42 | 0.85 | 0.61 |
+| `white_matter` | 1.21 | 0.70 | 0.46 |
+
+`direccion_difusion` elige a lo largo de qué se mide en el músculo, que difunde más a lo largo de sus fibras:
+1.81 con `fibras`, 1.20 con `transversal` y 1.40 con `media`. Los demás tejidos son isótropos.
 
 ## 4. En tres dimensiones
 
@@ -602,9 +627,21 @@ con un corte de 5 mm:
 | T2 (TR 4000, TE 100 ms) | 12.6 | 12.2 | 9.5 | 0.0 | 0.0 |
 
 Son los dos efectos conocidos: brilla en eco de gradiente, y en un espín-eco se apaga
-cuando la sangre sale del corte antes del pulso de 180°. La velocidad es la misma en
-todo el vaso, sin perfil parabólico ni turbulencia, y no se incluye el desfase por
-fluir a lo largo de un gradiente, que los equipos compensan.
+cuando la sangre sale del corte antes del pulso de 180°. La tabla es con la misma
+velocidad en toda la sección (`perfil_flujo: tapon`). Por defecto el perfil es
+parabólico (Poiseuille), con `flujo` en el eje y la mitad de media, y cada punto de
+la sección se comporta según la suya:
+
+| Velocidad en el eje | 0 | 1 cm/s | 3 cm/s | 10 cm/s | 30 cm/s |
+|---|---|---|---|---|---|
+| GRE | 1.0 | 2.1 | 3.0 | 3.6 | 3.9 |
+| T1 | 1.3 | 3.1 | 4.3 | 4.0 | 3.2 |
+| T2 | 12.5 | 12.6 | 11.0 | 5.5 | 0.0 |
+
+El perfil se calcula en la sección de cada vaso, que en 3D es la perpendicular al eje
+del cuerpo: un vaso que no vaya a lo largo de él sale con un perfil aproximado. No
+hay turbulencia ni latido, y no se incluye el desfase por fluir a lo largo de un
+gradiente, que los equipos compensan.
 
 **Velocidad.** Con `venc` se leen dos imágenes con el gradiente bipolar opuesto y su
 diferencia de fase da la velocidad: 0.20 m/s medidos a 0.20 ± 0.01 con una relación
@@ -616,16 +653,21 @@ exacto de ΔB0. Error de la imagen con un campo que varía 400 Hz de lado a lado
 18 % al 1.7 % en radial (lectura de 7.7 ms) y del 14 % al 2.6 % en espiral (3.1 ms).
 Un equipo mide ese mapa con ruido; aquí es el verdadero.
 
+No se ofrece en la eco-planar. La misma fase conjugada deshace bien un campo que cambia suavemente (con una rampa de
+100 Hz en la dirección de fase el error pasa del 19 % al 7 %), pero no los saltos entre tejidos: en la pierna lo
+empeoraba del 4.8 % al 9.5 %, y ajustando la imagen por gradiente conjugado se quedaba en un 7 %.
+
 ## 6. Limitaciones y diferencias con KomaMRI y JEMRIS
 
-- **Sin difusión.** En 2D, además, no hay perfil de corte y el campo B0 supone el
-  objeto infinito en la dirección perpendicular (§2.6, punto 6 de la lectura); para
-  eso está el apartado 4. Los límites del flujo y del movimiento, en el 5.
+- **En 2D** no hay perfil de corte y el campo B0 supone el objeto infinito en la
+  dirección perpendicular (§2.6, punto 6 de la lectura); para eso está el apartado 4.
+  Los límites del flujo y del movimiento, en el 5.
 - **Spoiling ideal** (la hipótesis de las ecuaciones analíticas): no se simulan
   los gradientes de destrucción ni la fase de RF variable, ni por tanto los
   ecos estimulados residuales que dejan en un equipo real.
-- **Lecturas**: cartesiana, radial y espiral, sin reconstruir con pocos datos
-  (SENSE, compressed sensing). El gradiente radial sube al instante. No se leen secuencias Pulseq.
+- **Lecturas**: cartesiana, radial, espiral y eco-planar de un disparo, sin reconstruir con pocos datos
+  (SENSE, compressed sensing). Los gradientes de la radial y la EPI suben al instante, así que la EPI no tiene el
+  fantasma N/2 de los retrasos ni se corrige su distorsión. No se leen secuencias Pulseq.
 - **Pulsos con forma**: relajación y T2' microscópico con separación simétrica
   (no exactos dentro del pulso); el resto del motor es exacto.
 - **Grasa**: agua y grasa de un tejido comparten T1 y T2; la saturación
@@ -634,13 +676,10 @@ Un equipo mide ese mapa con ruido; aquí es el verdadero.
   ≈ agua; corrección de Lorentz isótropa (discutible en tejidos anisótropos);
   error de discretización con B0 oblicuo a la malla (tabla (d)).
 - **Bobina**: modelo de la espira en su eje, no Biot-Savart.
-- **Difusión**: un solo exponencial isótropo por tejido. No hay dirección de
-  gradientes ni tensor (nada de DTI, FA ni tractografía), ni el doble
-  compartimento de la perfusión (IVIM) a b bajo, ni curvatura a b alto
-  (kurtosis), ni intercambio entre tejidos vecinos. Los gradientes no se
-  simulan: se aplica la atenuación, así que no aparecen ni el TE que exige un b
-  alto ni la distorsión de la lectura EPI con la que se adquiere la difusión en
-  un equipo real. El ADC no depende de la temperatura.
+- **Difusión**: la dirección de las fibras sólo en el músculo, y a lo largo del eje del cuerpo, sin tensor (nada de
+  DTI, FA ni tractografía) ni intercambio entre tejidos vecinos. La perfusión y la curtosis son valores medios de
+  adultos sanos, iguales en todo el órgano. Los gradientes no se simulan: se aplica la atenuación, así que no aparecen
+  el TE que exige un b alto ni las corrientes inducidas. El ADC no depende de la temperatura.
 - **No se ha comparado con KomaMRI ni JEMRIS**, que no se pueden instalar en el
   entorno. Sí con MRzeroCore, a una parte por millón en la señal de seis
   secuencias, y con Sycomore en un pulso con forma ([cruzada_rm](cruzada_rm.md)).

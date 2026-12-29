@@ -14,11 +14,12 @@ Dos generadores:
   por la médula), y ``Phantom3D.slice_y`` lo devuelve como ``Phantom`` 2D.
 
 Los tejidos son los de ``materials`` (``TISSUE_INDEX``) y sus propiedades las de
-``ACOUSTIC``. **Sólo hay capas homogéneas**: el modo realista de los fantomas 2D
+``ACOUSTIC``. **Las capas son homogéneas**: el modo realista de los fantomas 2D
 (porosidad cortical, red trabecular, rugosidad fractal, fascias) es un mapa
 2D por celda cuya extrusión no tendría sentido (un canal de Havers extruido en y
-sería una lámina), así que ``extrude`` lo rechaza. Tampoco hay rugosidad de
-interfaces ni *speckle* en 3D.
+sería una lámina), así que ``extrude`` lo rechaza. Lo que sí admite el 3D es la
+variación del hueso a escala de celda, ``variability3d`` (porosidad por celda y
+rugosidad de las celdas cortadas). No hay *speckle* en 3D en estos generadores.
 """
 
 from __future__ import annotations
@@ -104,7 +105,9 @@ class Phantom3D:
     de la misma forma. ``meta``: parámetros de construcción; ``meta["bone_axis"]
     = "x"`` indica que el eje del hueso va a lo largo de x (lo necesita la
     cortical anisótropa del solver 3D). ``cut``: las celdas que corta un borde; las usa el ultrasonido en onda
-    continua (``elastic3d.elastic_medium_3d``).
+    continua (``elastic3d.elastic_medium_3d``). ``porosity``: fracción de poros de cada celda de hueso (``nan`` en
+    las demás), como en 2D pero de celda y no de poro: la variación regional de ``variability3d``, no los poros
+    dibujados. ``pore_fill``: lo que llena los poros.
     """
 
     grid: Grid3D
@@ -112,6 +115,8 @@ class Phantom3D:
     masks: dict[str, np.ndarray] = field(default_factory=dict)
     meta: dict = field(default_factory=dict)
     cut: CutCells | None = field(default=None, kw_only=True, repr=False)
+    porosity: np.ndarray | None = field(default=None, kw_only=True, repr=False)
+    pore_fill: str = field(default="blood", kw_only=True)
 
     def __post_init__(self):
         if self.labels.shape != self.grid.shape:

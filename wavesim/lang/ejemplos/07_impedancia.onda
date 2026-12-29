@@ -18,3 +18,7 @@ impedancia eit {
 mostrar eit.corriente como "Por dónde va la corriente"
 mostrar eit.reconstruccion como "Dónde ha cambiado la impedancia"
 mostrar eit.cambio
+
+# Lo mismo con elementos finitos, otra forma de calcularlo: la fractura tiene que salir en el mismo sitio
+impedancia otra = eit con { calculo: elementos }
+mostrar otra.reconstruccion como "La misma tomografía, con elementos finitos"

@@ -90,6 +90,7 @@ def simulate_scan(
     rng: np.random.Generator | None = None,
     nonlinear: bool = False,
     harmonic: bool = False,
+    backend: str = "auto",
     **bf_kwargs,
 ) -> UltrasoundScan:
     """Simula una ecografía con la secuencia de emisión ``mode`` y reconstruye el modo B.
@@ -125,6 +126,8 @@ def simulate_scan(
     ``harmonic``: imagen armónica por inversión de pulso, que implica ``nonlinear``. Cada emisión se simula dos
     veces, con pulsos de signo contrario; al sumar los ecos se anula la fundamental y queda el 2.º armónico, que se
     filtra en la banda de la sonda alrededor de ``2 f0``. ``tgc_db_per_cm`` y ``pixel`` se ajustan a esa frecuencia.
+    ``backend``: ``"auto"`` (Numba si está), ``"numpy"`` o ``"gpu"`` (la tarjeta gráfica con OpenCL, que pide
+    ``wavesim[gpu]``: ``ElasticSolver``). Con la tarjeta, cada emisión pasa entera por ella; sólo salen las trazas.
     Con ``mode="plane"`` y los valores por defecto es exactamente :func:`simulate_bmode`.
     Los argumentos adicionales (``cf_power``, ``max_lag``, ``kernel_px``) van al formador de haz.
     """
@@ -191,7 +194,8 @@ def simulate_scan(
     for k, ((tx, delays, apod, blank_delay), sign) in enumerate(shots):
         solver = ElasticSolver(phantom, f0, npml=npml, n_mechanisms=n_mechanisms, scattering=scattering,
                                anisotropic_bone=anisotropic_bone, medium=medium,
-                               dispersion_correction=dispersion_correction, reference_speed=c0, nonlinear=nonlinear)
+                               dispersion_correction=dispersion_correction, reference_speed=c0, nonlinear=nonlinear,
+                               backend=backend)
         nt = int(np.ceil(t_end / solver.dt))
         t = solver.time_axis(nt)
         source = array.transmit_source(g, t, delays, apod)

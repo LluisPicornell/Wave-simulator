@@ -12,20 +12,31 @@ microondas_3d movil {
 mostrar movil.onda, movil.sar_10g, movil.exposicion, movil.tejidos
 
 # El mismo móvil con su chasis: la placa de masa de metal que lleva detrás la antena aparta el campo de la cabeza y la
-# SAR en 10 g baja de 1.01 a 0.60 W/kg. La carcasa de plástico que la envuelve apenas cambia nada: 0.95 W/kg
+# SAR en 10 g baja de 1.01 a 0.72 W/kg. La carcasa de plástico que la envuelve apenas cambia nada: 0.96 W/kg
 microondas_3d con_chasis = movil con {
-  antena { chasis: [100, 50, 6] mm, detras: 4 mm }
+  antena { chasis: [100, 10, 50] mm, detras: 5 mm }
 }
 microondas_3d con_carcasa = movil con {
-  antena { chasis: [100, 50, 24] mm, detras: 4 mm, pared: 6 mm, permitividad: 3, conductividad: 0.02 S/m }
+  antena { chasis: [100, 30, 50] mm, detras: 5 mm, pared: 5 mm, permitividad: 3, conductividad: 0.02 S/m }
 }
 
 # Con los cantos redondeados, como los de un móvil de verdad, al campo le cuesta menos rodear el chasis y la SAR sube
-# de 0.60 a 0.64 W/kg
+# de 0.72 a 0.75 W/kg
 microondas_3d con_cantos = movil con {
-  antena { chasis: [100, 50, 6] mm, detras: 4 mm, forma: redondeada, cantos: 20 mm }
+  antena { chasis: [100, 10, 50] mm, detras: 5 mm, forma: redondeada, cantos: 20 mm }
 }
 mostrar con_chasis.sar_10g, con_carcasa.sar_10g, con_cantos.sar_10g
+
+# Con lo que lleva dentro: la placa de metal y la batería, en una carcasa de plástico. La tabla dice en qué se va lo
+# que entrega la antena: casi la mitad a la cabeza, un 16 % se queda en la batería y un 5 % en la carcasa
+microondas_3d por_dentro = movil con {
+  antena {
+    chasis: [120, 20, 64] mm, detras: 5 mm, pared: 5 mm, permitividad: 3, conductividad: 0.02 S/m
+    pieza placa { tamano: [56, 0, 56] mm, centro: [28, 0, 0] mm }
+    pieza bateria { tamano: [48, 10, 56] mm, centro: [-28, 0, 0] mm, permitividad: 12, conductividad: 1.5 S/m }
+  }
+}
+mostrar por_dentro.exposicion
 
 # Media hora de llamada: la sangre se lleva el calor y la temperatura apenas sube dos décimas
 calentamiento llamada { origen: movil, duracion: 1800 s }

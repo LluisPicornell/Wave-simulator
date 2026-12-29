@@ -3,7 +3,8 @@
 Resultados de `benchmarks/xray_validation.py` (completo: unos 5.5 minutos con Numba y un hilo; las secciones
 `hvl` y `fan` tardan unos 20 s). Código: `wavesim/em/xray.py` (espectro, `acquire`, `ct_scan`),
 `fanbeam.py` (abanico, FBP, SART), `conebeam.py` (haz cónico, FDK), `xray_phantoms.py` (Shepp-Logan exacto), `xray_scatter.py` y
-`_numba_xray.py` (Monte Carlo), `xray_detector.py` (detector, MTF, NPS) y
+`_numba_xray.py` (Monte Carlo), `xray_first_order.py` y `_numba_first_order.py` (dispersión de primer orden),
+`xray_detector.py` (detector, MTF, NPS) y
 `materials/xray_processes.py` (secciones eficaces por proceso). Tests rápidos: `tests/test_xray_*.py`.
 
 `ct_scan`, `radiograph` y `acquire` usan por defecto un tubo clínico (`xray.CLINICAL_TUBE`: líneas K y ánodo de
@@ -227,7 +228,70 @@ El scatter produce *cupping* (+21 y +55 HU) y reduce el contraste hueso-músculo
 La corrección (`ct_scan(scatter_correction=2)`) segmenta la imagen en cinco tejidos, estima su scatter por Monte
 Carlo con otra semilla, lo resta y repite. Deja el *cupping* en 3-6 HU y los contrastes a menos del 2 % de los
 ideales. Es un caso favorable: estima el scatter el mismo Monte Carlo que lo generó y el objeto se compone de tejidos de
-la segmentación. Con una pasada sobrecorrige; con tres no mejora.
+la segmentación. Con una pasada sobrecorrige; con tres no mejora. La sección 3b mide qué pasa cuando la estimación es
+otro cálculo.
+
+## 3b. Dispersión de primer orden: un estimador que no es el Monte Carlo
+
+`em/xray_first_order.py` (con el núcleo `_numba_first_order.py`, que necesita Numba) suma, sin números aleatorios y para
+cada elemento del detector, la señal de los fotones que dispersan **una sola vez** (Compton con $S(x,Z)$ y Rayleigh) y
+llegan sin otra interacción: para cada punto de la sección, el flujo que le llega de la fuente (atenuado por lo que
+atraviesa), la sección eficaz por la densidad angular del proceso, el ángulo sólido del elemento y la atenuación hasta él,
+ésta con la energía ya rebajada por el Compton. Es el modelo de un escáner (que no puede tirar fotones, ni conoce al
+paciente más que por la imagen) y deja fuera la dispersión múltiple. Los datos atómicos son los mismos que los del
+Monte Carlo, así que no es independiente en eso; sí lo es el cálculo.
+
+Convenios de geometría, detector y normalización: los del Monte Carlo, de modo que el resultado es comparable con
+`ScatterResult.single_scatter_rel`, que cuenta los fotones del Monte Carlo con una sola interacción. Muestreo: el
+espectro en 12 partes de igual probabilidad (`n_energies`), 3 puntos a lo largo del eje del escáner por 3 en la altura del
+elemento (`n_y`: la dispersión de Rayleigh cae en pocos grados y el elemento abarca uno o dos, así que con sólo su centro el
+Rayleigh salía un 4-6 % alto) y, como mucho, 6000 puntos de dispersión en la sección (el tejido con tres cuartas partes,
+y el aire de alrededor, que por celda dispersa mil veces menos pero ocupa mucho más, con el resto).
+
+**(a) Frente al Monte Carlo.** Cilindro de agua de 12 cm con un inserto de hueso cortical, a 25° (`--only first_order`):
+
+| geometría | espectro | MC una vez | primer orden | cociente | mitad central | ruido MC | una vez / total MC | tiempo FO |
+|---|---|---|---|---|---|---|---|---|
+| paralelo | 60 keV | 0.313 | 0.3128 | 1.000 | 1.000 | 0.34 % | 0.67 | 0.73 s |
+| paralelo | tubo 100 kVp | 0.2152 | 0.214 | 0.994 | 0.995 | 0.41 % | 0.70 | 2.78 s |
+| abanico curvo | 60 keV | 0.1057 | 0.106 | 1.003 | 1.007 | 0.48 % | 0.73 | 0.57 s |
+| abanico curvo | tubo 100 kVp | 0.07355 | 0.07217 | 0.981 | 0.983 | 0.57 % | 0.76 | 1.72 s |
+| abanico plano | 60 keV | 0.1045 | 0.1044 | 0.999 | 1.008 | 0.48 % | 0.74 | 0.59 s |
+| abanico plano | tubo 100 kVp | 0.07214 | 0.07103 | 0.985 | 0.987 | 0.58 % | 0.74 | 1.58 s |
+| abanico curvo + rejilla 5° | 60 keV | 0.07839 | 0.07879 | 1.005 | 1.007 | 0.55 % | 0.85 | 0.36 s |
+| abanico curvo + rejilla 5° | tubo 100 kVp | 0.05492 | 0.05344 | 0.973 | 0.977 | 0.66 % | 0.86 | 1.19 s |
+
+Con un solo color coincide con el Monte Carlo a menos del 1 % (el ruido es de 0.3-0.5 %); con el espectro de tubo sale un
+1.5-3 % por debajo, que es lo que cuesta discretizarlo: con 48 energías en vez de 12 la diferencia baja a la mitad (0.987
+con hueso, 0.995 sin él) y el tiempo se cuadruplica. Compton y Rayleigh por separado (apagando uno en las tablas de los
+dos cálculos, agua de 12 cm, 60 y 100 keV): Compton 0.997-0.999 y Rayleigh 1.007-1.011, con ruido de 0.15-0.4 %.
+Lo que se midió para llegar a estos valores: sin el aire de alrededor, que dispersa un 4 % de lo que dispersa un
+cilindro de agua de 2 cm, salía un 9 % bajo. Con `object_length` el primer orden sólo recorta el haz en el eje del
+escáner y no modela que un rayo oblicuo salga por los extremos del objeto (el Monte Carlo sí lo hace): con un cilindro de
+agua de 12 cm a 60 keV queda a 0.986-0.999 del Monte Carlo (ruido 0.5 %) con largos de 2 a 10 cm.
+Los fotones de una sola interacción son 0.67-0.76 de la dispersa total del Monte Carlo en la tabla (0.63 con un cuerpo
+de 22 × 18 cm) y 0.85 con la rejilla; el resto, que el estimador no cuenta, es dispersión múltiple.
+
+**(b) Como corrección del TAC.** Cilindro de músculo con un inserto de hueso, abanico, 100 kVp con el tubo clínico, corte
+de 4 cm y 120 vistas; error medio frente al TAC sin dispersa, en HU (`first_order_ct` de `--only first_order`):
+
+| diámetro | corrección | centro | hueso | tiempo |
+|---|---|---|---|---|
+| 14 cm | sin corregir | -55.3 | -323.6 | 2.8 s |
+| 14 cm | Monte Carlo (2 pasadas, 10⁶ fotones × 6 vistas) | -0.7 | +1.6 | 8.5 s |
+| 14 cm | primer orden (2 pasadas) | -19.9 | -109.7 | 4.9 s |
+| 18 cm | sin corregir | -71.7 | -509.1 | 2.4 s |
+| 18 cm | Monte Carlo (2 pasadas) | +2.2 | +25.5 | 8.0 s |
+| 18 cm | primer orden (2 pasadas) | -32.8 | -237.1 | 8.4 s |
+
+Esto es lo que se pierde al no conocer la física exacta: un modelo de una sola dispersión quita el 64-66 % del error
+en 14 cm y el 53-54 % en 18 cm; el resto es la dispersión múltiple, que en un cuerpo más ancho pesa más. La segunda pasada
+casi no cambia nada (con una sola: -19.3 y -105.6 HU a 14 cm) porque la estimación depende poco de la imagen que se
+segmenta. Se activa con `ct_scan(..., correction_estimator="first_order")` o `scatter_sinogram(..., estimator=
+"first_order")`, y en el lenguaje con `estimador_dispersa: primer_orden` en el `tac` (con `corregir_dispersa:
+verdadero`). Lo que gana frente al Monte Carlo es no tener ruido y ser otro cálculo, no la velocidad: con 12 energías
+tarda entre 0.4 y 2.8 s por vista (un hilo; las vistas van en paralelo), parecido a unos pocos millones de fotones. No hay
+versión de haz cónico (que sigue usando el Monte Carlo de `cone_scatter`) ni de objetos 3D.
 
 ## 4. Detector y calidad de imagen
 
@@ -396,8 +460,11 @@ ruido del Monte Carlo. Como en 2D, es un caso favorable: corrige el mismo cálcu
   lo que con estos tejidos vale (§5: 1 % de la energía en hueso a 40 keV, y el fotón no sale de la celda).
 - El scatter de un TAC completo se calcula en pocas vistas y se interpola y suaviza (`ScatterOptions`): válido
   para componentes de baja frecuencia, no resuelve estructura fina del scatter.
-- La corrección de scatter usa el mismo Monte Carlo que lo genera, así que no mide el error que tendría un escáner
-  real por no conocer bien la física o la geometría; sólo el de segmentar mal el objeto y el ruido de la estimación.
+- La corrección de scatter usa por defecto el mismo Monte Carlo que lo genera, así que no mide el error que tendría un
+  escáner real por no conocer bien la física o la geometría; sólo el de segmentar mal el objeto y el ruido de la
+  estimación. Con `correction_estimator="first_order"` (§3b) la estimación es otro cálculo, sin la dispersión múltiple, y
+  quita sobre la mitad o las dos terceras partes del error; esa opción sólo existe para el corte 2D y comparte los
+  datos atómicos con el Monte Carlo. Ninguna de las dos se ha comparado con un escáner real.
 - Haz cónico (§5 y §6): sin modelo de detector; sólo órbita circular y FDK. El cuerpo acaba en el borde de la malla para
   los fotones dispersados, así que falta lo que dispersaría el resto del paciente.
 - El tiempo del benchmark completo y de los tests se recoge en el informe final de la sesión.

@@ -9,6 +9,11 @@ para f en [1, 2.45, 5.8] GHz {
 }
 mostrar onda_em[2.45 GHz].sar
 
+# Lo mismo en una sola simulación: un pulso que recorre toda la banda, con los tejidos cambiando con la frecuencia.
+# El campo y el SAR salen a la «frecuencia»; el «espectro» es la potencia que absorbe la pierna en cada una
+microondas banda_ancha { cuerpo: pierna, frecuencia: 2.45 GHz, banda: [1, 6] GHz }
+mostrar banda_ancha.espectro
+
 tabla {
   titulo: "Profundidad de penetración"
   columnas: ["frecuencia", "grasa", "músculo"]

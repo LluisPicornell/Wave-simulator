@@ -16,8 +16,12 @@ from ..em import (QuasiStaticSolver, reconstruct_difference, ring_electrodes, se
 from ..em import conebeam, montecarlo, optics, xray
 from ..em.cone_scatter import ConeScatter
 from ..em.fanbeam import FanGeometry
+from ..em.fdtd_dispersive import BroadbandMaxwellTMSolver, wideband_pulse_params
+from ..em.fdtd_te_dispersive import BroadbandMaxwellTESolver
 from ..em.fdtd_tm import recommended_dx
 from ..em.eit import reconstruct_greit
+from ..em.fem import (fem_sensitivity, mesh_phantom, ring_arcs, simulate_fem, surface_arcs,
+                      triangle_admittivity)
 from ..em.quasistatic import surface_electrodes
 from ..em.spectrum import column_layers, through_transmission_db
 from ..em.xray_scatter import ScatterOptions
@@ -28,11 +32,13 @@ from ..mri import resolve as resolve_sequence
 from ..particles._transport import HAS_NUMBA
 from ..phantoms import Phantom
 from ..phantoms.limb3d import Phantom3D
-from ..thermal import BODY_TEMPERATURE, BOILING, simulate_heating
+from ..thermal import ARRHENIUS_A, ARRHENIUS_E, BODY_TEMPERATURE, BOILING, CARBONIZATION, simulate_heating
 from ..ultrasound import LinearArray, simulate_scan
 from ..ultrasound.beamforming import BEAMFORMERS
-from ..ultrasound.doppler import BloodFlow, flow_medium, gate_spectrum, velocity_map
+from ..ultrasound.doppler import (BloodFlow, Pulse, flow_fraction, flow_medium, gate_spectrum, vector_velocity,
+                                  velocity_map)
 from ..ultrasound.elastic_fdtd import ElasticSolver, Receiver, Source
+from ..ultrasound.safety import MECHANICAL_LIMIT, mechanical_index
 from .bodies import MM, Body, Segment, outlines
 from .context import Context, Estimate
 from .errors import SceneError
@@ -50,6 +56,8 @@ MOVIE_FRAMES = 80
 #: Operaciones por segundo de cada método con un núcleo (se corrigen con lo que tarde la primera ejecución).
 RATES = {"elastico": 9e7, "elastico_3d": 1.9e7, "maxwell": 1.5e8, "cuasiestatico": 2.2e7, "difusion": 2.5e7,
          "montecarlo": 6e4, "proyeccion": 6e7, "resonancia": 4e6, "termico": 6e7}
+# Maxwell con el campo en el plano no tiene núcleo compilado: NumPy, un solo hilo (celdas por segundo)
+NUMPY_RATES = {"maxwell_te": 7e7, "maxwell_te_banda": 3.2e7}
 PYTHON_SLOWDOWN = 300.0  # lo que tarda de más sin Numba el transporte de partículas
 
 
@@ -151,6 +159,10 @@ class Simulation(SceneObject):
     def find_body(self) -> Body:
         return self.args["cuerpo"]
 
+    def device(self) -> str:
+        """Para la estimación: dónde se calcula, si no es en el procesador (con la opción «calculo»)."""
+        return ", en la tarjeta gráfica" if self.args["calculo"] == "grafica" else ""
+
     def prepare(self) -> None:
         """Comprueba los parámetros y elige la malla."""
 
@@ -205,6 +217,20 @@ _RESOLUTION = Param("resolucion", "cantidad", "tamaño de celda del cálculo", "
                     auto="la que necesita la frecuencia", advanced=True)
 _NOISE_SEED = Param("semilla_ruido", "entero", "otra semilla da otra realización del ruido", default=0, low=0,
                     advanced=True)
+#: Dónde se calcula lo que también sabe hacer la tarjeta gráfica.
+DEVICE = Param("calculo", "opcion", "en el procesador o en la tarjeta gráfica, que pide «pip install wavesim[gpu]»",
+               default="procesador", options=("procesador", "grafica"), advanced=True)
+
+
+def backend(args: Args) -> str:
+    """El ``backend`` de los simuladores, comprobando que haya tarjeta si se ha pedido."""
+    if args["calculo"] == "procesador":
+        return "auto"
+    try:
+        gpu()
+    except RuntimeError as e:
+        raise _param_error(str(e), "calculo", "Quita «calculo» para usar el procesador.") from None
+    return "gpu"
 
 
 def _elastic_dt(dx: float, keys: list[str], f_nonlinear: float | None = None, dims: int = 2) -> float:
@@ -337,10 +363,13 @@ def _build_electrodes(args: Args, ctx, name):
 # Ecografía
 # --------------------------------------------------------------------------
 _MODES = {"plana": "plane", "focalizada": "focused", "sintetica": "sta"}
+#: Ángulos (grados) de las dos ondas planas del Doppler vectorial si no se dan.
+VECTOR_ANGLES = (-15.0, 15.0)
 
 
 class Ultrasound(Simulation):
     def prepare(self) -> None:
+        self.backend = backend(self.args)
         probe = self.args["sonda"]
         p = probe.args if probe is not None else None
         self.f0 = (self.args["frecuencia"] or (p["frecuencia"] if p else 5.0)) * 1e6
@@ -380,6 +409,8 @@ class Ultrasound(Simulation):
                                           self.bottom - self.probe_z) > 1:
             self.warn(_SHOCK)
         self.angles = self.args["angulos"]
+        if self.args["vectorial"] and not self.args.given("angulos"):
+            self.angles = VECTOR_ANGLES
         self.mode = _MODES[self.args["emision"]]
         if self.mode != "plane" and self.args.given("angulos"):
             raise _param_error("los ángulos son para la emisión plana", "angulos")
@@ -392,28 +423,45 @@ class Ultrasound(Simulation):
         a = self.args
         self.prf = a["prf"] * 1e3
         self.shots = a["emisiones"]
+        self.vector = a["vectorial"]
+        self.phase = a["fase_latido"] / 100
         if a["flujo"] is None:
             self.flow = None
-            for key in ("angulo_flujo", "perfil_flujo", "prf", "emisiones", "filtro_pared"):
+            for key in ("angulo_flujo", "perfil_flujo", "prf", "emisiones", "filtro_pared", "pulso", "fase_latido",
+                        "indice_resistencia", "vectorial"):
                 if a.given(key):
                     raise _param_error("eso es del Doppler, y aquí la sangre está quieta", key,
                                        "Añade «flujo: 0.3 m/s».")
             return
+        if a["pulso"] is None:
+            for key in ("fase_latido", "indice_resistencia"):
+                if a.given(key):
+                    raise _param_error("eso es del latido, y aquí la sangre corre siempre igual", key,
+                                       "Añade «pulso: 1.2 Hz».")
         if self.harmonic:
             raise _param_error("el Doppler de este simulador escucha la frecuencia que emite", "flujo",
                                "Quita «armonico».")
         if self.mode != "plane":
             raise _param_error(f"la tanda Doppler son {self.shots} emisiones, y con «{a['emision']}» haría falta una "
                                "tanda por línea", "flujo", "Pon «emision: plana».")
-        if len(self.angles) > 1:
-            raise _param_error("la tanda Doppler compone un solo ángulo", "angulos", "Deja un ángulo solo.")
+        if self.vector and len(set(self.angles)) < 2:
+            raise _param_error("el Doppler vectorial necesita dos ángulos distintos o más", "angulos",
+                               "Pon, por ejemplo, «angulos: [-15, 15] grados».")
+        if not self.vector and len(self.angles) > 1:
+            raise _param_error("la tanda Doppler compone un solo ángulo", "angulos",
+                               "Deja un ángulo solo o pon «vectorial: verdadero».")
         angle = np.radians(a["angulo_flujo"])
         way = (float(np.sin(angle)), -float(np.cos(angle)))  # 0 grados: de frente a la sonda, o sea hacia -z
-        self.flow = BloodFlow(a["flujo"], way, profile=_PROFILES[a["perfil_flujo"]])
-        axial = abs(a["flujo"] * np.cos(angle))
+        pulse = Pulse.arterial(a["pulso"], a["indice_resistencia"]) if a["pulso"] is not None else None
+        self.flow = BloodFlow(a["flujo"], way, profile=_PROFILES[a["perfil_flujo"]], pulse=pulse)
+        speed = self.flow.speed_at(self.phase)
+        # lo que se envuelve es la velocidad que mide cada onda plana: la componente a lo largo de su bisectriz
+        angles = np.radians(self.angles) if self.vector else np.zeros(1)
+        along = np.abs(0.5 * speed * (np.sin(angle) * np.sin(angles) * -1 + np.cos(angle) * (1 + np.cos(angles))))
+        axial = float(along.max())
         limit = self.flow.nyquist(self.f0, self.prf)
         if axial > limit:
-            self.warn(f"la sangre va a {axial:.2g} m/s hacia la sonda y a esta frecuencia con esta prf sólo se "
+            self.warn(f"la sangre va a {axial:.2g} m/s a lo largo del haz y a esta frecuencia con esta prf sólo se "
                       f"distinguen {limit:.2g} m/s: el color dará la vuelta. Sube «prf» o baja «frecuencia»")
 
     def estimate(self) -> Estimate:
@@ -425,7 +473,8 @@ class Ultrasound(Simulation):
         if self.flow is not None:
             shots *= self.shots
         return _elastic_estimate(cells, steps, shots, f"{self.f0 / 1e6:.3g} MHz, {self.n} elementos, {shots} "
-                                                      f"emisión(es), {cells / 1e6:.2g} millones de celdas")
+                                                      f"emisión(es), {cells / 1e6:.2g} millones de celdas"
+                                                      f"{self.device()}")
 
     def equipment(self) -> list[Marker]:
         half, z = 0.5e3 * self.n * self.pitch, self.probe_z * 1e3
@@ -455,22 +504,26 @@ class Ultrasound(Simulation):
             raise _param_error("en lo que se ve no hay ningún vaso, así que no hay sangre que corra", "flujo",
                                "Sube «profundidad», mueve la sonda con «posicion» o usa otra anatomía.")
         shots = self.shots if self.flow is not None else 1
-        frames, scan = [], None
+        # Con el Doppler vectorial cada emisión de la tanda es una onda plana por ángulo
+        tilts = [(angle,) for angle in self.angles] if self.vector else [self.angles or (0.0,)]
+        fraction = flow_fraction(ph, self.flow) if self.flow is not None else None
+        frames, scan = [[] for _ in tilts], None
         for k in range(shots):
             # La primera emisión es la del modo B, con la sangre todavía sin mover
-            medium = flow_medium(ph, self.f0, self.flow, k / self.prf,
+            medium = flow_medium(ph, self.f0, self.flow, k / self.prf, fraction, self.phase,
                                  anisotropic_bone=a["hueso_anisotropo"]) if self.flow is not None else None
-            shot = simulate_scan(
-                ph, self.f0, self.mode, array, angles=self.angles or (0.0,),
-                focus_depth=self.body.origin[1] + a["foco"] * MM if a["foco"] else None, line_step=a["salto"],
-                sta_step=a["salto"], max_depth=self.bottom, npml=NPML, medium=medium,
-                snapshot_every=max(int(steps / MOVIE_FRAMES), 1) if k == 0 else None,
-                snapshot_decimate=_movie_step(ph), tgc_db_per_cm=a["ganancia"],
-                anisotropic_bone=a["hueso_anisotropo"], beamformer=a["formador"], noise_db=a["ruido"],
-                rng=np.random.default_rng(a["semilla_ruido"]), harmonic=self.harmonic,
-                progress=_shot_progress(progress, k, shots))
-            scan = scan or shot
-            frames.append(shot.image.iq)
+            for n, tilt in enumerate(tilts):
+                shot = simulate_scan(
+                    ph, self.f0, self.mode, array, angles=tilt,
+                    focus_depth=self.body.origin[1] + a["foco"] * MM if a["foco"] else None, line_step=a["salto"],
+                    sta_step=a["salto"], max_depth=self.bottom, npml=NPML, medium=medium,
+                    snapshot_every=max(int(steps / MOVIE_FRAMES), 1) if k == n == 0 else None,
+                    snapshot_decimate=_movie_step(ph), tgc_db_per_cm=a["ganancia"],
+                    anisotropic_bone=a["hueso_anisotropo"], beamformer=a["formador"], noise_db=a["ruido"],
+                    rng=np.random.default_rng(a["semilla_ruido"]), harmonic=self.harmonic, backend=self.backend,
+                    progress=_shot_progress(progress, k * len(tilts) + n, shots * len(tilts)))
+                scan = scan or shot
+                frames[n].append(shot.image.iq)
         im = scan.image
         return {**_movie_data(ph, scan.snapshots, scan.snapshot_times, BORDER),
                 "envelope": im.envelope, "x": im.x, "z": im.z, "rf": scan.rf[0], "t": scan.t,
@@ -482,8 +535,15 @@ class Ultrasound(Simulation):
         """Velocidad, potencia y espectro de la tanda, si hay flujo."""
         if self.flow is None:
             return {}
-        dop = velocity_map(np.array(frames), self.f0, self.prf, im.x, im.z, order=self.args["filtro_pared"],
-                           keep_frames=True)
+        order = self.args["filtro_pared"]
+        if self.vector:
+            maps = [velocity_map(np.array(f), self.f0, self.prf, im.x, im.z, order=order) for f in frames]
+            lateral, axial = vector_velocity(np.array([m.velocity for m in maps]), self.angles)
+            power = np.mean([m.power for m in maps], axis=0)
+            seen = power >= power.max() * 10 ** (-DOPPLER_FLOOR / 10)
+            return {"velocity": np.where(seen, axial, 0.0), "lateral": np.where(seen, lateral, 0.0),
+                    "flow_power": power, "nyquist": maps[0].nyquist}
+        dop = velocity_map(np.array(frames[0]), self.f0, self.prf, im.x, im.z, order=order, keep_frames=True)
         gate = dop.power >= dop.power.max() * 10 ** (-DOPPLER_FLOOR / 10)
         speeds, spectrum = gate_spectrum(dop, gate)
         return {"velocity": dop.coloured(DOPPLER_FLOOR, 0.0), "flow_power": dop.power, "nyquist": dop.nyquist,
@@ -515,6 +575,43 @@ class Ultrasound(Simulation):
                      name=self.titled("Doppler color"), cmap="campo", vmin=-limit, vmax=limit,
                      outlines=d["outlines"], apparent_depth=True)
 
+    def _vector_data(self) -> dict:
+        d = self._flow_data()
+        if not self.vector:
+            raise SceneError("eso es del Doppler vectorial", hint="Añade «vectorial: verdadero».")
+        return d
+
+    def prop_velocidad_lateral(self) -> Image:
+        """Doppler vectorial: la componente de la velocidad a lo ancho de la imagen, positiva hacia +x."""
+        d = self._vector_data()
+        limit = d["nyquist"]
+        return Image(d["lateral"], d["x"], d["z"], "velocidad lateral [m/s]", name=self.titled("Doppler lateral"),
+                     cmap="campo", vmin=-limit, vmax=limit, outlines=d["outlines"], apparent_depth=True)
+
+    def prop_velocidad_total(self) -> Image:
+        """Doppler vectorial: el módulo de la velocidad, sin importar hacia dónde va."""
+        d = self._vector_data()
+        return Image(np.hypot(d["velocity"], d["lateral"]), d["x"], d["z"], "velocidad total [m/s]",
+                     name=self.titled("Doppler vectorial"), cmap="calor", vmin=0.0, vmax=d["nyquist"],
+                     outlines=d["outlines"], apparent_depth=True)
+
+    def prop_direccion_flujo(self) -> Image:
+        """Doppler vectorial: el ángulo de la sangre con el haz, como «angulo_flujo»: 0 de frente a la sonda."""
+        d = self._vector_data()
+        seen = (d["velocity"] != 0) | (d["lateral"] != 0)
+        angle = np.where(seen, np.degrees(np.arctan2(d["lateral"], d["velocity"])), np.nan)
+        return Image(angle, d["x"], d["z"], "ángulo del flujo [°]", name=self.titled("dirección del flujo"),
+                     cmap="campo", vmin=-180.0, vmax=180.0, outlines=d["outlines"], apparent_depth=True)
+
+    def prop_latido(self) -> Curve:
+        """La forma del latido: la velocidad del eje del vaso a lo largo del ciclo, con la fase de la tanda."""
+        if self.flow is None or self.flow.pulse is None:
+            raise SceneError("el flujo no lleva latido", hint="Añade «flujo: 0.5 m/s» y «pulso: 1.2 Hz».")
+        pulse = self.flow.pulse
+        phase = np.linspace(0.0, 1.0, 200)
+        return Curve(phase / pulse.rate, self.flow.speed * pulse.speed(phase), TIME, tuple(a - b for a, b in zip(
+            LENGTH, TIME)), "tiempo", "velocidad del eje [m/s]", self.titled("latido"))
+
     def prop_potencia_flujo(self) -> Image:
         """Doppler potencia: cuánto eco en movimiento hay, sin su velocidad."""
         d = self._flow_data()
@@ -526,6 +623,9 @@ class Ultrasound(Simulation):
     def prop_espectro(self) -> Curve:
         """Doppler espectral de todo lo que lleva color: cuánta señal hay a cada velocidad."""
         d = self._flow_data()
+        if self.vector:
+            raise SceneError("el espectro es de un solo ángulo, y el vectorial usa varios",
+                             hint="Mira «velocidad», «velocidad_lateral» y «velocidad_total».")
         power = d["spectrum"] / (d["spectrum"].max() + 1e-300)
         return Curve(d["speeds"], power, NONE, NONE, "velocidad hacia la sonda [m/s]", "potencia",
                      self.titled("espectro Doppler"))
@@ -584,19 +684,37 @@ class Ultrasound(Simulation):
           low=4, high=64),
     Param("filtro_pared", "entero", "grado del polinomio que se le quita a la tanda para borrar lo que no se mueve",
           default=1, low=0, high=3, advanced=True),
-    _RESOLUTION, _NOISE_SEED,
+    Param("pulso", "cantidad", "frecuencia del latido: la sangre corre a «flujo» sólo en el pico del latido y más "
+          "despacio el resto del ciclo (forma típica, no medida)", "Hz", low=0.2, high=5.0,
+          auto="la sangre corre siempre a «flujo»"),
+    Param("fase_latido", "cantidad", "punto del latido en que empieza la tanda: 0 es el arranque de la subida y 12 "
+          "el pico", "%", default=0.0, low=0.0, high=100.0),
+    Param("indice_resistencia", "cantidad", "(pico − fin de diástole) / pico del latido; la carótida común sana da "
+          "de 0.56 a 0.75 según el estudio", default=0.7, low=0.0, high=0.95, advanced=True),
+    Param("vectorial", "logico", "Doppler vectorial: una onda plana por ángulo en cada emisión de la tanda, y las dos "
+          "componentes de la velocidad en vez de sólo la axial (cuesta tantas veces más como ángulos haya)",
+          default=False),
+    _RESOLUTION, _NOISE_SEED, DEVICE,
 ], example="ecografia eco { cuerpo: pierna, frecuencia: 5 MHz, angulos: [-8, 0, 8] grados }", properties={
     "imagen": "imagen en modo B (dB)", "amplitud": "amplitud del eco sin comprimir",
     "velocidad": "Doppler color: velocidad hacia la sonda (necesita «flujo»)",
     "potencia_flujo": "Doppler potencia: cuánto eco se mueve (necesita «flujo»)",
     "espectro": "Doppler espectral de lo que lleva color (necesita «flujo»)",
+    "velocidad_lateral": "Doppler vectorial: velocidad a lo ancho de la imagen (necesita «vectorial»)",
+    "velocidad_total": "Doppler vectorial: módulo de la velocidad (necesita «vectorial»)",
+    "direccion_flujo": "Doppler vectorial: ángulo del flujo con el haz (necesita «vectorial»)",
+    "latido": "forma del latido: velocidad del eje del vaso en el ciclo (necesita «pulso»)",
     "pelicula": "el pulso propagándose (primera emisión)", "presion_maxima": "presión máxima en cada punto",
     "senales": "señal que recibe cada elemento en la primera emisión"},
     notes="Resuelve las ondas longitudinales y transversales, con atenuación, dentro de un corte: el haz no se abre "
           "ni se enfoca fuera del plano. Con «armonico» la propagación es no lineal: cada emisión se repite con el "
           "pulso invertido y al sumar los ecos se anula la frecuencia emitida. Con «flujo» el moteado de la sangre "
           "corre entre las emisiones de la tanda y la fase de los ecos da la velocidad, como en un ecógrafo: por "
-          "encima de «prf» / 4 por la longitud de onda el color da la vuelta.")
+          "encima de «prf» / 4 por la longitud de onda el color da la vuelta. Con «pulso» la sangre sigue la forma de "
+          "un latido y la tanda, que dura milisegundos, se toma en la «fase_latido» que se pida: para ver todo el "
+          "ciclo hay que repetir la escena en varias fases. Con «vectorial» cada emisión se hace con dos o más ondas "
+          "planas inclinadas y sus velocidades axiales dan las dos componentes por mínimos cuadrados; el modo B es "
+          "el de la primera onda, sin componer.")
 def _build_ultrasound(args: Args, ctx, name):
     return Ultrasound("ecografia", args, ctx, name)
 
@@ -612,6 +730,7 @@ class Wave(Simulation):
     main = "pelicula senales"
 
     def prepare(self) -> None:
+        self.backend = backend(self.args)
         self.emitters, self.sensors = self.args.of_type("emisor"), self.args.of_type("receptor")
         if not self.emitters:
             raise SceneError("«onda» necesita al menos un emisor",
@@ -648,7 +767,7 @@ class Wave(Simulation):
     def estimate(self) -> Estimate:
         cells = self.body.cells(self.dx, BORDER)
         return _elastic_estimate(cells, self.steps, 1, f"{self.f_max / 1e6:.3g} MHz, {self.duration * 1e6:.3g} µs, "
-                                                       f"{cells / 1e6:.2g} millones de celdas")
+                                                       f"{cells / 1e6:.2g} millones de celdas{self.device()}")
 
     def equipment(self) -> list[Marker]:
         out = []
@@ -704,7 +823,7 @@ class Wave(Simulation):
         g = ph.grid
         solver = ElasticSolver(ph, self.f_max, npml=NPML, anisotropic_bone=self.args["hueso_anisotropo"],
                                scattering=1.0 if self.args["moteado"] else 0.0, dispersion_correction=True,
-                               nonlinear=self.nonlinear)
+                               nonlinear=self.nonlinear, backend=self.backend)
         nt = int(np.ceil(self.duration / solver.dt))
         for e in self.emitters:
             solver.add_source(self._source(solver, e, nt))
@@ -717,8 +836,14 @@ class Wave(Simulation):
         res = solver.run(nt, snapshot_every=max(nt // MOVIE_FRAMES, 1), snapshot_field=_FIELDS[self.args["campo"]][0],
                          snapshot_decimate=_movie_step(ph), track_heat=True, heat_from=first, progress=progress)
         heat = _inner(res.heat, BORDER) / ((nt - first) * solver.dt if self.continuous else 1.0)
+        peak = _inner(res.peak_pressure, BORDER)
+        index = float(mechanical_index(peak.max(), self.f_min))
+        if index > MECHANICAL_LIMIT:
+            self.warn(f"el índice mecánico llega a {index:.2f}, por encima de {MECHANICAL_LIMIT} (el límite de la FDA "
+                      "y el nivel de riesgo no significativo de ITRUSST): ahí la presión negativa podría cavitar un "
+                      "tejido con burbujas, que este modelo no simula")
         return {**_movie_data(ph, res.snapshots, res.snapshot_times, BORDER), "t": res.t,
-                "peak": _inner(res.peak_pressure, BORDER), "heat": heat, "gx": g.x[BORDER:-BORDER],
+                "peak": peak, "heat": heat, "gx": g.x[BORDER:-BORDER],
                 "gz": g.z[BORDER:-BORDER],
                 "traces": [res.traces[str(k)][0] for k in range(len(self.sensors))], "outlines": outlines(ph)}
 
@@ -739,6 +864,11 @@ class Wave(Simulation):
         d = self.data
         return Image(d["peak"], d["gx"], d["gz"], "presión máxima", PRESSURE, self.titled("presión máxima"), "calor",
                      outlines=d["outlines"])
+
+    def prop_indice_mecanico(self) -> Image:
+        d = self.data
+        return Image(mechanical_index(d["peak"], self.f_min), d["gx"], d["gz"], "índice mecánico", NONE,
+                     self.titled("índice mecánico"), "calor", outlines=d["outlines"])
 
     def prop_absorcion(self) -> Image:
         d = self.data
@@ -767,14 +897,16 @@ class Wave(Simulation):
           "ecógrafo; importa la «amplitud» de los emisores", default=False),
     Param("hueso_anisotropo", "logico", "el sonido va más deprisa a lo largo del hueso", default=False,
           advanced=True),
-    _RESOLUTION,
+    _RESOLUTION, DEVICE,
 ], example="""onda transmision {
   cuerpo: pierna
   emisor { posicion: [0, 2] mm, ancho: 15 mm, frecuencia: 1 MHz }
   receptor detras { posicion: [0, 40] mm }
 }""", properties={
     "pelicula": "la onda propagándose", "senales": "lo que mide cada receptor: senales[1] o senales[\"nombre\"]",
-    "presion_maxima": "presión máxima en cada punto",
+    "presion_maxima": "presión máxima en cada punto", "indice_mecanico": "presión máxima en MPa entre la raíz de la "
+    "frecuencia (la más baja de los emisores) en MHz; pasa de 1.9, el límite de la FDA, donde la presión negativa "
+    "podría cavitar un tejido con burbujas",
     "absorcion": "energía que cada pulso deja en los tejidos (J/m³) o, en onda continua, potencia (W/m³)"},
     children=(Child("emisor", "fuente de la onda", starter=True), Child("receptor", "punto de medida")),
     notes="Los bordes absorben la onda. El modelo es bidimensional. Con «no_lineal» la malla resuelve hasta el "
@@ -791,27 +923,71 @@ class Microwaves(Simulation):
 
     def prepare(self) -> None:
         self.f0 = self.args["frecuencia"] * 1e9
-        self.dx = self.dx_or(min(recommended_dx(self.f0, self.body.tissue_keys()), 0.5e-3))
+        self.band = None
+        band = self.args["banda"]
+        if band is not None:
+            if len(band) != 2 or not 0 < band[0] < band[1]:
+                raise _param_error("«banda» son dos frecuencias, de menor a mayor: [mínima, máxima]", "banda")
+            if band[1] > 100:
+                raise _param_error("el modelo de los tejidos llega hasta 100 GHz", "banda")
+            if not band[0] <= self.args["frecuencia"] <= band[1]:
+                raise _param_error(f"la «frecuencia» ({self.args['frecuencia']:.3g} GHz) tiene que estar dentro de la "
+                                   "«banda»", "banda", "El campo, la onda y el SAR salen a la «frecuencia»; el "
+                                   "«espectro», en toda la banda.")
+            self.band = (band[0] * 1e9, band[1] * 1e9)
+            # La frecuencia de las imágenes va entre las del espectro, así que sale de la misma simulación
+            self.freqs = np.unique(np.append(np.geomspace(*self.band, self.args["puntos_espectro"]), self.f0))
+            self.k0 = int(np.argmin(np.abs(self.freqs - self.f0)))
+        # La celda la manda la frecuencia más alta: es donde la onda es más corta
+        f_top = self.band[1] if self.band else self.f0
+        self.dx = self.dx_or(min(recommended_dx(f_top, self.body.tissue_keys()), 0.5e-3))
 
     def estimate(self) -> Estimate:
         cells = self.body.cells(self.dx, BORDER)
         w, d = self.body.size
-        # Arranque, tres tránsitos por el medio más lento (n ≈ 8) y cuatro periodos de medida
-        steps = int((7 / self.f0 + 3 * (w + d) * 8 / 3e8) / (0.7 * self.dx / 3e8))
-        return Estimate(float(cells) * steps, _rate("maxwell"), cells * 15 * 8 / 1e6,
-                        f"{self.f0 / 1e9:.3g} GHz, {cells / 1e6:.2g} millones de celdas, {steps} pasos")
+        te = self.args["polarizacion"] == "plano"
+        if self.band is None:
+            # Arranque, tres tránsitos por el medio más lento (n ≈ 8) y cuatro periodos de medida
+            steps = int((7 / self.f0 + 3 * (w + d) * 8 / 3e8) / (0.7 * self.dx / 3e8))
+            rate = NUMPY_RATES["maxwell_te"] if te else _rate("maxwell")
+            return Estimate(float(cells) * steps, rate, cells * 15 * 8 / 1e6,
+                            f"{self.f0 / 1e9:.3g} GHz, {cells / 1e6:.2g} millones de celdas, {steps} pasos")
+        # Pulso, diez tránsitos por el medio más lento (el agua, n ≈ 9) y cinco periodos de la frecuencia más baja:
+        # el tiempo máximo del solver. Es una cota: el campo decae antes (entre el 30 % y el 100 %, medido en un
+        # antebrazo) y entonces para
+        t_max = 2 * wideband_pulse_params(*self.band)[2] + 10 * (w + d) * 9 / 3e8 + 5 / self.band[0]
+        steps = int(t_max / (0.95 * self.dx / (3e8 * 2 ** 0.5)))
+        rate = NUMPY_RATES["maxwell_te_banda"] if te else _rate("maxwell")
+        # Por cada frecuencia, tres copias del campo (fasor y dos acumuladores) y tres campos en el modo plano
+        memory = cells * (self.freqs.size * 16 * 3 * (3 if te else 1) + 15 * 8) / 1e6
+        return Estimate(float(cells) * steps, rate, memory,
+                        f"{self.band[0] / 1e9:.3g}-{self.band[1] / 1e9:.3g} GHz en un pulso, {self.freqs.size} "
+                        f"frecuencias, {cells / 1e6:.2g} millones de celdas, hasta {steps} pasos")
 
     def compute(self, progress) -> dict:
         ph = self.body.phantom(self.dx, self.warn, "air" if self.args["exterior"] == "aire" else "water")
         padded = _pad(ph, BORDER)
-        if self.args["polarizacion"] == "plano":
+        te = self.args["polarizacion"] == "plano"
+        spectrum = None
+        if self.band is not None:
+            solver = (BroadbandMaxwellTESolver if te else BroadbandMaxwellTMSolver)(padded, self.band, npml=NPML)
+            solver.set_plane_wave_source()
+            broadband = solver.run(self.freqs, progress=progress)
+            r = broadband.at(self.k0)
+            # Potencia por metro de profundidad para 1 V/m incidente a cada frecuencia de la banda
+            spectrum = np.array([float((broadband.at(i).sar * broadband.density).sum()) * ph.grid.dx ** 2
+                                 for i in range(self.freqs.size)])
+        elif te:
             r = simulate_em_plane_wave_te(padded, self.f0, npml=NPML, progress=progress)
-            phasor, amplitude = r.center[0], r.amplitude  # Ex es la componente de la onda que llega
         else:
             r = simulate_em_plane_wave(padded, self.f0, npml=NPML, progress=progress)
+        if te:
+            phasor, amplitude = r.center[0], r.amplitude  # Ex es la componente de la onda que llega
+        else:
             phasor, amplitude = r.phasor, np.abs(r.phasor)
         return {"phasor": _inner(phasor, BORDER), "amplitud": _inner(amplitude, BORDER),
-                "sar": _inner(r.sar, BORDER), "x": ph.grid.x, "z": ph.grid.z, "outlines": outlines(ph)}
+                "sar": _inner(r.sar, BORDER), "x": ph.grid.x, "z": ph.grid.z, "outlines": outlines(ph),
+                "spectrum": spectrum}
 
     def _image(self, data, label: str, name: str, cmap: str, **limits) -> Image:
         d = self.data
@@ -828,9 +1004,27 @@ class Microwaves(Simulation):
     def prop_sar(self) -> Image:
         return self._image(self.data["sar"], "absorción (SAR) [W/kg]", "potencia absorbida para 1 V/m", "calor")
 
+    def prop_espectro(self) -> Curve:
+        if self.data["spectrum"] is None:
+            raise SceneError("el espectro sale con «banda»", hint="Añade «banda: [1, 3] GHz».")
+        return Curve(self.freqs, self.data["spectrum"], FREQUENCY, tuple(a - b for a, b in zip(POWER, LENGTH)),
+                     "frecuencia", "potencia absorbida por metro de profundidad", self.titled("espectro de absorción"))
+
+    def views(self) -> list:
+        out = super().views()
+        if self.band is not None:
+            out += self.get("espectro").views()
+        return out
+
 
 @component("microondas", "Simulaciones", "Onda electromagnética plana que incide desde arriba (Maxwell completo).", [
-    _BODY, Param("frecuencia", "cantidad", "frecuencia", "GHz", default=2.45, low=0.05, high=100.0),
+    _BODY, Param("frecuencia", "cantidad", "frecuencia; con «banda», la de las imágenes", "GHz", default=2.45,
+                 low=0.05, high=100.0),
+    Param("banda", "cantidad", "[mínima, máxima]: un solo pulso que recorre toda la banda, con los tejidos que "
+          "cambian con la frecuencia, y saca el «espectro» de absorción", "GHz", many=True,
+          auto="una sola frecuencia, la de «frecuencia»"),
+    Param("puntos_espectro", "entero", "frecuencias en las que se guarda el campo para el «espectro»; más puntos, más "
+          "memoria", default=16, low=3, high=200, advanced=True),
     Param("exterior", "opcion", "lo que rodea al cuerpo: aire, o agua para acoplar mejor la onda", default="aire",
           options=("aire", "agua")),
     Param("polarizacion", "opcion", "hacia dónde apunta el campo eléctrico: perpendicular al corte, como el de una "
@@ -839,8 +1033,12 @@ class Microwaves(Simulation):
     _RESOLUTION,
 ], example="microondas horno { cuerpo: pierna, frecuencia: 2.45 GHz }", properties={
     "campo": "amplitud del campo eléctrico (dB respecto a la onda incidente)",
-    "onda": "el campo en un instante, con su signo", "sar": "potencia absorbida por kilo para 1 V/m incidente"},
-    notes="Por debajo de unos 50 MHz la onda es mucho mayor que el cuerpo: usa «impedancia». Con «polarizacion: "
+    "onda": "el campo en un instante, con su signo", "sar": "potencia absorbida por kilo para 1 V/m incidente",
+    "espectro": "con «banda»: potencia absorbida por metro de profundidad (W/m) para 1 V/m incidente, a cada "
+    "frecuencia"},
+    notes="Por debajo de unos 50 MHz la onda es mucho mayor que el cuerpo: usa «impedancia». Con «banda» los tejidos "
+          "se ajustan a su respuesta de Debye en esa banda (sólo dos dimensiones; las tres dimensiones se barren "
+          "frecuencia a frecuencia). Con «polarizacion: "
           "plano» el campo cruza las superficies curvas, donde la malla las dibuja en escalera: el error es mayor que "
           "con la perpendicular, y hace falta «resolucion» más fina.")
 def _build_microwaves(args: Args, ctx, name):
@@ -864,10 +1062,15 @@ class Impedance(Simulation):
 
     def estimate(self) -> Estimate:
         cells, bodies = self.body.cells(self.dx), 1 if self.args["referencia"] is None else 2
+        detail = f"{self.args['frecuencia']:.3g} kHz, {self.e['numero']} electrodos, "
+        if self.args["calculo"] == "elementos":
+            nodes = 0.75 * cells  # triángulos de lado una celda, sin contar el aire que rodea al cuerpo
+            seconds = bodies * 3.2e-7 * nodes**1.5  # la solución directa por bloques, medida en una pierna
+            return Estimate(seconds * RATES["cuasiestatico"], RATES["cuasiestatico"], nodes**1.5 * 32 / 1e6,
+                            detail + f"{nodes / 1e3:.2g} mil nodos")
         return Estimate(float(cells) * self.e["numero"] * bodies * 45, _rate("cuasiestatico"),
                         cells * 16 * (self.e["numero"] * bodies + 20) / 1e6,
-                        f"{self.args['frecuencia']:.3g} kHz, {self.e['numero']} electrodos, {cells / 1e6:.2g} millones "
-                        "de celdas")
+                        detail + f"{cells / 1e6:.2g} millones de celdas")
 
     def equipment(self) -> list[Marker]:
         ph = self.body.phantom(self.body.view_dx, outside="air")
@@ -876,25 +1079,37 @@ class Impedance(Simulation):
         return [Marker(str(k + 1), [(float(x) * 1e3, float(z) * 1e3)]) for k, (x, z) in enumerate(electrodes.centers)]
 
     def _solve(self, body: Body):
+        """El corte, sus tensiones, el potencial y la densidad de corriente de la inyección pedida, y su jacobiano."""
         ph = body.phantom(self.dx, self.warn, "air")
-        place = ring_electrodes if body.cross else surface_electrodes
-        electrodes = place(ph, self.e["numero"], self.e["ancho"] * MM)
-        solver = QuasiStaticSolver(ph, self.args["frecuencia"] * 1e3)
-        return ph, simulate_eit(solver, electrodes, self.e["corriente"] * 1e-3, contact_impedance=self.e["contacto"])
+        f, frame = self.args["frecuencia"] * 1e3, self.args["inyeccion"] - 1
+        current, contact = self.e["corriente"] * 1e-3, self.e["contacto"]
+        factor = max(int(round(3e-3 / self.dx)), 1)
+        number, width = self.e["numero"], self.e["ancho"] * MM
+        if self.args["calculo"] == "elementos":
+            mesh = mesh_phantom(ph, self.dx)
+            try:
+                electrodes = (ring_arcs if body.cross else surface_arcs)(mesh, number, width)
+            except ValueError as e:
+                raise _param_error(str(e), "electrodos") from None
+            fem = simulate_fem(mesh, triangle_admittivity(mesh, ph, f), electrodes, current, contact)
+            phi, density = fem.on_pixels(frame, ph.grid.x, ph.grid.z)
+            return ph, fem.voltages, phi.real, density, lambda: fem_sensitivity(fem, ph, factor)
+        electrodes = (ring_electrodes if body.cross else surface_electrodes)(ph, number, width)
+        eit = simulate_eit(QuasiStaticSolver(ph, f), electrodes, current, contact_impedance=contact)
+        tissue, field = eit.solver.tissue, eit.fields[frame]
+        phi = np.where(tissue, field.real, np.nan)
+        density = np.where(tissue, eit.solver.current_density_magnitude(field), np.nan)
+        return ph, eit.voltages, phi, density, lambda: sensitivity_matrix(eit, factor=factor)
 
     def compute(self, progress) -> dict:
-        ph, eit = self._solve(self.body)
+        ph, voltages, phi, density, _ = self._solve(self.body)
         progress(0.5)
-        k = self.args["inyeccion"] - 1
-        phi, tissue = eit.fields[k], eit.solver.tissue
-        out = {"v": eit.voltages, "phi": np.where(tissue, phi.real, np.nan),
-               "j": np.where(tissue, eit.solver.current_density_magnitude(phi), np.nan), "x": ph.grid.x, "z": ph.grid.z,
-               "outlines": outlines(ph)}
+        out = {"v": voltages, "phi": phi, "j": density, "x": ph.grid.x, "z": ph.grid.z, "outlines": outlines(ph)}
         if self.args["referencia"] is not None:
-            _, ref = self._solve(self.args["referencia"])
+            _, healthy, _, _, jacobian = self._solve(self.args["referencia"])
             progress(0.8)
-            sens = sensitivity_matrix(ref, factor=max(int(round(3e-3 / self.dx)), 1))
-            dv = eit.voltages - ref.voltages
+            sens = jacobian()
+            dv = voltages - healthy
             if self.args["metodo"] == "greit":
                 try:
                     values = reconstruct_greit(sens, dv, noise_figure=self.args["cifra_ruido"])
@@ -905,7 +1120,7 @@ class Impedance(Simulation):
             change = sens.to_image(values, np.nan)
             cell = sens.factor * self.dx
             g = ph.grid
-            out.update(v_ref=ref.voltages, change=change,
+            out.update(v_ref=healthy, change=change,
                        cx=g.x0 - g.dx / 2 + (np.arange(change.shape[1]) + 0.5) * cell,
                        cz=g.z0 - g.dx / 2 + (np.arange(change.shape[0]) + 0.5) * cell)
         return out
@@ -955,6 +1170,10 @@ class Impedance(Simulation):
           types=_BODIES, auto="sin comparar"),
     Param("inyeccion", "entero", "electrodo desde el que se enseña la corriente", default=1, low=1, high=64,
           advanced=True),
+    Param("calculo", "opcion", "cómo se calcula el potencial: «diferencias» finitas sobre los píxeles del corte, o "
+          "«elementos» finitos, con triángulos que siguen el contorno y electrodos de la anchura exacta. Sobre estos "
+          "cuerpos, dibujados en píxeles, ninguno es más exacto: sirven para comprobar uno con otro",
+          default="diferencias", options=("diferencias", "elementos"), advanced=True),
     Param("metodo", "opcion", "cómo se reconstruye la tomografía: «greit» se entrena con el cuerpo de referencia y da "
           "una imagen limpia y pareja; «noser» afina más, con ondas y puntos sueltos alrededor", default="greit",
           options=("greit", "noser")),
@@ -982,6 +1201,12 @@ class Light(Simulation):
     def prepare(self) -> None:
         self.dx = self.dx_or(0.2e-3)
         self.mc = self.args["metodo"] == "montecarlo"
+        if self.args["importancia"] != "ninguna":
+            if not self.mc:
+                raise _param_error("«importancia» sólo vale con «metodo: montecarlo»", "importancia",
+                                   "Cambia el método o quita «importancia».")
+            if not HAS_NUMBA:
+                raise _param_error("«importancia» necesita Numba", "importancia", "Instala wavesim[fast].")
 
     def estimate(self) -> Estimate:
         cells = self.body.cells(self.dx)
@@ -997,7 +1222,8 @@ class Light(Simulation):
         xz = None if point is None else tuple(v * MM for v in point)
         if self.mc:
             r = montecarlo.simulate(montecarlo.medium_from_phantom(ph, nm), self.args["fotones"],
-                                    "top" if xz is None else "isotropic", xz, self.args["semilla_ruido"])
+                                    "top" if xz is None else "isotropic", xz, self.args["semilla_ruido"],
+                                    importance={"abajo": "bottom", "arriba": "top"}.get(self.args["importancia"]))
             floor = 0.0
             transmitted, resolved = r.transmittance, r.transmittance > 0
         else:
@@ -1028,6 +1254,10 @@ class Light(Simulation):
           "uno y vale en todas partes", default="difusion", options=("difusion", "montecarlo")),
     Param("fotones", "entero", "fotones del método de Monte Carlo", default=200_000, low=100, high=10**9),
     Param("fuente", "punto", "fibra óptica dentro del tejido [x, z]", "mm", auto="haz ancho desde arriba"),
+    Param("importancia", "opcion", "sólo con «montecarlo»: divide los fotones al acercarse al lado «abajo» o «arriba» "
+          "y deja morir los que se alejan, para medir lo que sale por ese lado cuando es muy poco (10⁻⁸ de la luz que "
+          "entra) con menos fotones; la media no cambia, lo de lejos sale más ruidoso y cada fotón cuesta más. "
+          "Necesita Numba", default="ninguna", options=("ninguna", "abajo", "arriba"), advanced=True),
     _RESOLUTION, _NOISE_SEED,
 ], example="luz infrarrojo { cuerpo: pierna, longitud_onda: 800 nm }", properties={
     "fluencia": "luz que llega a cada punto (dB respecto a la incidente)",
@@ -1060,10 +1290,28 @@ _CORRECT_SCATTER = Param("corregir_dispersa", "logico", "estima la radiación di
                          advanced=True)
 
 
+_SCATTER_ESTIMATOR = Param("estimador_dispersa", "opcion",
+                           "cómo se calcula la dispersa que se resta: «montecarlo» es el mismo cálculo que la añade "
+                           "a la medida (lo más favorable); «primer_orden» suma de forma determinista una sola "
+                           "dispersión, que es otro modelo y deja sin quitar la múltiple (entre un tercio y la mitad)",
+                           default="montecarlo", options=("montecarlo", "primer_orden"), advanced=True)
+
+
 def _check_correction(args: Args) -> None:
     if args["corregir_dispersa"] and not args["dispersa"]:
         raise _param_error("no hay radiación dispersa que corregir", "corregir_dispersa",
                            "Añade «dispersa: verdadero».")
+
+
+def _check_estimator(args: Args) -> None:
+    if args["estimador_dispersa"] == "montecarlo":
+        return
+    if not args["corregir_dispersa"]:
+        raise _param_error("«estimador_dispersa» sólo se usa al corregir la dispersa", "estimador_dispersa",
+                           "Añade «corregir_dispersa: verdadero» (y «dispersa: verdadero»).")
+    if not HAS_NUMBA:
+        raise _param_error("el estimador de primer orden necesita Numba", "estimador_dispersa",
+                           "Instala wavesim[fast] o usa «montecarlo».")
 
 
 class _XraySlice(Simulation):
@@ -1142,7 +1390,9 @@ class Tomography(_XraySlice):
                           method="sart" if self.iterative else "fbp",
                           scatter=ScatterOptions(slice_thickness=0.01, object_length=self._length())
                           if a["dispersa"] else None,
-                          scatter_correction=2 if a["corregir_dispersa"] else 0, **extra)
+                          scatter_correction=2 if a["corregir_dispersa"] else 0,
+                          correction_estimator="first_order" if a["estimador_dispersa"] == "primer_orden"
+                          else "montecarlo", **extra)
         return {"hu": ct.hu, "x": ph.grid.x, "z": ph.grid.z, "outlines": outlines(ph)}
 
     def prop_imagen(self) -> Image:
@@ -1164,30 +1414,15 @@ class Tomography(_XraySlice):
     Param("ventana", "cantidad", "[centro, ancho] de la escala de grises, en HU", default=(400.0, 2000.0),
           many=True),
     _SCATTER, _BODY_LENGTH,
-    _CORRECT_SCATTER, _RESOLUTION, _NOISE_SEED,
+    _CORRECT_SCATTER, _SCATTER_ESTIMATOR, _RESOLUTION, _NOISE_SEED,
 ], example="tac corte { cuerpo: pierna_transversal, proyecciones: 720, ventana: [400, 2000] }", properties={
     "imagen": "la imagen en unidades Hounsfield"})
 def _build_tomography(args: Args, ctx, name):
     if len(args["ventana"]) != 2 or args["ventana"][1] <= 0:
         raise _param_error("«ventana» es [centro, ancho], con el ancho positivo", "ventana")
     _check_correction(args)
+    _check_estimator(args)
     return Tomography("tac", args, ctx, name)
-
-
-#: Dónde se calcula lo que también sabe hacer la tarjeta gráfica.
-DEVICE = Param("calculo", "opcion", "en el procesador o en la tarjeta gráfica, que pide «pip install wavesim[gpu]»",
-               default="procesador", options=("procesador", "grafica"), advanced=True)
-
-
-def backend(args: Args) -> str:
-    """El ``backend`` de los simuladores, comprobando que haya tarjeta si se ha pedido."""
-    if args["calculo"] == "procesador":
-        return "auto"
-    try:
-        gpu()
-    except RuntimeError as e:
-        raise _param_error(str(e), "calculo", "Quita «calculo» para usar el procesador.") from None
-    return "gpu"
 
 
 BODY_3D = Param("cuerpo", "objeto", "lo que se examina", types=("cuerpo_3d", "segmento_3d"), required=True)
@@ -1216,9 +1451,6 @@ class Simulation3D(Simulation):
 
     def setup_view(self) -> View:
         return self.body.views()[0]
-
-    def device(self) -> str:
-        return ", en la tarjeta gráfica" if self.args["calculo"] == "grafica" else ""
 
 
 class ConeBeam(Simulation3D):
@@ -1398,21 +1630,37 @@ def _build_cone_tomography(args: Args, ctx, name):
 # --------------------------------------------------------------------------
 # Resonancia
 # --------------------------------------------------------------------------
-TRAJECTORIES = {"cartesiana": "cartesian", "radial": "radial", "espiral": "spiral"}
+_DIFFUSION_MODELS = {"simple": "simple", "completo": "full"}
+_GRADIENTS = {"media": "mean", "fibras": "along", "transversal": "across"}
+_DIFFUSION = [
+    Param("difusion", "cantidad", "el valor b: cuánto pesan los gradientes de difusión, que apagan al tejido por el "
+          "que el agua se mueve (la señal cae con exp(-b·ADC)); con él sale también «adc»", "s/mm2", low=0.0,
+          high=1e4, auto="1000 en la secuencia DWI, y nada en las demás"),
+    Param("modelo_difusion", "opcion", "«simple» da un ADC a cada tejido; «completo» añade la sangre de los capilares "
+          "(IVIM), que con b pequeños apaga de más a los órganos irrigados, y la curtosis del encéfalo",
+          default="simple", options=tuple(_DIFFUSION_MODELS), advanced=True),
+    Param("direccion_difusion", "opcion", "hacia dónde va el gradiente: «media» de tres direcciones, como la imagen "
+          "de un equipo; «fibras», a lo largo del miembro, o «transversal». Sólo cambia en el músculo",
+          default="media", options=tuple(_GRADIENTS), advanced=True),
+]
+TRAJECTORIES = {"cartesiana": "cartesian", "radial": "radial", "espiral": "spiral", "epi": "epi"}
 MOTIONS = {"respiracion": "breathing", "vaiven": "rigid", "salto": "jump"}
 
 _TRAJECTORY = [
     Param("trayectoria", "opcion", "cómo se recorre la lectura con «bloch»: la cartesiana desplaza la grasa; la radial "
-          "y la espiral la emborronan, y con pocos disparos dejan rayas", options=tuple(TRAJECTORIES),
+          "y la espiral la emborronan, y con pocos disparos dejan rayas; «epi», la de la difusión, lo lee todo de un "
+          "disparo y desplaza la imagen donde el campo se desvía", options=tuple(TRAJECTORIES),
           auto="cartesiana, y radial en UTE", advanced=True),
-    Param("disparos", "entero", "radios o espirales de esas dos lecturas", low=1, high=5000,
+    Param("disparos", "entero", "radios o espirales de «radial» y «espiral»", low=1, high=5000,
           auto="los que llenan la imagen, o 16 espirales", advanced=True),
-    Param("corregir_campo", "logico", "deshace en esas dos lecturas lo que emborrona el desvío del campo, con su mapa",
-          default=False, advanced=True),
+    Param("corregir_campo", "logico", "deshace en «radial» y «espiral» lo que emborrona el desvío del campo, con su "
+          "mapa", default=False, advanced=True),
 ]
 _DYNAMICS = [
-    Param("flujo", "cantidad", "velocidad de la sangre a través del corte: brilla en GRE y se apaga en un espín-eco",
-          "m/s", low=0.0, high=10.0, auto="quieta", advanced=True),
+    Param("flujo", "cantidad", "velocidad de la sangre a través del corte, en el eje del vaso: brilla en GRE y se "
+          "apaga en un espín-eco", "m/s", low=0.0, high=10.0, auto="quieta", advanced=True),
+    Param("perfil_flujo", "opcion", "parabólico, con la del centro el doble de la media, o tapón, toda la sección a la "
+          "misma velocidad", default="parabolico", options=tuple(_PROFILES), advanced=True),
     Param("velocidad_maxima", "cantidad", "mide la velocidad de la sangre por contraste de fase, hasta este valor; por "
           "encima da la vuelta", "m/s", low=1e-3, high=100.0, auto="no se mide", advanced=True),
     Param("movimiento", "opcion", "del cuerpo durante la toma: «respiracion» mueve lo de arriba y deja quieto lo "
@@ -1421,6 +1669,28 @@ _DYNAMICS = [
     Param("periodo_movimiento", "cantidad", "lo que tarda en repetirse, o cuándo ocurre el salto", "s", default=4.0,
           low=1e-3, high=1e5, advanced=True),
 ]
+
+
+def diffusion_sequence(args: Args, sequence):
+    """``sequence`` con las opciones de ``_DIFFUSION``, comprobadas."""
+    if args["difusion"] is not None:
+        sequence = replace(sequence, b=args["difusion"])
+    if not sequence.b:
+        for key in ("modelo_difusion", "direccion_difusion"):
+            if args.given(key):
+                raise _param_error(f"«{key}» es de la difusión, y esta secuencia no la pesa", key,
+                                   "Añade «difusion: 1000 s/mm2» o usa la secuencia DWI.")
+        return sequence
+    if args["velocidad_maxima"]:
+        raise _param_error("la difusión y el contraste de fase no caben en la misma lectura", "difusion",
+                           "Haz dos simulaciones.")
+    return replace(sequence, diffusion_model=_DIFFUSION_MODELS[args["modelo_difusion"]],
+                   gradient=_GRADIENTS[args["direccion_difusion"]])
+
+
+def adc_top(sequence) -> float:
+    """Tope de la escala del mapa de ADC (1e-3 mm²/s): con perfusión, los órganos irrigados suben mucho más."""
+    return 6.0 if sequence.diffusion_model == "full" else 3.5
 
 
 def spin_options(args: Args) -> dict:
@@ -1434,25 +1704,33 @@ def spin_options(args: Args) -> dict:
     path = TRAJECTORIES[args["trayectoria"] or ("radial" if ultrashort else "cartesiana")]
     if not bloch:
         return {}
-    if ultrashort and path == "cartesian":
-        raise _param_error("la secuencia UTE no cabe en una lectura cartesiana", "trayectoria",
-                           "Usa «radial» o «espiral».")
+    if ultrashort and path in ("cartesian", "epi"):
+        raise _param_error(f"la secuencia UTE no cabe en una lectura {'cartesiana' if path == 'cartesian' else 'EPI'}",
+                           "trayectoria", "Usa «radial» o «espiral».")
     if args["disparos"] is not None and path == "cartesian":
         raise _param_error("en la lectura cartesiana hay un disparo por fila de píxeles", "disparos",
                            "Usa «trayectoria: radial» o «espiral», o cambia «voxel».")
+    if args["disparos"] is not None and path == "epi":
+        raise _param_error("la EPI lee la imagen entera en un solo disparo", "disparos",
+                           "Quita «disparos»; para menos distorsión, agranda «voxel».")
     if args["ancho_banda"] is not None and path == "spiral":
         raise _param_error("la velocidad de la espiral la marcan los gradientes del equipo", "ancho_banda",
                            "Para leer más deprisa sube «disparos».")
     if args["corregir_campo"] and path == "cartesian":
         raise _param_error("la lectura cartesiana desplaza en vez de emborronar: no hay nada que deshacer",
                            "corregir_campo", "Usa «trayectoria: radial» o «espiral».")
+    if args["corregir_campo"] and path == "epi":
+        raise _param_error("la EPI desplaza en vez de emborronar, y esa corrección no lo deshace", "corregir_campo",
+                           "Para menos distorsión, agranda «voxel»; o usa «trayectoria: espiral».")
+    if args.given("perfil_flujo") and not args["flujo"]:
+        raise _param_error("eso es del flujo, y aquí la sangre está quieta", "perfil_flujo", "Añade «flujo».")
     if args["velocidad_maxima"] and not args["flujo"]:
         raise _param_error("no hay velocidad que medir con la sangre quieta", "velocidad_maxima", "Añade «flujo».")
     motion = flow = None
     if args["movimiento"]:
         motion = Motion(args["amplitud_movimiento"] * MM, args["periodo_movimiento"], MOTIONS[args["movimiento"]])
     if args["flujo"]:
-        flow = Flow(args["flujo"], args["grosor"] * MM if args["grosor"] else 5e-3)
+        flow = Flow(args["flujo"], args["grosor"] * MM if args["grosor"] else 5e-3, _PROFILES[args["perfil_flujo"]])
     return {"trajectory": path, "shots": args["disparos"], "bandwidth": args["ancho_banda"],
             "correct_field": args["corregir_campo"], "motion": motion, "flow": flow, "venc": args["velocidad_maxima"]}
 
@@ -1462,6 +1740,11 @@ def velocity_shown(velocity: np.ndarray, image: np.ndarray, top: float) -> np.nd
     return np.where(image > 0.15 * top, velocity, 0.0)
 
 
+def epi_line_seconds(cells: float) -> float:
+    """Segundos que cuesta una línea de la eco-planar (medido: se ponen al día y se reparten todos los isocromatos)."""
+    return 5e-3 + 1.1e-7 * cells
+
+
 class Resonance(Simulation):
     def prepare(self) -> None:
         self.dx = self.dx_or(0.15e-3 if not self.body.cross else 0.2e-3)
@@ -1469,12 +1752,7 @@ class Resonance(Simulation):
         self.voxel = max(a["voxel"] * MM, self.dx)
         self.bloch = a["motor"] == "bloch"
         self.spins = spin_options(a)
-        self.sequence = resolve_sequence(a["secuencia"], a["campo"])
-        if a["difusion"] is not None:
-            self.sequence = replace(self.sequence, b=a["difusion"])
-        if self.sequence.b and a["velocidad_maxima"]:
-            raise _param_error("la difusión y el contraste de fase no caben en la misma lectura", "difusion",
-                               "Haz dos simulaciones.")
+        self.sequence = diffusion_sequence(a, resolve_sequence(a["secuencia"], a["campo"]))
 
     def estimate(self) -> Estimate:
         cells, a = self.body.cells(self.dx), self.args
@@ -1492,8 +1770,11 @@ class Resonance(Simulation):
             # Medido: productos de matrices al leer y al reconstruir, y poner al día los espines en cada muestra
             tries = 4 if a["corregir_campo"] else 1  # la imagen se reconstruye una vez por tramo de la lectura
             work = traj.kx.size * (cells / 2.6e9 + tries * pixels / 4e9) + samples * cells * 4e-8
+            if traj.line:
+                work = traj.kx.size // traj.line * epi_line_seconds(cells)
+            shots = f"{traj.shots} disparos" if traj.shots > 1 else "un disparo"
             return Estimate(reads * work * RATES["resonancia"], _rate("resonancia"), cells * 400 / 1e6,
-                            f"{detail}, {traj.shots} disparos de {samples * traj.dwell * 1e3:.2g} ms")
+                            f"{detail}, {shots} de {samples * traj.dwell * 1e3:.2g} ms")
         lines = self.body.size[1] / self.voxel
         return Estimate(reads * cells * (lines * 0.6 if self.bloch else 0.5), _rate("resonancia"),
                         cells * (400 if self.bloch else 60) / 1e6, detail)
@@ -1534,8 +1815,8 @@ class Resonance(Simulation):
         d = self.data
         if "adc" not in d:
             raise SceneError("el mapa de difusión sale con «difusion» o con la secuencia DWI")
-        return Image(d["adc"], d["x"], d["z"], "ADC [1e-3 mm²/s]", name=self.titled("difusión"), vmin=0.0, vmax=3.5,
-                     outlines=d["outlines"])
+        return Image(d["adc"], d["x"], d["z"], "ADC [1e-3 mm²/s]", name=self.titled("difusión"), vmin=0.0,
+                     vmax=adc_top(self.sequence), outlines=d["outlines"])
 
 
 @component("resonancia", "Simulaciones", "Imagen de resonancia magnética.", [
@@ -1546,14 +1827,12 @@ class Resonance(Simulation):
     Param("voxel", "cantidad", "tamaño de píxel", "mm", default=0.4, low=0.05, high=10.0),
     Param("senal_ruido", "cantidad", "relación señal a ruido en el músculo; 0 = sin ruido", default=40.0, low=0.0,
           high=1e6),
-    Param("difusion", "cantidad", "el valor b: cuánto pesan los gradientes de difusión, que apagan al tejido por el "
-          "que el agua se mueve (la señal cae con exp(-b·ADC)); con él sale también «adc»", "s/mm2", low=0.0,
-          high=1e4, auto="1000 en la secuencia DWI, y nada en las demás"),
+    *_DIFFUSION,
     Param("motor", "opcion", "«ecuacion» usa la señal de cada tejido; «bloch» simula los espines, con los artefactos "
           "de susceptibilidad y desplazamiento químico", default="ecuacion", options=("ecuacion", "bloch")),
     *_TRAJECTORY,
     Param("ancho_banda", "cantidad", "velocidad de lectura por píxel: más alta, menos desplazamiento de la grasa",
-          "Hz", low=1.0, high=1e5, auto="130 Hz, y en UTE el máximo del equipo", advanced=True),
+          "Hz", low=1.0, high=1e5, auto="130 Hz; en UTE el máximo del equipo y en EPI hasta 2000 Hz", advanced=True),
     *_DYNAMICS, Param("grosor", "cantidad", "grosor del corte que cruza la sangre", "mm", default=5.0, low=0.1,
                       high=100.0, advanced=True),
     _RESOLUTION, _NOISE_SEED,
@@ -1619,12 +1898,17 @@ class Heating(Simulation):
             power = origin.data["sar"] * rho * 2 * 376.73 * self.density
         r = simulate_heating(ph, self.duty * power, self.args["duracion"], self.args["enfriamiento"],
                              convection=self.args["conveccion"], dx=self.group * origin.dx,
-                             response=self.args["riego"] == "variable", progress=progress)
-        if r.peak.max() > BOILING:
+                             response=self.args["riego"] == "variable",
+                             damage=(ARRHENIUS_A, ARRHENIUS_E) if self.args["coagulacion"] == "higado" else None,
+                             progress=progress)
+        if r.charred.any():
+            self.warn(f"hay tejido que pasa de {CARBONIZATION:.0f} °C: queda marcado en «carbonizado», pero conduce "
+                      "el calor igual que antes y el vapor ni se mueve ni empuja")
+        elif r.peak.max() > BOILING:
             self.warn("pasa de 100 °C: el agua hierve, y más allá de la meseta el modelo se queda corto porque "
-                      "el vapor no se mueve ni empuja y el tejido no se carboniza")
+                      "el vapor no se mueve ni empuja")
         out = {"peak": r.peak, "dose": r.dose, "t": r.t, "hottest": r.hottest, "point": r.hottest_point,
-               "necrosis": r.necrosis}
+               "necrosis": r.necrosis, "charred": r.charred.astype(float)}
         if self.solid:
             n = self.group
             thin = tuple(slice(n // 2, n // 2 + n * (size - 1) + 1, n) for size in r.grid.shape)
@@ -1653,6 +1937,9 @@ class Heating(Simulation):
     def prop_necrosis(self) -> Image:
         return self._image(self.data["necrosis"], "fracción coagulada", "tejido muerto")
 
+    def prop_carbonizado(self) -> Image:
+        return self._image(self.data["charred"], "carbonizado (1 = sí)", "tejido carbonizado")
+
     def prop_curva(self) -> Curve:
         d = self.data
         where = ", ".join(f"{1e3 * v:.{0 if self.solid else 3}{'f' if self.solid else 'g'}}" for v in d["point"])
@@ -1675,6 +1962,9 @@ class Heating(Simulation):
     Param("riego", "opcion", "«variable»: la sangre que llega sube con la temperatura y se para donde el tejido se "
           "coagula, y el agua hierve a 100 °C; «fijo»: el riego de reposo y nada cambia", default="variable",
           options=("variable", "fijo")),
+    Param("coagulacion", "opcion", "parámetros de Arrhenius de la coagulación: «tejido»: los propios de la piel, el "
+          "músculo y la grasa y los del hígado en los demás; «higado»: los del hígado en todos (lo que hacía la "
+          "versión anterior)", default="tejido", options=("tejido", "higado"), advanced=True),
     Param("resolucion", "cantidad", "tamaño de celda, que nunca es menor que el de la onda", "mm", low=0.02, high=5.0,
           auto="0.25 mm; con «onda_3d», un sexto de la longitud de onda y como mucho 1 mm", advanced=True),
 ], example="""calentamiento fisioterapia {
@@ -1685,7 +1975,7 @@ class Heating(Simulation):
     "aumento": "lo mismo, como aumento", "dosis": "minutos equivalentes a 43 °C; se suele tomar como indicio de "
     "daño irreversible 240 en el músculo y 16 en el hueso", "curva": "temperatura del punto más caliente en el tiempo",
     "necrosis": "parte del tejido que queda coagulada, de 0 a 1 (Arrhenius); sirve para la ablación, por encima "
-    "de 45 °C"},
+    "de 45 °C", "carbonizado": "1 donde el tejido pasa de 200 °C, y se seca y se quema; 0 en los demás"},
     notes="Ecuación de Pennes: conducción más el calor que se lleva la sangre. Con «riego: variable» la sangre "
           "responde al calor, el tejido coagulado deja de recibirla y el agua hierve a 100 °C. Con un origen en 3D "
           "el resultado es un volumen. En dos dimensiones el calor no escapa hacia los lados del plano, así que en "

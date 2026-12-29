@@ -10,6 +10,8 @@ Imprime las tablas de ``docs/validacion/rayos_x.md``. Secciones (``--only``):
   hvl      espectro: HVL frente a las calidades IEC 61267 (RQR) y a valores de SpekPy 2.5.4;
   fan      FBP de abanico frente a haz paralelo y al objeto exacto (disco y Shepp-Logan) y SART frente a FBP;
   scatter  Monte Carlo: primaria frente a Beer-Lambert, Compton y Rayleigh, balance, SPR y efecto en el TAC;
+  first_order  dispersión de primer orden (``xray_first_order``): contra los fotones de una sola interacción del
+           Monte Carlo y como corrección del TAC frente a la del propio Monte Carlo;
   quality  detector, MTF por el borde y NPS;
   cone     haz cónico: bola exacta, HU por tejido frente al abanico, contraste de una fractura fuera del plano central.
 """
@@ -276,6 +278,70 @@ def section_scatter(quick):
 
 
 # --------------------------------------------------------------------------------------
+def section_first_order(quick):
+    title("3b. Dispersión de primer orden (estimador determinista)")
+    scale = 0.1 if quick else 1.0
+    first_order_agreement(scale)
+    first_order_ct(scale)
+
+
+def first_order_agreement(scale):
+    from wavesim.em import xray_first_order as xfo
+
+    fan = dict(sid=0.6, sdd=1.1, n_det=96, det_spacing=0.004)
+    p, g = cylinder_phantom(0.06, "water", half=0.1, dx=0.002)
+    X, Z = g.meshgrid()
+    p.labels[np.hypot(X - 0.025, Z) <= 0.012] = TISSUE_INDEX["cortical_bone"]
+    mono = xray.XraySpectrum(np.array([60.0]), np.array([1.0]))
+    tube = xray.tube_spectrum(100.0, 2.5)
+    data = []
+    for label, geom, kw in (("paralelo", None, {}), ("abanico curvo", fb.FanGeometry(curved=True, **fan), {}),
+                            ("abanico plano", fb.FanGeometry(curved=False, **fan), {}),
+                            ("abanico curvo + rejilla 5°", fb.FanGeometry(curved=True, **fan),
+                             dict(grid_acceptance_deg=5.0))):
+        for sname, spec in (("60 keV", mono), ("tubo 100 kVp", tube)):
+            n = int(4e7 * scale)
+            mc = xs.simulate_scatter(p, 25.0, spec, geom, n_photons=n, seed=1, backend="numba", **kw)
+            t = time.time()
+            fo = xfo.first_order_scatter(p, 25.0, spec, geom, **kw)
+            dt = time.time() - t
+            ref = mc.single_scatter_rel
+            noise = 100 / np.sqrt(mc.scat_single.sum())
+            mid = slice(len(ref) // 4, 3 * len(ref) // 4)
+            data.append((label, sname, f"{ref.sum():.4g}", f"{fo.scatter_rel.sum():.4g}",
+                         f"{fo.scatter_rel.sum() / ref.sum():.3f}", f"{fo.scatter_rel[mid].sum() / ref[mid].sum():.3f}",
+                         f"{noise:.2f} %", f"{mc.single_scatter_rel.sum() / mc.scatter_rel.sum():.2f}", f"{dt:.2f} s"))
+    print("(a) Cilindro de agua de 12 cm con un inserto de hueso, a 25°: dispersa de una sola interacción, Monte Carlo "
+          "frente a primer orden (``n_energies=12``):\n")
+    rows(["geometría", "espectro", "MC una vez", "primer orden", "cociente", "mitad central", "ruido MC",
+          "una vez / total MC", "tiempo FO"], data)
+
+
+def first_order_ct(scale):
+    """Qué parte del error del TAC quita la corrección con primer orden frente a la del Monte Carlo."""
+    spe = xray.tube_spectrum(100.0, 3.0, **xray.CLINICAL_TUBE)
+    opt = xs.ScatterOptions(n_photons=int(1e6 * scale), n_views=6, slice_thickness=0.04, backend="numba")
+    data = []
+    for radius in (0.07, 0.09):
+        pe, ge = cylinder_phantom(radius, "muscle", half=0.11, dx=0.004)
+        Xe, Ze = ge.meshgrid()
+        pe.labels[np.hypot(Xe - 0.035, Ze) <= 0.012] = TISSUE_INDEX["cortical_bone"]
+        geom = fb.FanGeometry.covering(ge, 0.6, 1.1, True)
+        ideal = xray.ct_scan(pe, 120, spe, None, geometry=geom)
+        centre, bone = np.hypot(Xe, Ze) < 0.015, np.hypot(Xe - 0.035, Ze) < 0.008
+        for label, kw in (("sin corregir", {}), ("Monte Carlo, 2 pasadas", dict(scatter_correction=2)),
+                          ("primer orden, 2 pasadas", dict(scatter_correction=2, correction_estimator="first_order"))):
+            t = time.time()
+            ct = xray.ct_scan(pe, 120, spe, None, geometry=geom, scatter=opt, **kw)
+            d = ct.hu - ideal.hu
+            data.append((f"{200 * radius:.0f} cm", label, f"{d[centre].mean():+.1f}", f"{d[bone].mean():+.1f}",
+                         f"{time.time() - t:.1f} s"))
+    print("(b) TAC de abanico de un cilindro de músculo con un inserto de hueso (100 kVp, corte de 4 cm): error medio "
+          "frente al TAC sin dispersa, en HU:\n")
+    rows(["diámetro", "corrección", "centro", "hueso", "tiempo"], data)
+
+
+# --------------------------------------------------------------------------------------
 def section_quality(quick):
     title("4. Detector y calidad de imagen")
     # Radiografía de un borde con desenfoque
@@ -432,16 +498,18 @@ def r_plane(leg):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--quick", action="store_true")
-    ap.add_argument("--only", nargs="*", choices=["hvl", "fan", "scatter", "quality", "cone"])
+    ap.add_argument("--only", nargs="*", choices=["hvl", "fan", "scatter", "first_order", "quality", "cone"])
     args = ap.parse_args()
     t0 = time.time()
-    todo = args.only or ["hvl", "fan", "scatter", "quality", "cone"]
+    todo = args.only or ["hvl", "fan", "scatter", "first_order", "quality", "cone"]
     if "hvl" in todo:
         section_hvl()
     if "fan" in todo:
         section_fan(args.quick)
     if "scatter" in todo:
         section_scatter(args.quick)
+    if "first_order" in todo:
+        section_first_order(args.quick)
     if "quality" in todo:
         section_quality(args.quick)
     if "cone" in todo:

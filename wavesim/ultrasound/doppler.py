@@ -12,6 +12,16 @@ La velocidad sale del estimador de autocorrelación de Kasai (Kasai et al., *IEE
 la fase media entre emisiones consecutivas da la velocidad a lo largo del haz, y el módulo de esa autocorrelación, lo
 ancho que es el espectro. Como cualquier Doppler pulsado, no distingue velocidades mayores que la de Nyquist,
 ``c · prf / (4 f0)``: por encima, el signo se da la vuelta.
+
+Pulso cardiaco (:class:`Pulse`): la velocidad del eje sigue la forma de onda de un latido, y entre dos emisiones la
+sangre corre la integral de esa velocidad, no ``speed / prf``. Una tanda dura milisegundos y el latido cerca de un
+segundo, así que dentro de una tanda la velocidad casi no cambia: el pulso se ve repitiendo la tanda en distintos
+puntos del ciclo (``phase``, :func:`cardiac_curve`).
+
+Doppler vectorial (:func:`vector_doppler_scan`): una onda plana inclinada ``theta`` mide la velocidad a lo largo de
+la bisectriz entre el haz de emisión y el de recepción, ``½ (v · (sin theta, 1 + cos theta))`` en ejes (x, z hacia
+abajo) si la recepción es vertical. Con dos o más ángulos el sistema se resuelve por mínimos cuadrados y da las dos
+componentes (Yiu y Yu, *IEEE Trans Ultrason Ferroelectr Freq Control* 63:1733, 2016, que lo hacen con 3 y 5 ángulos).
 """
 
 from __future__ import annotations
@@ -20,12 +30,76 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
+from ..core.morphology import parabolic_profile
 from ..core.progress import Progress, report
 from ..phantoms.phantom import TISSUE_INDEX, Phantom
 from .medium import ElasticMedium, elastic_medium
 from .scan import simulate_scan
 
 PROFILES = ("poiseuille", "tapon")
+
+
+@dataclass(frozen=True)
+class Pulse:
+    """Forma de onda de un latido: la velocidad del eje del vaso, relativa a su pico, a lo largo del ciclo.
+
+    - ``rate``: latidos por segundo (1.2 Hz son 72 por minuto).
+    - ``shape``: muestras uniformes de un ciclo (de la fase 0 a la 1, sin repetir la última), con 1 en el pico.
+    """
+
+    rate: float
+    shape: tuple[float, ...]
+
+    def __post_init__(self):
+        if self.rate <= 0:
+            raise ValueError("el pulso tiene que ser de una frecuencia positiva")
+        if len(self.shape) < 8:
+            raise ValueError("la forma del pulso necesita al menos 8 muestras")
+
+    @classmethod
+    def arterial(cls, rate: float = 1.2, resistive_index: float = 0.7, rise: float = 0.12, decay: float = 0.15,
+                 samples: int = 512) -> "Pulse":
+        """Un pulso arterial de forma típica, no medido: subida sinusoidal, bajada exponencial y suelo diastólico.
+
+        ``resistive_index``: (pico − velocidad al final de la diástole) / pico. En la carótida común sana se han
+        medido valores de 0.56 a 0.75 según el estudio (PMC11805154 y PubMed 25725791), así que el 0.7 por defecto
+        cae dentro, pero no es el de ninguna persona. ``rise`` y ``decay`` son fracciones del ciclo: lo que tarda
+        en llegar al pico y la constante de la bajada.
+        """
+        if not 0.0 <= resistive_index < 1.0:
+            raise ValueError("el índice de resistencia va de 0 a 1 sin llegar a 1")
+        if not 0.0 < rise < 1.0 or decay <= 0.0:
+            raise ValueError("rise va entre 0 y 1 y decay tiene que ser positivo")
+        phase = np.arange(samples) / samples
+        tail = np.exp(-(1.0 - rise) / decay)
+        wave = np.where(phase < rise, np.sin(0.5 * np.pi * phase / rise),
+                        (np.exp(-(phase - rise) / decay) - tail) / (1.0 - tail))
+        floor = 1.0 - resistive_index
+        return cls(rate, tuple(float(v) for v in floor + (1.0 - floor) * wave))
+
+    def speed(self, phase: float | np.ndarray) -> np.ndarray:
+        """Velocidad relativa al pico en la fase ``phase`` (ciclos; vale cualquier real, es periódica)."""
+        table = np.array(self.shape)
+        return np.interp(np.asarray(phase) % 1.0, np.arange(table.size + 1) / table.size,
+                         np.append(table, table[0]))
+
+    @property
+    def mean(self) -> float:
+        """Velocidad media del ciclo, relativa al pico."""
+        return float(np.mean(self.shape))
+
+    def travel(self, delay: float, phase: float = 0.0) -> float:
+        """Lo que avanza el eje en ``delay`` segundos desde la ``phase``, en unidades de (pico · segundo)."""
+        table = np.array(self.shape)
+        edges = np.arange(table.size + 1) / table.size
+        ring = np.append(table, table[0])
+        cumulative = np.concatenate([[0.0], np.cumsum(0.5 * (ring[1:] + ring[:-1]) / table.size)])
+        total = cumulative[-1]
+
+        def area(ph: float) -> float:
+            return np.floor(ph) * total + np.interp(ph % 1.0, edges, cumulative)
+
+        return float((area(phase + delay * self.rate) - area(phase)) / self.rate)
 
 
 @dataclass(frozen=True)
@@ -40,6 +114,8 @@ class BloodFlow:
       la sección, que es lo que se ve en la sístole de una arteria grande.
     - ``tissue``: qué tejido se mueve.
     - ``bands``: en cuántos grupos de velocidad se reparten las celdas del perfil parabólico.
+    - ``pulse``: el latido (:class:`Pulse`). Con él, ``speed`` es la velocidad del eje en el pico y la sangre no corre
+      igual en todo el ciclo; sin él, corre siempre a ``speed``.
     """
 
     speed: float
@@ -47,6 +123,7 @@ class BloodFlow:
     profile: str = "poiseuille"
     tissue: str = "blood"
     bands: int = 8
+    pulse: Pulse | None = None
 
     def __post_init__(self):
         if self.profile not in PROFILES:
@@ -66,24 +143,15 @@ class BloodFlow:
         """La velocidad axial mayor que se puede medir sin que el signo se dé la vuelta (m/s)."""
         return c0 * prf / (4.0 * f0)
 
+    def travel(self, delay: float, phase: float = 0.0) -> float:
+        """Lo que avanza la sangre del eje en ``delay`` segundos, empezando en la ``phase`` del latido (m)."""
+        if self.pulse is None:
+            return self.speed * delay
+        return self.speed * self.pulse.travel(delay, phase)
 
-def _depth(mask: np.ndarray) -> np.ndarray:
-    """Distancia euclídea, en celdas, de cada celda de ``mask`` a la de fuera más cercana (0 fuera).
-
-    Es la transformada de distancia separable: primero el eje 0 columna a columna y luego la envolvente de los
-    cuadrados, que es exacta. El borde del array cuenta como exterior.
-    """
-    nz, nx = mask.shape
-    near = np.where(np.pad(mask, 1), float(nz + nx), 0.0)
-    for _ in range(2):  # dos pasadas, una en cada sentido, dan la distancia a lo largo del eje 0
-        for k in range(1, near.shape[0]):
-            np.minimum(near[k], near[k - 1] + 1.0, out=near[k])
-        near = near[::-1]
-    rows, square = np.arange(near.shape[0]), near**2
-    out = np.empty(near.shape)
-    for k in range(near.shape[0]):
-        out[k] = np.min(square + (rows[:, None] - k) ** 2, axis=0)
-    return np.sqrt(out)[1:-1, 1:-1]
+    def speed_at(self, phase: float) -> float:
+        """Velocidad del eje en la ``phase`` del latido (m/s)."""
+        return self.speed if self.pulse is None else self.speed * float(self.pulse.speed(phase))
 
 
 def flow_fraction(phantom: Phantom, flow: BloodFlow) -> np.ndarray:
@@ -93,16 +161,15 @@ def flow_fraction(phantom: Phantom, flow: BloodFlow) -> np.ndarray:
         raise ValueError(f"el fantoma no tiene {flow.tissue}: no hay nada que se mueva")
     if flow.profile == "tapon":
         return inside.astype(np.float32)
-    deep = _depth(inside)
-    radius = float(deep.max()) + 0.5  # la pared pasa por media celda antes de la primera de sangre
-    part = (deep + 0.5) / radius
-    return np.where(inside, part * (2.0 - part), 0.0).astype(np.float32)  # v(r) = vmax (1 - (r/R)^2)
+    return parabolic_profile(inside)
 
 
-def moved_noise(phantom: Phantom, flow: BloodFlow, delay: float, fraction: np.ndarray | None = None) -> np.ndarray:
+def moved_noise(phantom: Phantom, flow: BloodFlow, delay: float, fraction: np.ndarray | None = None,
+                phase: float = 0.0) -> np.ndarray:
     """El ruido del moteado con el de la sangre corrido lo que avanza en ``delay`` segundos.
 
-    ``fraction``: la de :func:`flow_fraction`, para no volver a calcularla en cada emisión.
+    ``fraction``: la de :func:`flow_fraction`, para no volver a calcularla en cada emisión. ``phase``: el punto del
+    latido en que está la sangre sin mover (sólo cuenta con pulso).
     """
     if phantom.heterogeneity is None:
         raise ValueError("el fantoma no tiene moteado: el Doppler necesita los ecos de la sangre")
@@ -110,11 +177,12 @@ def moved_noise(phantom: Phantom, flow: BloodFlow, delay: float, fraction: np.nd
     fraction = flow_fraction(phantom, flow) if fraction is None else fraction
     out = noise.copy()
     edges = np.linspace(0.0, 1.0, flow.bands + 1)
+    axis = flow.travel(delay, phase)
     for lo, hi in zip(edges, edges[1:]):
         here = (fraction > lo) & (fraction <= hi)
         if not here.any():
             continue
-        step = flow.speed * delay * 0.5 * (lo + hi)
+        step = axis * 0.5 * (lo + hi)
         if step == 0.0:
             continue
         out[here] = _shifted(noise, phantom.grid.dx, step * flow.unit)[here]
@@ -133,9 +201,9 @@ def _shifted(noise: np.ndarray, dx: float, offset: np.ndarray) -> np.ndarray:
 
 
 def flow_medium(phantom: Phantom, f0: float, flow: BloodFlow, delay: float,
-                fraction: np.ndarray | None = None, **kwargs) -> ElasticMedium:
+                fraction: np.ndarray | None = None, phase: float = 0.0, **kwargs) -> ElasticMedium:
     """El medio elástico del fantoma con la sangre ya corrida ``delay`` segundos (``medium.elastic_medium``)."""
-    moved = moved_noise(phantom, flow, delay, fraction)
+    moved = moved_noise(phantom, flow, delay, fraction, phase)
     return elastic_medium(replace(phantom, heterogeneity=moved), f0, **kwargs)
 
 
@@ -210,20 +278,24 @@ def gate_spectrum(image: DopplerImage, gate: np.ndarray, window: bool = True) ->
     return speeds, spectrum  # con el mismo signo que el mapa: positiva, hacia la sonda
 
 
+_MEDIUM_OPTIONS = ("n_mechanisms", "scattering", "attenuation", "anisotropic_bone")
+
+
 def doppler_scan(phantom: Phantom, flow: BloodFlow, f0: float = 5e6, prf: float = 4e3, ensemble: int = 12,
                  order: int = 1, c0: float = 1540.0, keep_frames: bool = False, progress: Progress = False,
-                 **scan) -> DopplerImage:
+                 phase: float = 0.0, **scan) -> DopplerImage:
     """Una tanda de ``ensemble`` emisiones a ``prf``, cada una con la sangre un poco más adelante, y su Doppler color.
 
     Los argumentos que sobren van a :func:`scan.simulate_scan`, que por defecto emite una onda plana: así cada emisión
     cubre toda la imagen, como en el Doppler de los equipos rápidos. Con ``mode="focused"`` sale el Doppler línea a
-    línea del equipo clásico, mucho más caro (una tanda por línea).
+    línea del equipo clásico, mucho más caro (una tanda por línea). ``phase``: el punto del latido (0 a 1) en que
+    empieza la tanda, si la sangre lleva pulso.
     """
     frames, axes = [], None
     fraction = flow_fraction(phantom, flow)
     for k in range(ensemble):
-        medium = flow_medium(phantom, f0, flow, k / prf, fraction, **{
-            key: scan[key] for key in ("n_mechanisms", "scattering", "attenuation", "anisotropic_bone") if key in scan})
+        medium = flow_medium(phantom, f0, flow, k / prf, fraction, phase,
+                             **{key: scan[key] for key in _MEDIUM_OPTIONS if key in scan})
         out = simulate_scan(phantom, f0=f0, medium=medium, c0=c0, **scan)
         if out.image.iq is None:
             raise ValueError("ese formador de haz no da imagen compleja, y el Doppler la necesita")
@@ -233,5 +305,96 @@ def doppler_scan(phantom: Phantom, flow: BloodFlow, f0: float = 5e6, prf: float 
     return velocity_map(np.array(frames), f0, prf, *axes, c0=c0, order=order, keep_frames=keep_frames)
 
 
-__all__ = ["BloodFlow", "DopplerImage", "PROFILES", "doppler_scan", "flow_fraction", "flow_medium", "gate_spectrum",
-           "moved_noise", "velocity_map", "wall_filter"]
+def cardiac_curve(phantom: Phantom, flow: BloodFlow, phases, gate=None, floor_db: float = 20.0,
+                  progress: Progress = False, **scan) -> np.ndarray:
+    """Velocidad hacia la sonda a lo largo del latido: una tanda Doppler en cada ``phases`` (0 a 1) y su mediana.
+
+    ``gate``: función que recibe el :class:`DopplerImage` y devuelve la máscara de píxeles que se promedian; por
+    defecto, los que llegan a ``floor_db`` de la potencia máxima (el vaso). Cada fase cuesta una tanda entera, así
+    que ocho fases con doce emisiones son noventa y seis simulaciones. El resto de argumentos, como en
+    :func:`doppler_scan`.
+    """
+    if flow.pulse is None:
+        raise ValueError("el flujo no lleva pulso: sin él la velocidad es la misma en todo el ciclo")
+    out = []
+    for n, phase in enumerate(phases):
+        image = doppler_scan(phantom, flow, phase=float(phase), **scan)
+        mask = gate(image) if gate is not None else image.power >= image.power.max() * 10 ** (-floor_db / 10)
+        out.append(float(np.median(image.velocity[mask])))
+        report(progress, n + 1, len(phases))
+    return np.array(out)
+
+
+def vector_velocity(velocities: np.ndarray, angles_deg) -> tuple[np.ndarray, np.ndarray]:
+    """Componentes ``(lateral, hacia la sonda)`` de las velocidades medidas con ondas planas inclinadas.
+
+    ``velocities``: ``(ángulos, ...)``, la de Kasai de cada ángulo. Cada una es ``½ (-vx sin θ + u (1 + cos θ))`` con
+    ``vx`` hacia +x y ``u`` hacia la sonda, si la recepción es vertical. Con más de dos ángulos, mínimos cuadrados.
+    """
+    theta = np.radians(np.asarray(angles_deg, float))
+    system = 0.5 * np.stack([-np.sin(theta), 1.0 + np.cos(theta)], axis=1)
+    if theta.size < 2 or np.linalg.matrix_rank(system) < 2:
+        raise ValueError("el Doppler vectorial necesita al menos dos ángulos distintos")
+    solution = np.linalg.pinv(system) @ np.asarray(velocities).reshape(theta.size, -1)
+    shape = np.shape(velocities)[1:]
+    return solution[0].reshape(shape), solution[1].reshape(shape)
+
+
+@dataclass
+class VectorDopplerImage:
+    """Velocidad de la sangre como vector: ``lateral`` hacia +x y ``axial`` hacia la sonda, en m/s."""
+
+    lateral: np.ndarray
+    axial: np.ndarray
+    power: np.ndarray
+    x: np.ndarray
+    z: np.ndarray
+    angles: tuple[float, ...]
+    nyquist: float  # de la velocidad de cada ángulo, que es la que se envuelve
+
+    @property
+    def speed(self) -> np.ndarray:
+        return np.hypot(self.lateral, self.axial)
+
+    @property
+    def direction(self) -> np.ndarray:
+        """Ángulo con el eje de la sonda, en grados: 0 de frente a ella y 90 hacia +x (como ``angulo_flujo``)."""
+        return np.degrees(np.arctan2(self.lateral, self.axial))
+
+    def mask(self, floor_db: float = 30.0) -> np.ndarray:
+        """Los píxeles que llegan a ``floor_db`` bajo la potencia máxima."""
+        return self.power >= self.power.max() * 10 ** (-floor_db / 10)
+
+
+def vector_doppler_scan(phantom: Phantom, flow: BloodFlow, angles=(-12.0, 12.0), f0: float = 5e6, prf: float = 4e3,
+                        ensemble: int = 12, order: int = 1, c0: float = 1540.0, progress: Progress = False,
+                        phase: float = 0.0, **scan) -> VectorDopplerImage:
+    """Doppler vectorial: la tanda se repite con una onda plana por cada ángulo y se combinan sus velocidades.
+
+    Cuesta ``len(angles) · ensemble`` simulaciones. Los ángulos tienen que ser distintos y, para que el sistema esté
+    bien condicionado, de un orden de 10° o más; el resto de argumentos va a :func:`scan.simulate_scan`.
+    """
+    angles = tuple(float(a) for a in angles)
+    vector_velocity(np.zeros((len(angles), 1)), angles)  # comprueba que hay dos ángulos distintos
+    frames = [[] for _ in angles]
+    axes = None
+    fraction = flow_fraction(phantom, flow)
+    for k in range(ensemble):
+        medium = flow_medium(phantom, f0, flow, k / prf, fraction, phase,
+                             **{key: scan[key] for key in _MEDIUM_OPTIONS if key in scan})
+        for n, angle in enumerate(angles):
+            out = simulate_scan(phantom, f0=f0, medium=medium, c0=c0, angles=(angle,), **scan)
+            if out.image.iq is None:
+                raise ValueError("ese formador de haz no da imagen compleja, y el Doppler la necesita")
+            frames[n].append(out.image.iq)
+            axes = (out.image.x, out.image.z)
+            report(progress, k * len(angles) + n + 1, ensemble * len(angles))
+    maps = [velocity_map(np.array(f), f0, prf, *axes, c0=c0, order=order) for f in frames]
+    lateral, axial = vector_velocity(np.array([m.velocity for m in maps]), angles)
+    power = np.mean([m.power for m in maps], axis=0)
+    return VectorDopplerImage(lateral, axial, power, *axes, angles, maps[0].nyquist)
+
+
+__all__ = ["BloodFlow", "DopplerImage", "PROFILES", "Pulse", "VectorDopplerImage", "cardiac_curve", "doppler_scan",
+           "flow_fraction", "flow_medium", "gate_spectrum", "moved_noise", "vector_doppler_scan", "vector_velocity",
+           "velocity_map", "wall_filter"]

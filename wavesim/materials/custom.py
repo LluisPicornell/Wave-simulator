@@ -25,7 +25,7 @@ from dataclasses import replace
 
 from . import dielectric, optical, xray
 from .acoustic import ACOUSTIC
-from .mri import FAT_FRACTION, MRI, SUSCEPTIBILITY_PPM, MRIProps
+from .mri import FAT_FRACTION, MRI, SUSCEPTIBILITY_PPM
 from .thermal import THERMAL
 from .tissues import TISSUES, TissueInfo, check_known
 
@@ -148,8 +148,8 @@ def _register_xray(key: str, base: str, density: float | None, composition: dict
 def _register_mri(key: str, base: str, pd: float | None, t1: float | None, t2: float | None,
                   chi: float | None) -> None:
     b = MRI[base]
-    MRI[key] = MRIProps(b.pd if pd is None else float(pd), b.t1 if t1 is None else (float(t1),) * 2,
-                        b.t2 if t2 is None else (float(t2),) * 2, b.t2_prime_15)
+    MRI[key] = replace(b, pd=b.pd if pd is None else float(pd), t1=b.t1 if t1 is None else (float(t1),) * 2,
+                       t2=b.t2 if t2 is None else (float(t2),) * 2)
     # Con T1 o T2 propios la señal ya no es la mezcla de agua y grasa de la base
     FAT_FRACTION[key] = FAT_FRACTION.get(base, 0.0) if t1 is None and t2 is None else 0.0
     SUSCEPTIBILITY_PPM[key] = SUSCEPTIBILITY_PPM[base] if chi is None else float(chi)

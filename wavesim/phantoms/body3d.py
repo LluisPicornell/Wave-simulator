@@ -17,7 +17,7 @@ contornos se suavizan, pero no aparece detalle nuevo: para eso hay que voxelizar
 from __future__ import annotations
 
 import lzma
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -26,10 +26,9 @@ import numpy as np
 from ..core.grid import Grid2D
 from ..core.grid3d import Grid3D
 from ..core.morphology import distance_inside, flood, grow
-from ..materials import xray
-from .build import Build, add_breasts, reshape_fat, reshape_parts, stretch
+from .build import Build, moved, shape
 from .limb3d import Phantom3D
-from .organs import ORGAN_INDEX, ORGANS
+from .organs import ORGAN_INDEX, ORGANS, density
 from .phantom import TISSUE_INDEX, Phantom
 
 ATLAS_FILE = Path(__file__).parent / "datos" / "cuerpo_2mm.npz"
@@ -82,7 +81,7 @@ LONG_BONES: dict[str, tuple[tuple[float, float, float], ...]] = {
     "clavicula": ((1.400, 0.022, 0.112), (1.413, 0.082, 0.141), (1.426, 0.128, 0.179)),
 }
 _BONE = ("cortical_bone", "spongiosa", "marrow")
-_CROTCH = 0.80  # altura (m) a la que las piernas se unen al tronco
+CROTCH = 0.80  # altura (m) a la que las piernas se unen al tronco, en el adulto del atlas
 
 #: Lo que llevan dentro los órganos que forman capas: al suavizar cuentan como una sola pieza.
 _CORES = {"cortical_bone": ("spongiosa", "marrow"), "heart": ("heart_blood",), "stomach": ("stomach_content",),
@@ -105,6 +104,8 @@ class BodyFracture:
     gap: float = 2e-3
     tilt_deg: float = 0.0
     side: str = "izquierda"
+    #: Centro del plano cuando no es el del adulto del atlas (ver ``moved_fracture``).
+    center: tuple[float, float, float] | None = None
 
     def __post_init__(self):
         if self.bone not in LONG_BONES:
@@ -118,13 +119,25 @@ class BodyFracture:
         """``(centro, normal)`` del plano de la fractura."""
         pts = np.array(LONG_BONES[self.bone]) * (1.0, _side(self.side), 1.0)
         at = (0.1, 0.5, 0.9)
-        center = np.array([np.interp(self.position, at, pts[:, k]) for k in range(3)])
+        center = (np.array([np.interp(self.position, at, pts[:, k]) for k in range(3)])
+                  if self.center is None else np.array(self.center))
         axis = (pts[1] - pts[0]) if self.position < 0.5 else (pts[2] - pts[1])
         axis /= np.linalg.norm(axis)
         across = np.cross(axis, (0.0, 1.0, 0.0) if abs(axis[1]) < 0.7 else (1.0, 0.0, 0.0))
         across /= np.linalg.norm(across)
         tilt = np.radians(self.tilt_deg)
         return center, np.cos(tilt) * axis + np.sin(tilt) * across
+
+
+def moved_point(point: tuple[float, float, float], build: Build | None, region: str = "cuerpo",
+                side: str = "izquierda", box: tuple[tuple[float, float], ...] | None = None,
+                atlas: str | Path | None = None) -> tuple[float, float, float]:
+    """Dónde queda, en la región ya deformada, un punto ``(x, y, z)`` del atlas."""
+    if build is None:
+        return point
+    # sin persona de referencia la región se deforma ya recortada, y sus medidas salen de su propia malla
+    grid, organs = load_atlas(atlas) if build.female or build.organs else region_organs(region, side, box, atlas)
+    return moved(point, organs, grid, build)
 
 
 @dataclass
@@ -151,19 +164,6 @@ class BodyPhantom(Phantom3D):
         """Masa de cada órgano presente, en kg, con las densidades de ``materials.xray``."""
         tissue = {o.key: o.tissue for o in ORGANS}
         return {k: v * density(tissue[k]) for k, v in self.organ_volumes().items()}
-
-
-def stature(organs: np.ndarray, grid: Grid3D) -> float:
-    """Lo que mide el cuerpo de pies a cabeza en la malla, en metros."""
-    there = np.nonzero((organs != ORGAN_INDEX["outside"]).any(axis=(0, 1)))[0]
-    return float(grid.x[there[-1]] - grid.x[there[0]]) + grid.dx
-
-
-def density(tissue: str) -> float:
-    """Densidad de un tejido en kg/m³, la de los rayos X; las mezclas, por volumen."""
-    if tissue in xray.VOLUME_MIXTURES:
-        return sum(f * density(k) for k, f in xray.VOLUME_MIXTURES[tissue])
-    return 1000.0 * xray.DENSITY_G_CM3[tissue]
 
 
 def _side(side: str) -> float:
@@ -193,15 +193,16 @@ def _smooth(field: np.ndarray, sigma: float) -> np.ndarray:
     """Filtro gaussiano ``G`` aplicado como ``2 G - G G``: borra los escalones sin encoger lo que es curvo.
 
     Una gaussiana sola mete hacia dentro el contorno de un dedo; restar la segunda pasada anula ese corrimiento.
+    Vale para un campo de cualquier número de ejes (la luz en 2D lo usa para la normal de las superficies).
     """
     half = int(3 * sigma)
     kernel = np.exp(-0.5 * (np.arange(-half, half + 1) / sigma) ** 2).astype(np.float32)
     kernel /= kernel.sum()
 
     def blur(f: np.ndarray) -> np.ndarray:
-        for axis in range(3):
+        for axis in range(f.ndim):
             f = np.moveaxis(f, axis, 0)
-            wide = np.pad(f, ((half, half), (0, 0), (0, 0)))
+            wide = np.pad(f, [(half, half)] + [(0, 0)] * (f.ndim - 1))
             out = kernel[half] * f
             for m in range(1, half + 1):
                 out += kernel[half + m] * (wide[half - m:len(wide) - half - m] + wide[half + m:len(wide) - half + m])
@@ -356,18 +357,19 @@ def _joined(filled: np.ndarray, seed: tuple[int, int, int], limb: bool) -> np.nd
     return start
 
 
-def limb_cells(grid: Grid3D, solid: np.ndarray) -> np.ndarray:
+def limb_cells(grid: Grid3D, solid: np.ndarray, crotch: float = CROTCH, wide: float = 1.0) -> np.ndarray:
     """Celdas de brazos y piernas: lo que en cada corte transversal no está unido al centro del tronco.
 
     Junto a la axila el brazo toca el tronco: ahí se separan por donde el corte se estrecha antes de llegar al brazo.
+    ``crotch`` es la altura de la entrepierna y ``wide`` la anchura del cuerpo respecto a la del atlas.
     """
     out = solid.copy()
-    middle = np.abs(grid.y) < 0.02
-    for i in np.flatnonzero(grid.x > _CROTCH):
+    middle = np.abs(grid.y) < 0.02 * wide
+    for i in np.flatnonzero(grid.x > crotch):
         trunk = flood(solid[:, :, i:i + 1], solid[:, :, i:i + 1] & middle[:, None])[..., 0]
         thickness = trunk.sum(axis=0)
         for side in (1, -1):
-            gap = np.flatnonzero((side * grid.y > 0.12) & (side * grid.y < 0.20))[::side]
+            gap = np.flatnonzero((side * grid.y > 0.12 * wide) & (side * grid.y < 0.20 * wide))[::side]
             if gap.size:
                 neck = int(np.argmin(thickness[gap]))
                 if thickness[gap[neck]] < 0.95 * thickness[gap[neck:]].max():
@@ -382,14 +384,54 @@ def region_organs(region: str = "cuerpo", side: str = "izquierda", box: tuple[tu
     grid, organs = load_atlas(atlas)
     seed = None
     if box is None:
-        if region not in REGIONS:
-            raise ValueError(f"región desconocida '{region}' (hay: {', '.join(REGIONS)})")
-        r = REGIONS[region]
-        y, seed = r.y, r.seed
-        if r.paired and _side(side) < 0:
-            y = (-y[1], -y[0])
-            seed = seed and (seed[0], -seed[1], seed[2])
-        box = (r.x, y, (grid.z[0], grid.z[-1]))
+        box, seed = _region_box(region, side)
+        box = (*box, (grid.z[0], grid.z[-1]))
+    return _crop(grid, organs, region, box, seed)
+
+
+def shaped_cells(region: str = "cuerpo", side: str = "izquierda", build: Build | None = None,
+                 box: tuple[tuple[float, float], ...] | None = None,
+                 atlas: str | Path | None = None) -> tuple[Grid3D, np.ndarray]:
+    """``(malla, órganos)`` de una región con la complexión ``build``.
+
+    Con una persona de referencia (órganos a su masa o de mujer) se da forma al cuerpo entero y después se recorta la
+    región, trasladada a sus proporciones: la cabeza de un niño es la suya, no el trozo que ocupa la de un adulto. Las
+    demás complexiones se aplican a la región ya recortada.
+    """
+    if build is None or not (build.female or build.organs):
+        grid, organs = region_organs(region, side, box, atlas)
+        if build is None:
+            return grid, organs
+        organs, grid = shape(organs, grid, build, ORGAN_INDEX)
+        return grid, organs
+    whole, atlas_organs = load_atlas(atlas)
+    organs, grid = shape(atlas_organs, whole, build, ORGAN_INDEX)
+    if box is None and region == "cuerpo":
+        return grid, organs
+    seed = None
+    if box is None:
+        box, seed = _region_box(region, side)
+        box = (*box, (whole.z[0], whole.z[-1]))
+    ends = [moved(tuple(c[k] for c in box), atlas_organs, whole, build) for k in (0, 1)]
+    seed = seed and moved(seed, atlas_organs, whole, build)
+    return _crop(grid, organs, region, tuple(zip(*ends)), seed)
+
+
+def _region_box(region: str, side: str) -> tuple[tuple, tuple[float, float, float] | None]:
+    """``((x0, x1), (y0, y1))`` y el punto de dentro de una región, en el lado pedido."""
+    if region not in REGIONS:
+        raise ValueError(f"región desconocida '{region}' (hay: {', '.join(REGIONS)})")
+    r = REGIONS[region]
+    y, seed = r.y, r.seed
+    if r.paired and _side(side) < 0:
+        y = (-y[1], -y[0])
+        seed = seed and (seed[0], -seed[1], seed[2])
+    return (r.x, y), seed
+
+
+def _crop(grid: Grid3D, organs: np.ndarray, region: str, box: tuple[tuple[float, float], ...],
+          seed: tuple[float, float, float] | None) -> tuple[Grid3D, np.ndarray]:
+    """Lo que cae en ``box``, unido a ``seed`` si se da, y sin el aire que sobra en las regiones."""
     cut, sub = [], []
     for (lo, hi), coord in zip(box, (grid.x, grid.y, grid.z)):
         inside = np.nonzero((coord >= lo - 1e-9) & (coord <= hi + 1e-9))[0]
@@ -427,24 +469,12 @@ def body_phantom(region: str = "cuerpo", dx: float | None = None, side: str = "i
     - ``background``: lo que hay fuera de la piel. Para la ecografía conviene ``"water"``, que hace de gel.
     - ``box``: ``((x0, x1), (y0, y1), (z0, z1))`` en metros, para recortar a mano en lugar de ``region``.
     - ``build``: la complexión (``Build``), que cambia la talla, la grasa bajo la piel, las proporciones de las
-      piernas y la cabeza, y las mamas.
+      piernas y la cabeza, las mamas, el sexo y la masa de los órganos. ``build.person_build`` la saca de una persona
+      de referencia de cierta edad y sexo.
 
     La malla del resultado conserva las coordenadas del cuerpo. Máscaras: ``fracture`` y ``hematoma`` con fractura.
     """
-    g, part = region_organs(region, side, box, atlas)
-    if build is not None:
-        tall = build.height
-        if build.legs != 1.0 or build.head != 1.0:
-            # antes de la talla: así la estatura que se pida sale entera, con el reparto de las proporciones
-            part, g = reshape_parts(part, g, build, ORGAN_INDEX)
-            tall = build.stature() / stature(part, g) if build.height != 1.0 else 1.0
-        if tall != 1.0 or build.width != 1.0:
-            part, g = stretch(part, g, build, ORGAN_INDEX, tall)
-        # lo que se mueve o se añade sobre la piel va en la celda del atlas, donde mide lo que mide de verdad
-        if build.fat:
-            part, g = reshape_fat(part, g, build.fat, ORGAN_INDEX)
-        if build.breasts:
-            part, g = add_breasts(part, g, build.breasts, ORGAN_INDEX)
+    g, part = shaped_cells(region, side, build, box, atlas)
     if dx is not None and abs(dx - g.dx) > 1e-9:
         size = [max(int(round(n * g.dx / dx)), 4) for n in (g.nx, g.ny, g.nz)]
         edge = [a0 - 0.5 * g.dx + 0.5 * dx for a0 in (g.x0, g.y0, g.z0)]
@@ -453,6 +483,8 @@ def body_phantom(region: str = "cuerpo", dx: float | None = None, side: str = "i
     labels = organ_tissues(background)[part]
     masks: dict[str, np.ndarray] = {}
     if fracture is not None:
+        center = moved_point(tuple(fracture.plane()[0]), build, region, side, box, atlas)
+        fracture = replace(fracture, center=center)
         masks["fracture"] = fracture_cells(g, part, fracture)
         if not masks["fracture"].any():
             raise ValueError(f"la fractura de {fracture.bone} queda fuera de la región '{region}' o es más estrecha "

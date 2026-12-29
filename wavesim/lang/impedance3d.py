@@ -150,7 +150,7 @@ class Impedance3D(Simulation3D):
             seed = np.unravel_index(np.argmin(np.where(cut[..., 0], np.hypot(y, z), np.inf)), y.shape) + (0,)
             flat = Grid3D(1, grid.ny, grid.nz, grid.dx, float(grid.x[i]), grid.y0, grid.z0)
             if self.whole:
-                limbs = limb_cells(flat, cut)
+                limbs = limb_cells(flat, cut, **self.body.limb_marks())
                 cut = cut & (limbs == limbs[seed])
                 self.trunk |= not limbs[seed]
             start = np.zeros_like(cut)
@@ -258,7 +258,7 @@ class Impedance3D(Simulation3D):
         """El cuerpo en la malla fina y dónde van las fibras del músculo a lo largo de x."""
         if self.whole:
             ph = body.on_grid(self.grid)[0]
-            limbs = limb_cells(self.grid, ~ph.mask("air"))
+            limbs = limb_cells(self.grid, ~ph.mask("air"), **body.limb_marks())
             if self.belt and self.trunk:  # con un cinturón en el tronco los brazos se apartan
                 ph.labels[limbs] = TISSUE_INDEX["air"]
                 for m in ph.masks.values():

@@ -111,18 +111,7 @@ class MaxwellTESolver:
         if self.points_per_wavelength < 10:
             warnings.warn(f"Sólo {self.points_per_wavelength:.1f} puntos por longitud de onda en el tejido: "
                           "reduce dx.", stacklevel=2)
-        self.npml, self.dt = npml, cfl * g.dx / (C0 * np.sqrt(2.0))
-        self.ch, self.inv_dx = self.dt / MU0, 1.0 / g.dx
-        self.hy = np.zeros(g.shape, dtype)
-        self.ex, self.ez = np.zeros(g.shape, dtype), np.zeros(g.shape, dtype)
-        self.d = {name: np.zeros(g.shape, dtype) for name in ("hy_z", "hy_x", "ex_z", "ez_x")}
-        kw = dict(npml=npml, dx=g.dx, dt=self.dt, c_max=C0, f_ref=self.f0, dtype=dtype)
-        self.pml = {
-            "hy_z": CPMLDerivative(g.shape, 0, True, **kw),
-            "hy_x": CPMLDerivative(g.shape, 1, True, **kw),
-            "ex_z": CPMLDerivative(g.shape, 0, False, **kw),
-            "ez_x": CPMLDerivative(g.shape, 1, False, **kw),
-        }
+        self._setup_yee(npml, cfl, dtype, self.f0)
         # Material de cada nodo de E: media de las dos celdas que lo comparten (la de abajo para Ex, la de la derecha
         # para Ez); en el último borde se repite la del borde, que está dentro de la capa absorbente.
         for name, axis in (("x", 0), ("z", 1)):
@@ -130,7 +119,24 @@ class MaxwellTESolver:
             lose = 0.25 * (self.sigma + np.roll(self.sigma, -1, axis=axis)) * self.dt
             setattr(self, f"ca_{name}", ((eps - lose) / (eps + lose)).astype(dtype))
             setattr(self, f"cb_{name}", (self.dt / (eps + lose)).astype(dtype))
+
+    def _setup_yee(self, npml: int, cfl: float, dtype, f_ref: float) -> None:
+        """Paso de tiempo, campos, derivadas y CPML (el término CFS ajustado a ``f_ref``); lo comparten los solvers."""
+        g = self.grid
+        self.npml, self.dt = npml, cfl * g.dx / (C0 * np.sqrt(2.0))
+        self.ch, self.inv_dx = self.dt / MU0, 1.0 / g.dx
+        self.hy = np.zeros(g.shape, dtype)
+        self.ex, self.ez = np.zeros(g.shape, dtype), np.zeros(g.shape, dtype)
+        self.d = {name: np.zeros(g.shape, dtype) for name in ("hy_z", "hy_x", "ex_z", "ez_x")}
+        kw = dict(npml=npml, dx=g.dx, dt=self.dt, c_max=C0, f_ref=f_ref, dtype=dtype)
+        self.pml = {
+            "hy_z": CPMLDerivative(g.shape, 0, True, **kw),
+            "hy_x": CPMLDerivative(g.shape, 1, True, **kw),
+            "ex_z": CPMLDerivative(g.shape, 0, False, **kw),
+            "ez_x": CPMLDerivative(g.shape, 1, False, **kw),
+        }
         self._src: list[tuple[str, np.ndarray, np.ndarray, np.ndarray]] = []
+        self._kind = ""  # qué fuente hay: "plane", "point" o "loop"
 
     # --- fuentes --------------------------------------------------------------------------------------------
     def set_plane_wave_source(self, z: float | None = None, e0: float = 1.0) -> None:
@@ -139,7 +145,7 @@ class MaxwellTESolver:
         z = z if z is not None else g.z0 + (self.npml + 2) * g.dx
         j = g.index_of(0.0, z)[0]
         rows, cols = np.full(g.nx, j), np.arange(g.nx)
-        self._src = [("ex", rows, cols, self._sheet_scale(rows, cols, e0))]
+        self._src, self._kind = [("ex", rows, cols, self._sheet_scale(rows, cols, e0))], "plane"
 
     def set_point_source(self, x: float, z: float, e0: float = 1.0, axis: str = "x") -> None:
         """Dipolo corto tumbado en el plano, a lo largo de ``x`` o de ``z``: una celda de corriente."""
@@ -148,7 +154,7 @@ class MaxwellTESolver:
         j, i = self.grid.index_of(x, z)
         rows, cols = np.array([j]), np.array([i])
         scale = getattr(self, f"cb_{axis}")[rows, cols] * e0 / self.grid.dx
-        self._src = [(f"e{axis}", rows, cols, scale)]
+        self._src, self._kind = [(f"e{axis}", rows, cols, scale)], "point"
 
     def set_loop_source(self, x: float, z: float, radius: float, e0: float = 1.0) -> None:
         """Espira de corriente perpendicular al plano: cuatro tramos de Ex y Ez alrededor de un cuadrado.
@@ -160,7 +166,7 @@ class MaxwellTESolver:
         half = max(int(round(radius / g.dx)), 1)
         j, i = g.index_of(x, z)
         along = np.arange(-half, half)
-        self._src = []
+        self._src, self._kind = [], "loop"
         for name, rows, cols, sign in (
                 ("ex", np.full(2 * half, j - half), i + along, +1.0),
                 ("ex", np.full(2 * half, j + half), i + along, -1.0),

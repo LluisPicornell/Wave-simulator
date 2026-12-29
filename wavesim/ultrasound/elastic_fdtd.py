@@ -170,6 +170,9 @@ class _HeatMeter:
 
     def add(self) -> None:
         s, tmp = self.solver, self.tmp
+        if s.backend == "gpu":
+            s._gpu.add_dissipation()
+            return
         if s.backend == "numba":
             s._nk.add_dissipation(s._mem["rxx"], s._mem["rzz"], s._mem["rxz"], self.xx, self.zz, self.cross,
                                   self.shear, s._nb_shear_rows, self.normal, self.tangential)
@@ -189,6 +192,10 @@ class _HeatMeter:
         """Energía por unidad de volumen (J/m³); ``every`` son los pasos que hay entre dos medidas."""
         t = self.tangential  # vive en las esquinas de las celdas
         return every * (self.normal + 0.25 * (t + _back(t, 0) + _back(t, 1) + _back(_back(t, 0), 1)))
+
+
+#: Campos que lee cada ``snapshot_field`` (para traerlos de la tarjeta gráfica)
+_SNAPSHOT_FIELDS = {"p": ("sxx", "szz"), "vmag": ("vx", "vz"), "vx": ("vx",), "vz": ("vz",)}
 
 
 @dataclass
@@ -218,7 +225,8 @@ class ElasticSolver:
         pasa del paso que mantiene en fase la fundamental y el 2.º armónico (``_matched_step``).
       - ``backend``: "numpy" (referencia), "numba" (kernels fusionados y
         paralelos de ``_numba_kernels``; error si Numba no está instalado o si
-        ``dtype`` no es float32) o "auto" (Numba si está disponible, si no NumPy).
+        ``dtype`` no es float32), "gpu" (lo mismo en la tarjeta gráfica con OpenCL, ``_opencl_elastic2d``: pide
+        ``wavesim[gpu]`` y float32, y sólo se usa si se pide) o "auto" (Numba si está disponible, si no NumPy).
       - ``anisotropic_bone``: cortical transversalmente isótropa (ver
         ``medium.elastic_medium``). Si se pasa ``medium``, manda el medio.
       - ``dispersion_correction``: quita la dispersión temporal del esquema filtrando las señales de las
@@ -246,7 +254,9 @@ class ElasticSolver:
         reference_speed: float | None = None,
         nonlinear: bool = False,
     ):  # ``pml_ratio``: cociente de la M-PML; None = ``PML_RATIO`` sólo si una capa sólida cruza la CPML
-        self.backend = self._resolve_backend(backend, dtype)
+        if backend == "gpu" and np.dtype(dtype) != np.float32:
+            raise ValueError("El backend 'gpu' sólo admite dtype=np.float32")
+        self.backend = "gpu" if backend == "gpu" else self._resolve_backend(backend, dtype)
         self.dispersion_correction, self.reference_speed = dispersion_correction, reference_speed
         self.phantom = phantom
         self.grid = phantom.grid
@@ -324,7 +334,7 @@ class ElasticSolver:
         shape = self.grid.shape
         z = lambda: np.zeros(shape, dtype)  # noqa: E731
         self.vx, self.vz, self.sxx, self.szz, self.sxz = z(), z(), z(), z(), z()
-        if self.backend == "numba":
+        if self.backend in ("numba", "gpu"):
             # Los kernels necesitan las memorias en una pila (L, nz, nx); las
             # listas son vistas de ella para que el resto del código no cambie
             self._mem = {k: np.zeros((L, *shape), dtype) for k in ("rxx", "rzz", "rxz")}
@@ -364,6 +374,10 @@ class ElasticSolver:
             self._nl_old, self._nl_tmp = z(), z()
         if self.backend == "numba":
             self._init_numba()
+        elif self.backend == "gpu":
+            from ._opencl_elastic2d import OpenCLStepper
+
+            self._gpu = OpenCLStepper(self)
 
     @staticmethod
     def _resolve_backend(backend: str, dtype) -> str:
@@ -551,6 +565,9 @@ class ElasticSolver:
 
     def step(self, n: int) -> None:
         """Avanza un paso: velocidades a t+dt/2 y tensiones a t+dt."""
+        if self.backend == "gpu":
+            self._gpu.step(n)
+            return
         if self.backend == "numba":
             self._step_numba(n)
             return
@@ -695,21 +712,38 @@ class ElasticSolver:
         heat = _HeatMeter(self) if track_heat and self.n_mech else None
         t_start = time.time()
         spacing = (self.grid.dx, self.reference_speed) if self.reference_speed else None
+        on_gpu = self.backend == "gpu"
         with predistorted(self.sources, nt, self.dt, spacing) if self.dispersion_correction else nullcontext():
+            if on_gpu:  # tras la predistorsión: las señales que se llevan a la tarjeta son las corregidas
+                self._gpu.start(nt, track_peak, heat)
             for n in range(nt):
                 self.step(n)
-                for k, r in self.receivers.items():
-                    traces[k][:, n] = self._sample(r)
-                if track_peak and n % peak_every == 0:
-                    np.maximum(peak, np.abs(self.pressure()), out=peak)
+                if on_gpu:
+                    self._gpu.record(n)
+                    if track_peak and n % peak_every == 0:
+                        self._gpu.track_peak()
+                else:
+                    for k, r in self.receivers.items():
+                        traces[k][:, n] = self._sample(r)
+                    if track_peak and n % peak_every == 0:
+                        np.maximum(peak, np.abs(self.pressure()), out=peak)
                 if heat and n >= heat_from and n % peak_every == 0:
                     heat.add()
                 if snapshot_every and n % snapshot_every == 0:
+                    if on_gpu:
+                        self._gpu.sync(*_SNAPSHOT_FIELDS.get(snapshot_field, ()))
                     res.snapshots.append(self._snapshot(snapshot_field, snapshot_decimate))
                     res.snapshot_times.append(float(res.t[n]))
-                if n % 200 == 0 and not np.isfinite(self.vx[::8, ::8]).all():
-                    raise FloatingPointError(f"La simulación se ha vuelto inestable en el paso {n}")
+                if n % 200 == 0:
+                    if on_gpu:
+                        self._gpu.sync("vx")
+                    if not np.isfinite(self.vx[::8, ::8]).all():
+                        raise FloatingPointError(f"La simulación se ha vuelto inestable en el paso {n}")
                 report(progress, n, nt)
+            if on_gpu:
+                traces, peak, gpu_heat = self._gpu.finish()
+                if heat:
+                    heat.normal, heat.tangential = gpu_heat
         if self.dispersion_correction:
             for k, r in self.receivers.items():
                 traces[k] = correct(traces[k], self.dt, 0.0 if r.quantity == "p" else 0.5, spacing)

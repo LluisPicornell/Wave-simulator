@@ -13,8 +13,9 @@ from .bodies import MM, outlines
 from .context import Estimate
 from .errors import SceneError
 from .registry import Param, component
-from .simulations import (_DYNAMICS, _NOISE_SEED, _TRAJECTORY, BODY_3D, Simulation3D, _param_error, spin_options,
-                          velocity_shown)
+from .simulations import (_DIFFUSION, _DYNAMICS, _NOISE_SEED, _TRAJECTORY, BODY_3D, Simulation3D, _param_error,
+                          adc_top, diffusion_sequence, epi_line_seconds,
+                          spin_options, velocity_shown)
 from .sonication import _PLANES
 from .units import LENGTH, Quantity
 from .values import Args, Image, Volume
@@ -40,12 +41,7 @@ class Resonance3D(Simulation3D):
             if a[k] and not self.bloch:
                 raise _param_error(f"«{k}» necesita simular los espines", k, "Añade «motor: bloch».")
         self.spins = spin_options(a)
-        self.sequence = resolve(a["secuencia"], a["campo"])
-        if a["difusion"] is not None:
-            self.sequence = replace(self.sequence, b=a["difusion"])
-        if self.sequence.b and a["velocidad_maxima"]:
-            raise _param_error("la difusión y el contraste de fase no caben en la misma lectura", "difusion",
-                               "Haz dos simulaciones.")
+        self.sequence = diffusion_sequence(a, resolve(a["secuencia"], a["campo"]))
         if self.bloch and a["secuencia"] == "UTE" and not self.slab:
             raise _param_error("en UTE no da tiempo a elegir un corte", "secuencia", "Usa «modo: volumen».")
         for k, why in (("separacion", "un volumen no deja huecos"), ("interferencia", "un volumen no tiene vecinos"),
@@ -88,7 +84,10 @@ class Resonance3D(Simulation3D):
             # Medido: las ondas de cada muestra, los productos de matrices al leer y al reconstruir, y poner al día los
             # espines
             each = 1.5e-8 * (across + down) / grid.dx + 4e-10 * cells + 1.6e-10 * tries * across * down / self.voxel**2
-            seconds += samples * (images * shots * each + 6e-9 * grid.size * planes)
+            if traj.line:
+                seconds += images * samples // traj.line * epi_line_seconds(cells)
+            else:
+                seconds += samples * (images * shots * each + 6e-9 * grid.size * planes)
         if a["velocidad_maxima"] or self.sequence.b:  # el mapa de ADC necesita la lectura sin peso de difusión
             seconds *= 2
         weight = f", b = {self.sequence.b:.0f} s/mm²" if self.sequence.b else ""
@@ -158,7 +157,7 @@ class Resonance3D(Simulation3D):
     def prop_adc(self) -> Image:
         if "adc" not in self.data:
             raise SceneError("el mapa de difusión sale con «difusion» o con la secuencia DWI")
-        return self._cut(self.data["adc"], "ADC [1e-3 mm²/s]", name="difusión", vmin=0.0, vmax=3.5)
+        return self._cut(self.data["adc"], "ADC [1e-3 mm²/s]", name="difusión", vmin=0.0, vmax=adc_top(self.sequence))
 
     def prop_campo(self) -> Volume:
         if self.data["field"] is None:
@@ -184,13 +183,12 @@ class Resonance3D(Simulation3D):
           "z en los coronales", "mm", auto="el centro, o la fractura"),
     Param("senal_ruido", "cantidad", "relación señal a ruido en el músculo; 0 = sin ruido", default=40.0, low=0.0,
           high=1e6),
-    Param("difusion", "cantidad", "el valor b, como en «resonancia»: con él sale también «adc»", "s/mm2", low=0.0,
-          high=1e4, auto="1000 en la secuencia DWI, y nada en las demás"),
+    *_DIFFUSION,
     Param("motor", "opcion", "«ecuacion» usa la señal de cada tejido; «bloch» simula los espines, con el perfil del "
           "corte, la grasa desplazada y el campo que deforman los tejidos y el aire", default="ecuacion",
           options=("ecuacion", "bloch")),
     Param("ancho_banda", "cantidad", "velocidad de lectura por píxel: más alta, menos desplazamiento de la grasa",
-          "Hz", low=1.0, high=1e5, auto="130 Hz, o lo que quepa en el eco", advanced=True),
+          "Hz", low=1.0, high=1e5, auto="130 Hz o lo que quepa en el eco; en EPI hasta 2000 Hz", advanced=True),
     Param("susceptibilidad", "logico", "si los tejidos y el aire deforman el campo", auto="sí, con «bloch»",
           advanced=True),
     Param("interferencia", "logico", "si los pulsos de cada corte alcanzan a sus vecinos: sin hueco entre ellos, se "

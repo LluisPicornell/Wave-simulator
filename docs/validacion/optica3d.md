@@ -37,19 +37,21 @@ casos llevan g = 0.9 en todo; el tercero, el índice y la g de cada tejido, que 
 
 | Fracción de la luz: wavesim / MCX | n = 1 | n = 1.4 y aire | cada tejido con lo suyo |
 |---|---|---|---|
-| Absorbida en total | 0.4053 / 0.4054 | 0.5409 / 0.5407 | 0.5401 / 0.5399 |
-| en la piel | 0.2697 / 0.2697 | 0.3640 / 0.3639 | 0.3657 / 0.3655 |
-| en la grasa | 0.0052 / 0.0052 | 0.0069 / 0.0069 | 0.0073 / 0.0073 |
-| en el músculo | 0.1239 / 0.1239 | 0.1612 / 0.1611 | 0.1585 / 0.1585 |
-| en la sangre | 0.0065 / 0.0065 | 0.0089 / 0.0089 | 0.0085 / 0.0085 |
+| Absorbida en total | 0.4245 / 0.4246 | 0.5607 / 0.5605 | 0.5600 / 0.5598 |
+| en la piel | 0.2985 / 0.2986 | 0.3982 / 0.3981 | 0.3999 / 0.3998 |
+| en la grasa | 0.0047 / 0.0047 | 0.0062 / 0.0062 | 0.0066 / 0.0066 |
+| en el músculo | 0.1152 / 0.1152 | 0.1481 / 0.1481 | 0.1456 / 0.1456 |
+| en la sangre | 0.0061 / 0.0060 | 0.0081 / 0.0081 | 0.0078 / 0.0078 |
 
 | Fluencia: diferencia media cuadrática con MCX | n = 1 | n = 1.4 y aire | cada tejido con lo suyo |
 |---|---|---|---|
 | en cada plano de profundidad | 0.3 % | 0.2 % | 0.3 % |
-| a lo largo del antebrazo, a 10 mm del plano de entrada | 1.5 % | 1.0 % | 1.4 % |
-| a lo ancho, a la misma profundidad | 1.9 % | 1.4 % | 1.1 % |
+| a lo largo del antebrazo, a 10 mm del plano de entrada | 1.5 % | 1.1 % | 1.4 % |
+| a lo ancho, a la misma profundidad | 1.9 % | 1.5 % | 1.1 % |
 
-Los perfiles se comparan donde pasan del 1 % de su máximo. Lo que queda es el ruido de los dos programas.
+Los perfiles se comparan donde pasan del 1 % de su máximo. Lo que queda es el ruido de los dos programas. Las
+referencias de MCX se rehicieron al cambiar la absorción de los tejidos por los espectros de OMLC (la piel absorbe un 16 %
+más a 800 nm, por la melanina), y la absorbida en total subió de 0.405 a 0.425 en el primer caso.
 
 Para repetirla: `PYTHONPATH=$PWD python benchmarks/cross_optica3d.py`. Las referencias están guardadas. `--volume` y
 `--regen-mcx` las vuelven a crear, y sólo eso necesita MCX.

@@ -10,8 +10,8 @@ import pytest
 
 from wavesim.core.grid3d import Grid3D
 from wavesim.em.analytic import mie_sphere
-from wavesim.em.maxwell3d import (C0, EPS0, HAS_NUMBA, MU0, Chassis, Dipole, Loop, MaxwellSolver3D, Patch,
-                                  PlaneWave, _chassis_cells, _chassis_solid, _wire_edges, spiral_wire,
+from wavesim.em.maxwell3d import (C0, EPS0, HAS_NUMBA, MU0, Chassis, Dipole, Loop, MaxwellSolver3D, Patch, Slot,
+                                  PlaneWave, _chassis_cells, _chassis_solid, _from_center, _wire_edges, spiral_wire,
                                   tissue_permittivities)
 from wavesim.em.sar import averaged_sar
 from wavesim.phantoms.limb3d import Phantom3D
@@ -379,6 +379,130 @@ def test_la_chapa_de_detras_resta_lo_que_dice_la_teoria_de_imagenes():
     assert got[2].real > 1.2 * got[0].real, "a un cuarto de onda la imagen suma"
 
 
+def _material_of(box: Chassis) -> np.ndarray:
+    """Los coeficientes que quedan en la malla al poner ``box`` en un cubo de aire de 40 celdas de 1 cm."""
+    g, labels = _cube(40, 0.01)
+    solver = MaxwellSolver3D(Phantom3D(g, labels), F)
+    solver._chassis(box)
+    return solver.b.copy()
+
+
+def test_girar_un_cuarto_de_vuelta_es_intercambiar_los_lados():
+    """Celda a celda: un chasis girado 90 grados es el que tiene esos dos lados cambiados, también si es una chapa."""
+    at = (0.0, 0.0, 0.0)
+    for thick in (0.04, 0.0):
+        turned = _material_of(Chassis(at, (0.1, 0.06, thick), turn=90.0))
+        assert np.array_equal(turned, _material_of(Chassis(at, (0.06, 0.1, thick))))
+        assert not np.array_equal(turned, _material_of(Chassis(at, (0.1, 0.06, thick))))
+    # media vuelta lo deja como estaba, y una ranura gira con su chasis
+    slot = (Slot((0.02, 0.02, 0.0), (0.03, 0.0, 0.0)),)
+    half = _material_of(Chassis(at, (0.1, 0.06, 0.04), turn=180.0, slots=slot))
+    other = _material_of(Chassis(at, (0.1, 0.06, 0.04), slots=(replace(slot[0], center=(-0.03, 0.0, 0.0)),)))
+    assert np.array_equal(half, other)
+
+
+def test_el_chasis_girado_ocupa_lo_mismo():
+    """Las celdas de una caja inclinada suman su volumen, y el bloque en el que caben es el que dice su contorno."""
+    counts = (40, 24, 8)
+    # a 45 grados justos los centros caen en planos de la malla, y la pieza puede perder una capa en diagonal
+    for turn, axis, off in ((20.0, 2, 0.01), (30.0, 0, 0.01), (60.0, 1, 0.01), (45.0, 0, 0.06)):
+        box = Chassis((0.0, 0.0, 0.0), counts, turn=turn, turn_axis=axis)
+        block = tuple(2 * int(np.ceil(v - 1e-6)) for v in box.half_extent)
+        cells = _chassis_cells(counts, "box", 0.0, 0, _from_center(block, box.rotation))
+        assert cells.shape == block[::-1]
+        assert np.count_nonzero(cells) == pytest.approx(np.prod(counts), rel=off)
+
+
+def test_la_ranura_quita_las_celdas_que_dice():
+    """Atraviesa lo que se le pida, y en una chapa deja libres sólo las aristas de dentro del hueco."""
+    slot = (np.array([0.0, 0.0, 0.0]), np.array([4.0, 2.0, 0.0]))
+    whole = _chassis_cells((10, 8, 6), "box", 0.0, 0)
+    cut = _chassis_cells((10, 8, 6), "box", 0.0, 0, slots=[slot])
+    assert np.count_nonzero(whole) - np.count_nonzero(cut) == 4 * 2 * 6
+    assert not cut[:, 3:5, 3:7].any(), "de lado a lado, por el medio"
+    plate = (0.1, 0.06, 0.0)
+    intact = _material_of(Chassis((0.0, 0.0, 0.0), plate))
+    holed = _material_of(Chassis((0.0, 0.0, 0.0), plate, slots=(Slot((0.04, 0.01, 0.0), (0.0, 0.005, 0.0)),)))
+    freed = [int(np.count_nonzero(holed[m]) - np.count_nonzero(intact[m])) for m in range(3)]
+    assert freed == [0, 3, 0], "una ranura de una celda libera las aristas que la cruzan, menos las dos de sus puntas"
+
+
+def test_la_ranura_abre_la_caja_que_encierra_la_antena():
+    """Sin ranura no saldría nada y no se admite; con ella, sí. Y en la ranura de una chapa puede ir la fuente."""
+    g, labels = _cube(40, 0.01)
+    closed = Chassis((0.0, 0.0, 0.0), (0.2, 0.16, 0.12), wall=0.01)
+    wire = Dipole((0.0, 0.0, 0.0), 0.05, axis=0)
+    for box, message in ((closed, "queda encerrada"), (replace(closed, slots=(Slot((0.1, 0.02, 0.06),),)), None)):
+        solver = MaxwellSolver3D(Phantom3D(g, labels), F)
+        solver._dipole(wire)
+        if message:
+            with pytest.raises(ValueError, match=message):
+                solver._chassis(box)
+        else:  # la ranura, en la tapa: la fuente sigue dentro, y el hueco no corta ninguna de sus aristas
+            with pytest.raises(ValueError, match="no corta el chasis"):
+                solver._chassis(box)
+            solver._chassis(replace(closed, slots=(Slot((0.1, 0.02, 0.04), (0.0, 0.0, 0.06)),)))
+    o = -0.195  # el vértice 20 cae en el cero, y la arista a la que va la fuente, medio centímetro más allá
+    g = Grid3D(40, 40, 40, 0.01, o, o, o)
+    feed = Dipole((0.0, 0.005, 0.0), 0.03, axis=1)
+    for slots, message in (((), "tapa el hueco"), ((Slot((0.14, 0.01, 0.0), (0.0, 0.005, 0.0)),), None)):
+        solver = MaxwellSolver3D(Phantom3D(g, np.full(g.shape, AIR, np.uint8)), F)
+        solver._dipole(feed)
+        plate = Chassis((0.0, 0.0, 0.0), (0.2, 0.2, 0.0), slots=slots)
+        if message:
+            with pytest.raises(ValueError, match=message):
+                solver._chassis(plate)
+        else:
+            solver._chassis(plate)
+            assert solver.b[solver._gap] != 0.0, "la arista de la fuente sigue libre"
+
+
+def test_giros_y_ranuras_imposibles():
+    g, labels = _cube(40, 0.01)
+    box = Chassis((0.0, 0.0, 0.0), (0.1, 0.06, 0.02))
+    bad = ((replace(box, turn=10.0, turn_axis=3), "alrededor del eje 0, 1 o 2"),
+           (Chassis((0.0, 0.0, 0.0), (0.1, 0.06, 0.0), turn=30.0, turn_axis=0), "sólo puede girar en su plano"),
+           (replace(box, slots=(Slot((0.0, 0.0, 0.0)),)), "cada ranura son tres lados"),
+           (replace(box, slots=(Slot((0.02, -0.01, 0.0)),)), "cada ranura son tres lados"),
+           (replace(box, slots=(Slot((0.02, 0.02, 0.0), (0.2, 0.0, 0.0)),)), "no corta el chasis"))
+    for chassis, message in bad:
+        with pytest.raises(ValueError, match=message):
+            MaxwellSolver3D(Phantom3D(g, labels), F)._chassis(chassis)
+
+
+@needs_numba
+def test_la_chapa_inclinada_es_un_espejo_a_la_distancia_que_le_toca():
+    """Inclinada 45 grados sobre el eje del dipolo, una chapa grande se ve como una paralela a ``d cos 45``."""
+    wave = C0 / 1e9
+    n = int(round(2.7 * wave / 0.01))
+    g = Grid3D(n, n, n, 0.01, *([-0.5 * n * 0.01] * 3))
+    ph = Phantom3D(g, np.full(g.shape, AIR, np.uint8))
+    size = (1.5 * wave, 1.5 * wave, 0.02)
+    wire = Dipole((0.0, 0.0, 0.0), 0.5 * wave, axis=0)
+    tilted, near, far = (MaxwellSolver3D(ph, 1e9).run(wire, tol=2e-3, max_periods=60, chassis=box).impedance
+                         for box in (Chassis((0.0, 0.0, -0.085), size, turn=45.0, turn_axis=0),
+                                     Chassis((0.0, 0.0, -0.06), size), Chassis((0.0, 0.0, -0.085), size)))
+    assert abs(tilted - near) < 0.05 * abs(near)
+    assert abs(tilted - far) > 0.25 * abs(near), "y nada que ver con la paralela a la distancia de su centro"
+
+
+@needs_numba
+def test_la_ranura_y_su_dipolo_cumplen_babinet():
+    """``Z_ranura * Z_dipolo = eta**2 / 4``: una ranura de 14 celdas es la complementaria de un hilo de 13 aristas."""
+    dx = 0.01
+    zs = []
+    for n, source, chassis in (
+            (60, Dipole((0.5 * dx, 0.0, 0.0), 13 * dx, axis=0), None),
+            (70, Dipole((0.0, 0.5 * dx, 0.0), 3 * dx, axis=1),
+             Chassis((0.0, 0.0, 0.0), (0.45, 0.45, 0.0), slots=(Slot((14 * dx, dx, 0.0), (0.0, 0.5 * dx, 0.0)),)))):
+        o = -(n // 2) * dx + 0.5 * dx  # el vértice del medio cae en el cero
+        g = Grid3D(n, n, n, dx, o, o, o)
+        solver = MaxwellSolver3D(Phantom3D(g, np.full(g.shape, AIR, np.uint8)), 1e9)
+        zs.append(solver.run(source, tol=2e-3, max_periods=80, chassis=chassis).impedance)
+    product = zs[0] * zs[1] / (MU0 / EPS0 / 4.0)
+    assert abs(product - 1.0) < 0.3, f"Babinet: {product}"
+
+
 @needs_numba
 def test_the_antenna_needs_room():
     g, labels = _cube(20, 0.005)
@@ -418,6 +542,65 @@ def test_the_antenna_needs_room():
         solver.run(Patch((0.0, 0.0, -0.02), (0.2, 0.2), 0.004))
     with pytest.raises(ValueError, match="toca el cuerpo"):
         solver.run(Patch((0.0, 0.0, 0.02), (0.02, 0.02), 0.004))
+
+
+@needs_numba
+def test_what_goes_in_stays_in_a_lossy_box():
+    """Dentro de una caja gruesa y con pérdidas no escapa nada: lo que entrega la antena se reparte entre ella y el
+    sustrato del parche. La fuente y los campos se miden cada uno por su lado."""
+    g, labels = _cube(23, 0.006)
+    box = Chassis((0.0, 0.0, 0.0), (0.12, 0.12, 0.12), wall=0.024, conductivity=1.0)
+    patch = Patch((0.0, 0.0, 0.0), (0.028, 0.032), 0.008, feed=0.008, margin=0.008, substrate=4.4, loss_tangent=0.02)
+    wire = MaxwellSolver3D(Phantom3D(g, labels), 2.45e9).run(Dipole((0.0, 0.0, 0.0), 0.05), chassis=box, tol=1e-3)
+    assert wire.part_power[0] == pytest.approx(wire.input_power, rel=0.01) and wire.substrate_power == 0.0
+    fed = MaxwellSolver3D(Phantom3D(g, labels), 2.45e9).run(patch, chassis=box, tol=1e-3)
+    assert 0.2 < fed.substrate_power / fed.input_power < 0.45
+    assert fed.part_power[0] + fed.substrate_power == pytest.approx(fed.input_power, rel=0.01)
+
+
+def test_the_parts_go_in_order_and_metal_stays():
+    """Donde dos piezas se pisan manda la última, pero el metal que ya había sigue siendo metal."""
+    g, labels = _cube(24, 0.005)
+    solver = MaxwellSolver3D(Phantom3D(g, labels), F)
+    solver._chassis(Chassis((0.0, 0.0, 0.0), (0.04, 0.04, 0.0)))
+    metal = solver.b == 0.0
+    solver._chassis(Chassis((0.0, 0.0, 0.0), (0.02, 0.02, 0.02), conductivity=1.0), 1)
+    assert np.array_equal(solver.b == 0.0, metal) and metal.any()
+    solver._chassis(Chassis((0.0, 0.0, 0.0), (0.01, 0.01, 0.01), permittivity=3.0), 2)
+    cells = {owner: int((solver._owner == owner).sum()) for owner in (3, 4)}
+    assert cells == {3: 4**3 - 2**3, 4: 2**3}
+    assert [part.owner for part in solver._lossy_parts()] == [3]  # la última no tiene pérdidas
+
+
+def test_three_angles_turn_about_x_then_y_then_z():
+    size = (0.04, 0.02, 0.01)
+    for axis, turn in enumerate(np.eye(3) * 30.0):
+        one = Chassis((0.0, 0.0, 0.0), size, turn=30.0, turn_axis=axis)
+        assert Chassis((0.0, 0.0, 0.0), size, turn=tuple(turn)).rotation == pytest.approx(one.rotation)
+    both = Chassis((0.0, 0.0, 0.0), size, turn=(90.0, 90.0, 0.0)).rotation
+    assert both @ (1.0, 0.0, 0.0) == pytest.approx((0.0, 0.0, -1.0))  # x no lo mueve el primer giro
+    assert both @ (0.0, 0.0, 1.0) == pytest.approx((0.0, -1.0, 0.0))  # z sí, y el segundo ya no lo toca
+    g, labels = _cube(24, 0.005)
+    solver = MaxwellSolver3D(Phantom3D(g, labels), F)
+    solver._chassis(Chassis((0.0, 0.0, 0.0), (0.04, 0.02, 0.0), turn=(0.0, 0.0, 30.0)))  # sigue en su plano
+    with pytest.raises(ValueError, match="girar en su plano"):
+        solver._chassis(Chassis((0.0, 0.0, 0.0), (0.04, 0.02, 0.0), turn=(10.0, 0.0, 30.0)))
+
+
+@needs_numba
+def test_substrate_losses_need_a_substrate_and_parts_are_named():
+    g, labels = _cube(24, 0.005)
+    labels[18:] = MUSCLE
+    for antenna, message in ((Patch((0.0, 0.0, -0.02), (0.02, 0.02), 0.01, loss_tangent=0.02), "falta su permitividad"),
+                             (Patch((0.0, 0.0, -0.02), (0.02, 0.02), 0.01, substrate=2.0, loss_tangent=-1.0),
+                              "no pueden ser negativas")):
+        with pytest.raises(ValueError, match=message):
+            MaxwellSolver3D(Phantom3D(g, labels), F).run(antenna)
+    ground = Chassis((0.0, 0.0, -0.03), (0.02, 0.02, 0.0))
+    for label, message in (("", "la pieza 1 toca el cuerpo"), ("la batería", "la batería toca el cuerpo")):
+        inside = Chassis((0.0, 0.0, 0.035), (0.02, 0.02, 0.01), label=label)
+        with pytest.raises(ValueError, match=message):
+            MaxwellSolver3D(Phantom3D(g, labels), F).run(Dipole((0.0, 0.0, -0.01), 0.02), chassis=[ground, inside])
 
 
 @needs_numba

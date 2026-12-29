@@ -14,6 +14,7 @@ from wavesim.lang.values import Image
 from wavesim.lang.views import MovieView, save_views
 from wavesim.materials.mri import MRI
 from wavesim.materials.tissues import TISSUES
+from wavesim.particles._transport import HAS_NUMBA
 from wavesim.phantoms.phantom import TISSUE_INDEX
 
 #: Lo que dan por definido los ejemplos de la referencia.
@@ -213,6 +214,8 @@ def test_impossible_bodies_are_explained(session):
         receptor r { posicion: [0, 12] mm }, receptor { posicion: [2, 12] mm, mide: velocidad_z } }""",
      ["pelicula", "presion_maxima", "senales"]),
     (SMALL + "microondas s { cuerpo: c, frecuencia: 5 GHz, resolucion: 0.6 mm }", ["campo", "onda", "sar"]),
+    (SMALL + "microondas s { cuerpo: c, frecuencia: 5 GHz, banda: [3, 8] GHz, puntos_espectro: 6, resolucion: "
+     "0.6 mm }", ["campo", "onda", "sar", "espectro"]),
     (CROSS + "impedancia s { cuerpo: t, referencia: t.intacto }",
      ["corriente", "potencial", "tensiones", "cambio", "reconstruccion"]),
     (CROSS + "impedancia s { cuerpo: t, referencia: t.intacto, metodo: noser }", ["reconstruccion"]),
@@ -231,6 +234,7 @@ def test_impossible_bodies_are_explained(session):
     (SMALL + "resonancia s { cuerpo: c, voxel: 1 mm, motor: bloch, secuencia: GRE }", ["imagen"]),
     (SMALL + "resonancia s { cuerpo: c, voxel: 1 mm, motor: bloch, secuencia: UTE, disparos: 30 }", ["imagen"]),
     (SMALL + "resonancia s { cuerpo: c, voxel: 1 mm, motor: bloch, trayectoria: espiral }", ["imagen"]),
+    (SMALL + "resonancia s { cuerpo: c, voxel: 1.5 mm, motor: bloch, secuencia: DWI, trayectoria: epi }", ["imagen"]),
     (SMALL + "penetracion s { cuerpo: c, puntos: 5 }", ["perdida"]),
 ], ids=lambda v: re.search(r"\n(\w+) s", v)[1] if isinstance(v, str) else "")
 def test_simulations_give_their_results(session, code, results):
@@ -257,6 +261,10 @@ def test_el_doppler_necesita_sangre_que_corra_y_una_tanda_de_ondas_planas(sessio
         (arm + scan + ", flujo: 0.2 m/s, armonico: verdadero }", "escucha la frecuencia que emite"),
         (arm + scan + ", flujo: 0.2 m/s, emision: sintetica }", "una tanda por línea"),
         (arm + scan + ", flujo: 0.2 m/s, angulos: [-5, 5] grados }", "un solo ángulo"),
+        (arm + scan + ", vectorial: verdadero }", "aquí la sangre está quieta"),
+        (arm + scan + ", pulso: 1.2 Hz }", "aquí la sangre está quieta"),
+        (arm + scan + ", flujo: 0.2 m/s, fase_latido: 10 % }", "aquí la sangre corre siempre igual"),
+        (arm + scan + ", flujo: 0.2 m/s, vectorial: verdadero, angulos: [8, 8] grados }", "dos ángulos distintos"),
         (SMALL + "ecografia s { cuerpo: c, frecuencia: 1 MHz, flujo: 0.2 m/s }", "no hay ningún vaso"),
     ):
         with pytest.raises(SceneError, match=message):
@@ -264,6 +272,33 @@ def test_el_doppler_necesita_sangre_que_corra_y_una_tanda_de_ondas_planas(sessio
     session.run(arm + scan + " }")  # sin flujo, el modo B de siempre
     with pytest.raises(SceneError, match="necesita sangre en movimiento"):
         session.names["s"].get("velocidad")
+
+
+@pytest.mark.filterwarnings("ignore")
+def test_el_doppler_vectorial_y_el_latido_en_el_lenguaje(session):
+    arm = "cuerpo a { anatomia: antebrazo, resolucion: 0.4 mm }\n"
+    code = arm + ("ecografia s { cuerpo: a, frecuencia: 1.5 MHz, profundidad: 12 mm, flujo: 0.3 m/s, emisiones: 4, "
+                  "sonda { elementos: 16 }, vectorial: verdadero, pulso: 1.2 Hz, fase_latido: 12 % }")
+    plain = session.check(code.replace(", vectorial: verdadero", ", angulos: [15] grados"))  # misma inclinación
+    check = session.check(code)
+    assert "8 emisión(es)" in check.planned[0].detail  # dos ángulos por cada emisión de la tanda
+    assert check.planned[0].seconds == pytest.approx(2 * plain.planned[0].seconds, rel=1e-6)
+    session.run(code)
+    sim = session.names["s"]
+    for name in ("velocidad", "velocidad_lateral", "velocidad_total", "direccion_flujo"):
+        view = sim.get(name).views()[0]
+        assert any(np.isfinite(a).any() for a in view.arrays().values() if a.dtype.kind == "f"), name
+    lateral, axial = sim.data["lateral"], sim.data["velocity"]
+    assert np.any(lateral != 0) and np.any(axial != 0)
+    beat = sim.get("latido")  # la forma de onda: el pico es «flujo» y el suelo, el 30 % (resistencia 0.7)
+    assert beat.y.max() == pytest.approx(0.3, rel=1e-2) and beat.y.min() == pytest.approx(0.09, rel=1e-2)
+    with pytest.raises(SceneError, match="un solo ángulo"):
+        sim.get("espectro")
+    session.run(arm + "ecografia s { cuerpo: a, frecuencia: 1.5 MHz, profundidad: 12 mm, flujo: 0.3 m/s, "
+                      "emisiones: 4, sonda { elementos: 16 } }")
+    for name, message in (("velocidad_lateral", "vectorial"), ("latido", "no lleva latido")):
+        with pytest.raises(SceneError, match=message):
+            session.names["s"].get(name)
 
 
 def test_la_tanda_doppler_cuesta_una_simulacion_por_emision(session):
@@ -375,6 +410,57 @@ def test_analysis_functions(session):
 
 
 
+@pytest.mark.parametrize("polarization", ["perpendicular", "plano"])
+def test_a_band_gives_the_field_of_the_single_frequency_and_a_spectrum(session, polarization):
+    """Un solo pulso da a la «frecuencia» lo mismo que la simulación de esa frecuencia sola (1.3 % de diferencia
+    medida en el SAR, por el modelo de Debye y por cómo cada solver emite la onda)."""
+    session.run(SMALL + f"microondas a {{ cuerpo: c, frecuencia: 5 GHz, resolucion: 0.6 mm, polarizacion: "
+                f"{polarization} }}\nmicroondas b = a con {{ banda: [3, 8] GHz, puntos_espectro: 6 }}")
+    single, band = session.names["a"].data, session.names["b"].data
+    assert np.abs(band["sar"] - single["sar"]).max() < 0.03 * single["sar"].max()
+    assert np.abs(band["amplitud"] - single["amplitud"]).max() < 0.02 * single["amplitud"].max()
+    spectrum = session.names["b"].get("espectro")
+    assert spectrum.x[0] == pytest.approx(3e9) and spectrum.x[-1] == pytest.approx(8e9)
+    assert 5e9 in spectrum.x and spectrum.x.size == 7  # las seis de la banda y la de las imágenes
+    assert spectrum.y.min() > 0
+    with pytest.raises(SceneError, match="el espectro sale con «banda»"):
+        session.names["a"].get("espectro")
+
+
+@pytest.mark.parametrize("band, message", [
+    ("[3]", "dos frecuencias"), ("[8, 3]", "dos frecuencias"), ("[3, 4]", "tiene que estar dentro de la «banda»"),
+    ("[3, 200]", "hasta 100 GHz"),
+])
+def test_a_band_has_to_be_two_frequencies_around_the_frequency(session, band, message):
+    with pytest.raises(SceneError, match=message):
+        session.run(SMALL + f"microondas s {{ cuerpo: c, frecuencia: 5 GHz, banda: {band} GHz }}")
+
+
+def test_the_in_plane_field_estimate_uses_the_numpy_speed():
+    """Sin núcleo compilado, el modo en el plano tarda más que el perpendicular en la misma malla."""
+    s = Session()
+    seconds = [s.check(SMALL + f"microondas s {{ cuerpo: c, resolucion: 0.3 mm, polarizacion: {p} }}"
+                       ).planned[0].seconds for p in ("perpendicular", "plano")]
+    assert seconds[1] > 2 * seconds[0]
+
+
+def test_the_scatter_estimator_of_a_tomography_is_chosen_and_checked(session):
+    """«primer_orden» corrige la dispersa con otro modelo que el que la añade, y sólo tiene sentido al corregir."""
+    base = CROSS + "tac s { cuerpo: t, proyecciones: 16, fotones: 1e6, "
+    with pytest.raises(SceneError, match="sólo se usa al corregir") as error:
+        session.run(base + "dispersa: verdadero, estimador_dispersa: primer_orden }")
+    assert error.value.param == "estimador_dispersa"
+    with pytest.raises(SceneError, match="dispersa"):
+        session.run(base + "corregir_dispersa: verdadero, estimador_dispersa: primer_orden }")
+    if not HAS_NUMBA:
+        with pytest.raises(SceneError, match="Numba"):
+            session.run(base + "dispersa: verdadero, corregir_dispersa: verdadero, estimador_dispersa: primer_orden }")
+        return
+    session.run(base + "dispersa: verdadero, largo: 40 mm, resolucion: 1.5 mm }\n"
+                "tac corregido = s con { corregir_dispersa: verdadero, estimador_dispersa: primer_orden }")
+    assert session.names["corregido"].prop_imagen().data.shape == session.names["s"].prop_imagen().data.shape
+
+
 def test_copies_are_announced_with_their_name():
     events = []
     session = Session(emit=lambda kind, data: events.append((kind, data)))
@@ -387,6 +473,11 @@ def test_copies_are_announced_with_their_name():
     ("motor: bloch, trayectoria: espiral, ancho_banda: 200 Hz", "los gradientes del equipo"),
     ("motor: bloch, secuencia: UTE, trayectoria: cartesiana", "no cabe en una lectura cartesiana"),
     ("secuencia: DWI, motor: bloch, flujo: 0.2 m/s, velocidad_maxima: 1 m/s", "no caben en la misma lectura"),
+    ("direccion_difusion: fibras", "es de la difusión"), ("modelo_difusion: completo", "es de la difusión"),
+    ("motor: bloch, trayectoria: epi, disparos: 4", "en un solo disparo"),
+    ("motor: bloch, trayectoria: epi, corregir_campo: verdadero", "desplaza en vez de emborronar"),
+    ("motor: bloch, secuencia: UTE, trayectoria: epi", "no cabe en una lectura EPI"),
+    ("motor: bloch, perfil_flujo: tapon", "la sangre está quieta"),
 ])
 def test_resonance_options_that_do_not_go_together(session, options, message):
     with pytest.raises(SceneError, match=message) as error:
@@ -410,6 +501,29 @@ resonancia dwi { cuerpo: c, secuencia: DWI, voxel: 1 mm, senal_ruido: 0 }
     assert isinstance(session.names["dwi"].get("adc"), Image)
     with pytest.raises(SceneError, match="sale con «difusion»"):
         session.names["agua"].get("adc")
+
+
+def test_la_perfusion_apaga_de_mas_a_los_organos_irrigados_con_b_pequeno(session):
+    body = """cuerpo c { anatomia: vacio, relleno: musculo, ancho: 20 mm, profundidad: 20 mm
+  circulo viscera { centro: [0, 10] mm, radio: 5 mm, material: higado }
+}
+"""
+    scan = "{ cuerpo: c, secuencia: PD, difusion: 50 s/mm2, voxel: 1 mm, senal_ruido: 0"
+    session.run(body + f"resonancia tejido {scan} }}\nresonancia sangre {scan}, modelo_difusion: completo }}")
+    middle = (slice(8, 12), slice(8, 12))
+    plain, whole = (np.median(session.names[n].data["adc"][middle]) for n in ("tejido", "sangre"))
+    assert plain == pytest.approx(MRI["liver"].adc, rel=0.1) and whole > 3 * plain
+    assert session.names["sangre"].get("adc").vmax > session.names["tejido"].get("adc").vmax
+
+
+def test_a_lo_largo_de_las_fibras_el_musculo_difunde_mas(session):
+    body = "cuerpo c { anatomia: vacio, relleno: musculo, ancho: 20 mm, profundidad: 20 mm }\n"
+    scan = "{ cuerpo: c, secuencia: DWI, voxel: 1 mm, senal_ruido: 0, direccion_difusion:"
+    session.run(body + f"resonancia largo {scan} fibras }}\nresonancia ancho {scan} transversal }}")
+    muscle = MRI["muscle"]
+    along, across = (np.median(session.names[n].data["adc"][8:12, 8:12]) for n in ("largo", "ancho"))
+    assert along == pytest.approx(muscle.adc * muscle.along, rel=0.03)
+    assert across == pytest.approx(muscle.adc * (3 - muscle.along) / 2, rel=0.03)
 
 
 SEGMENT = ("segmento_3d t { hueso: tibia, longitud: 16 mm, resolucion: 0.8 mm, hueco: 1.6 mm, arco: 120 grados, "
@@ -457,3 +571,17 @@ def test_impossible_segments(session, code, message):
     with pytest.raises(SceneError, match=message) as error:
         session.run(code)
     assert error.value.param
+
+
+@pytest.mark.filterwarnings("ignore")
+@pytest.mark.skipif(not HAS_NUMBA, reason="la importancia necesita Numba")
+def test_la_luz_reparte_los_fotones_por_importancia_y_mide_lo_mismo(session):
+    light = SMALL + "luz s { cuerpo: c, metodo: montecarlo, fotones: %d, semilla_ruido: %d, importancia: %s }"
+    plain = []
+    for seed in (1, 2):
+        session.run(light % (20_000, seed, "ninguna"))
+        plain.append(session.names["s"].get("transmision"))
+    session.run(light % (6_000, 3, "abajo"))
+    assert session.names["s"].get("transmision") == pytest.approx(np.mean(plain), rel=0.25)
+    with pytest.raises(SceneError, match="sólo vale con «metodo: montecarlo»"):
+        session.run(SMALL + "luz s { cuerpo: c, importancia: abajo }")

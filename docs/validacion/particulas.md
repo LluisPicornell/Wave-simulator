@@ -184,10 +184,42 @@ con la médula de 10 mm de radio en el hueco y cinco haces de 6 MV. Dosis en par
 | se deja pasar el 50 % | 0,49 | 0,72 | 0,90 | 1,12 |
 | se deja pasar el 20 % | 0,31 | 0,49 | 0,85 | 1,19 |
 | se deja pasar el 0 % | 0,17 | 0,27 | 0,81 | 1,23 |
+| optimizado, tope del 50 % | 0,35 | 0,56 | 0,91 | 1,12 |
+| optimizado, tope del 30 % | 0,23 | 0,39 | 0,90 | 1,12 |
+| optimizado, tope del 15 % | 0,18 | 0,28 | 0,87 | 1,18 |
 
-La médula se lleva hasta cuatro veces menos y lo paga el blanco, que queda menos parejo: parte de él está en la sombra
-de la médula desde algún ángulo. Un planificador con optimizador inverso reparte los pesos de muchos más segmentos para
-compensarlo; éste no optimiza nada.
+Con `proteger`, la médula se lleva hasta cuatro veces menos y lo paga el blanco, que queda menos parejo: parte de él
+está en la sombra de la médula desde algún ángulo. El optimizador (siguiente apartado) lo compensa con los otros haces:
+a igual dosis en la médula, el blanco queda mejor cubierto. El tope no es una garantía: con 30 % el 2 % más irradiado de
+la médula recibe el 39 %.
+
+### Intensidad modulada con objetivos
+
+`optimize_beams` (y `objetivo` en el lenguaje) parte cada haz conformado en pinceles, calcula la dosis de cada uno por
+Monte Carlo, busca las intensidades no negativas que menos incumplen los objetivos (mínimos cuadrados con penalizaciones
+de un solo lado, un problema convexo que se resuelve con gradiente proyectado acelerado) y las convierte en segmentos de
+láminas. La dosis que se enseña no es la que predice el optimizador: se vuelve a calcular entera, partícula a partícula,
+con los segmentos, su transmisión y su fuga.
+
+- En los tests, el solver llega a la solución de un caso que se resuelve a mano y los segmentos suman exactamente la
+  intensidad pedida en escalones (`tests/test_particles_planning.py`).
+- La escena de ejemplo `27_planificacion`, un anillo de 24 mm de radio con la médula en el hueco y siete haces de 10 MV:
+  lo que más dosis recibe de la médula (su 2 %) baja de 62 a 44 Gy con un tope de 45, y el 95 % del tumor recibe 58 Gy
+  de 60, lo mismo que conformando.
+- Los objetivos se miran celda a celda. Promediando en bloques de 1 cm, que quita ruido, la médula de ese caso se iba a
+  52 Gy sin que el optimizador lo viera.
+- El ruido del Monte Carlo ensancha los histogramas: en un caso con celdas de 4 mm, con cuatro veces más partículas el
+  95 % del blanco pasó de 52 a 56 Gy de 60. El aviso lo dice cuando el ruido pasa del 5 %.
+
+No optimiza los ángulos ni las energías, no entrega con las láminas en movimiento y no tiene en cuenta que el paciente
+respire o se coloque distinto cada día.
+
+### Dosis biológica
+
+`eqd2` es el modelo lineal cuadrático: `D (D/n + α/β) / (2 + α/β)` con `n` sesiones. α/β es 10 Gy en el tumor y las
+lesiones (se cambia con `alfa_beta`), 2 Gy en el sistema nervioso central y el riñón y 3 Gy en lo demás, los valores de
+la clínica para los efectos tardíos ([Fowler, Br J Radiol 2010](https://pmc.ncbi.nlm.nih.gov/articles/PMC3473681/)). Los
+protones se multiplican por 1,1. No cuenta la duración del tratamiento ni la reparación incompleta entre sesiones.
 
 ## Medicina nuclear
 

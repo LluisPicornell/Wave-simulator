@@ -13,7 +13,8 @@ De las láminas salen la penumbra del borde (la anchura del 80 al 20 % de la dos
 acelerador real) y lo que pasa por donde están cerradas.
 
 De los segmentos (``shield``), cuánta dosis llega de verdad a la sombra de lo protegido y lo que se gana y se pierde al
-usarlos en el caso clásico de la modulación de intensidad, un blanco que abraza la médula.
+usarlos en el caso clásico de la modulación de intensidad, un blanco que abraza la médula. En ese mismo caso se mide
+el optimizador de intensidades (``optimize_beams``), al que se le pide un tope para la médula.
 """
 
 import sys
@@ -21,7 +22,8 @@ import sys
 import numpy as np
 
 from wavesim.core.grid3d import Grid3D
-from wavesim.particles import Beam, MultiBeam, conform, gantry, linac_spectrum, shield, simulate_dose
+from wavesim.particles import (Beam, Goal, MultiBeam, conform, gantry, linac_spectrum, optimize_beams, shield,
+                              simulate_dose)
 from wavesim.phantoms.limb3d import Phantom3D
 from wavesim.phantoms.phantom import TISSUE_INDEX
 
@@ -119,11 +121,20 @@ def segments(phantom: Phantom3D, histories: float) -> None:
           "media del blanco")
     print("  plan                    médula media  médula D2  blanco D95  blanco D2  resto del cubo")
     rest = ~cells(cord | target)
-    for keep in (None, 0.5, 0.2, 0.0):
-        beams, shares = zip(*(planned(angle, keep) for angle in range(0, 360, 72)))
-        dose = simulate_dose(phantom, MultiBeam(beams, shares), histories, seed=1).dose
+    angles = range(0, 360, 72)
+
+    def plans():
+        for keep in (None, 0.5, 0.2, 0.0):
+            name = "sin proteger" if keep is None else f"se deja pasar {100 * keep:.0f} %"
+            yield name, *zip(*(planned(angle, keep) for angle in angles))
+        for limit in (0.5, 0.3, 0.15):
+            beams = optimize_beams(phantom, [planned(angle, None)[0] for angle in angles],
+                                   [Goal(cells(target), dose=1.0), Goal(cells(cord), maximum=limit)], histories)
+            yield f"optimizado, tope {100 * limit:.0f} %", beams, [b.flux() for b in beams]
+
+    for name, beams, shares in plans():
+        dose = simulate_dose(phantom, MultiBeam(tuple(beams), tuple(shares)), histories, seed=1).dose
         mean = dose[cells(target)].mean()
-        name = "sin proteger" if keep is None else f"se deja pasar {100 * keep:.0f} %"
         spine, aim = dose[cells(cord)], dose[cells(target)]
         print(f"  {name:<22}{spine.mean() / mean:12.2f}{np.quantile(spine, 0.98) / mean:11.2f}"
               f"{np.quantile(aim, 0.05) / mean:12.2f}{np.quantile(aim, 0.98) / mean:11.2f}"

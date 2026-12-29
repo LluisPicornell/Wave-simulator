@@ -72,6 +72,7 @@ class ScatterResult:
     scat_rayleigh: np.ndarray  # dispersados sólo por Rayleigh
     e_prim: np.ndarray  # energía (keV) detectada de los primarios
     e_scat: np.ndarray
+    scat_single: np.ndarray  # dispersados con una sola interacción: lo que estima ``xray_first_order``
     counters: dict
     n_emitted: int
     backend: str
@@ -89,6 +90,11 @@ class ScatterResult:
     @property
     def scatter_rel(self) -> np.ndarray:
         return self.scat / self.open_beam
+
+    @property
+    def single_scatter_rel(self) -> np.ndarray:
+        """La parte de ``scatter_rel`` de los fotones que sólo interaccionaron una vez."""
+        return self.scat_single / self.open_beam
 
     @property
     def spr(self) -> np.ndarray:
@@ -188,7 +194,7 @@ def simulate_scatter(phantom: Phantom, theta_deg: float, spectrum, geometry: Fan
     prep = prepared or prepare(phantom, spectrum)
     gf, grid_f, kind, n_det = _geometry_vector(grid, theta_deg, geometry, det, slice_thickness, det_height,
                                                grid_acceptance_deg, object_length)
-    outs = [np.zeros(n_det) for _ in range(6)]
+    outs = [np.zeros(n_det) for _ in range(7)]
     acc = np.zeros(len(ACC_NAMES))
     tb = prep.tables
     if be == "numba":
@@ -198,10 +204,10 @@ def simulate_scatter(phantom: Phantom, theta_deg: float, spectrum, geometry: Fan
         run_photons(int(seed), int(n_photons), prep.mat, prep.scale, grid_f, float(tb.energies_kev[0]), tb.mu_pe,
                     tb.mu_coh, tb.mu_inc, prep.mu_max, x_step, tb.s_over_z, float(tb.ray_energies_kev[0]),
                     float(tb.ray_energies_kev[1] - tb.ray_energies_kev[0]), tb.ray_cdf, prep.spec_e, prep.spec_cdf,
-                    gf, kind, n_det, outs[0], outs[1], outs[2], outs[3], outs[4], outs[5], acc)
+                    gf, kind, n_det, outs[0], outs[1], outs[2], outs[3], outs[4], outs[5], outs[6], acc)
     else:
         _run_numpy(np.random.default_rng(seed), int(n_photons), prep, grid_f, gf, kind, n_det, outs, acc)
-    return ScatterResult(outs[0], outs[1], outs[2], outs[3], outs[4], outs[5], dict(zip(ACC_NAMES, acc)),
+    return ScatterResult(outs[0], outs[1], outs[2], outs[3], outs[4], outs[5], outs[6], dict(zip(ACC_NAMES, acc)),
                          int(n_photons), be, n_det)
 
 
@@ -439,6 +445,7 @@ def _detect(idx, alive, x, y, z, u, en, n_int, had_c, g, kind, n_det, outs, acc)
     outs[1] += np.bincount(j[s_], minlength=n_det)
     outs[5] += np.bincount(j[s_], weights=e[s_], minlength=n_det)
     sc_c = s_ & had_c[idx]
+    outs[6] += np.bincount(j[s_ & (n_int[idx] == 1)], minlength=n_det)
     outs[2] += np.bincount(j[sc_c], minlength=n_det)
     outs[3] += np.bincount(j[s_ & ~had_c[idx]], minlength=n_det)
 
@@ -493,10 +500,21 @@ def segment_ct(mu: np.ndarray, grid: Grid2D, e_kev: float) -> Phantom:
     return Phantom(grid, np.array([TISSUE_INDEX[k] for k in order], np.int16)[index])
 
 
+ESTIMATORS = ("montecarlo", "first_order")
+
+
 def scatter_sinogram(phantom: Phantom, angles_deg, spectrum, geometry: FanGeometry | None = None,
-                     det: np.ndarray | None = None, options: ScatterOptions | None = None):
-    """Scatter relativo ``S/I0`` en cada ángulo y elemento: devuelve ``(n_ángulos, n_det)`` y la lista de
-    ``ScatterResult`` de las vistas calculadas."""
+                     det: np.ndarray | None = None, options: ScatterOptions | None = None,
+                     estimator: str = "montecarlo"):
+    """Scatter relativo ``S/I0`` en cada ángulo y elemento: devuelve ``(n_ángulos, n_det)`` y la lista de resultados
+    de las vistas calculadas (``ScatterResult``, o ``FirstOrderResult`` con ``estimator="first_order"``).
+
+    ``estimator="first_order"`` sustituye el Monte Carlo por la suma determinista de una sola dispersión
+    (``xray_first_order``): tarda una fracción y no tiene ruido, pero deja fuera la dispersión múltiple. Ignora
+    ``n_photons``, ``backend`` y ``seed`` de ``options``.
+    """
+    if estimator not in ESTIMATORS:
+        raise ValueError(f"estimador desconocido '{estimator}' (use {' o '.join(repr(e) for e in ESTIMATORS)})")
     opt = options or ScatterOptions()
     if geometry is None and det is None:
         det = detector_axis(phantom.grid)
@@ -505,13 +523,22 @@ def scatter_sinogram(phantom: Phantom, angles_deg, spectrum, geometry: FanGeomet
     views = np.arange(opt.n_views) * period / opt.n_views
     prep = prepare(phantom, spectrum)
 
-    def run(k):
-        return simulate_scatter(phantom, views[k], spectrum, geometry, det, opt.n_photons, opt.slice_thickness,
-                                opt.det_height, opt.grid_acceptance_deg, opt.backend, opt.seed + k, prep,
-                                opt.object_length)
+    if estimator == "first_order":
+        from .xray_first_order import first_order_scatter  # aquí para no importarse en círculo
 
-    # Cada vista tiene su semilla: en paralelo salen los mismos fotones que una a una
-    numba = _resolve_backend(opt.backend) == "numba"
+        def run(k):
+            return first_order_scatter(phantom, views[k], spectrum, geometry, det, opt.slice_thickness, opt.det_height,
+                                       opt.grid_acceptance_deg, opt.object_length, prepared=prep)
+
+        numba = True  # el estimador sólo existe con Numba y su núcleo suelta el GIL
+    else:
+        def run(k):
+            return simulate_scatter(phantom, views[k], spectrum, geometry, det, opt.n_photons, opt.slice_thickness,
+                                    opt.det_height, opt.grid_acceptance_deg, opt.backend, opt.seed + k, prep,
+                                    opt.object_length)
+
+        # Cada vista tiene su semilla: en paralelo salen los mismos fotones que una a una
+        numba = _resolve_backend(opt.backend) == "numba"
     results = map_threads(run, range(opt.n_views)) if numba else [run(k) for k in range(opt.n_views)]
     n_det = results[0].n_det
     sigma = opt.smooth_sigma if opt.smooth_sigma is not None else n_det / 30.0

@@ -113,7 +113,8 @@ midiendo desde el borde que radia. Y el parche que no está en su frecuencia cas
 presenta 232 Ω, el de 44 mm (que resonaría a 2880) 38 Ω y el de 56 mm (que resonaría a 2341) 14 Ω.
 
 Con `substrate` (`sustrato` en el lenguaje) entre las dos chapas hay un dieléctrico sin pérdidas, tan ancho como el
-plano de masa. Un parche de 25 × 20 mm con 4 mm de FR-4 (εᵣ = 4.4), cuya permitividad efectiva es 3.62:
+plano de masa (sus pérdidas, con `loss_tangent`, `perdidas` en el lenguaje, se cuentan más abajo; las medidas de esta
+sección son sin ellas). Un parche de 25 × 20 mm con 4 mm de FR-4 (εᵣ = 4.4), cuya permitividad efectiva es 3.62:
 
 | Celda | Celdas de sustrato | Pico de la resistencia | Fórmula | Diferencia |
 |---|---|---|---|---|
@@ -253,15 +254,85 @@ medio en el plano que queda un cuarto de onda por detrás:
 
 El canto redondo deja pasar más: la sombra sube un 2 % con cantos de 10 mm, un 7 % con 20 y un 27 % con 36, que es
 el máximo que cabe en esa cara. La resistencia de entrada acompaña, un 12 % abajo en el caso extremo, porque el metal
-de detrás no es sólo una pantalla: también carga la antena. En el móvil del ejemplo 23 pasa lo mismo y en la misma
-medida: con el chasis de 100 x 50 x 6 mm a 4 mm de la antena, la SAR en 10 g sube de 0.598 a 0.610 W/kg con cantos de
-10 mm (+2 %) y a 0.644 con 20 (+8 %). El cilindro apenas cambia nada (0.564 a 0.568 W/kg en un chasis de 12 mm de
-fondo): su cara de delante sigue siendo igual de ancha, y lo que pierde lo pierde por los lados. No conviene leerlo
+de detrás no es sólo una pantalla: también carga la antena. En el móvil del ejemplo 23 pasa lo mismo, algo menos:
+con el chasis de 100 x 10 x 50 mm a 5 mm de la antena, la SAR en 10 g sube de 0.716 a 0.726 W/kg con cantos de
+10 mm (+1 %) y a 0.750 con 20 (+5 %). El cilindro cambia poco (0.639 a 0.660 W/kg en un chasis de 20 mm de
+grueso): su cara de delante sigue siendo igual de ancha, y lo que pierde lo pierde por los lados. No conviene leerlo
 como una regla general, porque con la potencia de la antena fija la forma mueve a la vez lo que radia y lo que
 aparta.
 
 Esta parte no está contrastada con medidas ni con otro programa: lo que se comprueba aquí es la geometría, que es lo
 único que añade la forma, sobre una física que ya se contrasta en las secciones anteriores.
+
+## El giro
+
+`giro` (`turn` en la biblioteca) gira el chasis alrededor de su centro y de un eje de la malla, escalonado como las
+formas curvas. La antena no gira con él. Girado 90 grados sale celda a celda el chasis con esos dos lados cambiados, y
+la pieza ocupa su volumen a menos de un 1 %, salvo a 45 grados justos, donde los centros caen en planos de la malla y
+puede perder una capa en diagonal (−5 % con 8 celdas de grueso).
+
+La comprobación que no depende de la malla sale de la teoría de imágenes. Una chapa grande inclinada θ sobre el eje de
+un dipolo es un espejo cuyo plano pasa a `d·cos θ` de él, así que tiene que dar lo mismo que una paralela puesta a esa
+distancia (`benchmarks/chassis3d_validation.py --case giro`; dipolo de 150 mm a 1 GHz, celdas de 10 mm, chapas
+cuadradas de 450 mm y 20 mm de grueso):
+
+| Chapa | Inclinada | Paralela a d·cos θ | Paralela a d |
+|---|---|---|---|
+| 30° a 70 mm | 107 +158j Ω | 117 +157j Ω (a 60 mm) | 148 +145j Ω |
+| 45° a 85 mm | 115 +158j Ω | 117 +157j Ω (a 60 mm) | 177 +99j Ω |
+
+A 45 grados coinciden a un 1-2 %; a 30, donde `d·cos θ` son 60.6 mm y la malla pone 60, a un 9 % en la resistencia.
+Una chapa sin grosor a 70 mm, girada 15, 30 o 45 grados en su plano, da 169 +123j Ω como sin girar, a menos de un 1 %.
+
+Una chapa de menos de dos celdas de grueso sólo puede girar en su plano: inclinada, la malla no la representa.
+
+## Las ranuras
+
+`ranura` (`Slot`) corta una caja del chasis, en sus propios ejes y desde su centro, así que gira con él; un lado de
+cero lo atraviesa de lado a lado. Se ajusta a las celdas, con una como poco. Con ella, una antena metida en una caja de
+metal ya no queda encerrada, y la fuente puede ir dentro de la ranura de una chapa, que es la antena de ranura.
+
+Ésa tiene una comprobación exacta: una ranura en una chapa infinita es la complementaria de un dipolo, y el principio
+de Babinet dice que `Z_ranura · Z_dipolo = η²/4`. En la malla un hilo resuena como si midiera cerca de una celda más
+(13 aristas de 10 mm lo hacen a 0.997 GHz, 0.43 longitudes de onda), así que la ranura de 14 celdas y una de ancho se
+compara con el hilo de 13 aristas (`--case ranura`):
+
+| Antena | 0.90 GHz | 0.97 GHz | 1.04 GHz | 1.11 GHz | Resonancia |
+|---|---|---|---|---|---|
+| hilo de 13 aristas | 51 −50j | 66 −13j | 86 +22j | 112 +56j | 0.997 GHz |
+| ranura en chapa de 45 cm | 201 +331j | 467 +231j | 425 −88j | 260 −146j | 1.021 GHz |
+| ranura en chapa de 60 cm | 184 +311j | 431 +278j | 486 −86j | 260 −180j | 1.023 GHz |
+| ranura en chapa de 75 cm | 202 +333j | 446 +221j | 443 −55j | 280 −165j | 1.026 GHz |
+
+La ranura resuena a un 2-3 % del dipolo. El producto `Z_ranura · Z_dipolo / (η²/4)`, que sería 1, sale entre 0.9 y
+1.2 en parte real y hasta 0.35 en la imaginaria de 0.97 a 1.11 GHz, y 0.7-0.75 a 0.90 GHz, con las chapas acabadas en
+lugar de infinitas.
+
+## Las piezas y lo que se queda en el aparato
+
+Junto al chasis puede haber más cajas (`pieza` en el lenguaje, una lista de `Chassis` en la biblioteca): la placa, la
+batería, la pantalla. Se ponen en orden, así que donde dos se pisan manda la última, y el metal que ya hubiera sigue
+siendo metal. Se giran con el chasis, y con `giro: [x, y, z]` se gira alrededor de los tres ejes, en ese orden.
+
+De cada caja de material con pérdidas, y del sustrato del parche, se da la potencia que se queda en ella (la tabla
+`exposicion`, o `ExposureField.part_power` y `substrate_power`). La comprobación es un balance: dentro de una caja
+gruesa con pérdidas no escapa casi nada, así que lo que se queda en ella y en el sustrato tiene que sumar lo que
+entrega la antena, que se mide por otro lado, con la tensión y la corriente de la fuente
+(`benchmarks/chassis3d_validation.py --case balance`; caja cúbica de 120 mm a 2450 MHz, sustrato FR-4 con
+`tan δ` = 0.02):
+
+| Celda | Caja | Antena | En la caja | En el sustrato | Suma |
+|---|---|---|---|---|---|
+| 4 mm | 1 S/m, pared de 24 mm | dipolo | 99.6 % | | 99.6 % |
+| 4 mm | 1 S/m, pared de 24 mm | parche | 78.5 % | 21.3 % | 99.8 % |
+| 6 mm | 1 S/m, pared de 24 mm | dipolo | 100.2 % | | 100.2 % |
+| 6 mm | 1 S/m, pared de 24 mm | parche | 68.5 % | 31.7 % | 100.2 % |
+| 4 mm | 0.5 S/m, pared de 20 mm | dipolo | 93.4 % | | 93.4 % |
+| 4 mm | 0.5 S/m, pared de 20 mm | parche | 70.0 % | 25.4 % | 95.4 % |
+
+Las dos últimas filas tienen menos de una profundidad y media de piel, y lo que falta es lo que la atraviesa. El
+reparto del parche cambia con la celda porque sus medidas se ajustan a ella (con 6 mm, el sustrato de 8 mm queda en 6).
+Esto comprueba la contabilidad, no que el reparto sea el de un aparato de verdad: no hay medidas con las que comparar.
 
 ## Frente a gprMax
 
@@ -303,16 +374,17 @@ menos.
 - La SAR en 10 g usa cubos de unos 21 mm. Con celdas de más de 10 mm sólo es orientativa.
 - Las antenas son el dipolo recto, la espira cuadrada de una o varias vueltas y el parche sobre su plano de masa,
   todas alineadas con los ejes, y su metal es perfecto. El chasis es una caja recta, de cantos redondeados o de
-  sección elíptica, maciza o con paredes de un grosor, y su caja va alineada con los ejes: no gira, no se le abren
-  ranuras ni ventanas, y dentro no hay ni pantallas ni baterías ni placa.
+  sección elíptica, maciza o con paredes de un grosor y con ranuras rectas; las piezas que van con él son cajas rectas
+  macizas, de un solo material cada una. Girado, se escalona: un borde inclinado mide lo que la malla deja. Cada lado
+  se ajusta a un número par de celdas, así que con celdas de 5 mm una pieza de 6 mm de grueso sale de 10.
 - El metal de verdad no se modela con `conductividad`. En el acero la corriente entra una centésima de milímetro a
   1 GHz, mucho menos que una celda, así que para metal sale mejor el conductor perfecto, que es lo que hay sin tocar
   nada. `conductividad` es para carcasas que pierden poco: plásticos cargados, fibra de carbono, materiales que
   absorben.
-- Lo que se queda en una carcasa con pérdidas no se cuenta en ningún sitio. La SAR y la potencia absorbida son las del
-  cuerpo, así que entra más potencia por la fuente de la que suman el cuerpo y lo que se radia.
-- El sustrato del parche es un dieléctrico sin pérdidas y uniforme: no tiene tangente de pérdidas ni anisotropía, y
-  con él la resonancia sale un 8-10 % por debajo de la fórmula (en aire, un 2.8 %).
+- La SAR y la potencia absorbida son las del cuerpo. Lo que se queda en la carcasa, las piezas y el sustrato se da
+  aparte, sumado por pieza, sin su reparto por dentro ni lo que se calientan.
+- El sustrato del parche es uniforme y sin anisotropía, y su conductividad es la de la tangente de pérdidas en la
+  frecuencia de la fuente. Con él la resonancia sale un 8-10 % por debajo de la fórmula (en aire, un 2.8 %).
 - La bobina de varias vueltas se compara con fórmulas, no con medidas, y las vueltas van en espiral en un plano: no hay
   solenoides ni jaulas de pájaro.
 - Una frecuencia en cada cálculo. En un corte, `microondas` sí tiene banda ancha.
