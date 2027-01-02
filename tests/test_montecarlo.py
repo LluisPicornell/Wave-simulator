@@ -6,6 +6,7 @@ fija; el benchmark completo (``benchmarks/optics_validation.py``) usa muchos má
 """
 
 import importlib.util
+import warnings
 
 import numpy as np
 import pytest
@@ -397,6 +398,36 @@ def test_dividir_por_importancia_mide_lo_que_sin_dividir_no_alcanza():
 
 
 @needs_numba
+@pytest.mark.parametrize("side, name", [("bottom", "transmittance"), ("top", "reflectance")])
+def test_con_pocos_fotones_fuente_se_avisa_y_con_bastantes_no(side, name):
+    """Una losa de 100 mm deja pasar 1.3·10⁻⁸: con 200 fotones lo transmitido depende de un par de ellos y sale varias
+    veces bajo, así que se avisa; con 2·10⁴ se apoya en decenas por columna y no hay aviso."""
+    m = mc.slab_medium(thickness=0.10, nx=4, **DIFFUSIVE)
+    kw = dict(periodic_x=True, backend="numba", n_batches=20, seed=4, importance=side)
+    few = 200 if side == "bottom" else 40
+    with pytest.warns(RuntimeWarning, match="pocos fotones fuente"):
+        poor = mc.simulate(m, few, **kw)
+    assert poor.sources[name] < mc.MIN_SOURCES
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        good = mc.simulate(m, 20_000, **kw)
+    assert good.sources[name] > mc.MIN_SOURCES
+    assert (good.sources[name + "_profile"] > mc.MIN_SOURCES_COLUMN).all()
+
+
+@needs_numba
+def test_los_fotones_fuente_equivalentes_no_pasan_de_los_lanzados():
+    """Sin diferencias de importancia cada fotón sale una vez como mucho por abajo: el número equivalente queda entre 1
+    y los fotones que cruzan, y contarlos no cambia el resultado."""
+    m = mc.slab_medium(thickness=0.01, nx=4, **DIFFUSIVE)
+    r = mc.simulate(m, 5000, periodic_x=True, backend="numba", importance=np.ones(m.shape), seed=1)
+    for name in ("reflectance", "transmittance"):
+        assert 1.0 < r.sources[name] <= 5000.0
+        assert r.sources[name + "_profile"].shape == (4,)
+    assert mc.simulate(m, 100, backend="numba").sources == {}
+
+
+@needs_numba
 @pytest.mark.parametrize("ratio", [3.0, 1e4])
 def test_con_una_importancia_demasiado_empinada_el_trabajo_por_fotón_está_acotado(ratio):
     """Una importancia que sube 3 veces por celda sobre 20 celdas pediría 3¹⁹ copias por fotón que llegue al fondo (y el
@@ -423,7 +454,7 @@ def test_con_la_importancia_automática_no_se_llega_al_tope_y_con_la_exacta_sí_
     assert auto[0, 0] == pytest.approx(1.0 / 3000.0, rel=1e-3)  # el salto total de punta a punta es 3000
     kw = dict(periodic_x=True, backend="numba", n_batches=4, seed=4)
     ok = mc.simulate(m, 2_000, importance=auto, **kw)
-    assert ok.capped == 0.0 and not [w for w in recwarn if issubclass(w.category, RuntimeWarning)]
+    assert ok.capped == 0.0 and not [w for w in recwarn if "tope" in str(w.message)]
     with pytest.warns(RuntimeWarning, match="tope de 5000 copias"):
         bad = mc.simulate(m, 200, importance=mc.importance_toward(m, "bottom", strength=1.0), **kw)
     assert bad.capped > 0.0

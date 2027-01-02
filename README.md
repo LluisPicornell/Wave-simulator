@@ -527,7 +527,8 @@ those tools, without needing to install them.
   relaxation times for skin, fat, bone, lung, kidney, digestive tract, lens, vitreous
   or bile. Where wavesim keeps a value that differs from IT'IS (the attenuation of
   muscle, fat, cartilage, grey matter, lung and lens; T1 and T2 of muscle, liver, brain
-  and yellow marrow) it follows the ex vivo measurements, not the average of IT'IS. Between
+  and yellow marrow) it follows the sources cited in propiedades (for attenuation,
+  ex vivo measurements and Duck), not the average of IT'IS. Between
   people, sound speed varies by 5 % and attenuation by up to 50 %.
 - **Whole body**: the anatomy is [BodyParts3D](https://dbarchive.biosciencedbc.jp/en/bodyparts3d/)
   (© The Database Center for Life Science, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) in 2 mm
@@ -592,9 +593,8 @@ those tools, without needing to install them.
   aims for, not a guarantee. Biological dose (`eqd2`) is the linear-quadratic model with 1.1
   for protons, with no overall time or repair between fractions. It must not be used to plan
   a person's treatment.
-- **Maxwell**: 2D has both polarizations, narrowband and broadband, but the one with the field in
-  the plane has no compiled kernel (in broadband it is about 14 times slower than the other one with Numba on four
-  threads) and its error on curved surfaces is twice the other one's (9 % against 3 % with 20
+- **Maxwell**: 2D has both polarizations, narrowband and broadband, but in the one with the field in
+  the plane the error on curved surfaces is two to three times the other one's (9 % against 3 % with 20
   cells per wavelength). In 3D, one frequency per run (a band is swept by repeating the run with `para`: a pulsed
   3D solver with Debye poles would need about 770 bytes per cell to store the DFT of three components at 16
   frequencies, and is not built), axis-aligned dipoles, loops (of one or several turns) and
@@ -608,15 +608,16 @@ those tools, without needing to install them.
   staircase of the surface, half the mesh against the wave). In 2D the broadband plane-wave
   source must sit in a homogeneous region, and the field error outside the bone cylinder
   stays at ~0.8 % with no identified cause.
-- **Optics**: the absorption and scattering of each tissue are representative values, and a factor of
-  two between studies is not unusual; the g of some is an assumption
+- **Optics**: the absorption spectra of haemoglobin, water and lipid are those of OMLC, but how much of each a tissue
+  holds and its scattering are representative values, and a factor of two between studies is not unusual; the g of some is an assumption
   ([propiedades](docs/validacion/propiedades.md)); the normal of a curved surface comes from the
   smoothed outline, in 2D and in 3D (about 1.5 degrees off in 3D; a circle reflects like a circle, within 1 % of the exact
   solution, where the face normal of the cell, used before, gave 11 % too much and did not improve with `dx`); the leg's
   transmission at 800 nm is 10⁻⁸ in the thickest columns and 10⁻¹¹ at the centre: with 2·10⁶
   photons only the first is measured, and with a large error. Splitting photons by importance
-  (`importancia: abajo`, Numba only and in 2D) measures it to a 12 % error down to about 10⁻⁹ in half
-  the time, but does not reach the centre (it would need an importance jump above its copy cap), and
+  (`importancia: abajo`, Numba only and in 2D) reaches about 10⁻⁹, with a 19-31 % error when 10⁶ photons
+  are launched per run (with 10⁵ it can come out up to 6 times low with a small estimated error; the program warns when the result
+  rests on very few photons), but does not reach the centre (it would need an importance jump above its copy cap), and
   warns if it hits the cap, because the result then comes out below the true value with a small
   apparent error.
 - **X-rays**: the scatter of the 2D slice extrudes the object along the axis, and without
@@ -639,7 +640,7 @@ those tools, without needing to install them.
   what is measured in people of the same build (half of it is the body being drawn in 1.5-3 mm voxels), and Numba is
   required. In 2D the GREIT image is blurry (a 4 mm fracture spreads over about 17).
 - **Performance**: a 3 MHz, 24×22 mm ultrasound image with 3 angles takes
-  ~8 s with Numba and 4 threads (2 mechanisms); ~2 min with NumPy. At
+  ~11 s with Numba and 4 threads (2 mechanisms); ~1.5 min with NumPy. At
   7-10 MHz the grid grows a lot (several minutes or more). The GPU backend has only been measured on the
   processor's OpenCL, where it is not faster than Numba; the speed-up on a real card is unmeasured. Maxwell, MRI,
   optics, impedance, heating and the light and 2D X-ray Monte Carlo do not use the GPU.
@@ -652,10 +653,10 @@ those tools, without needing to install them.
   ASTRA, SpekPy, XCIST, pyEIT, Geant4 and MRzeroCore (see above), and with the eleven codes of the
   transcranial benchmark; missing against SimSonic or Field II. The 3D elastic solver is compared with Devito only
   (the same scheme, so a check of the implementation; k-Wave has no elastic solver here). The X-ray scatter does
-  not agree with XCIST, which is not a physical reference; it does with Geant4, to 0.7-3.0 %. `ElasticSolver` used
-  directly does not correct the numerical dispersion by default
-  (`dispersion_correction=False`): its waveform differs by 6-8 % from k-Wave at the CFL
-  of 0.9. No peer-reviewed validation.
+  not agree with XCIST, which is not a physical reference; it does with Geant4, to 1.6-3.5 %. `ElasticSolver`
+  corrects the time part of the numerical dispersion except in nonlinear runs; `ElasticSolver3D` used
+  directly does not correct it by default (in 2D, uncorrected, the waveform differs from k-Wave by 6-8 % after a few
+  centimetres and by up to 32 % after 40 mm). No peer-reviewed validation.
 
 ## Possible next steps
 

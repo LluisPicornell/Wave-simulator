@@ -150,7 +150,7 @@ def hi_array(grid) -> LinearArray:
 def sim_at(p, f0: float, side: int) -> dict:
     """Transmisión axial: emisor de λ/2 en x = side·45 mm, receptores en la misma línea cada 1 mm en ±20 mm."""
     g = p.grid
-    solver = ElasticSolver(p, f0, npml=NPML)
+    solver = ElasticSolver(p, f0, npml=NPML, dispersion_correction=False)  # así se obtuvieron las cifras del estudio
     z = g.z0 + (NPML + 3) * g.dx
     w = min(1500.0 / f0 / 2, 2e-3)
     arr = LinearArray(n_elements=1, pitch=w, element_width=w, z=z, x_center=side * AT_SRC, f0=f0)
@@ -169,7 +169,7 @@ def sim_at(p, f0: float, side: int) -> dict:
 def sim_tt(p, f0: float) -> dict:
     """Transmisión a través: línea de emisores de 1 mm con bordes suavizados (como el ejemplo 11)."""
     g = p.grid
-    solver = ElasticSolver(p, f0, npml=NPML)
+    solver = ElasticSolver(p, f0, npml=NPML, dispersion_correction=False)  # como en ``sim_at``
     n = int((g.width - 2 * (NPML + 6) * g.dx) / 1e-3)
     arr = LinearArray(n_elements=n, pitch=1e-3, element_width=1e-3, z=g.z0 + (NPML + 3) * g.dx,
                       x_center=g.x0 + g.width / 2 - g.dx / 2, f0=f0)

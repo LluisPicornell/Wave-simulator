@@ -25,8 +25,9 @@ def _pulse(t):
 def _plane_wave_error(ppw, kind="pressure", quantity="p", c=C, **kw):
     """Error L2 de la traza a ``N_LAMBDA`` longitudes de onda de una fila de celdas emisoras en un fluido.
 
-    ``c``: velocidad del fluido; ``ppw`` y ``N_LAMBDA`` se refieren siempre a ``C``.
+    ``c``: velocidad del fluido; ``ppw`` y ``N_LAMBDA`` se refieren siempre a ``C``. Sin pedirla no se corrige.
     """
+    kw.setdefault("dispersion_correction", False)
     dx = C / F0 / ppw
     j0 = NPML + 3 * ppw
     j1 = j0 + N_LAMBDA * ppw
@@ -61,6 +62,15 @@ def test_solo_queda_el_error_espacial_de_cuarto_orden(kind, quantity):
     assert e24 < 0.005
     assert e12 / e24 == pytest.approx(16, rel=0.1)
     assert _plane_wave_error(24, kind, quantity) > 15 * e24
+
+
+def test_por_defecto_se_corrige_en_lineal_y_no_en_no_lineal():
+    ph = Phantom(Grid2D(60, 60, 1e-4), np.full((60, 60), TISSUE_INDEX["water"], np.int16))
+    for kw, expected in (({}, True), ({"nonlinear": True}, False), ({"dispersion_correction": False}, False),
+                         ({"nonlinear": True, "dispersion_correction": True}, True)):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            assert ElasticSolver(ph, F0, npml=10, **kw).dispersion_correction is expected, kw
 
 
 def test_da_lo_mismo_con_cualquier_cfl():

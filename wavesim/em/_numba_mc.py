@@ -129,7 +129,8 @@ def _reflect(ux, uz, ci, nrx, nrz, axis_x, sgn):
 
 @njit(cache=True, nogil=True)
 def run_batch(seed, nphot, mua, mus, gmap, nmap, tissue, dx, n_out, periodic, kind, src_iz, src_ix, src_x, src_z,
-              dt_bin, flu, absorbed, flu_t, prof_top, prof_bot, prof_side, tof_top, tof_bot, acc, soft, imp):
+              dt_bin, flu, absorbed, flu_t, prof_top, prof_bot, prof_side, tof_top, tof_bot, acc, soft, imp,
+              sq_out, sq_col):
     """Lanza ``nphot`` fotones y acumula en los arrays de salida (todos float64, se suman in situ).
 
     ``kind``: 0 haz ancho (columnas ``src_ix``/``src_iz``), 1 haz fino (``src_x`` fija), 2 fuente isótropa en
@@ -139,7 +140,9 @@ def run_batch(seed, nphot, mua, mus, gmap, nmap, tissue, dx, n_out, periodic, ki
     normal en las superficies curvas; de tamaño 1 si se usa la normal de la cara de la celda. ``imp``: importancia de
     cada celda (de tamaño 1 si no se divide): al pasar a una de más importancia el fotón se divide en tantos como la
     razón (cada uno con el peso entre la razón), y al pasar a una de menos juega a la ruleta con la razón como
-    probabilidad. El peso por la importancia no cambia, así que la media sigue siendo la misma.
+    probabilidad. El peso por la importancia no cambia, así que la media sigue siendo la misma. Con división se suman
+    además los cuadrados de lo que saca cada fotón fuente (con todas sus copias) por arriba y por abajo: ``sq_out``
+    (2,) el total y ``sq_col`` (2, nx) columna a columna.
     """
     np.random.seed(seed)
     nz, nx = mua.shape
@@ -150,6 +153,7 @@ def run_batch(seed, nphot, mua, mus, gmap, nmap, tissue, dx, n_out, periodic, ki
     stack = np.empty((MAX_COPIES if use_imp else 1, 12))
     ntof = tof_top.shape[0]
     wdx = nx * dx
+    own = np.zeros((2, nx))  # lo que lleva sacado el fotón fuente en curso, arriba y abajo
     for _ in range(nphot):
         # ---- lanzamiento
         uy = 0.0
@@ -297,9 +301,13 @@ def run_batch(seed, nphot, mua, mus, gmap, nmap, tissue, dx, n_out, periodic, ki
                             it = min(int(t / dt_bin), ntof - 1)  # el último hueco es el desbordamiento
                         if sgn < 0:
                             prof_top[ix] += we
+                            if use_imp:
+                                own[0, ix] += we
                             tof_top[it] += we
                         else:
                             prof_bot[ix] += we
+                            if use_imp:
+                                own[1, ix] += we
                             tof_bot[it] += we
                             if not scattered:
                                 acc[1] += we
@@ -384,3 +392,13 @@ def run_batch(seed, nphot, mua, mus, gmap, nmap, tissue, dx, n_out, periodic, ki
                 scattered = stack[nstack, 10] > 0.5
                 i0 = stack[nstack, 11]
                 alive = True
+        if use_imp:
+            for side in range(2):
+                out = 0.0
+                for i in range(nx):
+                    we = own[side, i]
+                    if we > 0.0:
+                        out += we
+                        sq_col[side, i] += we * we
+                        own[side, i] = 0.0
+                sq_out[side] += out * out

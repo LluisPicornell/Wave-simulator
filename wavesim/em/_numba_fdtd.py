@@ -1,4 +1,4 @@
-"""Kernels Numba del FDTD de Maxwell TM (backend opcional de ``MaxwellTMSolver`` y del solver de banda ancha).
+"""Kernels Numba del FDTD de Maxwell 2D (backend opcional de los solvers TM y TE, en banda estrecha y ancha).
 
 El backend NumPy da muchas pasadas por la malla por paso (una por derivada,
 por producto y por suma, más la CPML y los polos de Debye) y está limitado por
@@ -20,6 +20,9 @@ celdas que escribe el backend NumPy (hacia delante ``[0, n-2]``, hacia atrás
 La fuente se aplica fuera de los kernels (en Python, igual que en NumPy):
 sobre las celdas de la fuente se corrige después ``Ey`` y, en banda ancha, la
 corriente de polarización, que es lineal en ``Ey^{n+1}``.
+
+En el modo TE (``step_h_te``, ``step_e_te``) los papeles se cambian: Hy sale del rotacional hacia atrás, el mismo
+que usa Ey en TM, y Ex y Ez de las dos diferencias hacia delante de Hy.
 """
 
 from __future__ import annotations
@@ -153,6 +156,78 @@ def step_e_debye(ey, hx, hz, ca, cb, inv_dx, pz, px, jpol, kappa, beta, gk):
         for k in range(npol):
             for i in range(nx):
                 jpol[k, j, i] = jpol[k, j, i] * kappa[k] + beta[k, j, i] * de[i]
+
+
+@njit(cache=True, parallel=True)
+def step_h_te(hy, ex, ez, inv_dx, ch, pz, px):
+    """Modo TE: avanza Hy medio paso, ``Hy -= ch (dEx/dz - dEz/dx)``, con CPML."""
+    nz, nx = hy.shape
+    for jp in prange(nz):
+        j = np.int64(jp)  # el índice de prange es uint64: restar un int64 daría float64
+        c = np.empty(nx)
+        _curl_row(ex, ez, j, inv_dx, pz, px, c)
+        for i in range(nx):
+            hy[j, i] -= ch * c[i]
+
+
+@njit(cache=True, inline="always")
+def _update_e_row(e, j, c, ca, cb, jpol, kappa, beta, gk):
+    """Fila ``j`` de una componente de E a partir de su rotacional ``c``, con sus corrientes de Debye (si hay)."""
+    npol, nx = jpol.shape[0], c.shape[0]
+    for k in range(npol):
+        for i in range(nx):
+            c[i] -= gk[k] * jpol[k, j, i]
+    for i in range(nx):
+        old = e[j, i]
+        new = old * ca[j, i] + cb[j, i] * c[i]
+        e[j, i] = new
+        c[i] = new - old  # desde aquí, el incremento de E
+    for k in range(npol):
+        for i in range(nx):
+            jpol[k, j, i] = jpol[k, j, i] * kappa[k] + beta[k, j, i] * c[i]
+
+
+@njit(cache=True, parallel=True)
+def step_e_te(hy, ex, ez, ca_x, cb_x, ca_z, cb_z, inv_dx, pz, px, jx, jz, kappa, beta_x, beta_z, gk):
+    """Modo TE: Ex y Ez (y sus J_k; con cero polos, banda estrecha) a partir de ``-dHy/dz`` y ``dHy/dx``."""
+    nz, nx = hy.shape
+    for jp in prange(nz):
+        j = np.int64(jp)
+        cx = np.zeros(nx)
+        cz = np.zeros(nx)
+        if j < nz - 1:
+            if j < pz[0] or j >= pz[1]:
+                left = j < pz[0]
+                k = j if left else j - pz[1]
+                a_row = pz[2][k] if left else pz[4][k]
+                b_row = pz[3][k] if left else pz[5][k]
+                psi_row = pz[6][k] if left else pz[7][k]
+                for i in range(nx):
+                    d = (hy[j + 1, i] - hy[j, i]) * inv_dx
+                    psi = b_row[i] * psi_row[i] + a_row[i] * d
+                    psi_row[i] = psi
+                    cx[i] = -(d + psi)
+            else:
+                for i in range(nx):
+                    cx[i] = -((hy[j + 1, i] - hy[j, i]) * inv_dx)
+        # dHy/dx: tramo CPML izquierdo, interior y tramo CPML derecho
+        nl = min(px[0], nx - 1)
+        for i in range(nl):
+            d = (hy[j, i + 1] - hy[j, i]) * inv_dx
+            psi = px[3][j, i] * px[6][j, i] + px[2][j, i] * d
+            px[6][j, i] = psi
+            cz[i] = d + psi
+        r0 = max(px[1], nl)
+        for i in range(nl, min(r0, nx - 1)):
+            cz[i] = (hy[j, i + 1] - hy[j, i]) * inv_dx
+        for i in range(r0, nx - 1):
+            k = i - px[1]
+            d = (hy[j, i + 1] - hy[j, i]) * inv_dx
+            psi = px[5][j, k] * px[7][j, k] + px[4][j, k] * d
+            px[7][j, k] = psi
+            cz[i] = d + psi
+        _update_e_row(ex, j, cx, ca_x, cb_x, jx, kappa, beta_x, gk)
+        _update_e_row(ez, j, cz, ca_z, cb_z, jz, kappa, beta_z, gk)
 
 
 @njit(cache=True, parallel=True)

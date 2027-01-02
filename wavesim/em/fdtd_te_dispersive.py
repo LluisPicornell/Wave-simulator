@@ -10,8 +10,8 @@ de ``em.fdtd_te`` pasan a
 con los mismos ``kappa`` y ``beta`` que en TM (Taflove y Hagness, cap. 9). El material de cada nodo de E es la media de
 las dos celdas que lo comparten, como en banda estrecha, y las corrientes de polarización viven en los nodos de E.
 
-Se acumula la DFT de Ex, Ez (en ``t = (n + 1) dt``) y Hy (en ``(n + 1/2) dt``) por bloques. Sólo NumPy: la banda
-estrecha de esta polarización tampoco tiene núcleo compilado.
+Se acumula la DFT de Ex, Ez (en ``t = (n + 1) dt``) y Hy (en ``(n + 1/2) dt``) por bloques. Con Numba, el paso de
+tiempo usa los núcleos de ``em._numba_fdtd``.
 """
 
 from __future__ import annotations
@@ -84,7 +84,7 @@ class BroadbandMaxwellTESolver(MaxwellTESolver):
 
     def __init__(self, phantom: Phantom, band: tuple[float, float], n_poles: int | None = None, npml: int = 20,
                  cfl: float = 0.95, dtype=np.float64, model: TissueDebyeModel | None = None,
-                 medium: DebyeMedium | None = None):
+                 medium: DebyeMedium | None = None, backend: str = "auto"):
         self.band = (float(band[0]), float(band[1]))
         self.f0, self.phantom, self.grid = self.band[0], phantom, phantom.grid
         g = self.grid
@@ -95,7 +95,7 @@ class BroadbandMaxwellTESolver(MaxwellTESolver):
         if self.points_per_wavelength < 10:
             warnings.warn(f"Sólo {self.points_per_wavelength:.1f} puntos por longitud de onda a f_max en el tejido: "
                           "reduce dx.", stacklevel=2)
-        self._setup_yee(npml, cfl, dtype, self.band[0])
+        self._setup_yee(npml, cfl, dtype, self.band[0], backend)
         dt = self.dt
         self.eps_r = np.asarray(medium.eps_inf, dtype=float)  # para la normalización de la lámina de la onda plana
         self.sigma = np.asarray(medium.sigma, dtype=float)
@@ -147,6 +147,16 @@ class BroadbandMaxwellTESolver(MaxwellTESolver):
     # --- avance -------------------------------------------------------------------------------------------
     def _step_pulse(self, drive: float | None) -> None:
         """Un paso: Hy medio paso, Ex y Ez con sus corrientes de polarización y luego la fuente ``drive``."""
+        if self.backend == "numba":
+            self._advance_e_numba(self._j["x"], self._j["z"], self.kappa, self._beta["x"], self._beta["z"], self.g)
+            if drive is not None:
+                for kind, rows, cols, scale in self._src:
+                    name = kind[1]
+                    src = scale * drive
+                    getattr(self, kind)[rows, cols] -= src
+                    # J_k es lineal en E^{n+1}: el kernel no vio la fuente, se añade su parte aquí
+                    self._j[name][:, rows, cols] -= self._beta[name][:, rows, cols] * src
+            return
         self.hy += self.ch * (self._deriv("ez_x", self.ez, 1, False) - self._deriv("ex_z", self.ex, 0, False))
         rot = {"x": -self._deriv("hy_z", self.hy, 0, True), "z": self._deriv("hy_x", self.hy, 1, True)}
         poles = self._j["x"].shape[0] > 0

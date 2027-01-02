@@ -125,6 +125,27 @@ def test_fuentes_puntual_y_de_espira_coinciden_con_banda_estrecha(forearm, kind)
         assert np.median(diff) < 0.001 and diff.max() < 0.02, name  # medido: 0.01 % y 0.8 %
 
 
+@pytest.mark.parametrize("kind", ["plane", "point", "loop"])
+def test_numba_y_numpy_dan_el_mismo_campo(forearm, kind):
+    pytest.importorskip("numba")
+    p = forearm[0]
+    z = p.grid.z0 + 30 * p.grid.dx
+    for make, run in ((lambda b: MaxwellTESolver(p, F0, backend=b), {}),
+                      (lambda b: BroadbandMaxwellTESolver(p, (1.5e9, 3e9), backend=b), {"t_max": 3e-9})):
+        out = []
+        for backend in ("numpy", "numba"):
+            s = make(backend)
+            if kind == "point":
+                s.set_point_source(0.0, z, axis="z")
+            elif kind == "loop":
+                s.set_loop_source(0.0, z, 3e-3)
+            assert s.backend == backend
+            out.append(s.run(**run))
+        for name in ("ex", "ez", "hy"):
+            a, b = (getattr(r, name) for r in out)
+            assert np.abs(a - b).max() <= 1e-10 * np.abs(a).max(), name
+
+
 def test_avisos_y_errores(forearm):
     cross = BroadbandMaxwellTESolver(forearm[0], (1.5e9, 3e9))
     cross.set_plane_wave_source(z=forearm[0].grid.z0 + 0.5 * forearm[0].grid.depth)  # por dentro del antebrazo
