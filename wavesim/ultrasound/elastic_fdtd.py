@@ -231,7 +231,9 @@ class ElasticSolver:
         ``medium.elastic_medium``). Si se pasa ``medium``, manda el medio.
       - ``dispersion_correction``: quita la dispersión temporal del esquema filtrando las señales de las
         fuentes y las trazas (``dispersion``) y, si se da ``reference_speed`` (m/s), también la espacial de
-        una onda de esa velocidad. Los snapshots se quedan en el tiempo de la simulación.
+        una onda de esa velocidad. Los snapshots se quedan en el tiempo de la simulación. Sin darlo está activa
+        salvo con ``nonlinear``: allí el paso ya compensa el error temporal con el espacial, y la corrección
+        supone un sistema lineal.
       - ``nonlinear``: propagación no lineal en los fluidos (ver arriba). La amplitud de las fuentes deja de ser
         una escala arbitraria y la malla tiene que resolver al menos el 2.º armónico (``dx`` para ``2 f0``).
     """
@@ -250,14 +252,15 @@ class ElasticSolver:
         backend: str = "auto",
         anisotropic_bone: bool = False,
         pml_ratio: float | None = None,
-        dispersion_correction: bool = False,
+        dispersion_correction: bool | None = None,
         reference_speed: float | None = None,
         nonlinear: bool = False,
     ):  # ``pml_ratio``: cociente de la M-PML; None = ``PML_RATIO`` sólo si una capa sólida cruza la CPML
         if backend == "gpu" and np.dtype(dtype) != np.float32:
             raise ValueError("El backend 'gpu' sólo admite dtype=np.float32")
         self.backend = "gpu" if backend == "gpu" else self._resolve_backend(backend, dtype)
-        self.dispersion_correction, self.reference_speed = dispersion_correction, reference_speed
+        self.dispersion_correction = not nonlinear if dispersion_correction is None else dispersion_correction
+        self.reference_speed = reference_speed
         self.phantom = phantom
         self.grid = phantom.grid
         self.f0 = f0

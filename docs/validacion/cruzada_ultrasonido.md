@@ -230,13 +230,13 @@ campos estables (máx\|v\| de la segunda mitad 0.3-0.6 veces el de la primera).
   y CFL 0.3, las 64 trazas coinciden con k-Wave a 0.3-0.9 % (eco con la
   interfaz rugosa incluido) y las amplitudes a 0.1 %.
 - **Corrección de la dispersión** (`ultrasound.dispersion`, opción
-  `dispersion_correction` de los solvers, activada por defecto en `simulate_scan` y
-  `acquire_fmc`). El leapfrog resuelve la ecuación semidiscreta exacta a otra
+  `dispersion_correction` de los solvers, activada por defecto en `ElasticSolver` lineal,
+  `simulate_scan` y `acquire_fmc`). El leapfrog resuelve la ecuación semidiscreta exacta a otra
   frecuencia, `(2/dt) sin(ω dt/2)`, en cualquier medio, así que basta con
   remuestrear en frecuencia las señales de las fuentes antes de simular y las
   trazas después. Queda el error espacial de 4.º orden, que retrasa la onda.
-- **Por qué no está activada por defecto en `ElasticSolver`.** Conviene en lineal y no en no lineal. El mismo haz
-  enfocado de 30 mm (agua, grasa y músculo) sin el término no lineal, frente a k-Wave
+- **Por defecto en `ElasticSolver`: activa en lineal y no en no lineal.** El mismo haz enfocado de 30 mm (agua,
+  grasa y músculo) sin el término no lineal, frente a k-Wave
   (`benchmarks/nonlinear_validation.py --case linear`, norma L2 de los espectros de las trazas):
 
   | medio | sin corregir | sólo temporal | completa (1540) |
@@ -249,11 +249,10 @@ campos estables (máx\|v\| de la segunda mitad 0.3-0.6 veces el de la primera).
   6.1 % de error y fundamental de 3.8 a 7.3 %; con CFL 0.15, donde casi no hay error temporal, ponerla apenas cambia
   nada). Además, cambiar la escala de frecuencias de las trazas supone un sistema lineal. La completa es peor todavía
   (pico negativo 16.6 %). Los armónicos por sí solos cambian poco (2.º armónico entre 1.8 y 2.2 %).
-  Activándola por defecto sólo en lineal fallan nueve tests: cinco de la propia dispersión, que parten del solver sin
-  corregir; dos que comparan con el solver 3D, que no corrige; uno que compara lineal con no lineal a poca presión; y
-  el de atenuación, donde con `y = 2` la de lo alto de la banda sale hasta un 1.8 % por encima del modelo (dentro del
-  2.5 % respecto a la ley). Queda desactivada; la activan `simulate_scan`, `acquire_fmc` y las escenas `onda`, también
-  con no linealidad, donde lo que importa son los ecos.
+  Lo que cuesta en lineal: con `y = 2`, la atenuación de lo alto de la banda sale hasta un 1.8 % por encima del modelo
+  del esquema (dentro del 2.5 % respecto a la ley pedida), porque las memorias viscoelásticas no se corrigen igual.
+  `ElasticSolver3D` usado directamente sigue sin corregir. `simulate_scan`, `acquire_fmc` y las escenas `onda` la
+  piden también con no linealidad, donde lo que importa son los ecos.
 - **Por qué no basta con quitar el error temporal.** Los dos errores tienen signo
   contrario. En un fantoma con hueso el paso de tiempo lo fija la cortical y, con
   8-12 puntos por longitud de onda, se compensan en parte en el tejido blando:

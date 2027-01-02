@@ -182,7 +182,8 @@ def part_extrusion(nt=1500):
     rows = []
     # La misma capa en los dos: por defecto el 2D pasa a la M-PML cuando la cortical la cruza y el 3D no
     for ratio in (0.0, 0.5):
-        s2 = ElasticSolver(ph, f0, npml=12, cfl=0.6, n_mechanisms=2, scattering=0.0, pml_ratio=ratio)
+        s2 = ElasticSolver(ph, f0, npml=12, cfl=0.6, n_mechanisms=2, scattering=0.0, pml_ratio=ratio,
+                           dispersion_correction=False)  # el 3D no corrige
         sig = gaussian_pulse(s2.time_axis(nt), f0)[None, :]
         s2.add_source(Source(j, i, np.zeros(i.size, int), sig, "pressure"))
         p3 = extrude(ph, ny=6)
@@ -583,7 +584,7 @@ def axial_transmission(f0, dx, fracture, bw=1.0, length=44e-3, npml=10):
     s3.add_receiver("p", Receiver3D(np.full(d.size, k0), np.full(d.size, j0), ir, np.arange(d.size), d.size))
     r3 = s3.run(nt)
     ph2 = ph.slice_y(0.0)
-    s2 = ElasticSolver(ph2, f0, npml=npml, n_mechanisms=1, scattering=0.0)
+    s2 = ElasticSolver(ph2, f0, npml=npml, n_mechanisms=1, scattering=0.0, dispersion_correction=False)  # como el 3D
     nt2 = int(T / s2.dt)
     t2 = s2.time_axis(nt2)
     s2.add_source(Source(np.array([k0]), np.array([g.index_of(xs, 0.0, zs)[2]]), np.array([0]),

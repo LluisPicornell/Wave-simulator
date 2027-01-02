@@ -82,7 +82,7 @@ def test_paso_de_tiempo_con_tres_mecanismos():
     assert dt[2] > 0.92 * dt[1]
 
 
-def _plane_wave(c, w, ts, ppw=16, dz=12e-3):
+def _plane_wave(c, w, ts, ppw=16, dz=12e-3, correction=False):
     """Onda plana 1D (la fuente cubre todas las columnas: el campo no varía en x)."""
     npml = 10
     dx = c / (F0 * ppw)
@@ -95,7 +95,8 @@ def _plane_wave(c, w, ts, ppw=16, dz=12e-3):
     med = ElasticMedium(1000 * one, c * one, 0 * one, wmap, 0 * wmap, ts, F0)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        s = ElasticSolver(Phantom(g, np.full(g.shape, TISSUE_INDEX["water"], np.int16)), F0, npml=npml, medium=med)
+        s = ElasticSolver(Phantom(g, np.full(g.shape, TISSUE_INDEX["water"], np.int16)), F0, npml=npml, medium=med,
+                          dispersion_correction=correction)
     nt = int(np.ceil((4e-6 + (j2 - js) * dx / c + 4e-6) / s.dt))
     t = s.time_axis(nt)
     s.add_source(Source(np.full(nx, js), np.arange(nx), np.zeros(nx, int), gaussian_pulse(t, F0, 2.0)[None, :]))
@@ -114,7 +115,10 @@ def _plane_wave(c, w, ts, ppw=16, dz=12e-3):
 
 @pytest.mark.parametrize("y", [1.0, 2.0])
 def test_atenuacion_medida_en_simulacion(y):
-    """alpha(f) y c(f) medidos entre dos receptores de una onda plana con 3 mecanismos."""
+    """alpha(f) y c(f) medidos entre dos receptores de una onda plana con 3 mecanismos.
+
+    Frente al modelo del esquema, sin corregir la dispersión. Con la corrección (la de por defecto) las memorias
+    viscoelásticas dejan un residuo, y lo que se comprueba es la ley pedida."""
     a0, c = 2.0, 1540.0
     w, ts = _weights(a0, y, c, 3)
     a_ref, c_ref = _plane_wave(c, np.zeros(0), np.zeros(0))  # sin pérdidas: dispersión numérica y ventana
@@ -122,6 +126,8 @@ def test_atenuacion_medida_en_simulacion(y):
     f = NARROW[::6]
     alpha = a_sim - a_ref
     assert np.abs(alpha / _law(a0, y, f) - 1).max() <= 0.025
+    corrected = _plane_wave(c, w, ts, correction=True)[0] - _plane_wave(c, np.zeros(0), np.zeros(0), correction=True)[0]
+    assert np.abs(corrected / _law(a0, y, f) - 1).max() <= 0.025
     c_model, a_model = att.model_wave(c, w, ts, F0, f)
     assert np.abs(alpha / a_model - 1).max() <= 0.01
     c_corr = c_sim * c / c_ref

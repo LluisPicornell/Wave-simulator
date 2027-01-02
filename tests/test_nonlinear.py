@@ -75,6 +75,7 @@ def test_haz_enfocado_en_capas_frente_a_kwave():
 
 def _pulse(key: str, amplitude: float, **kw) -> np.ndarray:
     ph = homogeneous(key)
+    kw.setdefault("dispersion_correction", False)  # lineal y no lineal se comparan sobre el mismo esquema
     s = ElasticSolver(ph, 1e6, npml=10, scattering=0.0, n_mechanisms=2, **kw)
     t = s.time_axis(500)
     s.add_source(Source(np.full(60, 14), np.arange(60), np.zeros(60, int),

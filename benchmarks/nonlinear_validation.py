@@ -301,7 +301,7 @@ def case_linear(dx=0.1e-3):
         tk, ref, _ = beam_kwave(dx, 1.0, linear=True, maps=medium)
         ref_spec, ref_peak = spectrum(tk, ref), np.abs(ref).max(axis=1)
         print(f"  {name}")
-        for label, kw in (("sin corregir", {}), ("corrección temporal", dict(dispersion_correction=True)),
+        for label, kw in (("sin corregir", dict(dispersion_correction=False)), ("corrección temporal", dict(dispersion_correction=True)),
                           ("completa (1540 m/s)", dict(dispersion_correction=True, reference_speed=1540.0))):
             t, x, _ = beam_wavesim(dx, 1.0, linear=True, maps=medium, **kw)
             wave = np.linalg.norm(spectrum(t, x) - ref_spec) / np.linalg.norm(ref_spec)

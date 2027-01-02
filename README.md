@@ -653,10 +653,10 @@ those tools, without needing to install them.
   ASTRA, SpekPy, XCIST, pyEIT, Geant4 and MRzeroCore (see above), and with the eleven codes of the
   transcranial benchmark; missing against SimSonic or Field II. The 3D elastic solver is compared with Devito only
   (the same scheme, so a check of the implementation; k-Wave has no elastic solver here). The X-ray scatter does
-  not agree with XCIST, which is not a physical reference; it does with Geant4, to 1.6-3.5 %. `ElasticSolver` used
-  directly does not correct the numerical dispersion by default
-  (`dispersion_correction=False`): its waveform differs by 6-8 % from k-Wave at the CFL
-  of 0.9 after a few centimetres and by up to 32 % after 40 mm (6 % with the correction). No peer-reviewed validation.
+  not agree with XCIST, which is not a physical reference; it does with Geant4, to 1.6-3.5 %. `ElasticSolver`
+  corrects the time part of the numerical dispersion except in nonlinear runs; `ElasticSolver3D` used
+  directly does not correct it by default (in 2D, uncorrected, the waveform differs from k-Wave by 6-8 % after a few
+  centimetres and by up to 32 % after 40 mm). No peer-reviewed validation.
 
 ## Possible next steps
 
