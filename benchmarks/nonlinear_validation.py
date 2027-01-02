@@ -5,7 +5,8 @@
     PYTHONPATH=. venv_kwave/bin/python benchmarks/nonlinear_validation.py --case kwave --save    # los rehace, ~7 min
     PYTHONPATH=. python benchmarks/nonlinear_validation.py --case 3d           # caso D, ~3 min; también con --save
 
-Sólo ``--save`` y ``--case linear`` necesitan k-Wave (que no es una dependencia de wavesim; instalación en ``kwave_comparison.py``).
+Sólo ``--save`` y ``--case linear`` necesitan k-Wave
+(que no es una dependencia de wavesim; instalación en ``kwave_comparison.py``).
 
 A) ``fubini``: onda plana continua sin pérdidas. Antes de la distancia de choque ``x_s = rho c³/(beta w p0)`` la
    solución exacta es la serie de Fubini, ``B_n = 2/(n s) J_n(n s)`` con ``s = x/x_s``.
@@ -13,7 +14,8 @@ B) ``losses``: 2.º armónico de una onda débil en un tejido con atenuación, f
 C) ``kwave``: haz enfocado de 1 MPa a través de agua, grasa y músculo (B/A distinto en cada uno), frente a k-Wave.
    Los armónicos pares se separan con dos emisiones de signo contrario (inversión de pulso).
 D) ``3d``: lo mismo en volumen, con un emisor cuadrado, y la serie de Fubini a lo largo de los tres ejes.
-E) ``linear``: el haz de C sin el término no lineal, con y sin la corrección de la dispersión; necesita k-Wave.
+E) ``linear``: el haz de C sin el término no lineal, con y sin la corrección de la dispersión; necesita
+   k-Wave.
 
 Resultados en ``docs/validacion/no_lineal.md``.
 """
