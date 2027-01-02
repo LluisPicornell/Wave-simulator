@@ -251,15 +251,15 @@ between two healthy legs from the change caused by the fracture
 
 | Lesion | Imaging at 3 MHz | Low frequency |
 |---|---|---|
-| Fracture displaced 1 mm (control) | yes (D ≈ +12 dB) | yes with AT (+9 to +14 dB) |
-| Intracortical crack or far-cortex crack | no | no (D between −1 and −21 dB) |
+| Fracture displaced 1 mm (control) | yes (D ≈ +12 dB) | yes with AT (+8 to +12 dB) |
+| Intracortical crack or far-cortex crack | no | no (D between −2 and −21 dB) |
 | Stress fracture with endosteal reaction | no | **yes with TT** (+7 to +9 dB): the signal arrives ~0.45 µs earlier |
 | Bone bruise (trabecular oedema) | no | doubtful with TT (+4 to +6 dB) |
 
 Figures for the normal body. In the obese body, AT at 0.25 MHz gives
-D ≈ +8 dB for the superficial crack and the intracortical crack, but only at
-that frequency (between +0.4 and −8 dB at 0.5 and 1 MHz) and with a single
-pair of healthy reference legs: not enough to count as detection.
+D ≈ +2 dB for the superficial crack and +3 dB for the intracortical crack
+(doubtful), and only at that frequency (D < 0 at 0.5 and 1 MHz); with a single
+pair of healthy reference legs that is not enough to count as detection.
 
 Conclusion: no technique distinguishes the internal **crack** itself, because
 it is 0.1-0.3 mm wide, much smaller than the wavelength (6 mm at 0.25 MHz),

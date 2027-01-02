@@ -252,15 +252,15 @@ fractura la diferencia entre dos piernas sanas (D ≥ 6 dB = detectable).
 
 | Lesión | Ecografía 3 MHz | Baja frecuencia |
 |---|---|---|
-| Fractura desplazada 1 mm (control) | sí (D ≈ +12 dB) | sí en AT (+9 a +14 dB) |
-| Grieta intracortical o de la cortical lejana | no | no (D entre −1 y −21 dB) |
+| Fractura desplazada 1 mm (control) | sí (D ≈ +12 dB) | sí en AT (+8 a +12 dB) |
+| Grieta intracortical o de la cortical lejana | no | no (D entre −2 y −21 dB) |
 | Fractura por estrés con reacción endóstica | no | **sí en TT** (+7 a +9 dB): la señal llega ~0.45 µs antes |
 | Contusión ósea (edema trabecular) | no | dudoso en TT (+4 a +6 dB) |
 
-Cifras del cuerpo normal. En el cuerpo obeso, la AT a 0.25 MHz da D ≈ +8 dB para la
-fisura superficial y la grieta intracortical, pero sólo a esa frecuencia (a 0.5 y
-1 MHz, entre +0.4 y −8 dB) y con una sola pareja de piernas sanas de referencia:
-no basta para darlo por detección.
+Cifras del cuerpo normal. En el cuerpo obeso, la AT a 0.25 MHz da D ≈ +2 dB para la
+fisura superficial y +3 dB para la grieta intracortical (dudoso), y sólo a esa
+frecuencia (a 0.5 y 1 MHz, D < 0); con una sola pareja de piernas sanas de
+referencia no basta para darlo por detección.
 
 Conclusión: ninguna técnica distingue la **grieta** interna en sí, porque
 mide 0.1-0.3 mm, mucho menos que la longitud de onda (6 mm a 0.25 MHz), y
