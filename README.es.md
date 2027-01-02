@@ -596,7 +596,7 @@ esas herramientas, sin necesidad de instalarlas.
   sirve para planificar el tratamiento de una persona.
 - **Maxwell**: en 2D están las dos polarizaciones, en banda estrecha y ancha, pero la del campo en
   el plano no tiene núcleo compilado (en banda ancha es unas 14 veces más lenta que la otra con Numba en cuatro
-  hilos) y su error con superficies curvas dobla al de la otra (9 % frente a
+  hilos) y su error con superficies curvas es de dos a tres veces el de la otra (9 % frente a
   3 % con 20 celdas por longitud de onda). En 3D, una frecuencia en cada cálculo (una banda se recorre repitiendo el
   cálculo con `para`: un pulso en 3D con polos de Debye pediría unos 770 bytes por celda para guardar la DFT de tres
   componentes a 16 frecuencias, y no está hecho), dipolos y
@@ -640,8 +640,8 @@ esas herramientas, sin necesidad de instalarlas.
   diferencias finitas (difieren un 10 % en el cambio de las tensiones por una fractura). En 3D, la resistencia de la mano
   al pie sale un 20-25 % por encima de la medida en personas de su grosor (la mitad es el dibujo del cuerpo en vóxeles de
   1.5-3 mm), y hace falta Numba. En 2D, la imagen de GREIT es borrosa (una fractura de 4 mm ocupa unos 17).
-- **Rendimiento**: una ecografía de 3 MHz y 24×22 mm con 3 ángulos tarda ~8 s
-  con Numba y 4 hilos (2 mecanismos); con NumPy ~2 min. A 7-10 MHz la malla crece
+- **Rendimiento**: una ecografía de 3 MHz y 24×22 mm con 3 ángulos tarda ~11 s
+  con Numba y 4 hilos (2 mecanismos); con NumPy ~1.5 min. A 7-10 MHz la malla crece
   mucho (varios minutos o más). La GPU sólo se ha medido con el OpenCL del procesador, donde no es más rápida
   que Numba; la aceleración en una tarjeta de verdad no está medida. Maxwell, resonancia, óptica, impedancia,
   calentamiento y el Monte Carlo de la luz y de los rayos X 2D no usan la GPU.

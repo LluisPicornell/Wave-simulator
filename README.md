@@ -595,7 +595,7 @@ those tools, without needing to install them.
   a person's treatment.
 - **Maxwell**: 2D has both polarizations, narrowband and broadband, but the one with the field in
   the plane has no compiled kernel (in broadband it is about 14 times slower than the other one with Numba on four
-  threads) and its error on curved surfaces is twice the other one's (9 % against 3 % with 20
+  threads) and its error on curved surfaces is two to three times the other one's (9 % against 3 % with 20
   cells per wavelength). In 3D, one frequency per run (a band is swept by repeating the run with `para`: a pulsed
   3D solver with Debye poles would need about 770 bytes per cell to store the DFT of three components at 16
   frequencies, and is not built), axis-aligned dipoles, loops (of one or several turns) and
@@ -641,7 +641,7 @@ those tools, without needing to install them.
   what is measured in people of the same build (half of it is the body being drawn in 1.5-3 mm voxels), and Numba is
   required. In 2D the GREIT image is blurry (a 4 mm fracture spreads over about 17).
 - **Performance**: a 3 MHz, 24×22 mm ultrasound image with 3 angles takes
-  ~8 s with Numba and 4 threads (2 mechanisms); ~2 min with NumPy. At
+  ~11 s with Numba and 4 threads (2 mechanisms); ~1.5 min with NumPy. At
   7-10 MHz the grid grows a lot (several minutes or more). The GPU backend has only been measured on the
   processor's OpenCL, where it is not faster than Numba; the speed-up on a real card is unmeasured. Maxwell, MRI,
   optics, impedance, heating and the light and 2D X-ray Monte Carlo do not use the GPU.
