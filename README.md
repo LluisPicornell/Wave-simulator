@@ -25,7 +25,7 @@ need about 10¹⁰ points per millimetre).
 
 | Modality | Physics | Module |
 |---|---|---|
-| **Ultrasound** (0.5-15 MHz) | Full elastodynamics: P and S waves, mode conversion in bone, reflection and refraction by impedance, speckle from microstructure, surface roughness. 4th-order FDTD, with numerical-dispersion correction in `simulate_scan` and `acquire_fmc`. GSLS viscoelastic attenuation with one weight per mechanism (2 mechanisms by default: error < 2 % against the α₀·f^y law within the pulse band). Fluid-solid interface correction at oblique incidence. CPML boundaries, with automatic M-PML when a solid layer (the cortex) crosses them. Optional transversely isotropic cortex (`anisotropic_bone=True`, off by default). Optional nonlinear propagation in soft tissue (Westervelt, B/A per tissue; `nonlinear=True`). | `wavesim.ultrasound` |
+| **Ultrasound** (0.5-15 MHz) | Full elastodynamics: P and S waves, mode conversion in bone, reflection and refraction by impedance, speckle from microstructure, surface roughness. 4th-order FDTD, with numerical-dispersion correction in `simulate_scan` and `acquire_fmc`. GSLS viscoelastic attenuation with one weight per mechanism (2 mechanisms by default: error < 3 % against the α₀·f^y law within the pulse band). Fluid-solid interface correction at oblique incidence. CPML boundaries, with automatic M-PML when a solid layer (the cortex) crosses them. Optional transversely isotropic cortex (`anisotropic_bone=True`, off by default). Optional nonlinear propagation in soft tissue (Westervelt, B/A per tissue; `nonlinear=True`). | `wavesim.ultrasound` |
 | **Ultrasound imaging** | Probe with element response and apodisation; plane-wave, focused and synthetic-aperture (STA) transmission; pulse-inversion harmonic imaging (`harmonic=True`); DAS, coherence factor, DMAS and SLSC beamformers; two-layer speed correction; optional per-channel electronic noise (`noise_db`); **Doppler** colour, power and spectral, with blood moving between the shots of the ensemble (with a cardiac-pulse waveform and a vector mode from several plane-wave angles), wall filter and Kasai estimator; PSF, speckle, CNR and gCNR metrics; full matrix capture (FMC) and reconstruction with any subset of transmitters and receivers. | `wavesim.ultrasound` (`transducer`, `scan`, `beamforming`, `doppler`, `quality`, `fmc`) |
 | **3D ultrasound** | Same scheme (velocity-stress, 4th order, CPML with automatic M-PML in bone, GSLS, optional anisotropic cortex, interface correction) on a 3D grid, with a tubular tibia phantom and, optionally, statistical bone porosity and roughness (`variability3d`). For domains of a few cm at ≲ 1 MHz. Continuous-wave focused ultrasound with `simulate_focused`: bowl or disc transducer, with one or many elements, and phase correction through bone. **Volume scans** with a matrix probe (`simulate_volume`): plane or diverging waves, focused beams and synthetic aperture, DAS, CF and DMAS, and speckle with a calibrated backscatter level and each tissue's frequency law. | `wavesim.ultrasound.elastic3d`, `focused`, `matrix`, `wavesim.phantoms.limb3d` |
 | **Radio and microwaves** (10 MHz-300 GHz) | Maxwell FDTD in both polarizations of the plane (TM and TE) with Gabriel 1996 Cole-Cole tissue models: narrowband (properties at f₀) or **broadband** with a multipole Debye fit (ADE) in a single pulse; optional sub-cell averaging; Numba kernels. Gives the field, penetration, SAR and, with a band, the absorption spectrum of a body. **In 3D** (`MaxwellSolver3D`), a plane wave, a dipole, a coil of one or several turns or a patch near the whole body, with SAR averaged over 10 g and the ICNIRP limits. | `wavesim.em.fdtd_tm`, `fdtd_te`, `fdtd_dispersive`, `fdtd_te_dispersive`, `maxwell3d` |
@@ -398,7 +398,7 @@ risks). Summary of what was measured:
   9-17 % near the critical angles (a limitation of the finite set-up; it does
   not change with the grid).
 - **Attenuation** ([atenuacion](docs/validacion/atenuacion.md)): error against
-  the α₀·f^y law ≤ 2 % in [0.5, 1.8]·f₀ with 2 mechanisms (y from 1 to 2);
+  the α₀·f^y law < 3 % in [0.5, 1.8]·f₀ with 2 mechanisms (y from 1 to 2);
   14 % to 97 % with 1 mechanism. Cost of 2 mechanisms: ×1.5.
 - **Anisotropy** ([anisotropia](docs/validacion/anisotropia.md)): qP and qSV
   velocities against Christoffel within ≤ 0.1 %.
@@ -541,7 +541,7 @@ those tools, without needing to install them.
   properties. Skin is one cell thick and weighs too much (214 g in the newborn
   against a reference of 175). Muscles, thyroid and lung were incomplete and had
   to be inferred.
-- **Attenuation**: with 2 mechanisms (default) the error is < 2 % in the pulse
+- **Attenuation**: with 2 mechanisms (default) the error is < 3 % in the pulse
   band (±0.5-1.8 f₀); for very broadband pulses use `n_mechanisms=3`. With
   1 mechanism, the previous default, it reaches ~14 %. With `y = 2` and very
   high losses the error rises to 3.7 % (2 mechanisms).

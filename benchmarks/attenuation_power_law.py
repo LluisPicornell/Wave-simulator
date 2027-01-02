@@ -5,6 +5,7 @@ Uso (desde la raíz del repositorio; sólo numpy, y numba opcional):
     NUMBA_NUM_THREADS=1 python benchmarks/attenuation_power_law.py            # todo (~3 min con Numba)
     python benchmarks/attenuation_power_law.py --parte modelo                  # sólo el modelo analítico (segundos)
     python benchmarks/attenuation_power_law.py --parte simulacion              # onda plana medida (~1 min)
+    python benchmarks/attenuation_power_law.py --parte simulacion --corregida  # con la corrección por defecto
     python benchmarks/attenuation_power_law.py --parte tiempo                  # coste de simulate_bmode (~2 min)
     python benchmarks/attenuation_power_law.py --disenar                       # re-optimiza MECHANISM_DESIGN (~1 min)
 
@@ -138,6 +139,9 @@ def part_model():
 # ----------------------------------------------------------------------------
 # 2. simulación
 # ----------------------------------------------------------------------------
+CORRECTION = False  # con ``--corregida``: la corrección de la dispersión temporal, como por defecto en el solver
+
+
 def plane_wave(c, w, ts, ppw=20, dz=15e-3, wave="p", f0=F0, backend="auto"):
     """Onda plana 1D en un medio homogéneo; devuelve (t, trazas de los 2 receptores, separación)."""
     dx = c / (f0 * ppw)
@@ -158,7 +162,7 @@ def plane_wave(c, w, ts, ppw=20, dz=15e-3, wave="p", f0=F0, backend="auto"):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         s = ElasticSolver(Phantom(g, np.full(g.shape, TISSUE_INDEX["water"], np.int16)), f0, npml=NPML, medium=med,
-                          backend=backend)
+                          backend=backend, dispersion_correction=CORRECTION)
     bw = 2.0  # pulso muy ancho: hay señal de 0.3 a 2.5 f0
     nt = int(np.ceil((8.0 / (bw * f0) + (j2 - js) * dx / c + 4e-6) / s.dt))
     t = s.time_axis(nt)
@@ -297,8 +301,11 @@ def part_design(penalty=0.05):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--parte", choices=("todo", "modelo", "simulacion", "tiempo"), default="todo")
+    ap.add_argument("--corregida", action="store_true", help="simula con la corrección de la dispersión")
     ap.add_argument("--disenar", action="store_true", help="re-optimiza las frecuencias de relajación y sale")
     args = ap.parse_args()
+    global CORRECTION
+    CORRECTION = args.corregida
     if args.disenar:
         part_design()
         return

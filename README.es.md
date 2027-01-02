@@ -23,7 +23,7 @@ malla exigiría unos 10¹⁰ puntos por milímetro).
 
 | Modalidad | Física | Módulo |
 |---|---|---|
-| **Ultrasonido** (0.5-15 MHz) | Elastodinámica completa: ondas P y S, conversión de modo en el hueso, reflexión y refracción según la impedancia, speckle por microestructura, rugosidad de las superficies. FDTD de 4.º orden, con corrección de la dispersión numérica en `simulate_scan` y `acquire_fmc`. Atenuación viscoelástica GSLS con un peso por mecanismo (2 mecanismos por defecto: error < 2 % frente a la ley α₀·f^y en la banda del pulso). Corrección de la interfaz fluido-sólido a incidencia oblicua. Bordes CPML, con M-PML automática si una capa sólida (cortical) los cruza. Cortical transversalmente isótropa opcional (`anisotropic_bone=True`, desactivada por defecto). Propagación no lineal opcional en los tejidos blandos (Westervelt, B/A por tejido; `nonlinear=True`). | `wavesim.ultrasound` |
+| **Ultrasonido** (0.5-15 MHz) | Elastodinámica completa: ondas P y S, conversión de modo en el hueso, reflexión y refracción según la impedancia, speckle por microestructura, rugosidad de las superficies. FDTD de 4.º orden, con corrección de la dispersión numérica en `simulate_scan` y `acquire_fmc`. Atenuación viscoelástica GSLS con un peso por mecanismo (2 mecanismos por defecto: error < 3 % frente a la ley α₀·f^y en la banda del pulso). Corrección de la interfaz fluido-sólido a incidencia oblicua. Bordes CPML, con M-PML automática si una capa sólida (cortical) los cruza. Cortical transversalmente isótropa opcional (`anisotropic_bone=True`, desactivada por defecto). Propagación no lineal opcional en los tejidos blandos (Westervelt, B/A por tejido; `nonlinear=True`). | `wavesim.ultrasound` |
 | **Imagen de ultrasonido** | Sonda con respuesta de elemento y apodización; onda plana, emisión focalizada y STA; imagen armónica por inversión de pulso (`harmonic=True`); formadores de haz DAS, factor de coherencia, DMAS y SLSC; corrección de velocidad por dos capas; ruido electrónico por canal opcional (`noise_db`); **Doppler** color, potencia y espectral, con la sangre corriendo entre las emisiones de la tanda (con forma de latido y modo vectorial a partir de varios ángulos de onda plana), filtro de pared y estimador de Kasai; métricas de PSF, speckle, CNR y gCNR; captura de matriz completa (FMC) y reconstrucción con cualquier subconjunto de emisores y receptores. | `wavesim.ultrasound` (`transducer`, `scan`, `beamforming`, `doppler`, `quality`, `fmc`) |
 | **Ultrasonido 3D** | Mismo esquema (velocidad-tensión, 4.º orden, CPML con M-PML automática en el hueso, GSLS, cortical anisótropa opcional, corrección de interfaz) en malla 3D, con fantoma de tibia tubular y, opcional, porosidad y rugosidad estadísticas del hueso (`variability3d`). Para dominios de pocos cm a ≲ 1 MHz. Ultrasonido focalizado en onda continua con `simulate_focused`: transductor de cuenco o de disco, de uno o muchos elementos, y corrección de las fases a través del hueso. **Ecografía en volumen** con sonda matricial (`simulate_volume`): ondas planas o divergentes, haces con foco y apertura sintética, DAS, CF y DMAS, y moteado con el nivel de retrodispersión calibrado y la ley de frecuencia de cada tejido. | `wavesim.ultrasound.elastic3d`, `focused`, `matrix`, `wavesim.phantoms.limb3d` |
 | **Radio y microondas** (10 MHz-300 GHz) | Maxwell FDTD con las dos polarizaciones del plano (TM y TE) y Cole-Cole de Gabriel 1996: banda estrecha (propiedades a f₀) o **banda ancha** con ajuste de Debye multipolo (ADE) en un solo pulso; promedio sub-celda opcional; kernels Numba. Da el campo, la penetración, el SAR y, con una banda, el espectro de absorción de un cuerpo. **En 3D** (`MaxwellSolver3D`), una onda plana, un dipolo, una bobina de una o varias vueltas o un parche cerca del cuerpo entero, con la SAR media en 10 g y los límites de la ICNIRP. | `wavesim.em.fdtd_tm`, `fdtd_te`, `fdtd_dispersive`, `fdtd_te_dispersive`, `maxwell3d` |
@@ -400,7 +400,7 @@ riesgos). Resumen de lo medido:
   de tolerancia: |R| de 4-5 % en los bordes de 28-53° y 59-70° y de 9-17 % cerca
   de los críticos (limitación del montaje finito, no cambia con la malla).
 - **Atenuación** ([atenuacion](docs/validacion/atenuacion.md)): error frente a
-  la ley α₀·f^y ≤ 2 % en [0.5, 1.8]·f₀ con 2 mecanismos (y de 1 a 2); con 1
+  la ley α₀·f^y < 3 % en [0.5, 1.8]·f₀ con 2 mecanismos (y de 1 a 2); con 1
   mecanismo, 14 % a 97 %. Coste de 2 mecanismos: ×1.5.
 - **No linealidad** ([no_lineal](docs/validacion/no_lineal.md)): 2.º armónico a
   ≤ 0.9 % de Fubini hasta el 60 % de la distancia de choque y a ≤ 0.7 % de la
@@ -542,7 +542,7 @@ esas herramientas, sin necesidad de instalarlas.
   cartílagos de crecimiento y sus tejidos se toman con las propiedades de los del adulto.
   La piel, de una celda, pesa de más (214 g en el recién nacido, con 175 de referencia).
   Los músculos, el tiroides y el pulmón no venían completos y se dedujeron.
-- **Atenuación**: con 2 mecanismos (por defecto) el error es < 2 % en la banda
+- **Atenuación**: con 2 mecanismos (por defecto) el error es < 3 % en la banda
   del pulso (±0.5-1.8 f₀); en pulsos de banda muy ancha usar `n_mechanisms=3`.
   Con 1 mecanismo, el valor anterior, llega a ~14 %. Con `y = 2` y pérdidas muy
   altas el error sube a 3.7 % (2 mecanismos).

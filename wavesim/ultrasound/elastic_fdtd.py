@@ -218,7 +218,7 @@ class ElasticSolver:
       - ``n_mechanisms``: mecanismos de relajación para la atenuación (0 = sin
         atenuación). Por defecto 2, o 3 con ``nonlinear`` para cubrir el 2.º
         armónico. Con 1 el error frente a la ley de potencia llega al
-        ~14 % en la banda del pulso; con 2, < 2 % en [0.5, 1.8]·f0; con 3,
+        ~14 % en la banda del pulso; con 2, < 3 % en [0.5, 1.8]·f0; con 3,
         < 2 % en [0.3, 2.5]·f0, para exponentes de 1 a 2 (ver ``attenuation``).
       - ``scattering``: escala de la heterogeneidad que produce speckle.
       - ``cfl``: fracción del paso temporal máximo estable. Por defecto 0.9; con ``nonlinear``, además, no
@@ -231,9 +231,9 @@ class ElasticSolver:
         ``medium.elastic_medium``). Si se pasa ``medium``, manda el medio.
       - ``dispersion_correction``: quita la dispersión temporal del esquema filtrando las señales de las
         fuentes y las trazas (``dispersion``) y, si se da ``reference_speed`` (m/s), también la espacial de
-        una onda de esa velocidad. Los snapshots se quedan en el tiempo de la simulación. Sin darlo está activa
-        salvo con ``nonlinear``: allí el paso ya compensa el error temporal con el espacial, y la corrección
-        supone un sistema lineal.
+        una onda de esa velocidad. Los snapshots se quedan en el tiempo de la simulación. Actúa en ``run``, no al
+        avanzar con ``step``. Sin darlo está activa salvo con ``nonlinear``: allí el paso ya compensa el error
+        temporal con el espacial, y la corrección supone un sistema lineal.
       - ``nonlinear``: propagación no lineal en los fluidos (ver arriba). La amplitud de las fuentes deja de ser
         una escala arbitraria y la malla tiene que resolver al menos el 2.º armónico (``dx`` para ``2 f0``).
     """

@@ -101,13 +101,13 @@ en la llegada de cada onda. qSV con una fuerza perpendicular a la normal.
 
 | θ | qP medida (m/s) | Christoffel | error | qSV medida | Christoffel | error |
 |---|---|---|---|---|---|---|
-| 0° (eje, sqrt(C11/ρ), sqrt(C55/ρ)) | 4027.2 | 4024.3 | +0.07 % | 1689.8 | 1689.3 | +0.03 % |
-| 15° | 3971.9 | 3968.3 | +0.09 % | 1706.8 | 1706.3 | +0.03 % |
-| 30° | 3817.1 | 3814.4 | +0.07 % | 1745.1 | 1744.9 | +0.01 % |
-| 45° | 3607.1 | 3604.5 | +0.07 % | 1775.3 | 1774.2 | +0.07 % |
-| 60° | 3404.7 | 3402.3 | +0.07 % | 1764.4 | 1763.5 | +0.05 % |
-| 75° | 3269.4 | 3266.8 | +0.08 % | 1717.8 | 1717.3 | +0.03 % |
-| 90° (radial, sqrt(C33/ρ), sqrt(C55/ρ)) | 3223.7 | 3221.4 | +0.07 % | 1689.8 | 1689.3 | +0.03 % |
+| 0° (eje, sqrt(C11/ρ), sqrt(C55/ρ)) | 4024.2 | 4024.3 | -0.00 % | 1688.6 | 1689.3 | -0.04 % |
+| 15° | 3968.9 | 3968.3 | +0.02 % | 1705.5 | 1706.3 | -0.05 % |
+| 30° | 3814.3 | 3814.4 | -0.00 % | 1743.9 | 1744.9 | -0.06 % |
+| 45° | 3604.5 | 3604.5 | -0.00 % | 1774.0 | 1774.2 | -0.01 % |
+| 60° | 3402.2 | 3402.3 | -0.00 % | 1763.1 | 1763.5 | -0.02 % |
+| 75° | 3267.0 | 3266.8 | +0.01 % | 1716.5 | 1717.3 | -0.04 % |
+| 90° (radial, sqrt(C33/ρ), sqrt(C55/ρ)) | 3221.3 | 3221.4 | -0.00 % | 1688.6 | 1689.3 | -0.04 % |
 
 Objetivos: ≤ 1 % en los ejes y ≤ 2 % para la qP a 45° → cumplidos (≤ 0.1 %).
 En los tests rápidos (`tests/test_anisotropy.py`) se repiten los ejes (P y S,
@@ -123,12 +123,12 @@ desplazada 1 mm en modo realista (poros, red trabecular), 24×22 mm a 3 MHz
 
 | Cortical | L | Backend | Pasos | dt (ns) | Tiempo | Finita | Pico de presión | RF Numba vs NumPy |
 |---|---|---|---|---|---|---|---|---|
-| isótropa | 1 | Numba | 3880 | 8.610 | 9.2 s | sí | 1.85e5 Pa | |
-| isótropa | 1 | NumPy | 3880 | 8.610 | 19.7 s | sí | 1.85e5 Pa | 0 (idénticas) |
+| isótropa | 1 | Numba | 3880 | 8.610 | 9.2 s | sí | 1.83e5 Pa | |
+| isótropa | 1 | NumPy | 3880 | 8.610 | 19.7 s | sí | 1.83e5 Pa | 0 (idénticas) |
 | isótropa | 3 | Numba | 3963 | 8.430 | 15.0 s | sí | 1.87e5 Pa | |
-| anisótropa | 1 | Numba | 3998 | 8.355 | 10.5 s | sí | 1.94e5 Pa | |
-| anisótropa | 1 | NumPy | 3998 | 8.355 | 20.0 s | sí | 1.94e5 Pa | 0 (idénticas) |
-| anisótropa | 3 | Numba | 4084 | 8.181 | 17.1 s | sí | 1.96e5 Pa | |
+| anisótropa | 1 | Numba | 3998 | 8.355 | 10.5 s | sí | 1.97e5 Pa | |
+| anisótropa | 1 | NumPy | 3998 | 8.355 | 20.0 s | sí | 1.97e5 Pa | 0 (idénticas) |
+| anisótropa | 3 | Numba | 4084 | 8.181 | 17.1 s | sí | 1.98e5 Pa | |
 
 Corte transversal de pierna con fractura (modo realista, 1.5 MHz, dx = 0.12
 mm, 833×833 celdas): estable con la cortical isótropa (9151 pasos, 96 s) y

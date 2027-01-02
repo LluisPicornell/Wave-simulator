@@ -103,6 +103,12 @@ máximos, banda estrecha | ancha:
 
 (Tabla completa con L = 1, 2, 3 en todos los casos: salida del script.)
 
+La tabla y los puntos siguientes son del esquema sin corregir la dispersión (`dispersion_correction=False`), que es
+como se comprueba frente a su modelo. `ElasticSolver` la corrige por defecto en lineal, y las memorias viscoelásticas
+no se corrigen igual: con `--corregida`, en la banda estrecha, el error frente a la ley es ≤ 2.9 % con L = 2 (peor con
+y = 1.5; ≤ 2.2 % sin corregir) y ≤ 2.2 % con L = 3; frente al modelo, ≤ 1.3 % en la banda estrecha y ≤ 3.0 % en la
+ancha (y = 2, L = 3).
+
 - La simulación reproduce el modelo a ≤ 0.6 % en la banda estrecha y ≤ 1.4 %
   en la ancha; la velocidad de fase, a ≤ 2 m/s (0.13 %) del modelo.
 - Frente a la ley nominal: con L = 3, ≤ 1.8 % en la banda estrecha y ≤ 2.5 %

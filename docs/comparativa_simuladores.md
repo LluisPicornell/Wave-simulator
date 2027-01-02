@@ -25,7 +25,7 @@ en §10.0); el modelo completo de electrodo de EIT y el calentamiento siguen sin
 
 | Brecha señalada | Estado | Evidencia medida |
 |---|---|---|
-| Atenuación por ley de potencia (US) | **Cerrada** en la banda del pulso; `n_mechanisms=2` por defecto | Error vs α₀·f^y ≤ 2 % en [0.5, 1.8]·f₀ (antes 14-97 % con 1 mecanismo); coste ×1.5. [atenuacion](validacion/atenuacion.md) |
+| Atenuación por ley de potencia (US) | **Cerrada** en la banda del pulso; `n_mechanisms=2` por defecto | Error vs α₀·f^y < 3 % en [0.5, 1.8]·f₀ (antes 14-97 % con 1 mecanismo); coste ×1.5. [atenuacion](validacion/atenuacion.md) |
 | Interfaz fluido-sólido oblicua (US) | **Corregida** (error real del solver) | \|R\| a 45°: 4.6 → 1.5 % (10 ppw), 2.3 → 0.4 % (20 ppw). [elastico](validacion/elastico.md) |
 | Ondas S, conversión de modo y ondas guiadas (U3-U5) | **Verificadas** frente a analítico, con excepciones | R(θ) ≤ 0.7 % hasta 22°, crítico P ±0.15°; Lamb S0/A0 ≤ 2 %. Fuera de tolerancia: \|R\| 4-5 % en bordes de zona y 9-17 % cerca de los críticos. [elastico](validacion/elastico.md) |
 | Cortical anisótropa (US) | **Cerrada, opcional** (`anisotropic_bone`, desactivada) | qP/qSV vs Christoffel ≤ 0.1 %. [anisotropia](validacion/anisotropia.md) |
@@ -80,7 +80,7 @@ todas las modalidades. Las ondas se calculan casi siempre en 2D:
 
 | Modalidad | Qué resuelve realmente | Límites principales |
 |---|---|---|
-| Ultrasonido | FDTD elástico velocidad-tensión, 4.º orden en espacio, leapfrog; CPML con M-PML automática si una capa sólida la cruza; atenuación GSLS con un peso por mecanismo (2 mecanismos por defecto, error < 2 % frente a la ley α₀·f^y en la banda del pulso); corrección de la interfaz fluido-sólido; speckle por fluctuación de densidad, rugosidad de interfaces; cortical transversalmente isótropa opcional; sonda con respuesta de elemento, onda plana, focalizada y STA, DAS/CF/DMAS/SLSC | 2D, CPU, float32, no linealidad opcional sin choques, tejidos blandos como fluido (`mu = 0`), sonda ideal; reflexión de la M-PML −28 dB dentro del hueso |
+| Ultrasonido | FDTD elástico velocidad-tensión, 4.º orden en espacio, leapfrog; CPML con M-PML automática si una capa sólida la cruza; atenuación GSLS con un peso por mecanismo (2 mecanismos por defecto, error < 3 % frente a la ley α₀·f^y en la banda del pulso); corrección de la interfaz fluido-sólido; speckle por fluctuación de densidad, rugosidad de interfaces; cortical transversalmente isótropa opcional; sonda con respuesta de elemento, onda plana, focalizada y STA, DAS/CF/DMAS/SLSC | 2D, CPU, float32, no linealidad opcional sin choques, tejidos blandos como fluido (`mu = 0`), sonda ideal; reflexión de la M-PML −28 dB dentro del hueso |
 | Ultrasonido 3D | `ElasticSolver3D` (9 campos, CPML, GSLS, cortical anisótropa opcional, corrección de interfaz) y tibia tubular | Dominios de pocos cm a ≲ 1 MHz (~40 Mceldas·paso/s por hilo); CPML, con M-PML en el hueso que la cruza; sin porosidad. Ecografía en volumen (`matrix.py`) con ondas planas, divergentes, con foco o apertura sintética, a 1-2 MHz |
 | Maxwell | FDTD de Yee 2D en los dos modos del plano (TM y TE), CPML; banda estrecha o **banda ancha** con Debye multipolo (ADE), promedio sub-celda, Numba; SAR. En 3D, una frecuencia, onda plana, dipolo o espira, cuerpo entero y SAR en 10 g | El modo TE converge más despacio en superficies curvas; en 3D, antenas alineadas con los ejes y superficies en escalera; Debye sólo vale dentro de la banda ajustada |
 | Óptica | Difusión estacionaria (FD + gradiente conjugado), atenuación balística y **Monte Carlo de fotones** (MCML/MCX en 2D extruido, Fresnel, resolución temporal, Numba) | n y g de cada tejido (algunos, supuestos); sin fluorescencia |
@@ -100,7 +100,7 @@ ni la validación externa, donde los demás están por delante.
 
 | Herramienta | Método | 2D/3D | GPU | Atenuación / dispersión | Validación publicada | Licencia | Lenguaje | Uso principal |
 |---|---|---|---|---|---|---|---|---|
-| **wavesim** | FDTD elástico P+S, 4.º orden, CPML (M-PML si un sólido la cruza); solver 3D de dominio pequeño; cadena de imagen (STA, DAS/CF/DMAS/SLSC) | 2D (+ 3D reducido) | No (Numba en CPU) | GSLS por mecanismo (2 por defecto): α(f) a ≤ 2 % de la ley α₀·f^y y c(f) a ≤ 2 m/s del modelo; cortical anisótropa opcional | Validación interna frente a analítico en `docs/validacion/`: convergencia de 2.º orden, R(θ), Lamb S0/A0 ≤ 2 %, Christoffel ≤ 0.1 %; contra k-Wave sólo el caso de dos capas fluidas (§10) | Ver `pyproject.toml` (no declarada en esta copia) | Python/NumPy | Visibilidad de fracturas, datasets |
+| **wavesim** | FDTD elástico P+S, 4.º orden, CPML (M-PML si un sólido la cruza); solver 3D de dominio pequeño; cadena de imagen (STA, DAS/CF/DMAS/SLSC) | 2D (+ 3D reducido) | No (Numba en CPU) | GSLS por mecanismo (2 por defecto): α(f) a < 3 % de la ley α₀·f^y y c(f) a ≤ 2 m/s del modelo; cortical anisótropa opcional | Validación interna frente a analítico en `docs/validacion/`: convergencia de 2.º orden, R(θ), Lamb S0/A0 ≤ 2 %, Christoffel ≤ 0.1 %; contra k-Wave sólo el caso de dos capas fluidas (§10) | Ver `pyproject.toml` (no declarada en esta copia) | Python/NumPy | Visibilidad de fracturas, datasets |
 | **k-Wave** (MATLAB) | Pseudoespectral con corrección k-space; solver fluido 1D/2D/3D/axisimétrico; solver elástico `pstdElastic2D/3D` (PSTD) | 1D/2D/3D | Sí (binarios C++/CUDA; el elástico en 2016 sólo vía `gpuArray` de MATLAB según el foro, dato antiguo) | Ley de potencia con Laplaciano fraccionario (absorción y dispersión causal); el elástico usa Kelvin-Voigt (∝ f² a baja frecuencia) | Treeby & Cox 2010 (JBO y JASA); Treeby et al. 2014 (elástico); participó en benchmarks multi-código (ver Aubry 2022, participación concreta [NV]) | LGPL (3.0 en el wheel de Python; versión para MATLAB [?]) | MATLAB, C++, CUDA | Fotoacústica, ultrasonido terapéutico, imagen, transcraneal |
 | **k-wave-python** 0.6.2 | Mismo k-Wave; backend `python` (NumPy/CuPy) y backend `cpp` (binarios OMP/CUDA) | 1D/2D/3D, axisimétrico | Sí (CuPy o CUDA con capacidad de cómputo 7.5 o superior según README de v0.6.x) | Igual que k-Wave (fluido) | 47 pruebas de paridad con MATLAB según notas de v0.6.1 | LGPL-3.0 (verificado en el paquete instalado) | Python | Idem, desde Python |
 | **SimSonic** | FDTD elástico (Bossy, Laugier et al.), 2D y 3D | 2D/3D | [?] | Anisotropía y microporosidad modeladas en cortical; detalle de la atenuación [NV] | Bossy et al. 2004 (JASA, axial transmission en cortical 3D) y 2005 (PMB, hueso trabecular desde µCT sincrotrón); usado en decenas de estudios de ultrasonometría ósea | [?] (la web oficial no era accesible) | [NV] (C/C++) | **Ultrasonometría cuantitativa de hueso**, transmisión axial, hueso trabecular |
@@ -163,7 +163,7 @@ Brechas de la primera redacción, con su estado actual:
   ([elastico](validacion/elastico.md)).
 - **Atenuación más flexible: cerrada en lo esencial, no en la flexibilidad.**
   Con un peso por mecanismo y tiempos de relajación optimizados, 2 mecanismos
-  dan ≤ 2 % frente a α₀·f^y en [0.5, 1.8]·f₀ para y de 1 a 2 (antes 14-97 % con
+  dan < 3 % frente a α₀·f^y en [0.5, 1.8]·f₀ para y de 1 a 2 (antes 14-97 % con
   1) a ×1.5 de coste, y 3 dan ≤ 1.8 % en [0.3, 2.5]·f₀ a ×1.7
   ([atenuacion](validacion/atenuacion.md)); `n_mechanisms=2` es ahora el valor
   por defecto. **Siguen por delante** k-Wave (exponente arbitrario en toda la
@@ -216,7 +216,7 @@ Brechas de la primera redacción, con su estado actual:
   cinco físicas (ver §9) y un generador de datasets.
 - Solver elástico con conversión de modo en el hueso **y** fluidos en un
   paquete de decenas de ficheros Python legibles, sin MATLAB ni binarios,
-  ahora con atenuación de ley de potencia a ≤ 2 % y validación analítica de
+  ahora con atenuación de ley de potencia a < 3 % y validación analítica de
   ondas S y guiadas (que k-wave-python 0.6.2 no cubre).
 - Rugosidad de interfaces y fracturas paramétricas (transversal, oblicua,
   fisura, conminuta, incompleta, desplazada) reproducibles por semilla.
