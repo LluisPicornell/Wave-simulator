@@ -34,6 +34,7 @@ from ..core.signals import ramped_sine
 from ..materials import dielectric
 from ..materials.acoustic import ACOUSTIC
 from ..phantoms.phantom import Phantom
+from .fdtd_tm import YeeTMGrid
 
 C0, EPS0, MU0 = dielectric.C0, dielectric.EPS0, dielectric.MU0
 ETA0 = np.sqrt(MU0 / EPS0)
@@ -88,11 +89,12 @@ class MaxwellTESolver:
     """FDTD de banda estrecha con el campo eléctrico en el plano.
 
     ``eps_map`` (opcional) sustituye la permitividad relativa compleja ``eps' - j eps''`` por celda que se calcularía
-    del fantoma; el fantoma sigue dando la malla y la densidad para el SAR.
+    del fantoma; el fantoma sigue dando la malla y la densidad para el SAR. ``backend``: como en el modo TM
+    (``"auto"``, ``"numpy"`` o ``"numba"``).
     """
 
     def __init__(self, phantom: Phantom, f0: float, npml: int = 20, cfl: float = 0.95, dtype=np.float64,
-                 eps_map: np.ndarray | None = None):
+                 eps_map: np.ndarray | None = None, backend: str = "auto"):
         self.f0, self.phantom, self.grid = float(f0), phantom, phantom.grid
         g = self.grid
         tissues = phantom.property_tissues()
@@ -111,7 +113,7 @@ class MaxwellTESolver:
         if self.points_per_wavelength < 10:
             warnings.warn(f"Sólo {self.points_per_wavelength:.1f} puntos por longitud de onda en el tejido: "
                           "reduce dx.", stacklevel=2)
-        self._setup_yee(npml, cfl, dtype, self.f0)
+        self._setup_yee(npml, cfl, dtype, self.f0, backend)
         # Material de cada nodo de E: media de las dos celdas que lo comparten (la de abajo para Ex, la de la derecha
         # para Ez); en el último borde se repite la del borde, que está dentro de la capa absorbente.
         for name, axis in (("x", 0), ("z", 1)):
@@ -120,7 +122,7 @@ class MaxwellTESolver:
             setattr(self, f"ca_{name}", ((eps - lose) / (eps + lose)).astype(dtype))
             setattr(self, f"cb_{name}", (self.dt / (eps + lose)).astype(dtype))
 
-    def _setup_yee(self, npml: int, cfl: float, dtype, f_ref: float) -> None:
+    def _setup_yee(self, npml: int, cfl: float, dtype, f_ref: float, backend: str) -> None:
         """Paso de tiempo, campos, derivadas y CPML (el término CFS ajustado a ``f_ref``); lo comparten los solvers."""
         g = self.grid
         self.npml, self.dt = npml, cfl * g.dx / (C0 * np.sqrt(2.0))
@@ -137,6 +139,13 @@ class MaxwellTESolver:
         }
         self._src: list[tuple[str, np.ndarray, np.ndarray, np.ndarray]] = []
         self._kind = ""  # qué fuente hay: "plane", "point" o "loop"
+        self.backend = YeeTMGrid._resolve_backend(backend, dtype)
+        if self.backend == "numba":
+            from . import _numba_fdtd as nk
+
+            self._nk = nk
+            # Los kernels actualizan los psi de la CPML in situ: comparten memoria con self.pml
+            self._pk = {name: nk.pack_pml(cp) for name, cp in self.pml.items()}
 
     # --- fuentes --------------------------------------------------------------------------------------------
     def set_plane_wave_source(self, z: float | None = None, e0: float = 1.0) -> None:
@@ -196,6 +205,12 @@ class MaxwellTESolver:
 
     def _step(self, drive: float) -> None:
         """Un paso completo: Hy medio paso, luego Ex y Ez."""
+        if self.backend == "numba":
+            none = np.zeros((0,) + self.grid.shape)  # banda estrecha: sin polos de Debye
+            self._advance_e_numba(none, none, none[:, 0, 0], none, none, none[:, 0, 0])
+            for name, rows, cols, scale in self._src:
+                getattr(self, name)[rows, cols] -= scale * drive
+            return
         self.hy += self.ch * (self._deriv("ez_x", self.ez, 1, False) - self._deriv("ex_z", self.ex, 0, False))
         curl_x, curl_z = self._deriv("hy_z", self.hy, 0, True), self._deriv("hy_x", self.hy, 1, True)
         self.ex *= self.ca_x
@@ -204,6 +219,12 @@ class MaxwellTESolver:
         self.ez += self.cb_z * curl_z
         for name, rows, cols, scale in self._src:
             getattr(self, name)[rows, cols] -= scale * drive
+
+    def _advance_e_numba(self, jx, jz, kappa, beta_x, beta_z, gk) -> None:
+        """Backend Numba: Hy medio paso y luego Ex y Ez, sin las fuentes."""
+        self._nk.step_h_te(self.hy, self.ex, self.ez, self.inv_dx, self.ch, self._pk["ex_z"], self._pk["ez_x"])
+        self._nk.step_e_te(self.hy, self.ex, self.ez, self.ca_x, self.cb_x, self.ca_z, self.cb_z, self.inv_dx,
+                           self._pk["hy_z"], self._pk["hy_x"], jx, jz, kappa, beta_x, beta_z, gk)
 
     def run(self, n_periods_steady: float = 4.0, settle_time: float | None = None,
             progress: Progress = False) -> TEResult:
@@ -230,7 +251,10 @@ class MaxwellTESolver:
             if n >= nt_settle and (n - nt_settle) % stride == 0:
                 phase = np.exp(-2j * np.pi * self.f0 * t[n])
                 for store, field in zip(acc, (self.ex, self.ez, self.hy)):
-                    store += field * phase
+                    if self.backend == "numba":
+                        self._nk.accumulate_dft(store, field, phase.real, phase.imag)
+                    else:
+                        store += field * phase
                 n_acc += 1
             report(progress, n, nt)
         ex, ez, hy = (2.0 * a / max(n_acc, 1) for a in acc)

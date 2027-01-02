@@ -491,16 +491,21 @@ GHz` los espectros de las dos polarizaciones difieren como mucho un 1.5 % en
 las 17 frecuencias (de 8.4·10⁻⁵ W/m a 1 GHz a 3.5·10⁻⁵ a 6 GHz, con un máximo
 local de 6.9·10⁻⁵ a 2.9 GHz); en un cuerpo de 14 × 16 mm con celdas de 0.6 mm y `banda: [3, 8] GHz`, hasta un 6 %.
 
-El coste es el de NumPy sin núcleo compilado: unos 3.2·10⁷ celdas·paso/s en un
-hilo, frente a 4.6·10⁸ del TM con Numba en cuatro (14 veces menos). Un antebrazo
-de 0.4 mm de celda en 0.3-6 GHz tarda unos 7.5 minutos en TE y 40 s en TM.
+Con Numba (`backend="auto"`) el paso usa los núcleos de `em._numba_fdtd`, y el campo es el de NumPy salvo redondeo
+(idéntico en banda estrecha). Un antebrazo de 87 × 87 mm con celdas de 0.4 mm (malla de 175 × 175), en 4 hilos:
+
+| | TE, NumPy | TE, Numba | TM, Numba |
+|---|---|---|---|
+| banda ancha, 0.3-6 GHz | 75 s (60 141 pasos) | 14 s | 13 s (72 696 pasos) |
+| banda estrecha, 915 MHz | 9.0 s | 2.7 s | 4.4 s |
+
+Por paso, el TE cuesta en banda ancha 1.3 veces lo que el TM: lleva dos componentes de E con sus polos.
 
 ## 4. Límites y riesgos
 
 - **Dos dimensiones.** Las dos polarizaciones del corte están, en banda
   estrecha y en banda ancha (TM en `fdtd_tm` y `fdtd_dispersive`, TE en
-  `fdtd_te` y `fdtd_te_dispersive`). El TE no tiene núcleo compilado: en banda
-  ancha es unas 14 veces más lento que el TM con Numba en cuatro hilos. Las tres dimensiones, los dipolos y el SAR en
+  `fdtd_te` y `fdtd_te_dispersive`). Las tres dimensiones, los dipolos y el SAR en
   el cuerpo entero están en [microondas3d](microondas3d.md), a una sola
   frecuencia por cálculo (para recorrer una banda en 3D se repite el cálculo,
   con `para` en el lenguaje: un pulso en 3D con polos de Debye necesitaría

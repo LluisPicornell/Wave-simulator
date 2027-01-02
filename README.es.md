@@ -594,9 +594,8 @@ esas herramientas, sin necesidad de instalarlas.
   topes son lo que intenta, no una garantía. La dosis biológica («eqd2») es el modelo lineal
   cuadrático con un 1.1 para los protones, sin tiempo total ni reparación entre sesiones. No
   sirve para planificar el tratamiento de una persona.
-- **Maxwell**: en 2D están las dos polarizaciones, en banda estrecha y ancha, pero la del campo en
-  el plano no tiene núcleo compilado (en banda ancha es unas 14 veces más lenta que la otra con Numba en cuatro
-  hilos) y su error con superficies curvas es de dos a tres veces el de la otra (9 % frente a
+- **Maxwell**: en 2D están las dos polarizaciones, en banda estrecha y ancha, pero en la del campo en
+  el plano el error con superficies curvas es de dos a tres veces el de la otra (9 % frente a
   3 % con 20 celdas por longitud de onda). En 3D, una frecuencia en cada cálculo (una banda se recorre repitiendo el
   cálculo con `para`: un pulso en 3D con polos de Debye pediría unos 770 bytes por celda para guardar la DFT de tres
   componentes a 16 frecuencias, y no está hecho), dipolos y

@@ -593,9 +593,8 @@ those tools, without needing to install them.
   aims for, not a guarantee. Biological dose (`eqd2`) is the linear-quadratic model with 1.1
   for protons, with no overall time or repair between fractions. It must not be used to plan
   a person's treatment.
-- **Maxwell**: 2D has both polarizations, narrowband and broadband, but the one with the field in
-  the plane has no compiled kernel (in broadband it is about 14 times slower than the other one with Numba on four
-  threads) and its error on curved surfaces is two to three times the other one's (9 % against 3 % with 20
+- **Maxwell**: 2D has both polarizations, narrowband and broadband, but in the one with the field in
+  the plane the error on curved surfaces is two to three times the other one's (9 % against 3 % with 20
   cells per wavelength). In 3D, one frequency per run (a band is swept by repeating the run with `para`: a pulsed
   3D solver with Debye poles would need about 770 bytes per cell to store the DFT of three components at 16
   frequencies, and is not built), axis-aligned dipoles, loops (of one or several turns) and
