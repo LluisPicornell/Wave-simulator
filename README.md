@@ -616,8 +616,8 @@ those tools, without needing to install them.
   transmission at 800 nm is 10⁻⁸ in the thickest columns and 10⁻¹¹ at the centre: with 2·10⁶
   photons only the first is measured, and with a large error. Splitting photons by importance
   (`importancia: abajo`, Numba only and in 2D) reaches about 10⁻⁹, with a 19-31 % error when 10⁶ photons
-  are launched per run (with 10⁵ it can come out up to 6 times low with a small estimated error),
-  but does not reach the centre (it would need an importance jump above its copy cap), and
+  are launched per run (with 10⁵ it can come out up to 6 times low with a small estimated error; the program warns when the result
+  rests on very few photons), but does not reach the centre (it would need an importance jump above its copy cap), and
   warns if it hits the cap, because the result then comes out below the true value with a small
   apparent error.
 - **X-rays**: the scatter of the 2D slice extrudes the object along the axis, and without

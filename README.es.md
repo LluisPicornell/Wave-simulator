@@ -616,7 +616,8 @@ esas herramientas, sin necesidad de instalarlas.
   pierna a 800 nm es 10⁻⁸ en las columnas gruesas y 10⁻¹¹ en el centro: con 2·10⁶ fotones sólo
   se mide lo primero y con mucho error. Dividir los fotones por importancia (`importancia: abajo`,
   sólo Numba y en 2D) llega hasta unos 10⁻⁹, con un 19-31 % de error si se lanzan 10⁶ fotones por corrida
-  (con 10⁵ puede salir hasta 6 veces bajo con un error estimado pequeño), pero no
+  (con 10⁵ puede salir hasta 6 veces bajo con un error estimado pequeño; el programa avisa cuando el resultado
+  depende de muy pocos fotones), pero no
   llega al centro (pediría un salto de importancia mayor que su tope de copias), y si lo alcanza
   avisa, porque entonces el resultado sale por debajo de lo cierto con un error aparente pequeño.
 - **Rayos X**: la radiación dispersa del corte extruye el objeto a lo largo del eje, y sin

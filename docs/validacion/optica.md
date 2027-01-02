@@ -245,6 +245,17 @@ importancia con 10⁵, en la mitad de tiempo, las mide con un 14 y un 31 % (aunq
 la pierna (80-95 mm de tejido, T ~ 10⁻¹¹ según la difusión) pide una importancia que sube más de e²⁰, muy por encima del
 tope, y con la automática no mide nada ahí (0 fotones).
 
+**El aviso de pocos fotones fuente.** Con división, `simulate` calcula a cuántos fotones fuente equivale lo que sale,
+`(Σx)² / Σx²`, donde `x` es lo que saca cada fotón fuente con todas sus copias; queda en `sources`, en total y columna
+a columna. Avisa (`RuntimeWarning`) en el lado que favorece la importancia si el total equivale a menos de 30 o si en
+alguna columna con tejido equivale a menos de 5. El total solo no basta: en la pierna lo dominan las partes finas y vale
+unos 330 tanto cuando las columnas gruesas salen bien como cuando salen 6 veces bajas. Por columnas sí se separa: con
+10⁵ fotones la mediana de las columnas apuntadas está entre 0 y 3, y en una corrida de 10⁶ hacia las de 40-50 mm sube a
+3.7. En la pierna casi siempre hay columnas gruesas por debajo del umbral (81 de 91 con 10⁶), así que el aviso hay que
+leerlo junto a `sources` para saber si las que interesan llegan. Los umbrales salen de estas medidas y de las losas
+(con 2 fotones equivalentes, 7 veces bajo; con 14, 1.4 veces alto con un error estimado del 29 %); no garantizan que no
+haya sesgo.
+
 Límites: sólo el backend Numba y sólo el Monte Carlo 2D (no el 3D); cada fotón fuente cuesta de 2 a 12 veces más (deja
 muchas historias); lo que sale lejos del lado favorecido sale más ruidoso; el mapa de importancia es el de la difusión y no
 sirve para fuentes o superficies donde la difusión no se aplica (cerca de la fuente, con poca dispersión). Desde el

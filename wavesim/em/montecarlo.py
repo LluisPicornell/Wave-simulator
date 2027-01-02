@@ -86,6 +86,8 @@ WTH = 1e-4  # ruleta rusa por debajo de este peso
 CHANCE = 0.1
 MAX_COPIES = 5000  # copias que deja a lo sumo un fotón al dividirse (el mismo valor que en ``_numba_mc``)
 IMPORTANCE_RANGE = 3000.0  # lo que puede subir la importancia automática de punta a punta
+# Con división, fotones fuente (equivalentes) por debajo de los cuales se avisa: en el total y en una columna del perfil
+MIN_SOURCES, MIN_SOURCES_COLUMN = 30, 5
 # Suavizado (celdas) del contorno del que sale la normal de una superficie curva, y celdas a las que llega. En esferas
 # de 8 a 40 celdas de radio (3D) la normal yerra 1.5 grados de media cuadrática; con 1 celda serían 5
 _BLUR, _REACH = 2.0, 12
@@ -171,6 +173,9 @@ class MonteCarloResult:
     transmittance_t: np.ndarray | None = None  # (nt,) ídem por +z
     late: float = 0.0  # fracción que sale después de ``t_max`` (con resolución temporal)
     capped: float = 0.0  # con ``importance``: fracción de los fotones fuente que llegó al tope de copias (sesgo)
+    # con ``importance``: a cuántos fotones fuente equivale lo que sale, ``(suma x)² / suma x²``; claves
+    # ``reflectance``, ``transmittance`` y, por columnas, ``reflectance_profile`` y ``transmittance_profile``
+    sources: dict = field(default_factory=dict)
 
     @property
     def balance(self) -> float:
@@ -180,6 +185,33 @@ class MonteCarloResult:
     @property
     def photons_per_second(self) -> float:
         return self.n_photons / self.seconds if self.seconds > 0 else float("inf")
+
+
+def _effective(total, squares):
+    """``(suma x)² / suma x²``: a cuántos fotones fuente iguales equivale lo que ha salido."""
+    return np.divide(total**2, squares, out=np.zeros_like(squares, dtype=float), where=squares > 0)
+
+
+def _warn_few_sources(res, medium, imp) -> None:
+    """Avisa si lo que sale por el lado que favorece ``imp`` depende de muy pocos fotones fuente.
+
+    El error entre tandas no lo delata: cuando faltan los aportes raros y grandes, las tandas se parecen entre sí y la
+    media sale baja con un error pequeño.
+    """
+    body = medium.tissue.any(axis=0)
+    cols = np.nonzero(body)[0]
+    first = medium.tissue.argmax(axis=0)[cols]
+    last = medium.shape[0] - 1 - medium.tissue[::-1].argmax(axis=0)[cols]
+    name, label = (("transmittance", "transmisión") if imp[last, cols].mean() >= imp[first, cols].mean()
+                   else ("reflectance", "reflexión"))
+    total, columns = float(res.sources[name]), res.sources[name + "_profile"][cols]
+    weak = int((columns < MIN_SOURCES_COLUMN).sum())
+    if total >= MIN_SOURCES and not weak:
+        return
+    warnings.warn(f"pocos fotones fuente en la {label}: el total equivale a {total:.0f} y en {weak} de {cols.size} "
+                  f"columnas con tejido a menos de {MIN_SOURCES_COLUMN}. Ahí el resultado puede salir varias veces por "
+                  "debajo de lo cierto aunque el error estimado sea pequeño: lanza más fotones (el detalle está en "
+                  "«sources»)", RuntimeWarning, stacklevel=3)
 
 
 # ----------------------------------------------------------------------------------------------------------
@@ -221,6 +253,7 @@ class _Sinks:
         self.tof_top = np.zeros(ntof)
         self.tof_bot = np.zeros(ntof)
         self.acc = np.zeros(3)  # [especular, transmitido balístico, fotones fuente que llegaron al tope de copias]
+        self.sq_out, self.sq_col = np.zeros(2), np.zeros((2, nx))  # ver ``_numba_mc.run_batch``
 
 
 # ----------------------------------------------------------------------------------------------------------
@@ -633,7 +666,7 @@ def simulate(medium: MCMedium, n_photons: int = 100_000, source: str = "top", so
                                 medium.dx, float(medium.n_outer), bool(periodic_x), kind, src_iz.astype(np.int64),
                                 src_ix.astype(np.int64), float(src_x), float(src_z), dt_bin, sk.flu, sk.absorbed,
                                 sk.flu_t, sk.prof_top, sk.prof_bot, sk.prof_side, sk.tof_top, sk.tof_bot, sk.acc,
-                                soft, imp)
+                                soft, imp, sk.sq_out, sk.sq_col)
         else:
             rng = np.random.default_rng(children[b])
             _run_batch_numpy(medium, int(per[b]), rng, kind, src_iz, src_ix, src_x, src_z, dt_bin, periodic_x, sk,
@@ -687,12 +720,19 @@ def simulate(medium: MCMedium, n_photons: int = 100_000, source: str = "top", so
         lateral_profile=total(lambda s: s.prof_side, colw), n_photons=int(n_photons), source_width=float(width),
         backend=be, seconds=seconds, batch_values=vals,
     )
+    if importance is not None:
+        for side, name in enumerate(("reflectance", "transmittance")):
+            out = sum(getattr(sk, "prof_top" if side == 0 else "prof_bot") for sk in batches)
+            res.sources[name] = _effective(out.sum(), sum(sk.sq_out[side] for sk in batches))
+            res.sources[name + "_profile"] = _effective(out, sum(sk.sq_col[side] for sk in batches))
     res.capped = float(sum(sk.acc[2] for sk in batches)) / n_photons
     if res.capped > 0.0:
         warnings.warn(f"el {100 * res.capped:.2g} % de los fotones llegó al tope de {MAX_COPIES} copias: "
                       "sin dividirse más, los pocos que llegan lejos llevan pesos enormes y lo medido en el lado "
                       "favorecido queda por debajo de lo cierto con un error estimado pequeño. Baja «strength» o "
                       "pide una importancia menos empinada", RuntimeWarning, stacklevel=2)
+    if importance is not None:
+        _warn_few_sources(res, medium, imp)
     if nt:
         res.time_edges = np.linspace(0.0, float(t_max), nt + 1)
         res.fluence_t = total(lambda s: s.flu_t, cell)
