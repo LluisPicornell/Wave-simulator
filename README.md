@@ -656,7 +656,7 @@ those tools, without needing to install them.
   not agree with XCIST, which is not a physical reference; it does with Geant4, to 1.6-3.5 %. `ElasticSolver` used
   directly does not correct the numerical dispersion by default
   (`dispersion_correction=False`): its waveform differs by 6-8 % from k-Wave at the CFL
-  of 0.9. No peer-reviewed validation.
+  of 0.9 after a few centimetres and by up to 32 % after 40 mm (6 % with the correction). No peer-reviewed validation.
 
 ## Possible next steps
 

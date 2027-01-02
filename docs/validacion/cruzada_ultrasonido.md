@@ -235,12 +235,25 @@ campos estables (máx\|v\| de la segunda mitad 0.3-0.6 veces el de la primera).
   frecuencia, `(2/dt) sin(ω dt/2)`, en cualquier medio, así que basta con
   remuestrear en frecuencia las señales de las fuentes antes de simular y las
   trazas después. Queda el error espacial de 4.º orden, que retrasa la onda.
-- **Por qué no está activada por defecto en `ElasticSolver`.** Se probó a activarla: mejora los ecos, pero en un haz
-  enfocado que se compara punto a punto con k-Wave el error pasó de menos del 3.5 % a 6.1 % de la presión máxima
-  (`tests/test_nonlinear.py::test_haz_enfocado_en_capas_frente_a_kwave`; no se ha investigado la causa), y otros ocho
-  tests dejaron de medir lo que querían (cinco de la propia dispersión, uno de la atenuación y dos que comparan con el
-  solver 3D, que no corrige). Queda desactivada; la activan `simulate_scan`, `acquire_fmc` y las escenas, donde lo
-  que importa son los ecos.
+- **Por qué no está activada por defecto en `ElasticSolver`.** Conviene en lineal y no en no lineal. El mismo haz
+  enfocado de 30 mm (agua, grasa y músculo) sin el término no lineal, frente a k-Wave
+  (`benchmarks/nonlinear_validation.py --case linear`, norma L2 de los espectros de las trazas):
+
+  | medio | sin corregir | sólo temporal | completa (1540) |
+  |---|---|---|---|
+  | agua, grasa y músculo | 32.4 % | 6.2 % | 3.8 % |
+  | lo mismo con una capa rápida detrás del foco | 10.2 % | 1.1 % | 2.2 % |
+
+  Con `nonlinear=True` es al revés: el paso por defecto se elige para que el error temporal y el espacial se compensen
+  entre la fundamental y el 2.º armónico, y quitar sólo el temporal deshace esa compensación (pico positivo de 3.0 a
+  6.1 % de error y fundamental de 3.8 a 7.3 %; con CFL 0.15, donde casi no hay error temporal, ponerla apenas cambia
+  nada). Además, cambiar la escala de frecuencias de las trazas supone un sistema lineal. La completa es peor todavía
+  (pico negativo 16.6 %). Los armónicos por sí solos cambian poco (2.º armónico entre 1.8 y 2.2 %).
+  Activándola por defecto sólo en lineal fallan nueve tests: cinco de la propia dispersión, que parten del solver sin
+  corregir; dos que comparan con el solver 3D, que no corrige; uno que compara lineal con no lineal a poca presión; y
+  el de atenuación, donde con `y = 2` la de lo alto de la banda sale hasta un 1.8 % por encima del modelo (dentro del
+  2.5 % respecto a la ley). Queda desactivada; la activan `simulate_scan`, `acquire_fmc` y las escenas `onda`, también
+  con no linealidad, donde lo que importa son los ecos.
 - **Por qué no basta con quitar el error temporal.** Los dos errores tienen signo
   contrario. En un fantoma con hueso el paso de tiempo lo fija la cortical y, con
   8-12 puntos por longitud de onda, se compensan en parte en el tejido blando:

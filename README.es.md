@@ -657,8 +657,8 @@ esas herramientas, sin necesidad de instalarlas.
   esquema: comprueba la implementación; k-Wave no tiene aquí solver elástico). La radiación dispersa de los
   rayos X no concuerda con XCIST, que no es una referencia física, y sí con Geant4, a un
   1.6-3.5 %. `ElasticSolver` usado directamente no corrige
-  la dispersión numérica por defecto (`dispersion_correction=False`): su forma de onda
-  difiere 6-8 % de k-Wave con la CFL 0.9. No hay validación revisada por pares.
+  la dispersión numérica por defecto (`dispersion_correction=False`): su forma de onda difiere 6-8 % de k-Wave con la CFL 0.9 tras unos
+  pocos centímetros y hasta un 32 % tras 40 mm (6 % corrigiéndola). No hay validación revisada por pares.
 
 ## Próximos pasos posibles
 

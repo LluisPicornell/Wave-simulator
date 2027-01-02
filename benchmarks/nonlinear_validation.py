@@ -5,7 +5,7 @@
     PYTHONPATH=. venv_kwave/bin/python benchmarks/nonlinear_validation.py --case kwave --save    # los rehace, ~7 min
     PYTHONPATH=. python benchmarks/nonlinear_validation.py --case 3d           # caso D, ~3 min; también con --save
 
-Sólo ``--save`` necesita k-Wave (que no es una dependencia de wavesim; instalación en ``kwave_comparison.py``).
+Sólo ``--save`` y ``--case linear`` necesitan k-Wave (que no es una dependencia de wavesim; instalación en ``kwave_comparison.py``).
 
 A) ``fubini``: onda plana continua sin pérdidas. Antes de la distancia de choque ``x_s = rho c³/(beta w p0)`` la
    solución exacta es la serie de Fubini, ``B_n = 2/(n s) J_n(n s)`` con ``s = x/x_s``.
@@ -13,6 +13,7 @@ B) ``losses``: 2.º armónico de una onda débil en un tejido con atenuación, f
 C) ``kwave``: haz enfocado de 1 MPa a través de agua, grasa y músculo (B/A distinto en cada uno), frente a k-Wave.
    Los armónicos pares se separan con dos emisiones de signo contrario (inversión de pulso).
 D) ``3d``: lo mismo en volumen, con un emisor cuadrado, y la serie de Fubini a lo largo de los tres ejes.
+E) ``linear``: el haz de C sin el término no lineal, con y sin la corrección de la dispersión; necesita k-Wave.
 
 Resultados en ``docs/validacion/no_lineal.md``.
 """
@@ -177,15 +178,18 @@ def beam_signals(t, delays, sign):
     return sign * BEAM["p0"] * np.stack([gaussian_pulse(t - d, F0, 0.6) for d in delays])
 
 
-def beam_wavesim(dx, sign):
-    maps, js, cols, delays, rec, t_end = beam_setup(dx)
+def beam_wavesim(dx, sign, linear=False, maps=None, **solver_kw):
+    """El haz con wavesim. ``linear``: sin el término no lineal; ``maps``: otro medio con la misma geometría;
+    ``solver_kw``: opciones de ``ElasticSolver``."""
+    base, js, cols, delays, rec, t_end = beam_setup(dx)
+    maps = base if maps is None else maps
     padded = {k: np.pad(v, NPML, mode="edge") for k, v in maps.items()}
     zero = np.zeros_like(padded["rho"])
     medium = ElasticMedium(padded["rho"], padded["c"], zero, np.zeros((0, *zero.shape)), np.zeros((0, *zero.shape)),
-                           np.zeros(0), F0, beta=1 + padded["ba"] / 2)
+                           np.zeros(0), F0, beta=None if linear else 1 + padded["ba"] / 2)
     grid = Grid2D(zero.shape[1], zero.shape[0], dx)
     solver = ElasticSolver(Phantom(grid, np.full(grid.shape, TISSUE_INDEX["water"], np.int16)), F0, npml=NPML,
-                           medium=medium, nonlinear=True)
+                           medium=medium, nonlinear=not linear, **solver_kw)
     nt = int(np.ceil(t_end / solver.dt))
     t = solver.time_axis(nt)
     solver.add_source(Source(np.full(cols.size, js + NPML), cols + NPML, np.arange(cols.size),
@@ -196,7 +200,7 @@ def beam_wavesim(dx, sign):
     return t, res.traces["r"], res.elapsed_s
 
 
-def beam_kwave(dx, sign):
+def beam_kwave(dx, sign, linear=False, maps=None):
     from kwave.data import Vector
     from kwave.kgrid import kWaveGrid
     from kwave.kmedium import kWaveMedium
@@ -204,7 +208,8 @@ def beam_kwave(dx, sign):
     from kwave.ksource import kSource
     from kwave.kspaceFirstOrder import kspaceFirstOrder
 
-    maps, js, cols, delays, rec, t_end = beam_setup(dx)
+    base, js, cols, delays, rec, t_end = beam_setup(dx)
+    maps = base if maps is None else maps
     shape = maps["rho"].shape
     kgrid = kWaveGrid(Vector(list(shape)), Vector([dx, dx]))
     dt = 0.2 * dx / maps["c"].max()
@@ -217,7 +222,8 @@ def beam_kwave(dx, sign):
     points = np.zeros(shape, bool)
     points[tuple(np.array(rec).T)] = True
     t0 = time.time()
-    out = kspaceFirstOrder(kgrid, kWaveMedium(sound_speed=maps["c"], density=maps["rho"], BonA=maps["ba"]), source,
+    extra = {} if linear else {"BonA": maps["ba"]}
+    out = kspaceFirstOrder(kgrid, kWaveMedium(sound_speed=maps["c"], density=maps["rho"], **extra), source,
                            kSensor(mask=points), pml_size=NPML, pml_inside=False, backend="python", device="cpu",
                            quiet=True, smooth_p0=False)
     # Los sensores salen en orden de filas y sin repetir (el foco está en las dos líneas)
@@ -275,6 +281,30 @@ def print_beam(runs, ref, rec_mm):
             print(f"    a lo ancho del foco, {label}: diferencia máxima {err:.1f} % del máximo")
     print("  k-Wave, 2.º armónico respecto a la fundamental en el eje [%]: "
           + " ".join(f"{z:.0f} mm {100 * a / f:.1f}" for z, f, a in zip(rec_mm[:n_axis, 0], ref[2], ref[3])))
+
+
+def case_linear(dx=0.1e-3):
+    """E) el mismo haz sin el término no lineal, con y sin la corrección de la dispersión, frente a k-Wave."""
+    maps = beam_setup(dx)[0]
+    fast = {k: v.copy() for k, v in maps.items()}
+    behind = int(round(34e-3 / dx))  # detrás del foco: una capa rápida fija el paso como lo hace la cortical
+    fast["c"][behind:], fast["rho"][behind:] = 3500.0, 1900.0
+    freqs = np.arange(10e3, 3e6, 10e3)
+
+    def spectrum(t, x):
+        return x @ np.exp(-2j * np.pi * np.outer(t, freqs)) * (t[1] - t[0])
+
+    print("E) haz enfocado lineal: error de la forma de onda (norma L2 de los espectros) y de la amplitud máxima")
+    for name, medium in (("agua | grasa | músculo", maps), ("lo mismo con una capa rápida detrás del foco", fast)):
+        tk, ref, _ = beam_kwave(dx, 1.0, linear=True, maps=medium)
+        ref_spec, ref_peak = spectrum(tk, ref), np.abs(ref).max(axis=1)
+        print(f"  {name}")
+        for label, kw in (("sin corregir", {}), ("corrección temporal", dict(dispersion_correction=True)),
+                          ("completa (1540 m/s)", dict(dispersion_correction=True, reference_speed=1540.0))):
+            t, x, _ = beam_wavesim(dx, 1.0, linear=True, maps=medium, **kw)
+            wave = np.linalg.norm(spectrum(t, x) - ref_spec) / np.linalg.norm(ref_spec)
+            peak = np.abs(np.abs(x).max(axis=1) - ref_peak).max() / ref_peak.max()
+            print(f"    {label:20s} forma {100 * wave:5.1f} %   amplitud {100 * peak:4.1f} %")
 
 
 # ----------------------------------------------------------------------------
@@ -417,7 +447,7 @@ def beam3_run(name, code):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--case", choices=("fubini", "losses", "kwave", "3d"))
+    ap.add_argument("--case", choices=("fubini", "losses", "kwave", "3d", "linear"))
     ap.add_argument("--save", action="store_true", help="ejecuta k-Wave y guarda sus datos")
     args = ap.parse_args()
     if args.case in (None, "fubini"):
@@ -428,6 +458,8 @@ def main():
         case_kwave(args.save)
     if args.case == "3d":
         case_3d(args.save)
+    if args.case == "linear":
+        case_linear()
 
 
 if __name__ == "__main__":
